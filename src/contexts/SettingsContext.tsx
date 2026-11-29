@@ -33,6 +33,7 @@ interface FeatureSettings {
 
 export type MenuBarStyle = 'classic' | 'ribbon' | 'macos' | 'windows11' | 'colorful' | 'firebase_console';
 export type ReportLayout = 'Layout 1' | 'Layout 2';
+export type VoucherEntryUiMode = 'classic' | 'workbench';
 export type DashboardDesign = 'Design 1' | 'Design 2' | 'Design 3' | 'Design 4' | 'Design 5' | 'Design 6';
 export type UIStyle = 'UI/UX 1' | 'UI/UX 2' | 'UI/UX 3' | 'UI/UX 4';
 export type NotificationAnimationStyle = 'default' | 'neon' | 'snake' | 'liquid' | 'glitch' | 'shimmer';
@@ -185,7 +186,11 @@ interface SettingsContextType {
   voucherHeaderCompact: boolean;
   voucherTableCompact: boolean;
   voucherLayout: 'Layout 1' | 'Layout 2';
+  voucherEntryUiMode: VoucherEntryUiMode;
   voucherFieldSize?: 'small' | 'semi-compact' | 'medium' | 'large';
+  voucherShowBalance: boolean;
+  voucherShowQuantity: boolean;
+  voucherShowBalancedBadge: boolean;
   reportLayout: ReportLayout;
   dashboardDesign: DashboardDesign;
   globalDashboardDesign?: DashboardDesign;
@@ -393,7 +398,11 @@ const defaultSettings: SettingsContextType = {
   voucherHeaderCompact: false,
   voucherTableCompact: false,
   voucherLayout: 'Layout 1',
+  voucherEntryUiMode: 'classic',
   voucherFieldSize: 'medium',
+  voucherShowBalance: true,
+  voucherShowQuantity: true,
+  voucherShowBalancedBadge: true,
   reportLayout: 'Layout 2',
   dashboardDesign: 'Design 1',
   menuBarStyle: 'classic',
@@ -568,6 +577,10 @@ const sanitizeCompanySettingsPayload = (raw: Record<string, any> | null | undefi
   delete cleaned.heroShowExperienceHubDemo;
   delete cleaned.heroShowExploreLiveDemo;
   delete cleaned.heroShowFloatingQuickNav;
+  delete cleaned.voucherEntryUiMode;
+  delete cleaned.voucherShowBalance;
+  delete cleaned.voucherShowQuantity;
+  delete cleaned.voucherShowBalancedBadge;
   if (typeof cleaned.companyName === 'string' && isLegacyAppBrandString(cleaned.companyName)) {
     delete cleaned.companyName;
   }
@@ -619,7 +632,8 @@ const normalizeSystemConfig = (raw: Record<string, any> | null | undefined): Par
     'showDashboardLowStockAlert', 'showDashboardDueAlert', 'showDashboardCashBank', 'showDashboardTopExpenses',
     'customControlCenterTheme', 'customWelcomeMessage', 'splashSubDesign',
     'skeletonEnabled', 'skeletonDashboardOnly', 'skeletonPageOverrides', 'skeletonType', 'skeletonSpeed', 'skeletonTheme', 'skeletonWaveColor',
-    'voucherLayout', 'voucherFieldSize',
+    'voucherLayout', 'voucherEntryUiMode', 'voucherFieldSize',
+    'voucherShowBalance', 'voucherShowQuantity', 'voucherShowBalancedBadge',
     'warningSelectItemsInPhysicalStock', 'warningInvalidQtyInPhysicalStock', 'warningPrefixSelectFill',
     'warningPartyName', 'warningSupplierName', 'warningSalesLedger', 'warningPurchaseLedger',
     'warningItemsListEmpty', 'warningItemNameEmpty', 'warningQuantityEmpty', 'warningRateEmpty',
@@ -1559,6 +1573,10 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       searchPageUiStyle: settings.searchPageUiStyle || 'classic',
       reportsColumnsPerRow: settings.reportsColumnsPerRow || 4,
       alterColumnsPerRow: settings.alterColumnsPerRow || 3,
+      voucherEntryUiMode: settings.voucherEntryUiMode === 'workbench' ? 'workbench' : 'classic',
+      voucherShowBalance: settings.voucherShowBalance !== false,
+      voucherShowQuantity: settings.voucherShowQuantity !== false,
+      voucherShowBalancedBadge: settings.voucherShowBalancedBadge !== false,
       enableUserSortViewPref: settings.enableUserSortViewPref !== undefined ? settings.enableUserSortViewPref : false,
       uiStyle: settings.systemUiStyle || pickPref(userSettings.uiStyle, settings.uiStyle, 'UI/UX 1'),
       menuBarStyle: settings.systemMenuBarStyle || pickPref(userSettings.menuBarStyle, settings.menuBarStyle, 'classic'),

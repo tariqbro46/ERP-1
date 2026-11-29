@@ -347,36 +347,58 @@ export const SiteContentEditor: React.FC<{ showNotification?: (msg: string, type
   const showNotification = propShowNotification || notificationContext?.showNotification || ((msg: string) => console.log(msg));
   const [selectedPage, setSelectedPage] = useState<PageContent>(PAGES[1]); // Default to login
   const [content, setContent] = useState<any>({});
+  const [initialSnapshot, setInitialSnapshot] = useState<any>({});
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [previewTemplate, setPreviewTemplate] = useState<AuthTemplate | null>(null);
 
+  const isDirty = React.useMemo(
+    () => JSON.stringify(content) !== JSON.stringify(initialSnapshot),
+    [content, initialSnapshot]
+  );
+
   useEffect(() => {
-    fetchContent();
+    fetchContent(false);
   }, [selectedPage]);
 
-  const fetchContent = async () => {
+  const fetchContent = async (forceRefresh = false) => {
     setLoading(true);
     try {
-      // 1. Instantly check localStorage for ultra-fast responsive display
-      try {
-        const persisted = localStorage.getItem(`swr_site_content_${selectedPage.id}`);
-        if (persisted) {
-          const parsed = JSON.parse(persisted);
-          if (parsed && (parsed.content || parsed[`content_en`])) {
-            const initial = parsed.content || parsed[`content_en`];
-            setContent({ ...selectedPage.defaultContent, ...initial });
+      let resolvedFromFreshLocal = false;
+      // 1. Check 5-minute localStorage SWR cache first to avoid unnecessary Firestore reads
+      if (!forceRefresh) {
+        try {
+          const persisted = localStorage.getItem(`swr_site_content_${selectedPage.id}`);
+          if (persisted) {
+            const parsed = JSON.parse(persisted);
+            const initial = parsed?.content || parsed?.content_en;
+            if (initial) {
+              const merged = { ...selectedPage.defaultContent, ...initial };
+              setContent(merged);
+              setInitialSnapshot(merged);
+              const ageMs = Date.now() - Number(parsed.timestamp || 0);
+              if (ageMs >= 0 && ageMs < 300000) {
+                resolvedFromFreshLocal = true;
+              }
+            }
           }
-        }
-      } catch (e) {}
+        } catch (e) {}
+      }
 
-      // 2. Fetch authoritative version from Firestore
-      const saved = await erpService.getSiteContent(selectedPage.id);
+      if (resolvedFromFreshLocal) {
+        return;
+      }
+
+      // 2. Fetch authoritative version from Firestore (using 5m in-memory cache unless forceRefresh)
+      const saved = await erpService.getSiteContent(selectedPage.id, forceRefresh);
       if (saved) {
-        setContent({ ...selectedPage.defaultContent, ...saved });
+        const merged = { ...selectedPage.defaultContent, ...saved };
+        setContent(merged);
+        setInitialSnapshot(merged);
         updateSiteContentMemoryCache(selectedPage.id, saved);
       } else {
         setContent(selectedPage.defaultContent);
+        setInitialSnapshot(selectedPage.defaultContent);
       }
     } catch (error) {
       console.error('Error fetching site content:', error);
@@ -387,6 +409,10 @@ export const SiteContentEditor: React.FC<{ showNotification?: (msg: string, type
   };
 
   const handleSave = async () => {
+    if (!isDirty) {
+      showNotification('No changes detected for this page.');
+      return;
+    }
     setSaving(true);
     try {
       // 1. Save authoritative page content to Firestore
@@ -394,9 +420,10 @@ export const SiteContentEditor: React.FC<{ showNotification?: (msg: string, type
       
       // 2. Immediately update in-memory and local caches for zero-delay UI update
       updateSiteContentMemoryCache(selectedPage.id, content);
+      setInitialSnapshot(content);
 
-      // 3. If updating template on login or register, sync to global & corresponding page safely without wiping their contents
-      if (content.template) {
+      // 3. Only sync auth template to global & sibling auth page if template actually changed
+      if (content.template && content.template !== initialSnapshot?.template) {
         if (selectedPage.id === 'login') {
           const existingReg = (await erpService.getSiteContent('register')) || {};
           const updatedReg = { ...existingReg, template: content.template };
@@ -723,16 +750,26 @@ export const SiteContentEditor: React.FC<{ showNotification?: (msg: string, type
             <div className="flex gap-2">
               <button
                 type="button"
+                onClick={() => fetchContent(true)}
+                disabled={loading}
+                className="px-3 py-2 text-muted-foreground hover:text-foreground border border-border hover:bg-foreground/5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                title="Refresh Page Content from Firestore"
+              >
+                <RefreshCw className={cn("w-3.5 h-3.5", loading && "animate-spin")} />
+                Refresh
+              </button>
+              <button
+                type="button"
                 onClick={handleReset}
                 className="p-2 text-muted-foreground hover:text-foreground hover:bg-foreground/5 rounded-lg transition-colors cursor-pointer"
                 title="Reset to Default"
               >
-                <RefreshCw className="w-5 h-5" />
+                <Sliders className="w-4 h-4" />
               </button>
               <button
                 type="button"
                 onClick={handleSave}
-                disabled={saving}
+                disabled={saving || !isDirty}
                 className="px-6 py-2 bg-primary text-primary-foreground rounded-xl text-sm font-bold flex items-center gap-2 hover:opacity-90 transition-opacity disabled:opacity-50 shadow-sm cursor-pointer"
               >
                 {saving ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}

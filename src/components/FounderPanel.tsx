@@ -1,21 +1,26 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
   Building2,
   CreditCard,
+  ExternalLink,
+  FileText,
   Globe,
+  Loader2,
   Palette,
+  Receipt,
   RefreshCw,
   Settings,
   Shield,
   Users,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { erpService } from '../services/erpService';
 import { soundService } from '../services/soundService';
 import { useAuth } from '../contexts/AuthContext';
+import { useLanguage } from '../contexts/LanguageContext';
 import { useNotification } from '../contexts/NotificationContext';
 import { useSettings } from '../contexts/SettingsContext';
 import { AppNotification, SubscriptionPlan } from '../types';
@@ -28,23 +33,121 @@ import { FounderObservabilityView } from './founder/FounderObservabilityView';
 import { FounderSystemSettingsView } from './founder/FounderSystemSettingsView';
 import { FounderTenantsView } from './founder/FounderTenantsView';
 import { FounderUsersView } from './founder/FounderUsersView';
-import { CompanyStats, FounderMainView, QuotaModalData } from './founder/types';
+import { FounderVoucherSettingsView } from './founder/FounderVoucherSettingsView';
+import {
+  CompanyStats,
+  FounderContentSubTab,
+  FounderMainView,
+  FounderObservabilitySubTab,
+  FounderSystemSubTab,
+  QuotaModalData,
+} from './founder/types';
+
+function parseCategoryParam(param?: string): FounderMainView {
+  switch ((param || '').toLowerCase()) {
+    case 'identity':
+    case 'appbranding':
+    case 'app-branding':
+    case 'branding':
+      return 'identity';
+    case 'plans':
+    case 'billing':
+    case 'pricing':
+      return 'plans';
+    case 'content':
+    case 'herocms':
+    case 'hero-cms':
+    case 'cms':
+      return 'content';
+    case 'users':
+      return 'users';
+    case 'system':
+      return 'system';
+    case 'voucher':
+    case 'vouchers':
+    case 'voucher-settings':
+      return 'voucher';
+    case 'observability':
+    case 'telemetry':
+    case 'logs':
+      return 'observability';
+    case 'overview':
+    case 'tenants':
+    default:
+      return 'overview';
+  }
+}
+
+function parseContentSection(section?: string): FounderContentSubTab {
+  switch ((section || '').toLowerCase()) {
+    case 'hero':
+      return 'hero';
+    case 'notifications':
+      return 'notifications';
+    case 'inquiries':
+      return 'inquiries';
+    case 'pages':
+    case 'sitecontent':
+    default:
+      return 'siteContent';
+  }
+}
+
+function contentSectionSlug(tab: FounderContentSubTab): string {
+  return tab === 'siteContent' ? 'pages' : tab;
+}
+
+function parseSystemSection(section?: string): FounderSystemSubTab {
+  switch ((section || '').toLowerCase()) {
+    case 'menu':
+      return 'menu';
+    case 'features':
+      return 'features';
+    case 'global':
+    default:
+      return 'global';
+  }
+}
+
+function parseObservabilitySection(section?: string): FounderObservabilitySubTab {
+  switch ((section || '').toLowerCase()) {
+    case 'telemetry':
+      return 'telemetry';
+    case 'errors':
+    case 'errorlogs':
+      return 'errorLogs';
+    case 'activity':
+    default:
+      return 'activity';
+  }
+}
+
+function observabilitySectionSlug(tab: FounderObservabilitySubTab): string {
+  return tab === 'errorLogs' ? 'errors' : tab;
+}
 
 export default function FounderPanel() {
   const { uiStyle, appIdentity } = useSettings();
   const { user: currentUser } = useAuth();
+  const { t } = useLanguage();
   const { showNotification } = useNotification();
   const navigate = useNavigate();
+  const { category, section } = useParams<{ category?: string; section?: string }>();
 
   const isSuperAdmin =
     currentUser?.role === 'Founder' ||
     currentUser?.email?.toLowerCase() === 'sapientman46@gmail.com';
 
-  const [activeView, setActiveView] = useState<FounderMainView>('tenants');
-  const [loading, setLoading] = useState(true);
+  const activeView = useMemo(() => parseCategoryParam(category), [category]);
+  const contentSubTab = useMemo(() => parseContentSection(section), [section]);
+  const systemSubTab = useMemo(() => parseSystemSection(section), [section]);
+  const observabilitySubTab = useMemo(() => parseObservabilitySection(section), [section]);
+
+  const [initialOverviewLoading, setInitialOverviewLoading] = useState(true);
+  const [categoryLoading, setCategoryLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
-  // Shared directory state (fetched once on load, shared across modular views to save quota)
+  // Category-scoped state (loaded ONLY when its category sub-page is visited)
   const [companies, setCompanies] = useState<CompanyStats[]>([]);
   const [allUsers, setAllUsers] = useState<any[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
@@ -53,6 +156,22 @@ export default function FounderPanel() {
   const [subscriptionOrders, setSubscriptionOrders] = useState<any[]>([]);
   const [quotaRequests, setQuotaRequests] = useState<any[]>([]);
 
+  const [usersLoaded, setUsersLoaded] = useState(false);
+  const [notificationsLoaded, setNotificationsLoaded] = useState(false);
+  const [activityLoaded, setActivityLoaded] = useState(false);
+  const [telemetryLoaded, setTelemetryLoaded] = useState(false);
+  const [loadingStatsCompanyIds, setLoadingStatsCompanyIds] = useState<Record<string, boolean>>({});
+
+  const loadedRef = useRef({
+    companies: false,
+    quotaRequests: false,
+    users: false,
+    plans: false,
+    orders: false,
+    notifications: false,
+    activity: false,
+  });
+
   // Cross-view interaction state
   const [selectedCompany, setSelectedCompany] = useState<CompanyStats | null>(null);
   const [quotaModalData, setQuotaModalData] = useState<QuotaModalData | null>(null);
@@ -60,7 +179,7 @@ export default function FounderPanel() {
 
   // Unsaved draft protection across stateful settings views
   const [dirtyViews, setDirtyViews] = useState<Partial<Record<FounderMainView, boolean>>>({});
-  const [pendingViewSwitch, setPendingViewSwitch] = useState<FounderMainView | null>(null);
+  const [pendingNavTarget, setPendingNavTarget] = useState<string | null>(null);
 
   const setViewDirty = useCallback((view: FounderMainView, dirty: boolean) => {
     setDirtyViews((prev) => {
@@ -69,114 +188,298 @@ export default function FounderPanel() {
     });
   }, []);
 
-  const handleHeroCmsDirty = useCallback(
-    (dirty: boolean) => setViewDirty('heroCms', dirty),
+  const handleContentDirty = useCallback(
+    (dirty: boolean) => setViewDirty('content', dirty),
     [setViewDirty]
   );
   const handleSystemDirty = useCallback(
     (dirty: boolean) => setViewDirty('system', dirty),
     [setViewDirty]
   );
-  const handleAppBrandingDirty = useCallback(
-    (dirty: boolean) => setViewDirty('appBranding', dirty),
+  const handleIdentityDirty = useCallback(
+    (dirty: boolean) => setViewDirty('identity', dirty),
+    [setViewDirty]
+  );
+  const handleVoucherDirty = useCallback(
+    (dirty: boolean) => setViewDirty('voucher', dirty),
     [setViewDirty]
   );
 
-  const fetchData = useCallback(
-    async (isManualRefresh = false) => {
-      if (isManualRefresh) {
-        setRefreshing(true);
-      } else {
-        setLoading(true);
-      }
+  // Scoped loaders — each reads ONLY its own collection(s) and honors 5-min service TTL cache
+  const ensureCompanies = useCallback(async (force = false) => {
+    if (!force && loadedRef.current.companies) return;
+    const companiesSnap = await erpService.getAllCompanies(force);
+    setCompanies((prev) => {
+      const prevById = new Map<string, CompanyStats>(prev.map((c) => [c.id, c]));
+      return (companiesSnap || []).map((data: any) => {
+        const existing = prevById.get(data.id);
+        return {
+          ...data,
+          userCount: existing?.userCount,
+          voucherCount: existing?.voucherCount,
+          ledgerCount: existing?.ledgerCount,
+          itemCount: existing?.itemCount,
+          lastActivity: existing?.lastActivity,
+          statsLoaded: existing?.statsLoaded,
+          creatorEmail: existing?.creatorEmail,
+        } as CompanyStats;
+      });
+    });
+    loadedRef.current.companies = true;
+  }, []);
+
+  const ensureQuotaRequests = useCallback(async (force = false) => {
+    if (!force && loadedRef.current.quotaRequests) return;
+    const quotaData = await erpService.getQuotaResetRequests(force);
+    setQuotaRequests(quotaData || []);
+    loadedRef.current.quotaRequests = true;
+  }, []);
+
+  const ensureUsers = useCallback(async (force = false) => {
+    if (!force && loadedRef.current.users) return;
+    const usersSnap = await erpService.getAllUsers(force);
+    setAllUsers(usersSnap || []);
+    loadedRef.current.users = true;
+    setUsersLoaded(true);
+  }, []);
+
+  const ensurePlansAndOrders = useCallback(async (force = false) => {
+    if (!force && loadedRef.current.plans && loadedRef.current.orders) return;
+    const [plansData, ordersData] = await Promise.all([
+      force || !loadedRef.current.plans ? erpService.getSubscriptionPlans(force) : Promise.resolve(null),
+      force || !loadedRef.current.orders ? erpService.getSubscriptionOrders(undefined, force) : Promise.resolve(null),
+    ]);
+    if (plansData !== null) {
+      setSubscriptionPlans(plansData || []);
+      loadedRef.current.plans = true;
+    }
+    if (ordersData !== null) {
+      setSubscriptionOrders(ordersData || []);
+      loadedRef.current.orders = true;
+    }
+  }, []);
+
+  const ensureNotifications = useCallback(
+    async (force = false) => {
+      if (!force && loadedRef.current.notifications) return;
+      const notificationsData = await erpService.getNotifications(
+        currentUser?.uid || '',
+        currentUser?.companyId || '',
+        true,
+        force
+      );
+      setNotifications(notificationsData || []);
+      loadedRef.current.notifications = true;
+      setNotificationsLoaded(true);
+    },
+    [currentUser?.uid, currentUser?.companyId]
+  );
+
+  const ensureActivity = useCallback(async (force = false) => {
+    if (!force && loadedRef.current.activity) return;
+    const activityData = await erpService.getActivityLogs(undefined, 50, force);
+    setGlobalActivity(activityData || []);
+    loadedRef.current.activity = true;
+    setActivityLoaded(true);
+  }, []);
+
+  const ensureTelemetry = useCallback(
+    async (force = false) => {
+      await Promise.all([ensureCompanies(force), ensureQuotaRequests(force)]);
+      setTelemetryLoaded(true);
+    },
+    [ensureCompanies, ensureQuotaRequests]
+  );
+
+  const ensureTargetingLists = useCallback(
+    async (targetType: 'company' | 'user') => {
       try {
-        const [
-          companiesSnap,
-          usersSnap,
-          notificationsData,
-          activityData,
-          plansData,
-          ordersData,
-          quotaRequestsData,
-        ] = await Promise.all([
-          erpService.getAllCompanies(),
-          erpService.getAllUsers(),
-          erpService.getNotifications(currentUser?.uid || '', currentUser?.companyId || '', true),
-          erpService.getActivityLogs(),
-          erpService.getSubscriptionPlans(),
-          erpService.getSubscriptionOrders(),
-          erpService.getQuotaResetRequests(),
+        if (targetType === 'company') {
+          await ensureCompanies(false);
+        } else {
+          await ensureUsers(false);
+        }
+      } catch (err) {
+        console.error('Error loading targeting list:', err);
+      }
+    },
+    [ensureCompanies, ensureUsers]
+  );
+
+  // Lazy per-company stats loader (replaces the N+1 sweep of all companies on mount)
+  const handleLoadCompanyStats = useCallback(
+    async (companyId: string) => {
+      setLoadingStatsCompanyIds((prev) => ({ ...prev, [companyId]: true }));
+      try {
+        const [vCount, lCount, iCount, lastActData] = await Promise.all([
+          erpService.getCollectionCount('vouchers', companyId),
+          erpService.getCollectionCount('ledgers', companyId),
+          erpService.getCollectionCount('items', companyId),
+          erpService.getActivityLogs(companyId, 1),
         ]);
 
-        setAllUsers(usersSnap || []);
-        setNotifications(notificationsData || []);
-        setGlobalActivity(activityData || []);
-        setSubscriptionPlans(plansData || []);
-        setSubscriptionOrders(ordersData || []);
-        setQuotaRequests(quotaRequestsData || []);
+        const computedUserCount = usersLoaded
+          ? allUsers.filter((u: any) => u.companyId === companyId).length
+          : undefined;
 
-        const companyData = await Promise.all(
-          (companiesSnap || []).map(async (data) => {
-            const creatorId = data.createdBy || data.ownerId;
-            let creatorEmail = 'Unknown';
-            if (creatorId) {
-              const creatorUser = (usersSnap || []).find((u: any) => u.uid === creatorId);
-              if (creatorUser?.email) {
-                creatorEmail = creatorUser.email;
-              }
-            }
-
-            const userCount = (usersSnap || []).filter((u: any) => u.companyId === data.id).length;
-
-            const [vCount, lCount, iCount, lastActData] = await Promise.all([
-              erpService.getCollectionCount('vouchers', data.id),
-              erpService.getCollectionCount('ledgers', data.id),
-              erpService.getCollectionCount('items', data.id),
-              erpService.getActivityLogs(data.id, 1),
-            ]);
-
+        setCompanies((prev) =>
+          prev.map((c) => {
+            if (c.id !== companyId) return c;
+            const creatorId = c.createdBy || c.ownerId;
+            const creatorUser =
+              usersLoaded && creatorId ? allUsers.find((u: any) => u.uid === creatorId) : null;
             return {
-              ...data,
-              userCount,
+              ...c,
+              userCount: computedUserCount ?? c.userCount,
               voucherCount: vCount,
               ledgerCount: lCount,
               itemCount: iCount,
-              lastActivity: lastActData?.[0],
-              creatorEmail,
-            } as CompanyStats;
+              lastActivity: lastActData?.[0] ?? null,
+              statsLoaded: true,
+              creatorEmail: creatorUser?.email || c.creatorEmail,
+            };
           })
         );
 
-        setCompanies(companyData);
-        if (selectedCompany) {
-          const updatedSelected = companyData.find((c) => c.id === selectedCompany.id);
-          if (updatedSelected) {
-            setSelectedCompany(updatedSelected);
-          }
-        }
-      } catch (error) {
-        console.error('Error fetching Founder Panel directory:', error);
-        showNotification('Failed to load Founder directory data', 'error');
+        setSelectedCompany((prev) => {
+          if (!prev || prev.id !== companyId) return prev;
+          return {
+            ...prev,
+            userCount: computedUserCount ?? prev.userCount,
+            voucherCount: vCount,
+            ledgerCount: lCount,
+            itemCount: iCount,
+            lastActivity: lastActData?.[0] ?? null,
+            statsLoaded: true,
+          };
+        });
+      } catch (err) {
+        console.error('Error loading company stats:', err);
+        showNotification('Failed to load company usage counts', 'error');
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        setLoadingStatsCompanyIds((prev) => ({ ...prev, [companyId]: false }));
       }
     },
-    [currentUser?.uid, currentUser?.companyId, showNotification]
+    [allUsers, showNotification, usersLoaded]
   );
 
-  useEffect(() => {
-    if (isSuperAdmin) {
-      fetchData(false);
-    } else {
-      setLoading(false);
-    }
-  }, [isSuperAdmin]);
+  const handleInspectCompany = useCallback(
+    (company: CompanyStats) => {
+      setSelectedCompany(company);
+      if (!company.statsLoaded) {
+        handleLoadCompanyStats(company.id).catch(() => {});
+      }
+      if (!loadedRef.current.plans) {
+        erpService
+          .getSubscriptionPlans(false)
+          .then((plansData) => {
+            setSubscriptionPlans(plansData || []);
+            loadedRef.current.plans = true;
+          })
+          .catch(() => {});
+      }
+    },
+    [handleLoadCompanyStats]
+  );
 
-  const handleRefresh = useCallback(async () => {
+  // Load ONLY the collections required by the active category sub-page
+  useEffect(() => {
+    if (!isSuperAdmin) {
+      setInitialOverviewLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    const loadActiveCategory = async () => {
+      const needsFetch =
+        (activeView === 'overview' && (!loadedRef.current.companies || !loadedRef.current.quotaRequests)) ||
+        (activeView === 'users' && (!loadedRef.current.users || !loadedRef.current.companies)) ||
+        (activeView === 'plans' && (!loadedRef.current.plans || !loadedRef.current.orders));
+
+      if (needsFetch && !loadedRef.current.companies && activeView === 'overview') {
+        setInitialOverviewLoading(true);
+      } else if (needsFetch) {
+        setCategoryLoading(true);
+      }
+
+      try {
+        if (activeView === 'overview') {
+          await Promise.all([ensureCompanies(false), ensureQuotaRequests(false)]);
+          if (!cancelled) setTelemetryLoaded(true);
+        } else if (activeView === 'users') {
+          await Promise.all([ensureUsers(false), ensureCompanies(false)]);
+        } else if (activeView === 'plans') {
+          await ensurePlansAndOrders(false);
+        }
+        // 'identity', 'content', 'system', 'observability' trigger 0 eager collection reads on switch;
+        // their specific sub-tabs (menu, notifications, inquiries, activity, telemetry, errorLogs) load on demand.
+      } catch (err) {
+        console.error('Error loading Founder category:', activeView, err);
+        if (!cancelled) showNotification('Failed to load category data', 'error');
+      } finally {
+        if (!cancelled) {
+          setInitialOverviewLoading(false);
+          setCategoryLoading(false);
+        }
+      }
+    };
+
+    loadActiveCategory();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    isSuperAdmin,
+    activeView,
+    ensureCompanies,
+    ensureQuotaRequests,
+    ensureUsers,
+    ensurePlansAndOrders,
+    showNotification,
+  ]);
+
+  const handleRefreshSection = useCallback(async () => {
     soundService.play('click');
-    await fetchData(true);
-  }, [fetchData]);
+    setRefreshing(true);
+    try {
+      if (activeView === 'overview') {
+        await Promise.all([ensureCompanies(true), ensureQuotaRequests(true)]);
+        setTelemetryLoaded(true);
+      } else if (activeView === 'users') {
+        await Promise.all([ensureUsers(true), ensureCompanies(true)]);
+      } else if (activeView === 'plans') {
+        await ensurePlansAndOrders(true);
+      } else if (activeView === 'content') {
+        if (contentSubTab === 'notifications') {
+          await ensureNotifications(true);
+        }
+      } else if (activeView === 'observability') {
+        if (observabilitySubTab === 'activity') {
+          await ensureActivity(true);
+        } else if (observabilitySubTab === 'telemetry') {
+          await ensureTelemetry(true);
+        }
+      }
+      showNotification('Section data refreshed.', 'info');
+    } catch (error) {
+      console.error('Error refreshing Founder section:', error);
+      showNotification('Failed to refresh section data', 'error');
+    } finally {
+      setRefreshing(false);
+    }
+  }, [
+    activeView,
+    contentSubTab,
+    observabilitySubTab,
+    ensureCompanies,
+    ensureQuotaRequests,
+    ensureUsers,
+    ensurePlansAndOrders,
+    ensureNotifications,
+    ensureActivity,
+    ensureTelemetry,
+    showNotification,
+  ]);
 
   const handleSwitchCompany = useCallback(
     async (companyId: string) => {
@@ -225,17 +528,25 @@ export default function FounderPanel() {
     [companies, currentUser?.companyId, currentUser?.uid, showNotification]
   );
 
-  const requestViewSwitch = useCallback(
-    (target: FounderMainView) => {
-      if (target === activeView) return;
+  const navigateToPath = useCallback(
+    (path: string, targetView?: FounderMainView) => {
+      if (targetView && targetView === activeView && !path.includes(targetView)) return;
       soundService.play('click');
-      if (dirtyViews[activeView]) {
-        setPendingViewSwitch(target);
+      if (targetView && targetView !== activeView && dirtyViews[activeView]) {
+        setPendingNavTarget(path);
         return;
       }
-      setActiveView(target);
+      navigate(path);
     },
-    [activeView, dirtyViews]
+    [activeView, dirtyViews, navigate]
+  );
+
+  const requestCategorySwitch = useCallback(
+    (target: FounderMainView) => {
+      if (target === activeView) return;
+      navigateToPath(`/founder/${target}`, target);
+    },
+    [activeView, navigateToPath]
   );
 
   const handleOpenQuotaModalFromTelemetry = useCallback(
@@ -260,21 +571,17 @@ export default function FounderPanel() {
         resetUsage: false,
       });
 
-      if (dirtyViews[activeView]) {
-        setPendingViewSwitch('tenants');
-      } else {
-        setActiveView('tenants');
-      }
+      requestCategorySwitch('overview');
     },
-    [quotaRequests, dirtyViews, activeView]
+    [quotaRequests, requestCategorySwitch]
   );
 
   const handleSelectCompanyFromUsers = useCallback(
     (company: CompanyStats) => {
-      setSelectedCompany(company);
-      requestViewSwitch('tenants');
+      handleInspectCompany(company);
+      requestCategorySwitch('overview');
     },
-    [requestViewSwitch]
+    [handleInspectCompany, requestCategorySwitch]
   );
 
   const pendingQuotaCount = useMemo(
@@ -296,32 +603,33 @@ export default function FounderPanel() {
     accent?: boolean;
   }> = [
     {
-      id: 'tenants',
-      label: 'Tenants',
+      id: 'overview',
+      label: t('founderPanel.tab.overview'),
       icon: Building2,
       badge: pendingQuotaCount > 0 ? pendingQuotaCount : undefined,
       badgeTone: 'rose',
     },
-    { id: 'users', label: 'Users', icon: Users },
     {
-      id: 'billing',
-      label: 'Billing',
+      id: 'identity',
+      label: t('founderPanel.tab.identity'),
+      icon: Palette,
+      accent: true,
+    },
+    {
+      id: 'plans',
+      label: t('founderPanel.tab.plans'),
       icon: CreditCard,
       badge: pendingOrderCount > 0 ? pendingOrderCount : undefined,
       badgeTone: 'amber',
     },
-    { id: 'observability', label: 'Observability', icon: Activity },
-    { id: 'heroCms', label: 'Hero & CMS', icon: Globe },
-    { id: 'system', label: 'System Settings', icon: Settings },
-    {
-      id: 'appBranding',
-      label: 'App Identity & Branding',
-      icon: Palette,
-      accent: true,
-    },
+    { id: 'content', label: t('founderPanel.tab.content'), icon: Globe },
+    { id: 'users', label: t('founderPanel.tab.users'), icon: Users },
+    { id: 'system', label: t('founderPanel.tab.system'), icon: Settings },
+    { id: 'voucher', label: t('founderPanel.tab.voucher'), icon: Receipt },
+    { id: 'observability', label: t('founderPanel.tab.observability'), icon: Activity },
   ];
 
-  if (loading) {
+  if (initialOverviewLoading && !loadedRef.current.companies) {
     return (
       <div className="fixed inset-0 flex items-center justify-center bg-background/50 backdrop-blur-sm z-[100]">
         <Activity className="w-12 h-12 animate-spin text-primary" />
@@ -363,8 +671,8 @@ export default function FounderPanel() {
       {/* Fixed / Sticky Header Bar */}
       <div
         className={cn(
-          'sticky top-0 bg-background/90 backdrop-blur-xl border-b border-border shadow-sm px-4 lg:px-6 py-3.5 z-40',
-          uiStyle === 'UI/UX 2' && 'bg-white/90 border-blue-100 shadow-blue-500/5'
+          'sticky top-0 bg-background/95 backdrop-blur-xl border-b border-border shadow-sm px-4 lg:px-6 py-3.5 z-40',
+          uiStyle === 'UI/UX 2' && 'bg-white/95 border-blue-100 shadow-blue-500/5'
         )}
       >
         <div className="flex flex-col gap-3">
@@ -381,29 +689,42 @@ export default function FounderPanel() {
                 <Shield className="w-4 h-4" />
               </div>
               <div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
                   <h1 className="text-sm font-black uppercase tracking-widest text-foreground">
-                    Founder Control Plane
+                    {t('founderPanel.title')}
                   </h1>
                   <span className="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-500 border border-emerald-500/20 text-[9px] font-bold uppercase tracking-widest">
                     {appIdentity.appName}
                   </span>
                 </div>
                 <p className="text-[10px] text-muted-foreground font-medium">
-                  Multi-tenant governance, RBAC directory, billing plans, telemetry &amp; global app identity
+                  {t('founderPanel.subtitle')}
                 </p>
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               {dirtyViews[activeView] && (
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/10 text-amber-600 border border-amber-500/20 text-[10px] font-bold uppercase tracking-widest">
                   <AlertTriangle className="w-3 h-3" />
-                  Unsaved Draft
+                  {t('founderPanel.unsavedDraft')}
                 </span>
               )}
+              <Link
+                to="/founder-desk"
+                className={cn(
+                  'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-[10px] font-bold uppercase tracking-widest transition-all',
+                  uiStyle === 'UI/UX 2'
+                    ? 'bg-blue-50 border-blue-200 text-blue-700 hover:bg-blue-100'
+                    : 'bg-card border-border text-foreground hover:bg-muted'
+                )}
+              >
+                <FileText className="w-3.5 h-3.5 text-primary" />
+                <span>{t('founderPanel.openDocsDesk')}</span>
+                <ExternalLink className="w-3 h-3 opacity-60" />
+              </Link>
               <button
-                onClick={handleRefresh}
+                onClick={handleRefreshSection}
                 disabled={refreshing}
                 className={cn(
                   'inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-[10px] font-bold uppercase tracking-widest transition-all',
@@ -414,14 +735,14 @@ export default function FounderPanel() {
                 )}
               >
                 <RefreshCw className={cn('w-3.5 h-3.5', refreshing && 'animate-spin')} />
-                {refreshing ? 'Refreshing...' : 'Refresh Directory'}
+                {refreshing ? t('founderPanel.refreshingSection') : t('founderPanel.refreshSection')}
               </button>
             </div>
           </div>
 
-          {/* 6 Modular Views + Dedicated App Identity & Branding Tab */}
+          {/* 7 Category Sub-Page Navigation Bar */}
           <nav
-            aria-label="Founder Panel Views"
+            aria-label="Founder Panel Categories"
             className={cn(
               'flex flex-wrap items-center gap-1.5 p-1 rounded-xl border',
               uiStyle === 'UI/UX 2' ? 'bg-blue-50/80 border-blue-100' : 'bg-muted/60 border-border'
@@ -435,7 +756,7 @@ export default function FounderPanel() {
               return (
                 <button
                   key={tab.id}
-                  onClick={() => requestViewSwitch(tab.id)}
+                  onClick={() => requestCategorySwitch(tab.id)}
                   className={cn(
                     'relative inline-flex items-center gap-2 px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest transition-all whitespace-nowrap',
                     isActive
@@ -453,7 +774,7 @@ export default function FounderPanel() {
                   <span>{tab.label}</span>
                   {isDirtyTab && (
                     <span
-                      title="Unsaved changes"
+                      title={t('founderPanel.unsavedDraft')}
                       className="w-2 h-2 rounded-full bg-amber-400 ring-2 ring-amber-400/30"
                     />
                   )}
@@ -473,92 +794,142 @@ export default function FounderPanel() {
               );
             })}
           </nav>
+
+          {/* Active Category Context Strip */}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground px-0.5">
+            <span className="font-medium text-foreground/80">
+              {t(`founderPanel.desc.${activeView}`)}
+            </span>
+            <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400">
+              {t('founderPanel.scopedNotice')}
+            </span>
+          </div>
         </div>
       </div>
 
-      {/* Scrollable Active View Content */}
+      {/* Scrollable Active Category Content */}
       <div className="flex-1 p-4 lg:p-6">
-        {activeView === 'tenants' && (
-          <FounderTenantsView
-            companies={companies}
-            setCompanies={setCompanies}
-            allUsers={allUsers}
-            quotaRequests={quotaRequests}
-            subscriptionPlans={subscriptionPlans}
-            currentUser={currentUser}
-            selectedCompany={selectedCompany}
-            setSelectedCompany={setSelectedCompany}
-            quotaModalData={quotaModalData}
-            setQuotaModalData={setQuotaModalData}
-            onSwitchCompany={handleSwitchCompany}
-            onDeleteCompany={handleDeleteCompany}
-            onRefresh={handleRefresh}
-            showNotification={showNotification}
-          />
-        )}
+        {categoryLoading ? (
+          <div className="flex flex-col items-center justify-center py-20 gap-3 text-muted-foreground">
+            <Loader2 className="w-8 h-8 animate-spin text-primary" />
+            <p className="text-xs font-bold uppercase tracking-widest">
+              {t('founderPanel.loadingCategory')}
+            </p>
+          </div>
+        ) : (
+          <>
+            {activeView === 'overview' && (
+              <FounderTenantsView
+                companies={companies}
+                setCompanies={setCompanies}
+                allUsers={allUsers}
+                usersLoaded={usersLoaded}
+                loadingStatsCompanyIds={loadingStatsCompanyIds}
+                quotaRequests={quotaRequests}
+                subscriptionPlans={subscriptionPlans}
+                currentUser={currentUser}
+                selectedCompany={selectedCompany}
+                setSelectedCompany={setSelectedCompany}
+                quotaModalData={quotaModalData}
+                setQuotaModalData={setQuotaModalData}
+                onLoadCompanyStats={handleLoadCompanyStats}
+                onInspectCompany={handleInspectCompany}
+                onSwitchCompany={handleSwitchCompany}
+                onDeleteCompany={handleDeleteCompany}
+                onRefresh={handleRefreshSection}
+                showNotification={showNotification}
+              />
+            )}
 
-        {activeView === 'users' && (
-          <FounderUsersView
-            allUsers={allUsers}
-            setAllUsers={setAllUsers}
-            companies={companies}
-            currentUser={currentUser}
-            onSwitchCompany={handleSwitchCompany}
-            onSelectCompany={handleSelectCompanyFromUsers}
-            onDeleteCompany={handleDeleteCompany}
-            onRefresh={handleRefresh}
-            showNotification={showNotification}
-          />
-        )}
+            {activeView === 'identity' && (
+              <FounderAppBrandingView
+                onDirtyChange={handleIdentityDirty}
+                showNotification={showNotification}
+              />
+            )}
 
-        {activeView === 'billing' && (
-          <FounderBillingView
-            subscriptionPlans={subscriptionPlans}
-            subscriptionOrders={subscriptionOrders}
-            currentUser={currentUser}
-            onRefresh={handleRefresh}
-            showNotification={showNotification}
-          />
-        )}
+            {activeView === 'plans' && (
+              <FounderBillingView
+                subscriptionPlans={subscriptionPlans}
+                subscriptionOrders={subscriptionOrders}
+                currentUser={currentUser}
+                onRefresh={handleRefreshSection}
+                showNotification={showNotification}
+              />
+            )}
 
-        {activeView === 'observability' && (
-          <FounderObservabilityView
-            globalActivity={globalActivity}
-            companies={companies}
-            allUsers={allUsers}
-            quotaRequests={quotaRequests}
-            onOpenAuditTrail={() => setIsAuditTrailOpen(true)}
-            onOpenQuotaModal={handleOpenQuotaModalFromTelemetry}
-            showNotification={showNotification}
-          />
-        )}
+            {activeView === 'content' && (
+              <FounderHeroAndCmsView
+                notifications={notifications}
+                notificationsLoaded={notificationsLoaded}
+                onEnsureNotifications={ensureNotifications}
+                companies={companies}
+                allUsers={allUsers}
+                onEnsureTargetingLists={ensureTargetingLists}
+                currentUser={currentUser}
+                activeSubTab={contentSubTab}
+                onSubTabChange={(nextTab) =>
+                  navigate(`/founder/content/${contentSectionSlug(nextTab)}`)
+                }
+                onRefresh={handleRefreshSection}
+                onDirtyChange={handleContentDirty}
+                showNotification={showNotification}
+              />
+            )}
 
-        {activeView === 'heroCms' && (
-          <FounderHeroAndCmsView
-            notifications={notifications}
-            companies={companies}
-            allUsers={allUsers}
-            currentUser={currentUser}
-            onRefresh={handleRefresh}
-            onDirtyChange={handleHeroCmsDirty}
-            showNotification={showNotification}
-          />
-        )}
+            {activeView === 'users' && (
+              <FounderUsersView
+                allUsers={allUsers}
+                setAllUsers={setAllUsers}
+                companies={companies}
+                currentUser={currentUser}
+                onSwitchCompany={handleSwitchCompany}
+                onSelectCompany={handleSelectCompanyFromUsers}
+                onDeleteCompany={handleDeleteCompany}
+                onRefresh={handleRefreshSection}
+                showNotification={showNotification}
+              />
+            )}
 
-        {activeView === 'system' && (
-          <FounderSystemSettingsView
-            currentUser={currentUser}
-            onDirtyChange={handleSystemDirty}
-            onNavigateAppBranding={() => requestViewSwitch('appBranding')}
-            showNotification={showNotification}
-          />
-        )}
+            {activeView === 'system' && (
+              <FounderSystemSettingsView
+                currentUser={currentUser}
+                activeSubTab={systemSubTab}
+                onSubTabChange={(nextTab) => navigate(`/founder/system/${nextTab}`)}
+                onDirtyChange={handleSystemDirty}
+                onNavigateAppBranding={() => requestCategorySwitch('identity')}
+                onNavigateVoucherSettings={() => requestCategorySwitch('voucher')}
+                showNotification={showNotification}
+              />
+            )}
 
-        {activeView === 'appBranding' && (
-          <FounderAppBrandingView
-            onDirtyChange={handleAppBrandingDirty}
-            showNotification={showNotification}
-          />
+            {activeView === 'voucher' && (
+              <FounderVoucherSettingsView
+                onDirtyChange={handleVoucherDirty}
+                showNotification={showNotification}
+              />
+            )}
+
+            {activeView === 'observability' && (
+              <FounderObservabilityView
+                globalActivity={globalActivity}
+                companies={companies}
+                allUsers={allUsers}
+                quotaRequests={quotaRequests}
+                activeSubTab={observabilitySubTab}
+                onSubTabChange={(nextTab) =>
+                  navigate(`/founder/observability/${observabilitySectionSlug(nextTab)}`)
+                }
+                activityLoaded={activityLoaded}
+                telemetryLoaded={telemetryLoaded}
+                onEnsureActivity={ensureActivity}
+                onEnsureTelemetry={ensureTelemetry}
+                onOpenAuditTrail={() => setIsAuditTrailOpen(true)}
+                onOpenQuotaModal={handleOpenQuotaModalFromTelemetry}
+                showNotification={showNotification}
+              />
+            )}
+          </>
         )}
       </div>
 
@@ -570,7 +941,7 @@ export default function FounderPanel() {
 
       {/* Unsaved Draft Protection Modal */}
       <AnimatePresence>
-        {pendingViewSwitch && (
+        {pendingNavTarget && (
           <div className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
             <motion.div
               initial={{ opacity: 0, scale: 0.95 }}
@@ -589,17 +960,17 @@ export default function FounderPanel() {
               </p>
               <div className="flex justify-end gap-2 pt-2">
                 <button
-                  onClick={() => setPendingViewSwitch(null)}
+                  onClick={() => setPendingNavTarget(null)}
                   className="px-4 py-2 rounded-lg border border-border text-[10px] font-bold uppercase tracking-widest text-foreground hover:bg-muted transition-colors"
                 >
                   Stay &amp; Keep Editing
                 </button>
                 <button
                   onClick={() => {
-                    const target = pendingViewSwitch;
+                    const target = pendingNavTarget;
                     setViewDirty(activeView, false);
-                    setPendingViewSwitch(null);
-                    setActiveView(target);
+                    setPendingNavTarget(null);
+                    navigate(target);
                   }}
                   className="px-4 py-2 rounded-lg bg-amber-500 text-white text-[10px] font-bold uppercase tracking-widest hover:bg-amber-600 transition-colors shadow-sm"
                 >

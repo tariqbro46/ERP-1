@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertCircle,
@@ -10,6 +10,7 @@ import {
   Database,
   Eye,
   FileWarning,
+  RefreshCw,
   ShieldAlert,
   Sliders,
   Sparkles,
@@ -20,13 +21,24 @@ import { motion, AnimatePresence } from 'motion/react';
 import { errorService } from '../../services/errorService';
 import { useSettings } from '../../contexts/SettingsContext';
 import { cn } from '../../lib/utils';
-import { CompanyStats, ProposalFixModalState, safeFormatDate } from './types';
+import {
+  CompanyStats,
+  FounderObservabilitySubTab,
+  ProposalFixModalState,
+  safeFormatDate,
+} from './types';
 
 interface FounderObservabilityViewProps {
   globalActivity: any[];
   companies: CompanyStats[];
   allUsers: any[];
   quotaRequests: any[];
+  activeSubTab?: FounderObservabilitySubTab;
+  onSubTabChange?: (tab: FounderObservabilitySubTab) => void;
+  activityLoaded?: boolean;
+  telemetryLoaded?: boolean;
+  onEnsureActivity?: (force?: boolean) => Promise<void>;
+  onEnsureTelemetry?: (force?: boolean) => Promise<void>;
   onOpenAuditTrail: () => void;
   onOpenQuotaModal: (company: CompanyStats) => void;
   showNotification: (message: string, type?: 'success' | 'error' | 'info' | 'warning') => void;
@@ -91,27 +103,63 @@ export const FounderObservabilityView: React.FC<FounderObservabilityViewProps> =
   companies,
   allUsers,
   quotaRequests,
+  activeSubTab,
+  onSubTabChange,
+  activityLoaded = true,
+  telemetryLoaded = true,
+  onEnsureActivity,
+  onEnsureTelemetry,
   onOpenAuditTrail,
   onOpenQuotaModal,
   showNotification,
 }) => {
   const { uiStyle } = useSettings();
-  const [subTab, setSubTab] = useState<'activity' | 'telemetry' | 'errorLogs'>('activity');
+  const [internalSubTab, setInternalSubTab] = useState<FounderObservabilitySubTab>(activeSubTab || 'activity');
+  useEffect(() => {
+    if (activeSubTab) {
+      setInternalSubTab(activeSubTab);
+    }
+  }, [activeSubTab]);
+  const subTab = activeSubTab ?? internalSubTab;
+  const setSubTab = (tab: FounderObservabilitySubTab) => {
+    setInternalSubTab(tab);
+    onSubTabChange?.(tab);
+  };
+
   const [errorLogs, setErrorLogs] = useState<any[]>([]);
   const [logsLoading, setLogsLoading] = useState(false);
+  const logsLoadedRef = useRef(false);
   const [logToDelete, setLogToDelete] = useState<any | null>(null);
   const [proposalModal, setProposalModal] = useState<ProposalFixModalState | null>(null);
 
-  // Zero unnecessary reads: subscribe to error_logs ONLY while errorLogs sub-tab is active
+  // Lazy load activity or telemetry only when that specific sub-tab is opened
+  useEffect(() => {
+    if (subTab === 'activity' && !activityLoaded) {
+      onEnsureActivity?.(false).catch(() => {});
+    } else if (subTab === 'telemetry' && !telemetryLoaded) {
+      onEnsureTelemetry?.(false).catch(() => {});
+    }
+  }, [subTab, activityLoaded, telemetryLoaded, onEnsureActivity, onEnsureTelemetry]);
+
+  const fetchErrorLogs = useCallback(async (force = false) => {
+    if (logsLoadedRef.current && !force) return;
+    setLogsLoading(true);
+    try {
+      const logs = await errorService.getRecentLogs(50);
+      setErrorLogs(logs);
+      logsLoadedRef.current = true;
+    } catch {
+      showNotification('Failed to fetch error logs.', 'error');
+    } finally {
+      setLogsLoading(false);
+    }
+  }, [showNotification]);
+
+  // Zero unnecessary listeners: fetch bounded error_logs once on-demand when errorLogs sub-tab opens
   useEffect(() => {
     if (subTab !== 'errorLogs') return;
-    setLogsLoading(true);
-    const unsubscribe = errorService.subscribeToLogs((logs: any[]) => {
-      setErrorLogs(logs);
-      setLogsLoading(false);
-    });
-    return () => unsubscribe();
-  }, [subTab]);
+    fetchErrorLogs(false);
+  }, [subTab, fetchErrorLogs]);
 
   // Zero extra reads: compute Quota & Read Telemetry directly from shared Founder state
   const telemetrySummary = useMemo(() => {
@@ -200,6 +248,11 @@ ${log.metadata ? `\n### Metadata:\n\`\`\`json\n${JSON.stringify(log.metadata, nu
     try {
       await navigator.clipboard.writeText(proposalModal.assembledPrompt).catch(() => {});
       await errorService.updateLogAiStatus(proposalModal.logId, 'requested', 'investigating');
+      setErrorLogs((prev) =>
+        prev.map((l) =>
+          l.id === proposalModal.logId ? { ...l, aiStatus: 'requested', status: 'investigating' } : l
+        )
+      );
       showNotification('Diagnostic prompt copied & log marked Investigating.', 'success');
     } catch {
       showNotification('Failed to update error log status.', 'error');
@@ -210,6 +263,9 @@ ${log.metadata ? `\n### Metadata:\n\`\`\`json\n${JSON.stringify(log.metadata, nu
     if (!proposalModal) return;
     try {
       await errorService.updateLogStatus(proposalModal.logId, 'resolved');
+      setErrorLogs((prev) =>
+        prev.map((l) => (l.id === proposalModal.logId ? { ...l, status: 'resolved' } : l))
+      );
       showNotification('Error log marked as Resolved.', 'success');
       setProposalModal(null);
     } catch {
@@ -302,9 +358,26 @@ ${log.metadata ? `\n### Metadata:\n\`\`\`json\n${JSON.stringify(log.metadata, nu
                   </p>
                 </div>
               </div>
-              <span className="text-[10px] font-mono font-bold uppercase tracking-wider opacity-80">
-                {globalActivity.length} Recent Events
-              </span>
+              <div className="flex items-center gap-3">
+                <span className="text-[10px] font-mono font-bold uppercase tracking-wider opacity-80">
+                  {globalActivity.length} Recent Events
+                </span>
+                {onEnsureActivity && (
+                  <button
+                    type="button"
+                    onClick={() => onEnsureActivity(true)}
+                    className={cn(
+                      'px-2.5 py-1 rounded-lg border text-[10px] font-bold uppercase tracking-wider flex items-center gap-1.5 transition-colors',
+                      uiStyle === 'UI/UX 2'
+                        ? 'border-white/30 bg-white/10 text-white hover:bg-white/20'
+                        : 'border-border bg-background text-foreground hover:bg-muted'
+                    )}
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    Refresh
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="divide-y divide-border">
@@ -539,8 +612,19 @@ ${log.metadata ? `\n### Metadata:\n\`\`\`json\n${JSON.stringify(log.metadata, nu
                 Proposal-First diagnostic workflow (non-autonomous; review before applying any code or DB change).
               </p>
             </div>
-            <div className="text-[10px] text-muted-foreground uppercase font-bold tracking-widest">
-              Total Logs: {errorLogs.length}
+            <div className="flex items-center gap-3">
+              <span className="text-[10px] text-muted-foreground uppercase font-bold tracking-widest">
+                Total Logs: {errorLogs.length}
+              </span>
+              <button
+                type="button"
+                disabled={logsLoading}
+                onClick={() => fetchErrorLogs(true)}
+                className="px-3 py-1.5 rounded-lg border border-border bg-card hover:bg-muted text-[10px] font-bold uppercase tracking-widest flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <RefreshCw className={cn('w-3 h-3', logsLoading && 'animate-spin')} />
+                Refresh Logs
+              </button>
             </div>
           </div>
 
@@ -625,8 +709,12 @@ ${log.metadata ? `\n### Metadata:\n\`\`\`json\n${JSON.stringify(log.metadata, nu
                           <select
                             value={log.status}
                             onChange={async (e) => {
+                              const nextStatus = e.target.value as any;
                               try {
-                                await errorService.updateLogStatus(log.id, e.target.value as any);
+                                await errorService.updateLogStatus(log.id, nextStatus);
+                                setErrorLogs((prev) =>
+                                  prev.map((item) => (item.id === log.id ? { ...item, status: nextStatus } : item))
+                                );
                               } catch {
                                 showNotification('Failed to update log status', 'error');
                               }
@@ -868,6 +956,7 @@ ${log.metadata ? `\n### Metadata:\n\`\`\`json\n${JSON.stringify(log.metadata, nu
                   onClick={async () => {
                     try {
                       await errorService.deleteLog(logToDelete.id);
+                      setErrorLogs((prev) => prev.filter((item) => item.id !== logToDelete.id));
                       showNotification('Error log deleted.', 'success');
                       setLogToDelete(null);
                     } catch {

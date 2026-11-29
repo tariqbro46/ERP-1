@@ -5947,10 +5947,14 @@ export const erpService: any = {
     });
   },
 
-  async getAllUsers(): Promise<any[]> {
+  async getAllUsers(forceRefresh = false): Promise<any[]> {
+    const now = Date.now();
+    if (!forceRefresh && this._allUsersCache && (now - this._allUsersCache.timestamp < 300000)) {
+      return this._allUsersCache.data;
+    }
     try {
       const snapshot = await getDocs(query(collection(db, 'users'), limit(500)));
-      return snapshot.docs.map(docSnap => {
+      const users = snapshot.docs.map(docSnap => {
         const data = docSnap.data() as any;
         let role = data.role || 'Admin';
         if (role === 'Founder' && data.email?.toLowerCase() !== 'sapientman46@gmail.com') {
@@ -5959,24 +5963,32 @@ export const erpService: any = {
         }
         return { uid: docSnap.id, ...data, role };
       });
+      this._allUsersCache = { data: users, timestamp: now };
+      return users;
     } catch (error) {
       handleFirestoreError(error, OperationType.LIST, 'users');
       return [];
     }
   },
 
-  async getAllCompanies(): Promise<any[]> {
+  async getAllCompanies(forceRefresh = false): Promise<any[]> {
+    const now = Date.now();
+    if (!forceRefresh && this._allCompaniesCache && (now - this._allCompaniesCache.timestamp < 300000)) {
+      return this._allCompaniesCache.data;
+    }
     try {
       const snapshot = await getDocs(query(collection(db, 'companies'), limit(200)));
-      return snapshot.docs.map(doc => ({ ...(doc.data() as any), id: doc.id }));
+      const companies = snapshot.docs.map(doc => ({ ...(doc.data() as any), id: doc.id }));
+      this._allCompaniesCache = { data: companies, timestamp: now };
+      return companies;
     } catch (error) {
       handleFirestoreError(error, OperationType.LIST, 'companies');
       return [];
     }
   },
 
-  async getActivityLogs(companyId?: string, limitCount = 100, forceRefresh = false): Promise<any[]> {
-    const cId = companyId || 'default_company';
+  async getActivityLogs(companyId?: string, limitCount = 50, forceRefresh = false): Promise<any[]> {
+    const cId = companyId || '__global__';
     const now = Date.now();
     if (!forceRefresh && this._activityLogsCache[cId] && (now - this._activityLogsCache[cId].timestamp < 300000)) {
       return this._activityLogsCache[cId].data;
@@ -6032,6 +6044,7 @@ export const erpService: any = {
             createdAt: data.createdAt?.toDate ? data.createdAt.toDate().toISOString() : (data.createdAt || data.timestamp || new Date().toISOString())
           };
         });
+        this._activityLogsCache[cId] = { data: logs, timestamp: now };
         return logs;
       }
     } catch (error) {
@@ -6574,11 +6587,11 @@ export const erpService: any = {
   _notificationsCache: {} as Record<string, { data: AppNotification[]; timestamp: number }>,
 
   // Notifications
-  async getNotifications(userId: string, companyId: string, isSuperAdmin: boolean): Promise<AppNotification[]> {
+  async getNotifications(userId: string, companyId: string, isSuperAdmin: boolean, forceRefresh = false): Promise<AppNotification[]> {
     const cacheKey = `${userId}_${companyId}_${isSuperAdmin}`;
     const now = Date.now();
     const TTL = 300000; // 5 minutes cache
-    if (this._notificationsCache && this._notificationsCache[cacheKey] && (now - this._notificationsCache[cacheKey].timestamp < TTL)) {
+    if (!forceRefresh && this._notificationsCache && this._notificationsCache[cacheKey] && (now - this._notificationsCache[cacheKey].timestamp < TTL)) {
       return this._notificationsCache[cacheKey].data;
     }
 
@@ -6688,6 +6701,7 @@ export const erpService: any = {
         status: notification.status || 'draft'
       });
       await setDoc(ref, data);
+      this._notificationsCache = {};
       return data;
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, 'notifications');
@@ -6697,6 +6711,7 @@ export const erpService: any = {
   async updateNotification(id: string, updates: Partial<AppNotification>) {
     try {
       await updateDoc(doc(db, 'notifications', id), updates);
+      this._notificationsCache = {};
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `notifications/${id}`);
     }
@@ -6705,6 +6720,7 @@ export const erpService: any = {
   async deleteNotification(id: string) {
     try {
       await deleteDoc(doc(db, 'notifications', id));
+      this._notificationsCache = {};
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `notifications/${id}`);
     }
@@ -7011,13 +7027,18 @@ export const erpService: any = {
     }
   },
 
-  async getSiteContent(pageId: string): Promise<any> {
+  async getSiteContent(pageId: string, forceRefresh = false): Promise<any> {
+    const now = Date.now();
+    const TTL = 300000; // 5 minutes cache
+    if (!forceRefresh && this._siteContentCache && this._siteContentCache[pageId] && (now - this._siteContentCache[pageId].timestamp < TTL)) {
+      return this._siteContentCache[pageId].data;
+    }
     try {
       const snap = await getDoc(doc(db, 'site_content', pageId));
-      if (snap.exists()) {
-        return snap.data().content;
-      }
-      return null;
+      const content = snap.exists() ? snap.data().content : null;
+      if (!this._siteContentCache) this._siteContentCache = {};
+      this._siteContentCache[pageId] = { data: content, timestamp: now };
+      return content;
     } catch (error) {
       handleFirestoreError(error, OperationType.GET, `site_content/${pageId}`);
       return null;
@@ -7031,16 +7052,24 @@ export const erpService: any = {
         content,
         updatedAt: serverTimestamp()
       }, { merge: true });
+      if (!this._siteContentCache) this._siteContentCache = {};
+      this._siteContentCache[pageId] = { data: content, timestamp: Date.now() };
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, `site_content/${pageId}`);
     }
   },
 
-  async getSubscriptionPlans(): Promise<SubscriptionPlan[]> {
+  async getSubscriptionPlans(forceRefresh = false): Promise<SubscriptionPlan[]> {
+    const now = Date.now();
+    if (!forceRefresh && this._subscriptionPlansCache && (now - this._subscriptionPlansCache.timestamp < 300000)) {
+      return this._subscriptionPlansCache.data;
+    }
     try {
       const q = query(collection(db, 'subscription_plans'), orderBy('createdAt', 'desc'));
       const snapshot = await getDocs(q);
-      return snapshot.docs.map(doc => ({ ...(doc.data() as any), id: doc.id } as SubscriptionPlan));
+      const plans = snapshot.docs.map(doc => ({ ...(doc.data() as any), id: doc.id } as SubscriptionPlan));
+      this._subscriptionPlansCache = { data: plans, timestamp: now };
+      return plans;
     } catch (error) {
       handleFirestoreError(error, OperationType.LIST, 'subscription_plans');
       return [];
@@ -7131,6 +7160,7 @@ export const erpService: any = {
         updatedAt: serverTimestamp()
       };
       await setDoc(ref, data);
+      this._subscriptionPlansCache = null;
       return data;
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, 'subscription_plans');
@@ -7143,6 +7173,7 @@ export const erpService: any = {
         ...updates,
         updatedAt: serverTimestamp()
       });
+      this._subscriptionPlansCache = null;
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `subscription_plans/${id}`);
     }
@@ -7151,6 +7182,7 @@ export const erpService: any = {
   async deleteSubscriptionPlan(id: string) {
     try {
       await deleteDoc(doc(db, 'subscription_plans', id));
+      this._subscriptionPlansCache = null;
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `subscription_plans/${id}`);
     }
@@ -7249,22 +7281,31 @@ export const erpService: any = {
         updatedAt: serverTimestamp()
       };
       await setDoc(ref, data);
+      this._subscriptionOrdersCache = {};
       return data;
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, 'subscription_orders');
     }
   },
 
-  async getSubscriptionOrders(companyId?: string): Promise<any[]> {
+  async getSubscriptionOrders(companyId?: string, forceRefresh = false): Promise<any[]> {
+    const cacheKey = companyId || '__all__';
+    const now = Date.now();
+    if (!forceRefresh && this._subscriptionOrdersCache && this._subscriptionOrdersCache[cacheKey] && (now - this._subscriptionOrdersCache[cacheKey].timestamp < 300000)) {
+      return this._subscriptionOrdersCache[cacheKey].data;
+    }
     try {
       let q;
       if (companyId) {
-        q = query(collection(db, 'subscription_orders'), where('companyId', '==', companyId), orderBy('createdAt', 'desc'));
+        q = query(collection(db, 'subscription_orders'), where('companyId', '==', companyId), orderBy('createdAt', 'desc'), limit(50));
       } else {
-        q = query(collection(db, 'subscription_orders'), orderBy('createdAt', 'desc'));
+        q = query(collection(db, 'subscription_orders'), orderBy('createdAt', 'desc'), limit(100));
       }
       const snapshot = await getDocs(q);
-      return snapshot.docs.map(doc => ({ ...(doc.data() as any), id: doc.id }));
+      const orders = snapshot.docs.map(doc => ({ ...(doc.data() as any), id: doc.id }));
+      if (!this._subscriptionOrdersCache) this._subscriptionOrdersCache = {};
+      this._subscriptionOrdersCache[cacheKey] = { data: orders, timestamp: now };
+      return orders;
     } catch (error) {
       handleFirestoreError(error, OperationType.LIST, 'subscription_orders');
       return [];
@@ -7277,6 +7318,7 @@ export const erpService: any = {
         ...updates,
         updatedAt: serverTimestamp()
       });
+      this._subscriptionOrdersCache = {};
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `subscription_orders/${id}`);
     }
@@ -7285,6 +7327,7 @@ export const erpService: any = {
   async deleteSubscriptionOrder(id: string) {
     try {
       await deleteDoc(doc(db, 'subscription_orders', id));
+      this._subscriptionOrdersCache = {};
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `subscription_orders/${id}`);
     }
@@ -8438,16 +8481,24 @@ export const erpService: any = {
     }
   },
 
-  async getQuotaResetRequests(): Promise<any[]> {
+  async getQuotaResetRequests(forceRefresh = false): Promise<any[]> {
+    const now = Date.now();
+    if (!forceRefresh && this._quotaResetRequestsCache && (now - this._quotaResetRequestsCache.timestamp < 300000)) {
+      return this._quotaResetRequestsCache.data;
+    }
     try {
-      const q = query(collection(db, 'quota_reset_requests'), orderBy('createdAt', 'desc'));
+      const q = query(collection(db, 'quota_reset_requests'), orderBy('createdAt', 'desc'), limit(100));
       const snap = await getDocs(q);
-      return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      const list = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      this._quotaResetRequestsCache = { data: list, timestamp: now };
+      return list;
     } catch (err) {
       // Fallback without ordering in case index is pending
       try {
-        const snap = await getDocs(collection(db, 'quota_reset_requests'));
-        return snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a: any, b: any) => (b.createdAt || 0) - (a.createdAt || 0));
+        const snap = await getDocs(query(collection(db, 'quota_reset_requests'), limit(100)));
+        const list = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a: any, b: any) => (b.createdAt || 0) - (a.createdAt || 0));
+        this._quotaResetRequestsCache = { data: list, timestamp: now };
+        return list;
       } catch (e) {
         console.error('Error fetching quota reset requests:', e);
         return [];
@@ -8457,6 +8508,8 @@ export const erpService: any = {
 
   async approveQuotaResetRequest(requestId: string, companyId: string): Promise<void> {
     await this.resetQuotaNow(companyId);
+    this._quotaResetRequestsCache = null;
+    this._allCompaniesCache = null;
     if (requestId) {
       try {
         const reqRef = doc(db, 'quota_reset_requests', requestId);

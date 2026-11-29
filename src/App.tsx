@@ -3084,6 +3084,8 @@ function ProtectedRoute() {
           <Route path="/companies" element={<CompanyManagement />} />
           <Route path="/users" element={<UserManagement />} />
           <Route path="/founder" element={isFounder ? <FounderPanel /> : <Navigate to="/" replace />} />
+          <Route path="/founder/:category" element={isFounder ? <FounderPanel /> : <Navigate to="/" replace />} />
+          <Route path="/founder/:category/:section" element={isFounder ? <FounderPanel /> : <Navigate to="/" replace />} />
            <Route path="/notifications" element={<NotificationPage />} />
           <Route path="/search" element={<SearchPage />} />
           <Route path="/instructions" element={<HelpPage />} />

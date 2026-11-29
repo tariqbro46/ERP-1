@@ -17,6 +17,8 @@ import { errorService } from '../services/errorService';
 import { BankDetails, VoucherType, UserRole, Company, Ledger, Voucher, UserProfile, VoucherEntry as VoucherEntryType, InventoryEntry, Item } from '../types';
 import { EnterpriseModal } from './ui/EnterpriseModal';
 import { SkeletonLoader } from './SkeletonLoader';
+import { VoucherWorkbench } from './voucher/VoucherWorkbench';
+import { containVoucherTab } from './voucher/types';
 
 function Toggle({ enabled, onChange, label }: { enabled: boolean, onChange: () => void, label: string }) {
   return (
@@ -94,6 +96,8 @@ export function VoucherEntry() {
   const { showNotification } = useNotification();
   const settings = useSettings();
   const isLayout2 = settings.voucherLayout === 'Layout 2';
+  const isWorkbench = settings.voucherEntryUiMode === 'workbench';
+  const classicWorkspaceRef = useRef<HTMLDivElement>(null);
 
   const effectiveQuotaLimit = company?.quotaLimit !== undefined ? Number(company.quotaLimit) : 10000;
   const isUnlimited = effectiveQuotaLimit === -1;
@@ -235,17 +239,31 @@ export function VoucherEntry() {
   } = settings;
   const [vType, setVType] = useState('Sales');
 
-  const toggleFeature = (id: string) => {
-    const newFeatures = features.map(f => f.id === id ? { ...f, enabled: !f.enabled } : f);
-    updateSettings({ features: newFeatures });
-  };
-
   const isInventoryEnabled = features.find(f => f.id === 'inv')?.enabled ?? true;
+  const godownFeature = features.find(f => f.id === 'godown');
+  const isGodownEnabled = godownFeature ? godownFeature.enabled : true;
   const isTaxEnabled = features.find(f => f.id === 'tax')?.enabled ?? true;
   const isMultiCurrencyEnabled = features.find(f => f.id === 'curr')?.enabled ?? true;
   const isBatchEnabled = features.find(f => f.id === 'batch')?.enabled ?? false;
   const isExpiryEnabled = features.find(f => f.id === 'expiry')?.enabled ?? false;
   const isBarcodeEnabled = features.find(f => f.id === 'barcode')?.enabled ?? false;
+
+  const toggleFeature = (id: string) => {
+    const defaultEnabledMap: Record<string, boolean> = {
+      inv: true,
+      godown: true,
+      tax: true,
+      curr: true,
+      batch: false,
+      expiry: false,
+      barcode: false,
+    };
+    const exists = features.some(f => f.id === id);
+    const newFeatures = exists
+      ? features.map(f => f.id === id ? { ...f, enabled: !f.enabled } : f)
+      : [...features, { id, label: id, enabled: !(defaultEnabledMap[id] ?? false) }];
+    updateSettings({ features: newFeatures });
+  };
 
   useEffect(() => {
     if (!isInventoryEnabled && (vType === 'Sales' || vType === 'Purchase')) {
@@ -402,16 +420,16 @@ export function VoucherEntry() {
   };
 
   useEffect(() => {
-    if (partyLedgerId) fetchBalance(partyLedgerId);
-  }, [partyLedgerId]);
+    if (!isWorkbench && partyLedgerId) fetchBalance(partyLedgerId);
+  }, [partyLedgerId, isWorkbench]);
 
   useEffect(() => {
-    if (salesPurchaseLedgerId) fetchBalance(salesPurchaseLedgerId);
-  }, [salesPurchaseLedgerId]);
+    if (!isWorkbench && salesPurchaseLedgerId) fetchBalance(salesPurchaseLedgerId);
+  }, [salesPurchaseLedgerId, isWorkbench]);
 
   useEffect(() => {
-    if (bankCashLedgerId) fetchBalance(bankCashLedgerId);
-  }, [bankCashLedgerId]);
+    if (!isWorkbench && bankCashLedgerId) fetchBalance(bankCashLedgerId);
+  }, [bankCashLedgerId, isWorkbench]);
 
   const formatBalance = (bal: number) => {
     const abs = Math.abs(bal);
@@ -444,10 +462,11 @@ export function VoucherEntry() {
   }, [invEntries]);
 
   useEffect(() => {
+    if (isWorkbench) return;
     accEntries.forEach(e => {
       if (e.ledger_id && !balances[e.ledger_id]) fetchBalance(e.ledger_id);
     });
-  }, [accEntries]);
+  }, [accEntries, isWorkbench]);
 
   useEffect(() => {
     fetchData();
@@ -1338,10 +1357,135 @@ export function VoucherEntry() {
   }
 
   return (
-    <div className={cn(
-      "bg-background flex flex-col transition-colors",
-      isLayout2 ? "h-[calc(100vh-6.5rem)] lg:h-[calc(100vh-4.5rem)] overflow-hidden" : "min-h-full"
-    )}>
+    <>
+      {isWorkbench ? (
+        <VoucherWorkbench
+          vType={vType}
+          setVType={setVType}
+          vDate={vDate}
+          setVDate={setVDate}
+          refNo={refNo}
+          setRefNo={setRefNo}
+          refNoInputRef={refNoInputRef}
+          autoSerialNo={autoSerialNo}
+          isRefreshingSerial={isRefreshingSerial}
+          fetchSerial={fetchSerial}
+          currency={currency}
+          setCurrency={setCurrency}
+          exchangeRate={exchangeRate}
+          setExchangeRate={setExchangeRate}
+          baseCurrencySymbol={baseCurrencySymbol}
+          partyLedgerId={partyLedgerId}
+          setPartyLedgerId={setPartyLedgerId}
+          salesPurchaseLedgerId={salesPurchaseLedgerId}
+          setSalesPurchaseLedgerId={setSalesPurchaseLedgerId}
+          bankCashLedgerId={bankCashLedgerId}
+          setBankCashLedgerId={setBankCashLedgerId}
+          salespersonId={salespersonId}
+          setSalespersonId={setSalespersonId}
+          ledgers={ledgers}
+          items={items}
+          godowns={godowns}
+          units={units}
+          users={users}
+          balances={balances}
+          itemStocks={itemStocks}
+          invEntries={invEntries}
+          setInvEntries={setInvEntries}
+          consumptionEntries={consumptionEntries}
+          setConsumptionEntries={setConsumptionEntries}
+          productionEntries={productionEntries}
+          setProductionEntries={setProductionEntries}
+          accEntries={accEntries}
+          setAccEntries={setAccEntries}
+          bankDetails={bankDetails}
+          setBankDetails={setBankDetails}
+          barcodeInput={barcodeInput}
+          setBarcodeInput={setBarcodeInput}
+          handleBarcodeScan={handleBarcodeScan}
+          narration={narration}
+          setNarration={setNarration}
+          globalDiscount={globalDiscount}
+          setGlobalDiscount={setGlobalDiscount}
+          globalDiscountType={globalDiscountType}
+          setGlobalDiscountType={setGlobalDiscountType}
+          finalTotal={finalTotal}
+          totalTaxAmount={totalTaxAmount}
+          totalInvAmount={totalInvAmount}
+          totalSingleAmount={totalSingleAmount}
+          totalDebit={totalDebit}
+          totalCredit={totalCredit}
+          isEdit={isEdit}
+          loading={loading}
+          quotaLocked={quotaLocked}
+          isInventoryEnabled={isInventoryEnabled}
+          isGodownEnabled={isGodownEnabled}
+          isTaxEnabled={isTaxEnabled}
+          isMultiCurrencyEnabled={isMultiCurrencyEnabled}
+          isBatchEnabled={isBatchEnabled}
+          isExpiryEnabled={isExpiryEnabled}
+          isBarcodeEnabled={isBarcodeEnabled}
+          showFreeQty={showFreeQty}
+          showDiscPercent={showDiscPercent}
+          showTaxPercent={showTaxPercent}
+          showCurrency={showCurrency}
+          showExRate={showExRate}
+          showSalesperson={showSalesperson}
+          showBalanceOption={settings.voucherShowBalance !== false}
+          showQuantityOption={settings.voucherShowQuantity !== false}
+          showBalancedBadge={settings.voucherShowBalancedBadge !== false}
+          fieldSize={fieldSize}
+          isFieldCompact={isFieldCompact}
+          isLayout2={isLayout2}
+          voucherHeaderCompact={voucherHeaderCompact}
+          voucherTableCompact={voucherTableCompact}
+          isPhysicalStock={isPhysicalStock}
+          isInventory={isInventory}
+          isStockJournal={isStockJournal}
+          isSingleEntry={isSingleEntry}
+          isJournal={isJournal}
+          showBankDetails={showBankDetails}
+          showShareMenu={showShareMenu}
+          setShowShareMenu={setShowShareMenu}
+          focusedItemId={focusedItemId}
+          setFocusedItemId={setFocusedItemId}
+          itemStats={itemStats}
+          bankTxTypeRef={bankTxTypeRef}
+          bankInstNoRef={bankInstNoRef}
+          bankInstDateRef={bankInstDateRef}
+          bankNameRef={bankNameRef}
+          narrationRef={narrationRef}
+          openQuickLedger={openQuickLedger}
+          openQuickItem={(rowIdx) => {
+            setPendingRowIdx(rowIdx);
+            setIsQuickItemOpen(true);
+          }}
+          setIsVoucherSettingsOpen={setIsVoucherSettingsOpen}
+          setIsClearModalOpen={setIsClearModalOpen}
+          handleSave={handleSave}
+          handleDelete={handleDelete}
+          handleDownloadPDF={handleDownloadPDF}
+          handleShare={handleShare}
+          isBalanced={isBalanced}
+          getValidationError={getValidationError}
+          isCashOrBankLedger={isCashOrBankLedger}
+          formatBalance={formatBalance}
+          calculateRowAmount={calculateRowAmount}
+          fetchItemStock={fetchItemStock}
+          checkLimit={checkLimit}
+          showNotification={showNotification}
+          t={t}
+          language={language}
+        />
+      ) : (
+    <div
+      ref={classicWorkspaceRef}
+      onKeyDown={(e) => containVoucherTab(e, classicWorkspaceRef.current)}
+      className={cn(
+        "bg-background flex flex-col transition-colors",
+        isLayout2 ? "h-[calc(100vh-6.5rem)] lg:h-[calc(100vh-4.5rem)] overflow-hidden" : "min-h-full"
+      )}
+    >
       <div className="bg-card flex flex-col flex-1 min-h-0">
         {/* Voucher Header Section */}
         <div className={cn(
@@ -3017,6 +3161,9 @@ export function VoucherEntry() {
           </div>
         );
       })()}
+      </div>
+    </div>
+      )}
       
       <QuickLedgerModal
       isOpen={isQuickLedgerOpen}
@@ -3068,7 +3215,7 @@ export function VoucherEntry() {
               />
               <Toggle 
                 label={t('voucher.maintainGodowns')} 
-                enabled={features.find(f => f.id === 'godown')?.enabled ?? false} 
+                enabled={isGodownEnabled} 
                 onChange={() => toggleFeature('godown')} 
               />
               <Toggle 
@@ -3136,8 +3283,7 @@ export function VoucherEntry() {
           </div>
         </div>
       </EnterpriseModal>
-    </div>
-    </div>
+    </>
   );
 }
 

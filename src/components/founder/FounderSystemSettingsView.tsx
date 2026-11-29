@@ -47,18 +47,25 @@ import { useLanguage } from '../../contexts/LanguageContext';
 import { MenuConfig, MenuGroupConfig, MenuItemConfig, UserProfile } from '../../types';
 import { LATEST_VERSION } from '../../data/releaseNotes';
 import { cn } from '../../lib/utils';
+import { FounderSystemSubTab } from './types';
 
 interface FounderSystemSettingsViewProps {
   currentUser: UserProfile | null;
+  activeSubTab?: FounderSystemSubTab;
+  onSubTabChange?: (tab: FounderSystemSubTab) => void;
   onDirtyChange: (dirty: boolean) => void;
   onNavigateAppBranding?: () => void;
+  onNavigateVoucherSettings?: () => void;
   showNotification: (message: string, type?: 'success' | 'error' | 'info' | 'warning') => void;
 }
 
 export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps> = ({
   currentUser,
+  activeSubTab,
+  onSubTabChange,
   onDirtyChange,
   onNavigateAppBranding,
+  onNavigateVoucherSettings,
   showNotification,
 }) => {
   const { language } = useLanguage();
@@ -119,6 +126,7 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
     skeletonRows,
     skeletonWaveColor,
     voucherLayout,
+    voucherEntryUiMode,
     voucherFieldSize,
     warningSelectItemsInPhysicalStock,
     warningInvalidQtyInPhysicalStock,
@@ -154,7 +162,17 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
     soundNavigation,
   } = useSettings();
 
-  const [subTab, setSubTab] = useState<'global' | 'menu' | 'features'>('global');
+  const [internalSubTab, setInternalSubTab] = useState<FounderSystemSubTab>(activeSubTab || 'global');
+  useEffect(() => {
+    if (activeSubTab) {
+      setInternalSubTab(activeSubTab);
+    }
+  }, [activeSubTab]);
+  const subTab = activeSubTab ?? internalSubTab;
+  const setSubTab = (tab: FounderSystemSubTab) => {
+    setInternalSubTab(tab);
+    onSubTabChange?.(tab);
+  };
   const [systemSubTab, setSystemSubTab] = useState<
     'general' | 'theme' | 'notifications' | 'search' | 'loader' | 'skeleton' | 'warnings' | 'sounds'
   >('general');
@@ -218,6 +236,7 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
         skeletonRows: Number(sc.skeletonRows ?? skeletonRows ?? 5),
         skeletonWaveColor: sc.skeletonWaveColor || skeletonWaveColor || 'indigo',
         voucherLayout: sc.voucherLayout || voucherLayout || 'Layout 1',
+        voucherEntryUiMode: (sc.voucherEntryUiMode || voucherEntryUiMode || 'classic') as 'classic' | 'workbench',
         voucherFieldSize: sc.voucherFieldSize || voucherFieldSize || 'medium',
         warningSelectItemsInPhysicalStock: sc.warningSelectItemsInPhysicalStock || warningSelectItemsInPhysicalStock || 'Please select Item Name in the item table.',
         warningInvalidQtyInPhysicalStock: sc.warningInvalidQtyInPhysicalStock || warningInvalidQtyInPhysicalStock || 'Please fill in a valid Quantity for all selected items.',
@@ -309,6 +328,7 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
       skeletonRows,
       skeletonWaveColor,
       voucherLayout,
+      voucherEntryUiMode,
       voucherFieldSize,
       warningSelectItemsInPhysicalStock,
       warningInvalidQtyInPhysicalStock,
@@ -391,17 +411,28 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
   useEffect(() => {
     if (subTab !== 'menu') return;
     let mounted = true;
-    erpService.getMenuConfig().then((cfg) => {
+    erpService.getMenuConfig(false).then((cfg) => {
       if (mounted && cfg) setMenuConfig(cfg);
     }).catch(() => {});
-    const unsubscribe = erpService.subscribeToMenuConfig((cfg) => {
-      if (cfg) setMenuConfig(cfg);
-    });
     return () => {
       mounted = false;
-      unsubscribe();
     };
   }, [subTab]);
+
+  const handleRefreshMenuConfig = async () => {
+    try {
+      setMenuBusy(true);
+      const cfg = await erpService.getMenuConfig(true);
+      if (cfg) {
+        setMenuConfig(cfg);
+      }
+      showNotification('Menu configuration refreshed.', 'info');
+    } catch {
+      showNotification('Failed to refresh menu configuration.', 'error');
+    } finally {
+      setMenuBusy(false);
+    }
+  };
 
   const displayMenuGroups = useMemo(() => {
     if (!menuConfig) return [];
@@ -604,9 +635,21 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
   };
 
   const handleSaveGlobalConfig = async () => {
+    const patch: Record<string, any> = {};
+    (Object.keys(draft) as Array<keyof typeof draft>).forEach((key) => {
+      if (JSON.stringify(draft[key]) !== JSON.stringify(initialGlobalSnapshot[key])) {
+        patch[key] = draft[key];
+      }
+    });
+
+    if (Object.keys(patch).length === 0) {
+      showNotification('No system configuration changes to save.', 'info');
+      return;
+    }
+
     setIsSavingGlobal(true);
     try {
-      await updateSystemSettings({ ...draft });
+      await updateSystemSettings(patch);
       showNotification('System configuration updated successfully.', 'success');
     } catch {
       showNotification('Failed to update system configuration.', 'error');
@@ -681,7 +724,7 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
             )}
             <button
               type="button"
-              disabled={isSavingGlobal}
+              disabled={isSavingGlobal || !isGlobalDirty}
               onClick={handleSaveGlobalConfig}
               className="px-4 py-2 bg-primary text-white rounded-xl text-[10px] font-bold uppercase tracking-widest shadow-md hover:opacity-90 flex items-center gap-1.5 disabled:opacity-50"
             >
@@ -1076,9 +1119,23 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                 </div>
 
                 <div className="bg-card border border-border rounded-xl p-5 space-y-4 shadow-xs">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-foreground border-b border-border pb-3">
-                    Alter, Reports &amp; Voucher Dimensions
-                  </h4>
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-foreground">
+                      Alter, Reports &amp; Voucher Dimensions
+                    </h4>
+                    {onNavigateVoucherSettings && (
+                      <button
+                        type="button"
+                        onClick={onNavigateVoucherSettings}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-primary/30 bg-primary/5 hover:bg-primary/10 text-[10px] font-bold uppercase tracking-wider text-primary cursor-pointer"
+                      >
+                        {language === 'bn'
+                          ? 'ভাউচার এন্ট্রি সেটিংস খুলুন'
+                          : 'Open Voucher Entry Settings'}
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                     <select
                       value={draft.searchPageUiStyle}
@@ -1130,6 +1187,19 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                     >
                       <option value="false">User Sort/View Prefs: Disabled</option>
                       <option value="true">User Sort/View Prefs: Enabled</option>
+                    </select>
+                    <select
+                      value={draft.voucherEntryUiMode}
+                      onChange={(e) => setDraft((p) => ({ ...p, voucherEntryUiMode: e.target.value as 'classic' | 'workbench' }))}
+                      className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
+                      title={language === 'bn' ? 'সকল ইউজারের জন্য ডিফল্ট ভাউচার এন্ট্রি UI' : 'Default Voucher Entry UI for all users'}
+                    >
+                      <option value="classic">
+                        {language === 'bn' ? 'ভাউচার UI: ক্লাসিক ফর্ম' : 'Voucher UI: Classic'}
+                      </option>
+                      <option value="workbench">
+                        {language === 'bn' ? 'ভাউচার UI: এন্টারপ্রাইজ লেজার ও ওয়ার্কবেঞ্চ' : 'Voucher UI: Enterprise Ledger & Workbench'}
+                      </option>
                     </select>
                     <select
                       value={draft.voucherLayout}
@@ -1608,6 +1678,15 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
               <button
                 type="button"
                 disabled={menuBusy}
+                onClick={handleRefreshMenuConfig}
+                className="px-3.5 py-2 border border-border bg-card hover:bg-muted text-foreground rounded-lg text-xs font-bold uppercase tracking-widest flex items-center gap-2 disabled:opacity-50"
+              >
+                <RefreshCw className={cn('w-3.5 h-3.5', menuBusy && 'animate-spin')} />
+                Refresh Menu
+              </button>
+              <button
+                type="button"
+                disabled={menuBusy}
                 onClick={() => setConfirmResetMenu(true)}
                 className="px-4 py-2 bg-amber-500 text-white rounded-lg text-xs font-bold uppercase tracking-widest hover:bg-amber-600 flex items-center gap-2"
               >
@@ -1896,7 +1975,7 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
             </div>
             <button
               type="button"
-              disabled={isSavingFeatures}
+              disabled={isSavingFeatures || !isFeaturesDirty}
               onClick={async () => {
                 setIsSavingFeatures(true);
                 try {

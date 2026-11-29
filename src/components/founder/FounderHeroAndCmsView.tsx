@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertCircle,
@@ -10,9 +10,11 @@ import {
   Eye,
   FileText,
   Globe,
+  Image as ImageIcon,
   LayoutDashboard,
   MessageSquare,
   Plus,
+  RefreshCw,
   RotateCcw,
   Save,
   Send,
@@ -23,7 +25,8 @@ import {
   XCircle,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { collection, deleteDoc, doc, onSnapshot, orderBy, query, Timestamp } from 'firebase/firestore';
+import { Link } from 'react-router-dom';
+import { collection, deleteDoc, doc, getDocs, limit, orderBy, query, Timestamp } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { handleFirestoreError, OperationType } from '../../lib/firestore-errors';
 import { erpService } from '../../services/erpService';
@@ -32,13 +35,18 @@ import { useLanguage } from '../../contexts/LanguageContext';
 import { SiteContentEditor } from '../SiteContentEditor';
 import { AppNotification, UserProfile } from '../../types';
 import { cn } from '../../lib/utils';
-import { CompanyStats, safeFormatDate } from './types';
+import { CompanyStats, FounderContentSubTab, safeFormatDate } from './types';
 
 interface FounderHeroAndCmsViewProps {
   notifications: AppNotification[];
+  notificationsLoaded?: boolean;
+  onEnsureNotifications?: (force?: boolean) => Promise<void>;
   companies: CompanyStats[];
   allUsers: any[];
+  onEnsureTargetingLists?: (targetType: 'company' | 'user') => Promise<void>;
   currentUser: UserProfile | null;
+  activeSubTab?: FounderContentSubTab;
+  onSubTabChange?: (tab: FounderContentSubTab) => void;
   onRefresh: () => Promise<void>;
   onDirtyChange: (dirty: boolean) => void;
   showNotification: (message: string, type?: 'success' | 'error' | 'info' | 'warning') => void;
@@ -46,9 +54,14 @@ interface FounderHeroAndCmsViewProps {
 
 export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
   notifications,
+  notificationsLoaded = true,
+  onEnsureNotifications,
   companies,
   allUsers,
+  onEnsureTargetingLists,
   currentUser,
+  activeSubTab,
+  onSubTabChange,
   onRefresh,
   onDirtyChange,
   showNotification,
@@ -86,11 +99,23 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
     heroMetric3Label,
   } = useSettings();
 
-  const [subTab, setSubTab] = useState<'siteContent' | 'hero' | 'notifications' | 'inquiries'>('siteContent');
+  const [subTab, setSubTabState] = useState<FounderContentSubTab>(activeSubTab || 'siteContent');
 
-  // Inquiries (subscribed only while inquiries sub-tab is active)
+  useEffect(() => {
+    if (activeSubTab && activeSubTab !== subTab) {
+      setSubTabState(activeSubTab);
+    }
+  }, [activeSubTab]);
+
+  const setSubTab = (tab: FounderContentSubTab) => {
+    setSubTabState(tab);
+    onSubTabChange?.(tab);
+  };
+
+  // Inquiries (fetched on demand ONLY while inquiries sub-tab is active, bounded to 50)
   const [inquiries, setInquiries] = useState<any[]>([]);
   const [inquiriesLoading, setInquiriesLoading] = useState(false);
+  const inquiriesLoadedRef = useRef(false);
   const [inquiryToDelete, setInquiryToDelete] = useState<any | null>(null);
 
   // Notifications modals
@@ -197,29 +222,58 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
     }
   }, [initialHeroSnapshot]);
 
-  // Subscribe to inquiries only when inquiries sub-tab is active
+  // On-demand notifications load only when notifications sub-tab is opened
+  useEffect(() => {
+    if (subTab === 'notifications' && !notificationsLoaded) {
+      onEnsureNotifications?.(false);
+    }
+  }, [subTab, notificationsLoaded, onEnsureNotifications]);
+
+  // On-demand targeting directory load only when notification modal targets company or user
+  useEffect(() => {
+    if (!isCreatingNotification) return;
+    if (newNotification.targetType === 'company') {
+      onEnsureTargetingLists?.('company');
+    } else if (newNotification.targetType === 'user') {
+      onEnsureTargetingLists?.('user');
+    }
+  }, [isCreatingNotification, newNotification.targetType, onEnsureTargetingLists]);
+
+  // Bounded one-shot inquiries fetch (no live onSnapshot overhead)
+  const fetchInquiries = useCallback(async (force = false) => {
+    if (!force && inquiriesLoadedRef.current) return;
+    setInquiriesLoading(true);
+    try {
+      const q = query(collection(db, 'inquiries'), orderBy('createdAt', 'desc'), limit(50));
+      const snap = await getDocs(q);
+      setInquiries(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      inquiriesLoadedRef.current = true;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.GET, 'inquiries');
+    } finally {
+      setInquiriesLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (subTab !== 'inquiries') return;
-    setInquiriesLoading(true);
-    const q = query(collection(db, 'inquiries'), orderBy('createdAt', 'desc'));
-    const unsubscribe = onSnapshot(
-      q,
-      (snap) => {
-        setInquiries(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-        setInquiriesLoading(false);
-      },
-      (err) => {
-        setInquiriesLoading(false);
-        handleFirestoreError(err, OperationType.GET, 'inquiries');
-      }
-    );
-    return () => unsubscribe();
-  }, [subTab]);
+    fetchInquiries(false);
+  }, [subTab, fetchInquiries]);
 
   const handleSaveHero = async () => {
+    const patch: Record<string, any> = {};
+    (Object.keys(heroDraft) as Array<keyof typeof heroDraft>).forEach((key) => {
+      if (heroDraft[key] !== initialHeroSnapshot[key]) {
+        patch[key] = heroDraft[key];
+      }
+    });
+    if (Object.keys(patch).length === 0) {
+      showNotification('No hero configuration changes to save.', 'info');
+      return;
+    }
     setIsSavingHero(true);
     try {
-      await updateSystemSettings(heroDraft);
+      await updateSystemSettings(patch);
       showNotification('Hero configuration saved successfully.', 'success');
     } catch {
       showNotification('Failed to save hero configuration.', 'error');
@@ -300,7 +354,7 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
             )}
           >
             <Bell className="w-3.5 h-3.5" />
-            System Notifications ({notifications.length})
+            System Notifications{notificationsLoaded ? ` (${notifications.length})` : ''}
           </button>
           <button
             type="button"
@@ -315,6 +369,13 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
             <MessageSquare className="w-3.5 h-3.5" />
             Visitor Inquiries
           </button>
+          <Link
+            to="/founder-desk"
+            className="px-3.5 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest transition-all flex items-center gap-1.5 text-blue-600 dark:text-blue-400 hover:bg-background/80"
+          >
+            <ImageIcon className="w-3.5 h-3.5" />
+            <span>{isBn ? 'ডকস ও স্ক্রিনশট ডেস্ক' : 'Docs & Screenshot Desk'}</span>
+          </Link>
         </div>
 
         {subTab === 'hero' && (
@@ -331,7 +392,7 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
             )}
             <button
               type="button"
-              disabled={isSavingHero}
+              disabled={isSavingHero || !isHeroDirty}
               onClick={handleSaveHero}
               className="px-4 py-2 bg-primary text-white rounded-xl text-[10px] font-bold uppercase tracking-widest shadow-md hover:opacity-90 flex items-center gap-1.5 disabled:opacity-50"
             >
@@ -985,7 +1046,7 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
       {/* Sub-tab 4: Visitor Inquiries */}
       {subTab === 'inquiries' && (
         <div className="space-y-6">
-          <div className="flex justify-between items-center">
+          <div className="flex justify-between items-center gap-3 flex-wrap">
             <h2
               className={cn(
                 'text-lg font-bold uppercase tracking-widest',
@@ -994,9 +1055,15 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
             >
               Visitor Inquiries ({inquiries.length})
             </h2>
-            <div className="text-[10px] text-muted-foreground uppercase font-bold tracking-widest">
-              Live updates via Firestore
-            </div>
+            <button
+              type="button"
+              onClick={() => fetchInquiries(true)}
+              disabled={inquiriesLoading}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border bg-card hover:bg-muted text-[10px] font-bold uppercase tracking-widest text-foreground disabled:opacity-50"
+            >
+              <RefreshCw className={cn('w-3.5 h-3.5', inquiriesLoading && 'animate-spin')} />
+              {inquiriesLoading ? 'Refreshing...' : 'Refresh (Max 50)'}
+            </button>
           </div>
 
           <div className="bg-card border border-border rounded-xl overflow-hidden shadow-sm">
@@ -1325,6 +1392,7 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
                   onClick={async () => {
                     try {
                       await deleteDoc(doc(db, 'inquiries', inquiryToDelete.id));
+                      setInquiries((prev) => prev.filter((item) => item.id !== inquiryToDelete.id));
                       setInquiryToDelete(null);
                       showNotification('Inquiry deleted successfully.', 'success');
                     } catch {

@@ -5,6 +5,7 @@ import {
   query, 
   orderBy, 
   limit, 
+  getDocs,
   onSnapshot,
   serverTimestamp,
   doc,
@@ -57,11 +58,25 @@ class ErrorService {
     }
   }
 
+  async getRecentLogs(limitCount = 50): Promise<ErrorLog[]> {
+    const q = query(
+      collection(db, this.collectionName),
+      orderBy('timestamp', 'desc'),
+      limit(limitCount)
+    );
+    const snapshot = await getDocs(q);
+    return snapshot.docs.map(d => ({
+      ...d.data(),
+      id: d.id,
+      timestamp: ensureDate(d.data().timestamp)
+    })) as ErrorLog[];
+  }
+
   subscribeToLogs(callback: (logs: ErrorLog[]) => void) {
     const q = query(
       collection(db, this.collectionName),
       orderBy('timestamp', 'desc'),
-      limit(100)
+      limit(50)
     );
 
     return onSnapshot(q, (snapshot) => {

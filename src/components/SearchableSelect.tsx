@@ -197,6 +197,7 @@ export function SearchableSelect({
           {searchTerm && !disabled && (
             <button 
               type="button"
+              tabIndex={-1}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => {
                 setSearchTerm('');
@@ -262,6 +263,7 @@ export function SearchableSelect({
           {onQuickCreate && (
             <button
               type="button"
+              tabIndex={-1}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => {
                 onQuickCreate();

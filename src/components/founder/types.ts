@@ -3,20 +3,26 @@ import { format } from 'date-fns';
 import { ensureDate } from '../../lib/utils';
 
 export type FounderMainView =
-  | 'tenants'
+  | 'overview'
+  | 'identity'
+  | 'plans'
+  | 'content'
   | 'users'
-  | 'billing'
-  | 'observability'
-  | 'heroCms'
+  | 'voucher'
   | 'system'
-  | 'appBranding';
+  | 'observability';
+
+export type FounderContentSubTab = 'siteContent' | 'hero' | 'notifications' | 'inquiries';
+export type FounderSystemSubTab = 'global' | 'menu' | 'features';
+export type FounderObservabilitySubTab = 'activity' | 'telemetry' | 'errorLogs';
 
 export interface CompanyStats extends Company {
-  userCount: number;
+  userCount?: number;
   lastActivity?: any;
-  voucherCount: number;
-  ledgerCount: number;
-  itemCount: number;
+  voucherCount?: number;
+  ledgerCount?: number;
+  itemCount?: number;
+  statsLoaded?: boolean;
   creatorEmail?: string;
   quotaResetRequested?: boolean;
   quotaResetRequestedBy?: string;

@@ -34,6 +34,7 @@ import { db } from '../../firebase';
 import { erpService } from '../../services/erpService';
 import { soundService } from '../../services/soundService';
 import { useSettings } from '../../contexts/SettingsContext';
+import { useLanguage } from '../../contexts/LanguageContext';
 import { AVAILABLE_FEATURES } from '../../constants/features';
 import { SubscriptionPlan, UserProfile } from '../../types';
 import { cn } from '../../lib/utils';
@@ -43,6 +44,8 @@ interface FounderTenantsViewProps {
   companies: CompanyStats[];
   setCompanies: React.Dispatch<React.SetStateAction<CompanyStats[]>>;
   allUsers: any[];
+  usersLoaded?: boolean;
+  loadingStatsCompanyIds?: Record<string, boolean>;
   quotaRequests: any[];
   subscriptionPlans: SubscriptionPlan[];
   currentUser: UserProfile | null;
@@ -50,6 +53,8 @@ interface FounderTenantsViewProps {
   setSelectedCompany: React.Dispatch<React.SetStateAction<CompanyStats | null>>;
   quotaModalData: QuotaModalData | null;
   setQuotaModalData: React.Dispatch<React.SetStateAction<QuotaModalData | null>>;
+  onLoadCompanyStats?: (companyId: string) => Promise<void>;
+  onInspectCompany?: (company: CompanyStats) => void;
   onSwitchCompany: (companyId: string) => Promise<void>;
   onDeleteCompany: (companyId: string) => Promise<void>;
   onRefresh: () => Promise<void>;
@@ -60,6 +65,8 @@ export const FounderTenantsView: React.FC<FounderTenantsViewProps> = ({
   companies,
   setCompanies,
   allUsers,
+  usersLoaded = true,
+  loadingStatsCompanyIds,
   quotaRequests,
   subscriptionPlans,
   currentUser,
@@ -67,11 +74,14 @@ export const FounderTenantsView: React.FC<FounderTenantsViewProps> = ({
   setSelectedCompany,
   quotaModalData,
   setQuotaModalData,
+  onLoadCompanyStats,
+  onInspectCompany,
   onSwitchCompany,
   onDeleteCompany,
   onRefresh,
   showNotification,
 }) => {
+  const { t } = useLanguage();
   const { uiStyle, appFeatures } = useSettings();
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'trial' | 'inactive'>('all');
@@ -307,13 +317,17 @@ export const FounderTenantsView: React.FC<FounderTenantsViewProps> = ({
         >
           <div className="flex items-center gap-4">
             <div className={cn('p-3 rounded-lg', uiStyle === 'UI/UX 2' ? 'bg-white/20' : 'bg-primary/10')}>
-              <Users className={cn('w-6 h-6', uiStyle === 'UI/UX 2' ? 'text-white' : 'text-primary')} />
+              {usersLoaded ? (
+                <Users className={cn('w-6 h-6', uiStyle === 'UI/UX 2' ? 'text-white' : 'text-primary')} />
+              ) : (
+                <Building2 className={cn('w-6 h-6', uiStyle === 'UI/UX 2' ? 'text-white' : 'text-primary')} />
+              )}
             </div>
             <div>
               <p className={cn('text-sm', uiStyle === 'UI/UX 2' ? 'text-blue-100' : 'text-muted-foreground')}>
-                Total Users
+                {usersLoaded ? 'Total Users' : 'Total Tenants'}
               </p>
-              <p className="text-2xl font-bold">{allUsers.length}</p>
+              <p className="text-2xl font-bold">{usersLoaded ? allUsers.length : companies.length}</p>
             </div>
           </div>
         </div>
@@ -513,20 +527,63 @@ export const FounderTenantsView: React.FC<FounderTenantsViewProps> = ({
                       </div>
                     </td>
                     <td className="px-6 py-4 align-middle">
-                      <div className="flex flex-col gap-1">
-                        <span className="text-xs flex items-center gap-1">
-                          <Users className="w-3 h-3" /> {company.userCount} Users
-                        </span>
-                        <span className="text-xs flex items-center gap-1">
-                          <FileText className="w-3 h-3" /> {company.voucherCount} Vouchers
-                        </span>
-                        <span className="text-xs flex items-center gap-1">
-                          <BookOpen className="w-3 h-3" /> {company.ledgerCount} Ledgers
-                        </span>
-                        <span className="text-xs flex items-center gap-1">
-                          <Package className="w-3 h-3" /> {company.itemCount} Items
-                        </span>
-                      </div>
+                      {(() => {
+                        const hasStats = Boolean(
+                          company.statsLoaded ||
+                            company.voucherCount !== undefined ||
+                            company.ledgerCount !== undefined ||
+                            company.itemCount !== undefined
+                        );
+                        const isLoadingStats = Boolean(loadingStatsCompanyIds?.[company.id]);
+                        if (hasStats) {
+                          return (
+                            <div className="flex flex-col gap-1">
+                              {company.userCount !== undefined && (
+                                <span className="text-xs flex items-center gap-1">
+                                  <Users className="w-3 h-3" /> {company.userCount} Users
+                                </span>
+                              )}
+                              <span className="text-xs flex items-center gap-1">
+                                <FileText className="w-3 h-3" /> {company.voucherCount ?? 0} Vouchers
+                              </span>
+                              <span className="text-xs flex items-center gap-1">
+                                <BookOpen className="w-3 h-3" /> {company.ledgerCount ?? 0} Ledgers
+                              </span>
+                              <span className="text-xs flex items-center gap-1">
+                                <Package className="w-3 h-3" /> {company.itemCount ?? 0} Items
+                              </span>
+                            </div>
+                          );
+                        }
+                        if (onLoadCompanyStats) {
+                          return (
+                            <div className="flex flex-col items-start gap-1">
+                              <button
+                                type="button"
+                                disabled={isLoadingStats}
+                                onClick={() => onLoadCompanyStats(company.id)}
+                                className="px-2.5 py-1 rounded-lg border border-border bg-muted/40 hover:bg-muted text-[10px] font-bold uppercase tracking-wider text-foreground inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                              >
+                                {isLoadingStats ? (
+                                  <>
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                    {t('founderPanel.loadingStats')}
+                                  </>
+                                ) : (
+                                  <>
+                                    <Database className="w-3 h-3 text-primary" />
+                                    {t('founderPanel.loadCompanyStats')}
+                                  </>
+                                )}
+                              </button>
+                              <span className="text-[10px] text-muted-foreground">
+                                {t('founderPanel.statsLazyHint')}
+                              </span>
+                            </div>
+                          );
+                        }
+                        return <span className="text-xs text-muted-foreground">—</span>;
+                      })()}
                     </td>
                     <td className="px-6 py-4 align-middle">
                       {company.lastActivity ? (
@@ -538,8 +595,10 @@ export const FounderTenantsView: React.FC<FounderTenantsViewProps> = ({
                               : 'N/A'}
                           </span>
                         </div>
-                      ) : (
+                      ) : company.statsLoaded ? (
                         <span className="text-xs text-muted-foreground italic">No activity</span>
+                      ) : (
+                        <span className="text-xs text-muted-foreground italic">—</span>
                       )}
                     </td>
                     <td className="px-6 py-4 align-middle">
@@ -609,7 +668,7 @@ export const FounderTenantsView: React.FC<FounderTenantsViewProps> = ({
                           <Trash2 className="w-4 h-4" />
                         </button>
                         <button
-                          onClick={() => setSelectedCompany(company)}
+                          onClick={() => (onInspectCompany ? onInspectCompany(company) : setSelectedCompany(company))}
                           className="p-2 text-muted-foreground hover:text-foreground hover:bg-foreground/5 rounded-lg transition-colors"
                           title="Inspect Company Details"
                         >
