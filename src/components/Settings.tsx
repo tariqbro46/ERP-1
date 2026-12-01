@@ -179,7 +179,7 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
   const [localMobileBottomNavItems, setLocalMobileBottomNavItems] = useState<string[]>(mobileBottomNavItems || []);
   const [localReportLayout, setLocalReportLayout] = useState(reportLayout || 'Layout 2');
   const [isReportBuilderOpen, setIsReportBuilderOpen] = useState(false);
-  const [localDashboardDesign, setLocalDashboardDesign] = useState(globalDashboardDesign || dashboardDesign || 'Design 1');
+  const [localDashboardDesign, setLocalDashboardDesign] = useState(globalDashboardDesign || dashboardDesign || 'workbench');
   const [localUIStyle, setLocalUIStyle] = useState(uiStyle || 'UI/UX 1');
   const [localGlassBackground, setLocalGlassBackground] = useState(glassBackground || 'default');
   const [localCustomControlCenterTheme, setLocalCustomControlCenterTheme] = useState<'emerald' | 'indigo' | 'slate' | 'cyber'>(customControlCenterTheme || 'emerald');
@@ -310,7 +310,7 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
     setLocalShowMobileNav(showMobileNav ?? false);
     setLocalMobileBottomNavItems(mobileBottomNavItems || []);
     setLocalReportLayout(reportLayout || 'Layout 2');
-    setLocalDashboardDesign(globalDashboardDesign || dashboardDesign || 'Design 1');
+    setLocalDashboardDesign(globalDashboardDesign || dashboardDesign || 'workbench');
     setLocalUIStyle(uiStyle || 'UI/UX 1');
     setLocalGlassBackground(glassBackground || 'default');
     setLocalCustomControlCenterTheme(customControlCenterTheme || 'emerald');
@@ -1151,6 +1151,7 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                         className="w-full bg-background border border-border text-foreground p-3 text-sm outline-none focus:border-foreground disabled:opacity-80"
                       >
                         <option value="classic">{t('settings.classicSidebar')}</option>
+                        <option value="workbench">{t('settings.workbenchSidebarStyle')}</option>
                         <option value="firebase_console">{t('settings.firebaseConsoleStyle')}</option>
                         <option value="ribbon">{t('settings.ribbonStyle')}</option>
                         <option value="macos">{t('settings.macosStyle')}</option>
@@ -1305,6 +1306,7 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                         onChange={(e) => setLocalDashboardDesign(e.target.value as any)}
                         className="w-full bg-background border border-border text-foreground p-3 text-sm outline-none focus:border-foreground disabled:opacity-70"
                       >
+                        <option value="workbench">{t('settings.dashboardDesignWorkbench')}</option>
                         <option value="Design 1">{t('settings.dashboardDesignClassic')}</option>
                         <option value="Design 2">{t('settings.dashboardDesignModern')}</option>
                         <option value="Design 3">{t('settings.dashboardDesign3')}</option>
@@ -2750,7 +2752,7 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                         type="text"
                         value={gitVersionInput}
                         onChange={(e) => setGitVersionInput(e.target.value)}
-                        placeholder="e.g. v1.9.9.32"
+                        placeholder="e.g. v1.9.9.33"
                         className="w-full px-3 py-2 bg-background border border-border rounded-lg text-xs font-mono font-bold text-foreground focus:outline-none focus:ring-2 focus:ring-emerald-500"
                       />
                       <p className="text-[10px] text-muted-foreground">

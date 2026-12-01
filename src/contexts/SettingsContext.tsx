@@ -31,10 +31,10 @@ interface FeatureSettings {
   enabled: boolean;
 }
 
-export type MenuBarStyle = 'classic' | 'ribbon' | 'macos' | 'windows11' | 'colorful' | 'firebase_console';
+export type MenuBarStyle = 'classic' | 'workbench' | 'ribbon' | 'macos' | 'windows11' | 'colorful' | 'firebase_console';
 export type ReportLayout = 'Layout 1' | 'Layout 2';
 export type VoucherEntryUiMode = 'classic' | 'workbench';
-export type DashboardDesign = 'Design 1' | 'Design 2' | 'Design 3' | 'Design 4' | 'Design 5' | 'Design 6';
+export type DashboardDesign = 'workbench' | 'Design 1' | 'Design 2' | 'Design 3' | 'Design 4' | 'Design 5' | 'Design 6';
 export type UIStyle = 'UI/UX 1' | 'UI/UX 2' | 'UI/UX 3' | 'UI/UX 4';
 export type NotificationAnimationStyle = 'default' | 'neon' | 'snake' | 'liquid' | 'glitch' | 'shimmer';
 export type NotificationStyle = 'default' | 'google' | 'facebook' | 'figma' | 'erpnext' | 'apple_ios' | 'linear_dark' | 'stripe' | 'windows11' | 'neon_cyber';
@@ -208,9 +208,10 @@ interface SettingsContextType {
   uiStyle: UIStyle;
   systemUiStyle?: UIStyle;
   systemMenuBarStyle?: MenuBarStyle;
-  alterPageUiStyle?: 'classic' | 'modern';
-  reportsPageUiStyle?: 'classic' | 'modern' | 'grid';
-  searchPageUiStyle?: 'classic' | 'modern';
+  alterPageUiStyle?: 'classic' | 'modern' | 'workbench';
+  reportsPageUiStyle?: 'classic' | 'modern' | 'grid' | 'workbench';
+  groupPageUiStyle?: 'classic' | 'workbench';
+  searchPageUiStyle?: 'classic' | 'modern' | 'workbench';
   reportsColumnsPerRow?: number;
   alterColumnsPerRow?: number;
   enableUserSortViewPref?: boolean;
@@ -404,7 +405,7 @@ const defaultSettings: SettingsContextType = {
   voucherShowQuantity: true,
   voucherShowBalancedBadge: true,
   reportLayout: 'Layout 2',
-  dashboardDesign: 'Design 1',
+  dashboardDesign: 'workbench',
   menuBarStyle: 'classic',
   layoutWidth: 'constrained',
   sidebarDefaultExpanded: true,
@@ -420,9 +421,10 @@ const defaultSettings: SettingsContextType = {
   uiStyle: 'UI/UX 1',
   systemUiStyle: undefined,
   systemMenuBarStyle: undefined,
-  alterPageUiStyle: 'modern',
-  reportsPageUiStyle: 'modern' as any,
-  searchPageUiStyle: 'classic',
+  alterPageUiStyle: 'workbench',
+  reportsPageUiStyle: 'workbench',
+  groupPageUiStyle: 'workbench',
+  searchPageUiStyle: 'workbench',
   reportsColumnsPerRow: 4,
   alterColumnsPerRow: 3,
   enableUserSortViewPref: false,
@@ -641,7 +643,7 @@ const normalizeSystemConfig = (raw: Record<string, any> | null | undefined): Par
     'warningProductionItems', 'warningDestItemName', 'warningDestItemQty',
     'warningSingleAccount', 'warningSingleParticulars', 'warningSingleAmount',
     'warningJournalLedgerName', 'warningJournalDebitCreditAmount', 'warningJournalNotBalanced',
-    'alterPageUiStyle', 'reportsPageUiStyle', 'searchPageUiStyle', 'enableUserSortViewPref',
+    'alterPageUiStyle', 'reportsPageUiStyle', 'groupPageUiStyle', 'searchPageUiStyle', 'enableUserSortViewPref',
     'sidebarBgColor', 'sidebarTextColor', 'sidebarDefaultExpanded', 'layoutWidth', 'showScrollingBar',
     'showQuickActions', 'dashboardQuickActions', 'dashboardCards',
     'landingPageEnabled', 'heroThreeUiTheme', 'heroThreeUiGlowColor', 'heroThreeUiPerspective',
@@ -1080,6 +1082,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         systemMenuBarStyle: prev.systemMenuBarStyle,
         alterPageUiStyle: prev.alterPageUiStyle,
         reportsPageUiStyle: prev.reportsPageUiStyle,
+        groupPageUiStyle: prev.groupPageUiStyle,
         searchPageUiStyle: prev.searchPageUiStyle,
         reportsColumnsPerRow: prev.reportsColumnsPerRow,
         alterColumnsPerRow: prev.alterColumnsPerRow,
@@ -1213,6 +1216,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
           systemMenuBarStyle: prev.systemMenuBarStyle,
           alterPageUiStyle: prev.alterPageUiStyle,
           reportsPageUiStyle: prev.reportsPageUiStyle,
+          groupPageUiStyle: prev.groupPageUiStyle,
           searchPageUiStyle: prev.searchPageUiStyle,
           reportsColumnsPerRow: prev.reportsColumnsPerRow,
           alterColumnsPerRow: prev.alterColumnsPerRow,
@@ -1568,9 +1572,10 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     <SettingsContext.Provider value={{ 
       ...settings, 
       ...userSettings,
-      alterPageUiStyle: settings.alterPageUiStyle || 'modern',
-      reportsPageUiStyle: settings.reportsPageUiStyle || 'modern',
-      searchPageUiStyle: settings.searchPageUiStyle || 'classic',
+      alterPageUiStyle: settings.alterPageUiStyle || 'workbench',
+      reportsPageUiStyle: settings.reportsPageUiStyle || 'workbench',
+      groupPageUiStyle: settings.groupPageUiStyle || 'workbench',
+      searchPageUiStyle: settings.searchPageUiStyle || 'workbench',
       reportsColumnsPerRow: settings.reportsColumnsPerRow || 4,
       alterColumnsPerRow: settings.alterColumnsPerRow || 3,
       voucherEntryUiMode: settings.voucherEntryUiMode === 'workbench' ? 'workbench' : 'classic',
@@ -1580,7 +1585,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       enableUserSortViewPref: settings.enableUserSortViewPref !== undefined ? settings.enableUserSortViewPref : false,
       uiStyle: settings.systemUiStyle || pickPref(userSettings.uiStyle, settings.uiStyle, 'UI/UX 1'),
       menuBarStyle: settings.systemMenuBarStyle || pickPref(userSettings.menuBarStyle, settings.menuBarStyle, 'classic'),
-      dashboardDesign: settings.globalDashboardDesign || pickPref(userSettings.dashboardDesign, settings.dashboardDesign, 'Design 1'),
+      dashboardDesign: settings.globalDashboardDesign || pickPref(userSettings.dashboardDesign, settings.dashboardDesign, 'workbench'),
       glassBackground: pickPref(userSettings.glassBackground, settings.glassBackground, 'default'),
       sidebarBgColor: pickPref(userSettings.sidebarBgColor, settings.sidebarBgColor, 'default'),
       sidebarTextColor: pickPref(userSettings.sidebarTextColor, settings.sidebarTextColor, 'default'),

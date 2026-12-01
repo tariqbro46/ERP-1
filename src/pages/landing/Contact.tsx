@@ -37,9 +37,9 @@ export const Contact = () => {
   const isBn = language === 'bn';
   const appName = appIdentity?.appName || 'TallyFlow ERP';
   const supportEmail = appIdentity.supportEmail;
-  const resolvedVersion = (appVersion || LATEST_VERSION || 'v1.9.9.32').startsWith('v')
-    ? appVersion || LATEST_VERSION || 'v1.9.9.32'
-    : `v${appVersion || LATEST_VERSION || '1.9.9.32'}`;
+  const resolvedVersion = (appVersion || LATEST_VERSION || 'v1.9.9.33').startsWith('v')
+    ? appVersion || LATEST_VERSION || 'v1.9.9.33'
+    : `v${appVersion || LATEST_VERSION || '1.9.9.33'}`;
 
   const [formState, setFormState] = React.useState<{
     name: string;

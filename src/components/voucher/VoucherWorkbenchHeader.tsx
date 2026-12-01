@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { SearchableSelect } from '../SearchableSelect';
-import { DateInput } from '../DateInput';
+import { SegmentedDateInput } from './SegmentedDateInput';
 import { VOUCHER_TYPE_META, VoucherWorkbenchProps } from './types';
 
 const ALL_VOUCHER_TYPES = [
@@ -236,7 +236,7 @@ export const VoucherWorkbenchHeader: React.FC<VoucherWorkbenchProps> = ({
           <div className="flex items-center justify-between h-4">
             <label className={labelClass}>{t('common.date')}</label>
           </div>
-          <DateInput
+          <SegmentedDateInput
             value={vDate || ''}
             onChange={setVDate}
             tabIndex={2}

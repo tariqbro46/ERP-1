@@ -68,7 +68,7 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
   onNavigateVoucherSettings,
   showNotification,
 }) => {
-  const { language } = useLanguage();
+  const { language, t } = useLanguage();
   const {
     systemConfig,
     appIdentity,
@@ -88,6 +88,7 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
     maintenanceUpdates,
     alterPageUiStyle,
     reportsPageUiStyle,
+    groupPageUiStyle,
     reportsColumnsPerRow,
     searchPageUiStyle,
     alterColumnsPerRow,
@@ -197,9 +198,10 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
         developerContactAlignment: (sc.developerContactAlignment || developerContactAlignment || appIdentity.softwareFooterAlignment || 'center') as 'left' | 'center' | 'right',
         uiStyle: sc.uiStyle || uiStyle || 'UI/UX 1',
         menuBarStyle: sc.menuBarStyle || menuBarStyle || 'classic',
-        alterPageUiStyle: sc.alterPageUiStyle || alterPageUiStyle || 'modern',
-        reportsPageUiStyle: sc.reportsPageUiStyle || reportsPageUiStyle || 'modern',
-        searchPageUiStyle: sc.searchPageUiStyle || searchPageUiStyle || 'classic',
+        alterPageUiStyle: sc.alterPageUiStyle || alterPageUiStyle || 'workbench',
+        reportsPageUiStyle: sc.reportsPageUiStyle || reportsPageUiStyle || 'workbench',
+        groupPageUiStyle: (sc.groupPageUiStyle || groupPageUiStyle || 'workbench') as 'classic' | 'workbench',
+        searchPageUiStyle: sc.searchPageUiStyle || searchPageUiStyle || 'workbench',
         reportsColumnsPerRow: Number(sc.reportsColumnsPerRow ?? reportsColumnsPerRow ?? 4),
         alterColumnsPerRow: Number(sc.alterColumnsPerRow ?? alterColumnsPerRow ?? 3),
         enableUserSortViewPref: sc.enableUserSortViewPref ?? enableUserSortViewPref ?? false,
@@ -217,7 +219,7 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
         searchPlaceholder: sc.searchPlaceholder ?? searchPlaceholder ?? '',
         searchHelpText: sc.searchHelpText ?? searchHelpText ?? '',
         showSearchShortcut: sc.showSearchShortcut ?? showSearchShortcut ?? true,
-        dashboardDesign: sc.dashboardDesign || globalDashboardDesign || 'Design 1',
+        dashboardDesign: sc.dashboardDesign || globalDashboardDesign || 'workbench',
         loaderBlurStyle: sc.loaderBlurStyle || loaderBlurStyle || 'md',
         loaderIconStyle: sc.loaderIconStyle || loaderIconStyle || 'spinner',
         loaderPhrases: sc.loaderPhrases || loaderPhrases || 'Connecting to server, Requesting data, Waiting for response, Almost done, Here we go!',
@@ -291,6 +293,7 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
       menuBarStyle,
       alterPageUiStyle,
       reportsPageUiStyle,
+      groupPageUiStyle,
       searchPageUiStyle,
       reportsColumnsPerRow,
       alterColumnsPerRow,
@@ -1091,6 +1094,11 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                       className="bg-background border border-border rounded-lg px-3 py-2 text-xs"
                     >
                       <option value="classic">Classic Sidebar</option>
+                      <option value="workbench">
+                        {language === 'bn'
+                          ? 'Enterprise Ledger & Workbench (কমপ্যাক্ট সাইডবার)'
+                          : 'Enterprise Ledger & Workbench'}
+                      </option>
                       <option value="firebase_console">Firebase Console Style</option>
                       <option value="ribbon">Microsoft Office Ribbon</option>
                       <option value="macos">macOS Top Menu Bar</option>
@@ -1142,25 +1150,36 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                       onChange={(e) => setDraft((p) => ({ ...p, searchPageUiStyle: e.target.value as any }))}
                       className="bg-background border border-border rounded-lg px-3 py-2 text-xs"
                     >
-                      <option value="classic">Search: Classic</option>
-                      <option value="modern">Search: Modern</option>
+                      <option value="workbench">{t('founderSearch.mode.workbench')}</option>
+                      <option value="classic">{t('founderSearch.mode.classic')}</option>
+                      <option value="modern">{t('founderSearch.mode.modern')}</option>
                     </select>
                     <select
                       value={draft.alterPageUiStyle}
                       onChange={(e) => setDraft((p) => ({ ...p, alterPageUiStyle: e.target.value as any }))}
                       className="bg-background border border-border rounded-lg px-3 py-2 text-xs"
                     >
-                      <option value="classic">Alter: Classic</option>
-                      <option value="modern">Alter: Modern</option>
+                      <option value="workbench">{t('founderUi.alter.workbench')}</option>
+                      <option value="classic">{t('founderUi.alter.classic')}</option>
+                      <option value="modern">{t('founderUi.alter.modern')}</option>
                     </select>
                     <select
                       value={draft.reportsPageUiStyle}
                       onChange={(e) => setDraft((p) => ({ ...p, reportsPageUiStyle: e.target.value as any }))}
                       className="bg-background border border-border rounded-lg px-3 py-2 text-xs"
                     >
-                      <option value="classic">Reports: Classic</option>
-                      <option value="modern">Reports: Modern</option>
-                      <option value="grid">Reports: Dynamic Grid</option>
+                      <option value="workbench">{t('founderUi.reports.workbench')}</option>
+                      <option value="classic">{t('founderUi.reports.classic')}</option>
+                      <option value="modern">{t('founderUi.reports.modern')}</option>
+                      <option value="grid">{t('founderUi.reports.grid')}</option>
+                    </select>
+                    <select
+                      value={draft.groupPageUiStyle}
+                      onChange={(e) => setDraft((p) => ({ ...p, groupPageUiStyle: e.target.value as any }))}
+                      className="bg-background border border-border rounded-lg px-3 py-2 text-xs"
+                    >
+                      <option value="workbench">{t('founderUi.group.workbench')}</option>
+                      <option value="classic">{t('founderUi.group.classic')}</option>
                     </select>
                     <select
                       value={draft.alterColumnsPerRow}
@@ -1224,6 +1243,11 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                       onChange={(e) => setDraft((p) => ({ ...p, dashboardDesign: e.target.value as any }))}
                       className="bg-background border border-border rounded-lg px-3 py-2 text-xs"
                     >
+                      <option value="workbench">
+                        {language === 'bn'
+                          ? 'ড্যাশবোর্ড: এন্টারপ্রাইজ লেজার ও ওয়ার্কবেঞ্চ (ডিফল্ট)'
+                          : 'Dashboard: Enterprise Ledger & Workbench (Default)'}
+                      </option>
                       {['Design 1', 'Design 2', 'Design 3', 'Design 4', 'Design 5', 'Design 6'].map((d) => (
                         <option key={d} value={d}>Dashboard: {d}</option>
                       ))}
@@ -1336,6 +1360,33 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                 <h4 className="text-xs font-bold uppercase tracking-wider text-foreground border-b border-border pb-3">
                   Global Search Engine Settings
                 </h4>
+                <div className="space-y-2 p-3 bg-muted/20 border border-border rounded-xl">
+                  <div>
+                    <p className="text-xs font-bold text-foreground">{t('founderSearch.uiModeTitle')}</p>
+                    <p className="text-[11px] text-muted-foreground mt-0.5">{t('founderSearch.uiModeDesc')}</p>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                    {([
+                      { id: 'workbench', labelKey: 'founderSearch.mode.workbench' },
+                      { id: 'classic', labelKey: 'founderSearch.mode.classic' },
+                      { id: 'modern', labelKey: 'founderSearch.mode.modern' },
+                    ] as const).map((mode) => (
+                      <button
+                        key={mode.id}
+                        type="button"
+                        onClick={() => setDraft((p) => ({ ...p, searchPageUiStyle: mode.id }))}
+                        className={cn(
+                          'px-3 py-2.5 rounded-lg border text-xs font-semibold text-left transition-colors cursor-pointer',
+                          draft.searchPageUiStyle === mode.id
+                            ? 'border-primary bg-primary/10 text-primary'
+                            : 'border-border bg-background text-foreground hover:bg-muted'
+                        )}
+                      >
+                        {t(mode.labelKey)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 <input
                   type="text"
                   value={draft.searchPlaceholder}

@@ -138,6 +138,7 @@ import { erpService, deduplicateMenuConfig } from './services/erpService';
 import { MenuConfig } from './types';
 import { useSubscription } from './hooks/useSubscription';
 import { SkeletonLoader } from './components/SkeletonLoader';
+import { SidebarWorkbench } from './components/sidebar/SidebarWorkbench';
 
 import { Home } from './pages/landing/Home';
 import { Features } from './pages/landing/Features';
@@ -2326,6 +2327,45 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
       {/* Conditional Sidebar rendering */}
       {menuBarStyle === 'firebase_console'
         ? renderFirebaseConsoleSidebar()
+        : menuBarStyle === 'workbench'
+        ? (
+          <SidebarWorkbench
+            pathname={location.pathname}
+            safeCompanyName={safeCompanyName}
+            safeCompanyLogo={safeCompanyLogo}
+            companyMonogram={companyMonogram}
+            slogan={slogan}
+            company={company}
+            activePlan={activePlan}
+            user={user}
+            appNameFallback={appIdentity?.appName || DEFAULT_APP_BRANDING.appName}
+            userCompanies={userCompanies}
+            isOrgDropdownOpen={isOrgDropdownOpen}
+            onToggleOrgDropdown={() => setIsOrgDropdownOpen((prev) => !prev)}
+            onCloseOrgDropdown={() => setIsOrgDropdownOpen(false)}
+            orgDropdownRef={orgDropdownRef}
+            isSwitchingOrg={isSwitchingOrg}
+            onSwitchCompany={handleSwitchCompany}
+            menuLoading={menuLoading}
+            menuGroups={menuGroups}
+            expandedGroups={expandedGroups}
+            onToggleGroup={toggleGroup}
+            onExpandAllGroups={() => setExpandedGroups(new Set(menuGroups.map((g) => g.group)))}
+            onCollapseAllGroups={() => setExpandedGroups(new Set())}
+            isAdmin={isAdmin}
+            isSuperAdmin={isSuperAdmin}
+            hasPermission={hasPermission}
+            isFeatureEnabled={isFeatureEnabled}
+            isSidebarOpen={isSidebarOpen}
+            onCloseSidebar={() => setIsSidebarOpen(false)}
+            isSidebarCollapsed={isSidebarCollapsed}
+            onSetSidebarCollapsed={setIsSidebarCollapsed}
+            onOpenQuotaDashboard={() => setIsQuotaDashboardOpen(true)}
+            appVersion={appVersion}
+            onOpenWhatsNew={() => window.dispatchEvent(new CustomEvent('open_whats_new'))}
+            onNavigate={(to) => navigate(to)}
+          />
+        )
         : (menuBarStyle === 'classic' || menuBarStyle === 'colorful' || isSidebarOpen)
         ? renderClassicSidebar()
         : null}
@@ -2339,7 +2379,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
           )}>
             <div className="flex-1 flex items-center justify-start gap-3 lg:gap-4 z-10 min-w-0">
               {/* Desktop/Classic Menu Bar Style */}
-              {menuBarStyle !== 'classic' && menuBarStyle !== 'colorful' && menuBarStyle !== 'firebase_console' && (
+              {menuBarStyle !== 'classic' && menuBarStyle !== 'colorful' && menuBarStyle !== 'firebase_console' && menuBarStyle !== 'workbench' && (
                 <div className="flex items-center gap-3 hidden lg:flex">
                   <div className={cn(
                     "w-8 h-8 rounded-sm flex items-center justify-center overflow-hidden",

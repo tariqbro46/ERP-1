@@ -17,6 +17,7 @@ import { SkeletonLoader } from './SkeletonLoader';
 import { format, differenceInDays } from 'date-fns';
 import { EditableHeader } from './EditableHeader';
 import { EmptyState } from './EmptyState';
+import { DashboardWorkbench } from './dashboard/DashboardWorkbench';
 
 const StatCard = ({ title, value, change, icon: Icon, trend, loading, color, uiStyle, index = 0 }: any) => (
   <motion.div 
@@ -138,7 +139,6 @@ export function Dashboard() {
     chartData: [] as any[]
   });
   const [recentVouchers, setRecentVouchers] = useState<any[]>([]);
-  const [orders, setOrders] = useState<any[]>([]);
   const [periodStart, setPeriodStart] = useState(defaultPeriod.start);
   const [periodEnd, setPeriodEnd] = useState(defaultPeriod.end);
 
@@ -159,216 +159,382 @@ export function Dashboard() {
   const [cashBankData, setCashBankData] = useState<{ name: string; value: number; color: string }[]>([]);
   const [topExpensesData, setTopExpensesData] = useState<{ name: string; amount: number }[]>([]);
   const isInitialMount = React.useRef(true);
+  const loadedScopeRef = React.useRef<{
+    baseKey: string;
+    stats: boolean;
+    lowStock: boolean;
+    ledgers: boolean;
+    expenses50: boolean;
+  }>({ baseKey: '', stats: false, lowStock: false, ledgers: false, expenses50: false });
+  const ledgersMemRef = React.useRef<any[] | null>(null);
+  const vouchers50MemRef = React.useRef<any[] | null>(null);
+
+  const needLowStock =
+    showDashboardLowStockAlert !== false &&
+    (dashboardDesign === 'workbench' || dashboardDesign === 'Design 5' || dashboardDesign === 'Design 6');
+  const needDueAlerts =
+    showDashboardDueAlert !== false &&
+    (dashboardDesign === 'workbench' ||
+      dashboardDesign === 'Design 3' ||
+      dashboardDesign === 'Design 4' ||
+      dashboardDesign === 'Design 5' ||
+      dashboardDesign === 'Design 6');
+  const needCashBank = Boolean(showDashboardCashBank) || dashboardDesign === 'Design 4';
+  const needTopExpenses = Boolean(showDashboardTopExpenses) || dashboardDesign === 'Design 4';
+  const needLedgersSlice = needDueAlerts || needCashBank || needTopExpenses;
 
   useEffect(() => {
+    let cancelled = false;
+
     async function fetchData() {
       if (!user?.companyId) return;
+      const companyId = user.companyId;
+      const baseKey = `${companyId}|${periodStart}|${periodEnd}|${refreshKey}`;
+      const isNewBaseScope = loadedScopeRef.current.baseKey !== baseKey;
 
-      // Check cache to immediately display cached data without a loading flash
-      const cachedStats = erpService.getCachedData('dashboard_stats', user.companyId);
-      const cachedVouchers = erpService.getCachedData('dashboard_recent_vouchers', user.companyId);
-      const cachedOrders = erpService.getCachedData('dashboard_orders', user.companyId);
-      if (cachedStats) {
-        setStats(cachedStats);
-        setRecentVouchers(cachedVouchers || []);
-        setOrders(cachedOrders || []);
-        setLoading(false);
-      } else {
-        setLoading(true);
+      if (isNewBaseScope) {
+        loadedScopeRef.current = {
+          baseKey,
+          stats: false,
+          lowStock: false,
+          ledgers: false,
+          expenses50: false,
+        };
+        ledgersMemRef.current = null;
+        vouchers50MemRef.current = null;
+
+        // Check cache to immediately display cached data without a loading flash
+        const cachedStats = erpService.getCachedData('dashboard_stats', companyId);
+        const cachedVouchers = erpService.getCachedData('dashboard_recent_vouchers', companyId);
+        if (cachedStats) {
+          setStats(cachedStats);
+          setRecentVouchers(cachedVouchers || []);
+          setLoading(false);
+        } else {
+          setLoading(true);
+        }
       }
 
       try {
-        const isForced = !isInitialMount.current && refreshKey > 0;
-        isInitialMount.current = false;
-
-        const [s, v, o] = await Promise.all([
-          erpService.getDashboardStats(user.companyId, periodStart, periodEnd, isForced),
-          erpService.getRecentVouchers(user.companyId, 5),
-          erpService.getOrders(user.companyId)
-        ]);
-
-        // Filter recent vouchers by period if needed, or keep latest 5
-        const processed = (v || []).filter(vch => {
-          if (!periodStart || !periodEnd) return true;
-          return vch.v_date >= periodStart && vch.v_date <= periodEnd;
-        }).map(vch => ({
-          ...vch,
-          particulars: vch.party_ledger_name || vch.ledger_name || vch.ledgers || vch.particulars || vch.v_type || 'Voucher'
-        }));
-
-        // Write fresh data to cache
-        erpService.setCachedData('dashboard_stats', user.companyId, s);
-        erpService.setCachedData('dashboard_recent_vouchers', user.companyId, processed);
-        erpService.setCachedData('dashboard_orders', user.companyId, o || []);
-
-        setStats(s);
-        setRecentVouchers(processed);
-        setOrders(o || []);
-
-        // Check low stock count using cached items
-        try {
-          const items = await erpService.getItems(user.companyId);
-          if (items && Array.isArray(items)) {
-            const count = items.filter((item: any) => {
-              const thresh = Number(item.low_stock_threshold ?? item.reorder_level ?? 0);
-              const stock = Number(item.current_stock || 0);
-              return thresh > 0 ? stock <= thresh : stock <= 0;
-            }).length;
-            setLowStockCount(count);
+        // 1. Core stats + recent vouchers (fetched once per baseKey; fetch 50 only if cash/bank or top expenses enabled)
+        const need50Vouchers = needTopExpenses || needCashBank;
+        if (!loadedScopeRef.current.stats || (need50Vouchers && !loadedScopeRef.current.expenses50)) {
+          const isForced = isNewBaseScope && !isInitialMount.current && refreshKey > 0;
+          if (isNewBaseScope) {
+            isInitialMount.current = false;
           }
-        } catch {
-          // Silent fallback
-        }
 
-        // Calculate due payments, Cash vs Bank, and Top 5 Expenses from cached ledgers & recent vouchers (Real Data!)
-        try {
-          const [ledgers, vouchers] = await Promise.all([
-            erpService.getLedgers(user.companyId),
-            erpService.getRecentVouchers(user.companyId, 50).catch(() => [])
+          const voucherFetchLimit = need50Vouchers ? 50 : 5;
+          const [s, v] = await Promise.all([
+            loadedScopeRef.current.stats
+              ? Promise.resolve(null)
+              : erpService.getDashboardStats(companyId, periodStart, periodEnd, isForced),
+            erpService.getRecentVouchers(companyId, voucherFetchLimit),
           ]);
 
-          if (ledgers && Array.isArray(ledgers)) {
-            let dueSum = 0;
-            let dueCusts = 0;
-            let totalCash = 0;
-            let totalBank = 0;
-            const cashLedgerIds = new Set<string>();
-            const bankLedgerIds = new Set<string>();
-            const expenseMap: Record<string, number> = {};
+          if (cancelled) return;
 
-            ledgers.forEach((l: any) => {
-              const bal = Number(l.current_balance !== undefined && l.current_balance !== null ? l.current_balance : (l.opening_balance || 0));
-              const gName = (l.group_name || l.ledger_groups?.name || '').toLowerCase();
-              const lName = (l.name || '').toLowerCase();
-              const isDebtor = gName.includes('debtor') || gName.includes('customer') || gName.includes('client') || (l.nature === 'Asset' && bal > 0);
-              if (isDebtor && bal > 0) {
-                dueSum += bal;
-                dueCusts += 1;
-              }
+          if (s) {
+            erpService.setCachedData('dashboard_stats', companyId, s);
+            setStats(s);
+            loadedScopeRef.current.stats = true;
+          }
 
-              // Cash vs Bank classification with comprehensive English and Bangla terms
-              const isCash = gName.includes('cash-in-hand') || gName.includes('cash in hand') || gName.includes('cash') || gName.includes('নগদ') || gName.includes('ক্যাশ') || lName.includes('cash') || lName.includes('নগদ') || lName.includes('ক্যাশ') || lName.includes('petty');
-              const isBank = gName.includes('bank') || lName.includes('bank') || lName.includes('islami') || lName.includes('bkash') || lName.includes('nagad') || lName.includes('rocket') || lName.includes('upay') || lName.includes('ব্যাংক') || lName.includes('বিকাশ') || lName.includes('dbbl') || lName.includes('brac') || lName.includes('city') || lName.includes('ebl') || lName.includes('sonali') || lName.includes('janata') || lName.includes('agrani') || lName.includes('pubali');
+          if (need50Vouchers) {
+            vouchers50MemRef.current = v || [];
+            loadedScopeRef.current.expenses50 = true;
+          }
 
-              if (isCash) {
-                cashLedgerIds.add(l.id);
-                totalCash += bal;
-              } else if (isBank) {
-                bankLedgerIds.add(l.id);
-                totalBank += bal;
-              }
+          if (isNewBaseScope) {
+            const top5 = (v || []).slice(0, 5);
+            const processed = top5
+              .filter((vch) => {
+                if (!periodStart || !periodEnd) return true;
+                return vch.v_date >= periodStart && vch.v_date <= periodEnd;
+              })
+              .map((vch) => ({
+                ...vch,
+                particulars:
+                  vch.party_ledger_name ||
+                  vch.ledger_name ||
+                  vch.ledgers ||
+                  vch.particulars ||
+                  vch.v_type ||
+                  'Voucher',
+              }));
 
-              // Expenses classification from ledger definitions
-              const isExpense = l.nature === 'Expense' || 
-                gName.includes('expense') || 
-                gName.includes('direct expense') || 
-                gName.includes('indirect expense') || 
-                gName.includes('cost') ||
-                gName.includes('ব্যয়') ||
-                gName.includes('খরচ') ||
-                lName.includes('expense') ||
-                lName.includes('খরচ') ||
-                lName.includes('ভাড়া') ||
-                lName.includes('বেতন') ||
-                lName.includes('বিল') ||
-                lName.includes('salary') ||
-                lName.includes('rent') ||
-                lName.includes('utility') ||
-                lName.includes('freight') ||
-                lName.includes('stationery') ||
-                lName.includes('travel');
-              
-              if (isExpense && Math.abs(bal) > 0) {
-                const cleanName = l.name.trim();
-                expenseMap[cleanName] = (expenseMap[cleanName] || 0) + Math.abs(bal);
-              }
-            });
+            erpService.setCachedData('dashboard_recent_vouchers', companyId, processed);
+            setRecentVouchers(processed);
+          }
+        }
 
-            // Derive actual transaction expenses and cash/bank flow from real vouchers
-            if (Array.isArray(vouchers) && vouchers.length > 0) {
-              let voucherCashNet = 0;
-              let voucherBankNet = 0;
+        // 2. Low stock count using cached items (only when Low Stock Alert is enabled)
+        if (needLowStock && !loadedScopeRef.current.lowStock) {
+          try {
+            const items = await erpService.getItems(companyId);
+            if (cancelled) return;
+            if (items && Array.isArray(items)) {
+              const count = items.filter((item: any) => {
+                const thresh = Number(item.low_stock_threshold ?? item.reorder_level ?? 0);
+                const stock = Number(item.current_stock || 0);
+                return thresh > 0 ? stock <= thresh : stock <= 0;
+              }).length;
+              setLowStockCount(count);
+              loadedScopeRef.current.lowStock = true;
+            }
+          } catch {
+            // Silent fallback
+          }
+        }
 
-              vouchers.forEach((v: any) => {
-                const amt = Number(v.total_amount || 0);
-                if (amt <= 0) return;
-                const vType = v.v_type || '';
-                const pText = ((v.particulars || '') + ' ' + (v.party_ledger_name || '') + ' ' + (v.ledger_name || '')).toLowerCase();
-                const isBankTx = pText.includes('bank') || pText.includes('ব্যাংক') || pText.includes('bkash') || pText.includes('বিকাশ') || pText.includes('nagad') || pText.includes('rocket') || (v.party_ledger_id && bankLedgerIds.has(v.party_ledger_id));
+        // 3. Due payments, Cash vs Bank, and Top 5 Expenses (only when corresponding System Guide toggles are active)
+        if (needLedgersSlice) {
+          try {
+            if (!loadedScopeRef.current.ledgers) {
+              const ledgers = await erpService.getLedgers(companyId);
+              if (cancelled) return;
+              ledgersMemRef.current = Array.isArray(ledgers) ? ledgers : [];
+              loadedScopeRef.current.ledgers = true;
+            }
 
-                // Real payment expenses
-                if (vType === 'Payment') {
-                  let expName = (v.party_ledger_name || v.particulars || v.ledger_name || '').trim();
-                  expName = expName.replace(/^(Payment to |Payment - |Dr |Paid to )/i, '').trim();
-                  if (!expName || expName.toLowerCase() === 'payment') {
-                    expName = language === 'bn' ? 'সাধারণ পরিচালন ব্যয়' : 'General Operating Expense';
+            const ledgers = ledgersMemRef.current;
+            const vouchers = vouchers50MemRef.current || [];
+
+            if (ledgers && Array.isArray(ledgers)) {
+              let dueSum = 0;
+              let dueCusts = 0;
+              let totalCash = 0;
+              let totalBank = 0;
+              const cashLedgerIds = new Set<string>();
+              const bankLedgerIds = new Set<string>();
+              const expenseMap: Record<string, number> = {};
+
+              ledgers.forEach((l: any) => {
+                const bal = Number(
+                  l.current_balance !== undefined && l.current_balance !== null
+                    ? l.current_balance
+                    : l.opening_balance || 0
+                );
+                const gName = (l.group_name || l.ledger_groups?.name || '').toLowerCase();
+                const lName = (l.name || '').toLowerCase();
+
+                if (needDueAlerts) {
+                  const isDebtor =
+                    gName.includes('debtor') ||
+                    gName.includes('customer') ||
+                    gName.includes('client') ||
+                    (l.nature === 'Asset' && bal > 0);
+                  if (isDebtor && bal > 0) {
+                    dueSum += bal;
+                    dueCusts += 1;
                   }
-                  expenseMap[expName] = (expenseMap[expName] || 0) + amt;
+                }
 
-                  if (isBankTx) voucherBankNet -= amt;
-                  else voucherCashNet -= amt;
-                } else if (vType === 'Purchase') {
-                  const pName = (v.party_ledger_name || v.particulars || '').trim();
-                  if (pName && (pName.toLowerCase().includes('expense') || pName.toLowerCase().includes('খরচ'))) {
-                    expenseMap[pName] = (expenseMap[pName] || 0) + amt;
+                if (needCashBank || needTopExpenses) {
+                  const isCash =
+                    gName.includes('cash-in-hand') ||
+                    gName.includes('cash in hand') ||
+                    gName.includes('cash') ||
+                    gName.includes('নগদ') ||
+                    gName.includes('ক্যাশ') ||
+                    lName.includes('cash') ||
+                    lName.includes('নগদ') ||
+                    lName.includes('ক্যাশ') ||
+                    lName.includes('petty');
+                  const isBank =
+                    gName.includes('bank') ||
+                    lName.includes('bank') ||
+                    lName.includes('islami') ||
+                    lName.includes('bkash') ||
+                    lName.includes('nagad') ||
+                    lName.includes('rocket') ||
+                    lName.includes('upay') ||
+                    lName.includes('ব্যাংক') ||
+                    lName.includes('বিকাশ') ||
+                    lName.includes('dbbl') ||
+                    lName.includes('brac') ||
+                    lName.includes('city') ||
+                    lName.includes('ebl') ||
+                    lName.includes('sonali') ||
+                    lName.includes('janata') ||
+                    lName.includes('agrani') ||
+                    lName.includes('pubali');
+
+                  if (isCash) {
+                    cashLedgerIds.add(l.id);
+                    totalCash += bal;
+                  } else if (isBank) {
+                    bankLedgerIds.add(l.id);
+                    totalBank += bal;
                   }
-                  if (isBankTx) voucherBankNet -= amt;
-                  else voucherCashNet -= amt;
-                } else if (vType === 'Receipt' || vType === 'Sales') {
-                  if (isBankTx) voucherBankNet += amt;
-                  else voucherCashNet += amt;
-                } else if (vType === 'Contra') {
-                  if (pText.includes('deposit') || pText.includes('to bank') || isBankTx) {
-                    voucherBankNet += amt;
-                    voucherCashNet -= amt;
-                  } else {
-                    voucherCashNet += amt;
-                    voucherBankNet -= amt;
+                }
+
+                if (needTopExpenses) {
+                  const isExpense =
+                    l.nature === 'Expense' ||
+                    gName.includes('expense') ||
+                    gName.includes('direct expense') ||
+                    gName.includes('indirect expense') ||
+                    gName.includes('cost') ||
+                    gName.includes('ব্যয়') ||
+                    gName.includes('খরচ') ||
+                    lName.includes('expense') ||
+                    lName.includes('খরচ') ||
+                    lName.includes('ভাড়া') ||
+                    lName.includes('বেতন') ||
+                    lName.includes('বিল') ||
+                    lName.includes('salary') ||
+                    lName.includes('rent') ||
+                    lName.includes('utility') ||
+                    lName.includes('freight') ||
+                    lName.includes('stationery') ||
+                    lName.includes('travel');
+
+                  if (isExpense && Math.abs(bal) > 0) {
+                    const cleanName = l.name.trim();
+                    expenseMap[cleanName] = (expenseMap[cleanName] || 0) + Math.abs(bal);
                   }
                 }
               });
 
-              // If ledgers have 0 or unassigned balances, reflect voucher transaction totals
-              if (totalCash === 0 && totalBank === 0 && (voucherCashNet !== 0 || voucherBankNet !== 0)) {
-                totalCash = Math.max(0, voucherCashNet);
-                totalBank = Math.max(0, voucherBankNet);
-              } else if (totalCash >= 0 && totalBank >= 0 && (voucherCashNet !== 0 || voucherBankNet !== 0)) {
-                // If opening balances were set but current_balance was not updated
-                const hasExplicitCurrentBal = ledgers.some((l: any) => (cashLedgerIds.has(l.id) || bankLedgerIds.has(l.id)) && l.current_balance !== undefined && l.current_balance !== null);
-                if (!hasExplicitCurrentBal) {
-                  totalCash = Math.max(0, totalCash + voucherCashNet);
-                  totalBank = Math.max(0, totalBank + voucherBankNet);
+              // Derive actual transaction expenses and cash/bank flow from real vouchers when needed
+              if ((needCashBank || needTopExpenses) && Array.isArray(vouchers) && vouchers.length > 0) {
+                let voucherCashNet = 0;
+                let voucherBankNet = 0;
+
+                vouchers.forEach((v: any) => {
+                  const amt = Number(v.total_amount || 0);
+                  if (amt <= 0) return;
+                  const vType = v.v_type || '';
+                  const pText = (
+                    (v.particulars || '') +
+                    ' ' +
+                    (v.party_ledger_name || '') +
+                    ' ' +
+                    (v.ledger_name || '')
+                  ).toLowerCase();
+                  const isBankTx =
+                    pText.includes('bank') ||
+                    pText.includes('ব্যাংক') ||
+                    pText.includes('bkash') ||
+                    pText.includes('বিকাশ') ||
+                    pText.includes('nagad') ||
+                    pText.includes('rocket') ||
+                    (v.party_ledger_id && bankLedgerIds.has(v.party_ledger_id));
+
+                  if (vType === 'Payment') {
+                    if (needTopExpenses) {
+                      let expName = (
+                        v.party_ledger_name ||
+                        v.particulars ||
+                        v.ledger_name ||
+                        ''
+                      ).trim();
+                      expName = expName.replace(/^(Payment to |Payment - |Dr |Paid to )/i, '').trim();
+                      if (!expName || expName.toLowerCase() === 'payment') {
+                        expName =
+                          language === 'bn' ? 'সাধারণ পরিচালন ব্যয়' : 'General Operating Expense';
+                      }
+                      expenseMap[expName] = (expenseMap[expName] || 0) + amt;
+                    }
+                    if (isBankTx) voucherBankNet -= amt;
+                    else voucherCashNet -= amt;
+                  } else if (vType === 'Purchase') {
+                    if (needTopExpenses) {
+                      const pName = (v.party_ledger_name || v.particulars || '').trim();
+                      if (
+                        pName &&
+                        (pName.toLowerCase().includes('expense') || pName.toLowerCase().includes('খরচ'))
+                      ) {
+                        expenseMap[pName] = (expenseMap[pName] || 0) + amt;
+                      }
+                    }
+                    if (isBankTx) voucherBankNet -= amt;
+                    else voucherCashNet -= amt;
+                  } else if (vType === 'Receipt' || vType === 'Sales') {
+                    if (isBankTx) voucherBankNet += amt;
+                    else voucherCashNet += amt;
+                  } else if (vType === 'Contra') {
+                    if (pText.includes('deposit') || pText.includes('to bank') || isBankTx) {
+                      voucherBankNet += amt;
+                      voucherCashNet -= amt;
+                    } else {
+                      voucherCashNet += amt;
+                      voucherBankNet -= amt;
+                    }
+                  }
+                });
+
+                if (totalCash === 0 && totalBank === 0 && (voucherCashNet !== 0 || voucherBankNet !== 0)) {
+                  totalCash = Math.max(0, voucherCashNet);
+                  totalBank = Math.max(0, voucherBankNet);
+                } else if (
+                  totalCash >= 0 &&
+                  totalBank >= 0 &&
+                  (voucherCashNet !== 0 || voucherBankNet !== 0)
+                ) {
+                  const hasExplicitCurrentBal = ledgers.some(
+                    (l: any) =>
+                      (cashLedgerIds.has(l.id) || bankLedgerIds.has(l.id)) &&
+                      l.current_balance !== undefined &&
+                      l.current_balance !== null
+                  );
+                  if (!hasExplicitCurrentBal) {
+                    totalCash = Math.max(0, totalCash + voucherCashNet);
+                    totalBank = Math.max(0, totalBank + voucherBankNet);
+                  }
                 }
               }
+
+              if (needDueAlerts) {
+                setDueSummary({ totalDue: dueSum, customerCount: dueCusts });
+              }
+
+              if (needCashBank) {
+                setCashBankData([
+                  { name: 'Cash in Hand', value: Math.max(0, totalCash), color: '#10b981' },
+                  { name: 'Bank Accounts', value: Math.max(0, totalBank), color: '#3b82f6' },
+                ]);
+              }
+
+              if (needTopExpenses) {
+                const realExpensesList = Object.entries(expenseMap)
+                  .map(([name, amount]) => ({ name, amount: Math.round(amount) }))
+                  .filter((e) => e.amount > 0)
+                  .sort((a, b) => b.amount - a.amount);
+
+                setTopExpensesData(realExpensesList.slice(0, 5));
+              }
             }
-
-            setDueSummary({ totalDue: dueSum, customerCount: dueCusts });
-
-            // Set Cash vs Bank chart data
-            setCashBankData([
-              { name: 'Cash in Hand', value: Math.max(0, totalCash), color: '#10b981' },
-              { name: 'Bank Accounts', value: Math.max(0, totalBank), color: '#3b82f6' }
-            ]);
-
-            // Set Top 5 Expenses sorted descending with real amounts only
-            const realExpensesList = Object.entries(expenseMap)
-              .map(([name, amount]) => ({ name, amount: Math.round(amount) }))
-              .filter(e => e.amount > 0)
-              .sort((a, b) => b.amount - a.amount);
-
-            setTopExpensesData(realExpensesList.slice(0, 5));
+          } catch {
+            // Silent fallback
           }
-        } catch {
-          // Silent fallback
         }
       } catch (err) {
         console.error('Error fetching dashboard data:', err);
       } finally {
-        setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
     }
+
     fetchData();
-  }, [periodStart, periodEnd, user?.companyId, refreshKey]);
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    periodStart,
+    periodEnd,
+    user?.companyId,
+    refreshKey,
+    needLowStock,
+    needLedgersSlice,
+    needDueAlerts,
+    needCashBank,
+    needTopExpenses,
+    language,
+  ]);
 
   const profitMarginPct = stats.revenue > 0
     ? Math.min(100, Math.max(0, Math.round((stats.profit / stats.revenue) * 100)))
@@ -428,9 +594,11 @@ export function Dashboard() {
 
   const [splashTime, setSplashTime] = useState(new Date());
   useEffect(() => {
+    if (dashboardDesign !== 'Design 6') return;
+    setSplashTime(new Date());
     const timer = setInterval(() => setSplashTime(new Date()), 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [dashboardDesign]);
 
   const handleAddBookmark = (e: React.FormEvent) => {
     e.preventDefault();
@@ -454,6 +622,43 @@ export function Dashboard() {
 
   if (loading) {
     return <SkeletonLoader type="cards" pageKey="dashboard" />;
+  }
+
+  if (dashboardDesign === 'workbench') {
+    return (
+      <DashboardWorkbench
+        companyName={companyName}
+        company={company}
+        isAdmin={isAdmin}
+        loading={loading}
+        stats={stats}
+        selectedCards={selectedCards}
+        recentVouchers={recentVouchers}
+        periodStart={periodStart}
+        periodEnd={periodEnd}
+        onPeriodStartChange={setPeriodStart}
+        onPeriodEndChange={setPeriodEnd}
+        onRefresh={() => setRefreshKey((prev) => prev + 1)}
+        lastUpdated={lastUpdated}
+        isStale={isStale}
+        formatFY={formatFY}
+        formatDate={formatDate}
+        formatTimestamp={formatTimestamp}
+        safeFormat={safeFormat}
+        showQuickActions={showQuickActions}
+        dashboardQuickActions={dashboardQuickActions}
+        showDashboardLowStockAlert={showDashboardLowStockAlert}
+        showDashboardDueAlert={showDashboardDueAlert}
+        showDashboardCashBank={showDashboardCashBank}
+        showDashboardTopExpenses={showDashboardTopExpenses}
+        lowStockCount={lowStockCount}
+        dueSummary={dueSummary}
+        cashBankData={cashBankData}
+        topExpensesData={topExpensesData}
+        onNavigate={(path) => navigate(path)}
+        onShowNotification={showNotification}
+      />
+    );
   }
 
   if (dashboardDesign === 'Design 5') {

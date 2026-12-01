@@ -22,10 +22,71 @@ export interface ReleaseVersion {
   bugFixes: ReleaseNoteItem[];
 }
 
-export const LATEST_VERSION = "v1.9.9.32";
+export const LATEST_VERSION = "v1.9.9.33";
 export const LAST_SEEN_VERSION_KEY = "tallyflow_last_seen_release_version";
 
 export const RELEASE_NOTES: ReleaseVersion[] = [
+  {
+    version: "v1.9.9.33",
+    releaseDate: "December 1, 2026",
+    bnReleaseDate: "১ ডিসেম্বর, ২০২৬",
+    title: "Enterprise Ledger & Workbench Sidebar, Dashboard, Operational Hubs & Segmented Voucher Date Input",
+    bnTitle: "এন্টারপ্রাইজ লেজার ও ওয়ার্কবেঞ্চ সাইডবার, ড্যাশবোর্ড, অপারেশনাল হাব ও সেগমেন্টেড ভাউচার তারিখ ইনপুট",
+    summary: "Extended the keyboard-first Enterprise Ledger & Workbench mode to the left navigation sidebar (SidebarWorkbench), Dashboard launchpad, Alter, Reports, and Group Statement of Account—with clean group headers, unified top toolbars, Founder default UI selectors, and a segmented auto-advancing DD-MM-YYYY voucher Date input—all with full English/Bangla parity and zero extra Firestore reads.",
+    bnSummary: "কীবোর্ড-ফার্স্ট এন্টারপ্রাইজ লেজার ও ওয়ার্কবেঞ্চ মোড এখন বাম সাইডবার (SidebarWorkbench), ড্যাশবোর্ড, অল্টার, রিপোর্টস ও গ্রুপ স্টেটমেন্ট অব অ্যাকাউন্টে বিস্তৃত করা হয়েছে। এতে পরিচ্ছন্ন গ্রুপ হেডার, সমন্বিত টুলবার, ফাউন্ডার ডিফল্ট UI সিলেক্টর এবং অটো-সিলেক্ট সুবিধাসহ সেগমেন্টেড DD-MM-YYYY ভাউচার তারিখ ইনপুট যুক্ত হয়েছে—সম্পূর্ণ বাংলা/ইংরেজি সমতা ও শূন্য অতিরিক্ত Firestore রিড বজায় রেখে।",
+    isLatest: true,
+    newFeatures: [
+      {
+        id: "feat-workbench-sidebar",
+        title: "Enterprise Ledger & Workbench Compact Left Sidebar",
+        bnTitle: "এন্টারপ্রাইজ লেজার ও ওয়ার্কবেঞ্চ কমপ্যাক্ট বাম সাইডবার",
+        description: "Added the compact, keyboard-navigable workbench sidebar mode (Alt+F quick filter, ↑/↓/←/→ navigation, Alt+M collapse rail, organization switcher, and clean group headers without cluttering item counts) selectable from Founder Panel and User Settings.",
+        bnDescription: "ফাউন্ডার প্যানেল ও সেটিংস থেকে নির্বাচনযোগ্য কমপ্যাক্ট ও কীবোর্ড-নেভিগেবল ওয়ার্কবেঞ্চ সাইডবার মোড যুক্ত করা হয়েছে (Alt+F কুইক ফিল্টার, ↑/↓/←/→ নেভিগেশন, Alt+M কোল্যাপ্স রেল, কোম্পানি সুইচার ও পরিচ্ছন্ন গ্রুপ হেডার)।",
+        module: "Navigation & Shell",
+        badge: "NEW"
+      },
+      {
+        id: "feat-workbench-dashboard-and-hubs",
+        title: "Workbench Mode Across Dashboard, Alter, Reports & Group Statements",
+        bnTitle: "ড্যাশবোর্ড, অল্টার, রিপোর্টস ও গ্রুপ স্টেটমেন্টে ওয়ার্কবেঞ্চ মোড",
+        description: "Brought high-density keyboard-first workbench views to Dashboard (respecting System Guide toggles), Alter, Reports, and Group Statement of Account while keeping all existing layouts and Founder default selectors intact.",
+        bnDescription: "ড্যাশবোর্ড (System Guide টগল অনুসরণসহ), অল্টার, রিপোর্টস এবং গ্রুপ স্টেটমেন্ট অব অ্যাকাউন্টে হাই-ডেনসিটি ও কীবোর্ড-ফার্স্ট ওয়ার্কবেঞ্চ ভিউ যুক্ত করা হয়েছে এবং পূর্বের সব লেআউট অক্ষুণ্ণ রাখা হয়েছে।",
+        module: "Workbench Suite",
+        badge: "UI"
+      },
+      {
+        id: "feat-segmented-voucher-date",
+        title: "Auto-Selecting Segmented Date Input (DD-MM-YYYY) in Voucher Workbench",
+        bnTitle: "ভাউচার ওয়ার্কবেঞ্চে অটো-সিলেক্টেড সেগমেন্টেড তারিখ ইনপুট (DD-MM-YYYY)",
+        description: "Enhanced the Enterprise Ledger & Workbench voucher Date field with automatic DD → MM → YYYY block highlighting on focus, click, and digit entry so dates can be typed smoothly without pressing Backspace first.",
+        bnDescription: "ভাউচার এন্ট্রির তারিখ ফিল্ডে ফোকাস, ক্লিক বা ডিজিট টাইপের সাথে সাথে স্বয়ংক্রিয় DD → MM → YYYY ব্লক হাইলাইট সুবিধা যুক্ত করা হয়েছে, যাতে Backspace ছাড়াই দ্রুত তারিখ লেখা যায়।",
+        module: "Voucher Entry",
+        badge: "UX"
+      }
+    ],
+    improvements: [
+      {
+        id: "imp-unified-workbench-headers",
+        title: "Unified Workbench Header Alignment Across Alter, Reports & Groups",
+        bnTitle: "অল্টার, রিপোর্টস ও গ্রুপে সমন্বিত ওয়ার্কবেঞ্চ হেডার অ্যালাইনমেন্ট",
+        description: "Removed redundant inner back buttons and aligned breadcrumb/record headers cleanly with compact search and primary actions.",
+        bnDescription: "অপ্রয়োজনীয় ভেতরের Back বাটন সরিয়ে ব্রেডক্রাম্ব ও রেকর্ড কাউন্ট হেডারের সাথে সার্চ ও প্রাইমারি অ্যাকশন সারিবদ্ধ করা হয়েছে।",
+        module: "Workbench Layout",
+        badge: "IMPROVEMENT"
+      }
+    ],
+    bugFixes: [
+      {
+        id: "fix-zero-extra-reads-workbench",
+        title: "Preserved Zero Extra Firestore Reads & Strict Tab Order",
+        bnTitle: "শূন্য অতিরিক্ত Firestore রিড ও নির্ভুল Tab ক্রম সুরক্ষা",
+        description: "Ensured all new workbench views reuse existing cached context data without extra Firestore queries or listeners while maintaining strict Tally-style keyboard flow.",
+        bnDescription: "নতুন সব ওয়ার্কবেঞ্চ ভিউতে কোনো অতিরিক্ত Firestore কোয়েরি বা লিসেনার ছাড়াই বিদ্যমান ক্যাশড ডেটা ও সঠিক কীবোর্ড Tab ক্রম বজায় রাখা হয়েছে।",
+        module: "Quota & Core",
+        badge: "FIX"
+      }
+    ]
+  },
   {
     version: "v1.9.9.32",
     releaseDate: "November 27, 2026",
@@ -34,7 +95,7 @@ export const RELEASE_NOTES: ReleaseVersion[] = [
     bnTitle: "এন্টারপ্রাইজ লেজার ও ওয়ার্কবেঞ্চ পাবলিক সুইট, আসল অ্যাপ স্ক্রিনশট, ফাউন্ডার ডকস ডেস্ক ও রেজিলিয়েন্ট ইমেজ ফ্রেম",
     summary: "Completed the public-facing Enterprise Ledger & Workbench visual unification across Docs (13 chapters, 42 sections), Home Hero, Features Explorer, Contact, and supporting pages—replacing simulated mockups with external-URL real screenshot slots, adding a dedicated lightweight Founder Docs & Link Desk (/founder-desk), introducing the global ImageNotFoundFrame fallback, and upgrading Contact support submission to a transparent browser email draft flow with zero extra Firestore reads.",
     bnSummary: "পাবলিক ডকুমেন্টেশন (১৩টি অধ্যায়, ৪২টি সেকশন), হোম হিরো, ফিচার্স এক্সপ্লোরার ও কন্টাক্ট পেজসহ সব পাবলিক পৃষ্ঠায় এন্টারপ্রাইজ লেজার ও ওয়ার্কবেঞ্চ ডিজাইন সম্পন্ন করা হয়েছে। সিমুলেটেড মকআপ সরিয়ে এক্সটার্নাল URL-ভিত্তিক আসল স্ক্রিনশট স্লট, স্বতন্ত্র ফাউন্ডার ডকস ডেস্ক (/founder-desk), গ্লোবাল ImageNotFoundFrame ফলব্যাক এবং কন্টাক্ট পেজে স্বচ্ছ ব্রাউজার ইমেইল ড্রাফট প্রবাহ যুক্ত করা হয়েছে—কোনো অতিরিক্ত Firestore রিড ছাড়াই।",
-    isLatest: true,
+    isLatest: false,
     newFeatures: [
       {
         id: "feat-enterprise-ledger-docs-public",

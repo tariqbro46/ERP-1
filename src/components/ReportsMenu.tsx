@@ -33,6 +33,7 @@ import { useSettings } from '../contexts/SettingsContext';
 import { motion, AnimatePresence } from 'framer-motion';
 import { erpService } from '../services/erpService';
 import { MenuConfig } from '../types';
+import { ReportsWorkbench } from './reports/ReportsWorkbench';
 
 const LucideIcons: any = { BookOpen, ClipboardList, Scale, TrendingUp, Package, Activity, DollarSign, AlertCircle, BarChart3, FileText, Users, User };
 
@@ -152,11 +153,37 @@ export const ReportsMenu: React.FC = () => {
   }, [reportsGroup, defaultItems]);
 
   React.useEffect(() => {
-    const unsubscribe = erpService.subscribeToMenuConfig((config) => {
-      setMenuConfig(config);
+    let active = true;
+    let cached: MenuConfig | null = erpService._menuConfigCache || null;
+    if (!cached) {
+      try {
+        const persisted = localStorage.getItem('swr_system_menu');
+        if (persisted) {
+          cached = JSON.parse(persisted) as MenuConfig;
+        }
+      } catch (e) {}
+    }
+
+    if (cached) {
+      setMenuConfig(cached);
       setLoading(false);
+      return () => {
+        active = false;
+      };
+    }
+
+    erpService.getMenuConfig(false).then((config) => {
+      if (active) {
+        setMenuConfig(config);
+        setLoading(false);
+      }
+    }).catch(() => {
+      if (active) setLoading(false);
     });
-    return () => unsubscribe();
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   // Categorize items definitions
@@ -953,7 +980,27 @@ export const ReportsMenu: React.FC = () => {
 
   return (
     <div className="min-h-full relative">
-      {reportsPageUiStyle === 'grid' ? renderGrid() : (reportsPageUiStyle === 'modern' ? renderModern() : renderClassic())}
+      {reportsPageUiStyle === 'grid' ? (
+        renderGrid()
+      ) : reportsPageUiStyle === 'modern' ? (
+        renderModern()
+      ) : reportsPageUiStyle === 'classic' ? (
+        renderClassic()
+      ) : (
+        <ReportsWorkbench
+          categories={categories.map((c) => ({ id: c.id as any, titleKey: c.titleKey }))}
+          groupedReports={groupedReports}
+          activeCategoryTab={activeCategoryTab}
+          onTabChange={setActiveCategoryTab}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          onOpenReport={(to) => navigate(to)}
+          isSuperAdmin={isSuperAdmin}
+          enableUserSortViewPref={enableUserSortViewPref}
+          sortBy={userSettings.reportsSortBy || 'default'}
+          onSortChange={(val) => updateUserSettings({ reportsSortBy: val })}
+        />
+      )}
 
       {/* Print/PDF Layout Customization Status Modal */}
       <AnimatePresence>

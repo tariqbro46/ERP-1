@@ -28,6 +28,7 @@ import { Loader2, X, SlidersHorizontal } from 'lucide-react';
 import { EditableHeader } from './EditableHeader';
 import { EnterpriseModal } from './ui/EnterpriseModal';
 import { SkeletonLoader } from './SkeletonLoader';
+import { AlterWorkbench } from './alter/AlterWorkbench';
 
 interface MasterCategory {
   id: string;
@@ -811,13 +812,37 @@ export const AlterMaster: React.FC = () => {
 
   return (
     <div className="min-h-full">
-      {alterPageUiStyle === 'modern' ? renderModern() : renderClassic()}
+      {alterPageUiStyle === 'modern' ? (
+        renderModern()
+      ) : alterPageUiStyle === 'classic' ? (
+        renderClassic()
+      ) : (
+        <AlterWorkbench
+          categories={MASTER_CATEGORIES}
+          filteredCategories={filteredCategories}
+          selectedCategory={selectedCategory}
+          onSelectCategory={setSelectedCategory}
+          activeTab={activeTab}
+          onTabChange={setActiveTab}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          filteredItems={filteredItems}
+          loading={loading}
+          onItemClick={handleItemClick}
+          onCreateNew={handleCreateNew}
+          isEditModalOpen={isEditModalOpen}
+          enableUserSortViewPref={enableUserSortViewPref}
+          sortBy={userSettings.alterSortBy || 'default'}
+          onSortChange={(val) => updateUserSettings({ alterSortBy: val })}
+          getCategoryGroup={getCategoryGroup}
+        />
+      )}
 
       {/* Edit Form Modal (Shared beautifully between modes) */}
       <EnterpriseModal
         isOpen={isEditModalOpen}
         onClose={() => setIsEditModalOpen(false)}
-        title={`${editingItem ? t('common.edit') : 'Create'} ${t(selectedCategory?.labelKey || '')}`}
+        title={`${editingItem ? t('common.edit') : t('alterWb.createTitle')} ${t(selectedCategory?.labelKey || '')}`}
         icon={<Layers className="w-4 h-4" />}
         size="md"
         footer={
@@ -856,23 +881,23 @@ export const AlterMaster: React.FC = () => {
 
           {selectedCategory?.id === 'groups' && (
             <div className="space-y-1.5">
-              <label className="text-[10px] text-muted-foreground uppercase font-semibold tracking-wider">Nature</label>
+              <label className="text-[10px] text-muted-foreground uppercase font-semibold tracking-wider">{t('alterWb.natureLabel')}</label>
               <select 
                 value={editFormData.nature || ''}
                 onChange={e => setEditFormData({ ...editFormData, nature: e.target.value })}
                 className="w-full bg-background border border-border focus:border-primary rounded-lg px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-primary/15 transition-all text-foreground font-medium"
               >
-                <option value="Asset">Asset</option>
-                <option value="Liability">Liability</option>
-                <option value="Income">Income</option>
-                <option value="Expense">Expense</option>
+                <option value="Asset">{t('alterWb.nature.Asset')}</option>
+                <option value="Liability">{t('alterWb.nature.Liability')}</option>
+                <option value="Income">{t('alterWb.nature.Income')}</option>
+                <option value="Expense">{t('alterWb.nature.Expense')}</option>
               </select>
             </div>
           )}
 
           {selectedCategory?.id === 'units' && (
             <div className="space-y-1.5">
-              <label className="text-[10px] text-muted-foreground uppercase font-semibold tracking-wider">Formal Name</label>
+              <label className="text-[10px] text-muted-foreground uppercase font-semibold tracking-wider">{t('alterWb.formalNameLabel')}</label>
               <input 
                 type="text" 
                 value={editFormData.formal_name || ''}

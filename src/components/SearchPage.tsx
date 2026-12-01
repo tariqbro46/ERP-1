@@ -30,6 +30,7 @@ import { useSettings } from '../contexts/SettingsContext';
 import { erpService } from '../services/erpService';
 import { cn } from '../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
+import { SearchWorkbench } from './search/SearchWorkbench';
 
 interface SearchResult {
   id: string;
@@ -172,7 +173,7 @@ export default function SearchPage() {
   const [activeTab, setActiveTab] = useState<'all' | 'voucher' | 'ledger' | 'item' | 'employee'>(initialCache?.activeTab || 'all');
   const [selectedMatchFilter, setSelectedMatchFilter] = useState<string>(initialCache?.selectedMatchFilter || 'all');
 
-  const searchPageUiStyle = settings?.searchPageUiStyle || 'classic';
+  const searchPageUiStyle = settings?.searchPageUiStyle || 'workbench';
 
   const handleTabSelect = (tab: 'all' | 'voucher' | 'ledger' | 'item' | 'employee') => {
     setActiveTab(tab);
@@ -316,6 +317,18 @@ export default function SearchPage() {
         navigate(`/employees`);
         break;
     }
+  };
+
+  const handleEditVoucher = (voucherId: string) => {
+    saveSearchCache({
+      companyId: company?.id || '',
+      inputValue,
+      lastSearchedQuery,
+      results,
+      activeTab,
+      selectedMatchFilter,
+    });
+    navigate(`/vouchers/edit/${voucherId}`);
   };
 
   const getIcon = (type: string) => {
@@ -1004,5 +1017,26 @@ export default function SearchPage() {
   };
 
   // Switch between layout options based on configuration chosen in Founder Panel
-  return searchPageUiStyle === 'modern' ? renderModern() : renderClassic();
+  if (searchPageUiStyle === 'modern') return renderModern();
+  if (searchPageUiStyle === 'classic') return renderClassic();
+
+  return (
+    <SearchWorkbench
+      inputValue={inputValue}
+      setInputValue={setInputValue}
+      lastSearchedQuery={lastSearchedQuery}
+      results={results}
+      filteredResults={filteredResults}
+      loading={loading}
+      activeTab={activeTab}
+      selectedMatchFilter={selectedMatchFilter}
+      matchCounts={matchCounts}
+      onTabSelect={handleTabSelect}
+      onMatchFilterSelect={handleMatchFilterSelect}
+      onExecuteSearch={executeSearch}
+      onClear={handleClear}
+      onSelectResult={handleSelect}
+      onEditVoucher={handleEditVoucher}
+    />
+  );
 }
