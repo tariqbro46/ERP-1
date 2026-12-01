@@ -905,32 +905,27 @@ export const SidebarWorkbench: React.FC<SidebarWorkbenchProps> = ({
           })()}
 
         {!effectiveCollapsed ? (
-          <>
-            <div className="flex items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => onSetSidebarCollapsed(true)}
-                title={`${t('sidebarWb.collapse')} (Alt+M)`}
-                className="flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
-              >
-                <PanelLeftClose className="w-3.5 h-3.5" />
-                <span>{t('sidebarWb.collapse')}</span>
-              </button>
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => onSetSidebarCollapsed(true)}
+              title={`${t('sidebarWb.collapse')} (Alt+M)`}
+              className="flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+            >
+              <PanelLeftClose className="w-3.5 h-3.5" />
+              <span>{t('sidebarWb.collapse')}</span>
+            </button>
 
-              <button
-                type="button"
-                onClick={onOpenWhatsNew}
-                title={t('sidebarWb.whatsNewTooltip', { version: appVersion })}
-                className="inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded text-[10px] font-mono text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
-              >
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                <span className="tabular-nums">{appVersion}</span>
-              </button>
-            </div>
-            <p className="text-[9px] text-muted-foreground/80 font-mono truncate px-1">
-              {t('sidebarWb.hints')}
-            </p>
-          </>
+            <button
+              type="button"
+              onClick={onOpenWhatsNew}
+              title={t('sidebarWb.whatsNewTooltip', { version: appVersion })}
+              className="inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded text-[10px] font-mono text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+              <span className="tabular-nums">{appVersion}</span>
+            </button>
+          </div>
         ) : (
           <div className="flex justify-center">
             <button
