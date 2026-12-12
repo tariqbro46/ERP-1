@@ -14,6 +14,12 @@ import { DateInput } from './DateInput';
 import { formatDate as formatReportDate } from '../utils/dateUtils';
 import { EditableHeader } from './EditableHeader';
 import { useNavigate } from 'react-router-dom';
+import { EnterpriseModal } from './ui/EnterpriseModal';
+import { BalanceSheetWorkbench } from './reports/BalanceSheetWorkbench';
+import {
+  FinancialReportConfigModal,
+  type FinancialReportUiConfig,
+} from './reports/FinancialReportConfigModal';
 
 export function BalanceSheet() {
   const navigate = useNavigate();
@@ -29,11 +35,46 @@ export function BalanceSheet() {
   const [liabilityGroups, setLiabilityGroups] = useState<any[]>([]);
   const [openingBalanceDiff, setOpeningBalanceDiff] = useState(0);
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
+  const [isConfigOpen, setIsConfigOpen] = useState(false);
+  const [fullPageHtml, setFullPageHtml] = useState<string | null>(null);
+  const [uiConfig, setUiConfig] = useState<FinancialReportUiConfig>(() => {
+    try {
+      const savedStripe = localStorage.getItem('wb_stripe_balance_sheet');
+      const savedSubs = localStorage.getItem('wb_bs_show_subs');
+      const savedPct = localStorage.getItem('wb_bs_show_pct');
+      const savedHideZero = localStorage.getItem('wb_bs_hide_zero');
+      return {
+        enableStripeView: savedStripe === 'true',
+        showSubGroups: savedSubs === null ? true : savedSubs === 'true',
+        showPercentages: savedPct === 'true',
+        hideZeroRows: savedHideZero === 'true',
+      };
+    } catch {
+      return {
+        enableStripeView: false,
+        showSubGroups: true,
+        showPercentages: false,
+        hideZeroRows: false,
+      };
+    }
+  });
 
-  useEffect(() => {
-    async function fetchBalances() {
-      if (!user?.companyId) return;
-      
+  const saveUiConfig = (next: FinancialReportUiConfig) => {
+    setUiConfig(next);
+    try {
+      localStorage.setItem('wb_stripe_balance_sheet', String(next.enableStripeView));
+      localStorage.setItem('wb_bs_show_subs', String(next.showSubGroups));
+      localStorage.setItem('wb_bs_show_pct', String(next.showPercentages));
+      localStorage.setItem('wb_bs_hide_zero', String(next.hideZeroRows));
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const fetchBalances = async (forceRefresh = false) => {
+    if (!user?.companyId) return;
+
+    if (!forceRefresh) {
       const cached = erpService.getCachedData(`balancesheet_${asOnDate}`, user.companyId);
       if (cached) {
         setAssetGroups(cached.assetsFinal || []);
@@ -43,21 +84,39 @@ export function BalanceSheet() {
       } else {
         setLoading(true);
       }
+    } else {
+      setLoading(true);
+    }
 
       try {
-        const [ledgers, vEntries, items, invEntries, groupsData, allVouchers] = await Promise.all([
+        const [ledgers, vEntries, items, invEntries, groupsData] = await Promise.all([
           erpService.getLedgers(user.companyId),
           erpService.getVoucherEntriesByDate(user.companyId, asOnDate),
           erpService.getItems(user.companyId),
           erpService.getInventoryEntriesByDate(user.companyId, '1900-01-01', asOnDate),
           erpService.getLedgerGroups(user.companyId),
-          erpService.getCollection('vouchers', user.companyId)
         ]);
 
-        const voucherMap = (allVouchers || []).reduce((acc: any, v: any) => {
-          acc[v.id] = v;
+        const cachedVouchers = erpService.getCachedCollectionSnapshot('vouchers', user.companyId) || [];
+        const voucherMap: Record<string, any> = cachedVouchers.reduce((acc: any, v: any) => {
+          if (v?.id) acc[v.id] = v;
           return acc;
         }, {});
+
+        const missingVoucherIds = Array.from(
+          new Set(
+            (invEntries || [])
+              .filter((e: any) => !e.v_type && e.voucher_id && !voucherMap[e.voucher_id])
+              .map((e: any) => String(e.voucher_id).trim())
+              .filter(Boolean)
+          )
+        );
+        if (missingVoucherIds.length > 0) {
+          const resolvedVouchers = await erpService.getVouchersByIds(user.companyId, missingVoucherIds);
+          Object.entries(resolvedVouchers || {}).forEach(([id, v]) => {
+            if (v) voucherMap[id] = v;
+          });
+        }
 
         // Enrich inventory entries with voucher data
         const enrichedInv = (invEntries || []).map((e: any) => {
@@ -232,7 +291,9 @@ export function BalanceSheet() {
       } finally {
         setLoading(false);
       }
-    }
+  };
+
+  useEffect(() => {
     fetchBalances();
   }, [asOnDate, user?.companyId]);
 
@@ -540,6 +601,82 @@ export function BalanceSheet() {
   const liabilitiesToRender = liabilityGroups;
   const assetsToRender = assetGroups;
 
+  if (settings.balanceSheetPageUiStyle === 'workbench') {
+    return (
+      <>
+        <BalanceSheetWorkbench
+          asOnDate={asOnDate}
+          onAsOnDateChange={setAsOnDate}
+          loading={loading}
+          liabilityGroups={liabilityGroups}
+          assetGroups={assetGroups}
+          openingBalanceDiff={openingBalanceDiff}
+          finalBalanceValue={finalBalanceValue}
+          uiConfig={uiConfig}
+          isModalOpen={isConfigOpen || !!fullPageHtml}
+          onToggleStripeView={() =>
+            saveUiConfig({ ...uiConfig, enableStripeView: !uiConfig.enableStripeView })
+          }
+          onOpenConfig={() => setIsConfigOpen(true)}
+          onRefresh={() => fetchBalances(true)}
+          onFullPageView={() => setFullPageHtml(buildBalanceSheetHtml())}
+          onPrint={handlePrint}
+          onDownloadPDF={handleDownloadPDF}
+          onDownloadExcel={handleDownloadExcel}
+          onEmailReport={handleEmailReport}
+          onNavigate={navigate}
+        />
+
+        <FinancialReportConfigModal
+          isOpen={isConfigOpen}
+          onClose={() => setIsConfigOpen(false)}
+          config={uiConfig}
+          onSave={saveUiConfig}
+          title={t('finWb.configBalanceSheet')}
+          supportsSubGroups
+        />
+
+        <EnterpriseModal
+          isOpen={!!fullPageHtml}
+          onClose={() => setFullPageHtml(null)}
+          title={t('repWb.fullPagePreviewTitle', {
+            report: t('reports.balanceSheet'),
+            period: formatReportDate(asOnDate, settings.dateFormat),
+          })}
+          size="full"
+          className="h-[90vh]"
+          bodyClassName="p-0 overflow-hidden bg-white"
+          headerExtra={
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handlePrint}
+                className="px-3 py-1.5 text-xs font-bold uppercase border border-border bg-card text-foreground hover:bg-muted rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" /> {t('common.print')}
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadPDF}
+                className="px-3 py-1.5 text-xs font-bold uppercase bg-primary text-primary-foreground hover:opacity-90 rounded-lg flex items-center gap-1.5 transition-opacity cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" /> {t('common.pdf')}
+              </button>
+            </div>
+          }
+        >
+          {fullPageHtml && (
+            <iframe
+              title="Balance Sheet Full Page Preview"
+              srcDoc={fullPageHtml}
+              className="w-full h-full border-0 bg-white"
+            />
+          )}
+        </EnterpriseModal>
+      </>
+    );
+  }
+
   return (
     <div className="flex flex-col h-screen bg-background transition-colors overflow-hidden">
       {/* Fixed Header Section */}
@@ -562,7 +699,7 @@ export function BalanceSheet() {
               onClick={handlePrint}
               disabled={loading}
               className="p-2 bg-card border border-border rounded-lg text-muted-foreground hover:text-foreground transition-colors flex justify-center items-center disabled:opacity-50"
-              title="Print Balance Sheet"
+              title={t('common.print')}
               id="print-btn"
             >
               <Printer className="w-4 h-4" />
@@ -571,10 +708,10 @@ export function BalanceSheet() {
               onClick={handleDownloadExcel}
               disabled={loading}
               className="px-3 py-2 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 transition-colors flex items-center gap-1.5 text-[10px] font-bold uppercase disabled:opacity-50"
-              title="Export Genuine Excel (.xlsx)"
+              title={t('repWb.exportExcelTooltip')}
               id="excel-btn"
             >
-              <FileSpreadsheet className="w-3.5 h-3.5" /> EXCEL
+              <FileSpreadsheet className="w-3.5 h-3.5" /> {t('common.excel')}
             </button>
             <button 
               onClick={handleDownload}
@@ -583,25 +720,25 @@ export function BalanceSheet() {
               title={t('common.downloadCsv')}
               id="csv-btn"
             >
-              <Download className="w-3 h-3" /> CSV
+              <Download className="w-3 h-3" /> {t('common.csv')}
             </button>
             <button 
               onClick={handleDownloadPDF}
               disabled={loading}
               className="px-3 py-2 bg-card border border-border rounded-lg text-muted-foreground hover:text-foreground transition-colors flex items-center gap-2 text-[10px] font-bold uppercase disabled:opacity-50"
-              title="Print to PDF (Save professional financial statement offline)"
+              title={t('repWb.printPdfTooltip')}
               id="pdf-btn"
             >
-              <Download className="w-3 h-3" /> PRINT TO PDF
+              <Download className="w-3 h-3" /> {t('repWb.printToPdfLabel')}
             </button>
             <button 
               onClick={handleEmailReport}
               disabled={loading}
               className="px-3 py-2 bg-card border border-border rounded-lg text-muted-foreground hover:text-foreground transition-colors flex items-center gap-1.5 text-[10px] font-bold uppercase disabled:opacity-50"
-              title="Share Balance Sheet Summary via Email"
+              title={t('repWb.emailShareTooltip')}
               id="email-btn"
             >
-              <Mail className="w-3.5 h-3.5" /> EMAIL
+              <Mail className="w-3.5 h-3.5" /> {t('common.email')}
             </button>
           </div>
         </div>
@@ -661,7 +798,7 @@ export function BalanceSheet() {
                 {openingBalanceDiff > 0 && (
                   <div className="px-4 py-3 border-t border-border/5 mt-4">
                     <div className="flex justify-between items-center bg-rose-500/5 p-2 rounded-lg">
-                      <span className="text-sm text-rose-600 italic font-medium">Difference in opening balances</span>
+                      <span className="text-sm text-rose-600 italic font-medium">{t('reports.differenceInOpening')}</span>
                       <span className="text-sm text-rose-600 font-bold tabular-nums">{formatNumber(Math.abs(openingBalanceDiff))}</span>
                     </div>
                   </div>
@@ -669,7 +806,7 @@ export function BalanceSheet() {
               </div>
 
               <div className="mt-auto px-4 py-3 border-t border-border bg-muted/20 flex justify-between items-center">
-                <span className="text-sm font-black uppercase tracking-tight text-foreground pl-4">Total</span>
+                <span className="text-sm font-black uppercase tracking-tight text-foreground pl-4">{t('common.total')}</span>
                 <span className="text-sm font-black text-foreground tabular-nums border-b-2 border-double border-foreground py-0.5">{formatNumber(finalBalanceValue)}</span>
               </div>
             </div>
@@ -716,7 +853,7 @@ export function BalanceSheet() {
                 {openingBalanceDiff < 0 && (
                   <div className="px-4 py-3 border-t border-border/5 mt-4">
                     <div className="flex justify-between items-center bg-rose-500/5 p-2 rounded-lg">
-                      <span className="text-sm text-rose-600 italic font-medium">Difference in opening balances</span>
+                      <span className="text-sm text-rose-600 italic font-medium">{t('reports.differenceInOpening')}</span>
                       <span className="text-sm text-rose-600 font-bold tabular-nums">{formatNumber(Math.abs(openingBalanceDiff))}</span>
                     </div>
                   </div>
@@ -724,7 +861,7 @@ export function BalanceSheet() {
               </div>
 
               <div className="mt-auto px-4 py-3 border-t border-border bg-muted/20 flex justify-between items-center">
-                <span className="text-sm font-black uppercase tracking-tight text-foreground pl-4">Total</span>
+                <span className="text-sm font-black uppercase tracking-tight text-foreground pl-4">{t('common.total')}</span>
                 <span className="text-sm font-black text-foreground tabular-nums border-b-2 border-double border-foreground py-0.5">{formatNumber(finalBalanceValue)}</span>
               </div>
             </div>

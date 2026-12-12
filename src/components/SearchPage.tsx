@@ -28,7 +28,10 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { useSettings } from '../contexts/SettingsContext';
 import { erpService } from '../services/erpService';
-import { cn } from '../lib/utils';
+import { cn, formatNumber, formatQuantity } from '../lib/utils';
+import { buildReportPrintHtml, executePrint } from '../utils/printUtils';
+import { printToPDF } from '../utils/pdfExportService';
+import { exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
 import { motion, AnimatePresence } from 'motion/react';
 import { SearchWorkbench } from './search/SearchWorkbench';
 
@@ -185,6 +188,12 @@ export default function SearchPage() {
     updateSearchCache({ selectedMatchFilter: filterId });
   };
 
+  const handleResetFilters = () => {
+    setActiveTab('all');
+    setSelectedMatchFilter('all');
+    updateSearchCache({ activeTab: 'all', selectedMatchFilter: 'all' });
+  };
+
   const executeSearch = async (term: string, keepMatchFilter = false) => {
     const trimmed = term.trim();
     if (!trimmed) {
@@ -329,6 +338,135 @@ export default function SearchPage() {
       selectedMatchFilter,
     });
     navigate(`/vouchers/edit/${voucherId}`);
+  };
+
+  const formatExportMetric = (result: SearchResult): string => {
+    const meta = result.metadata || {};
+    if (result.type === 'voucher') {
+      const amt = Number(meta.total_amount ?? meta.grand_total ?? 0);
+      return formatNumber(amt);
+    }
+    if (result.type === 'ledger') {
+      const bal = Number(meta.current_balance ?? meta.opening_balance ?? 0);
+      return `${formatNumber(Math.abs(bal))} ${bal >= 0 ? 'Dr' : 'Cr'}`;
+    }
+    if (result.type === 'item') {
+      const qty = Number(meta.current_stock ?? meta.opening_qty ?? 0);
+      const unit = String(meta.unit || meta.unit_name || 'pcs');
+      return `${formatQuantity(qty, unit)} ${unit}`.trim();
+    }
+    if (result.type === 'employee') {
+      return String(meta.designation || meta.department || '—');
+    }
+    return '—';
+  };
+
+  const searchExportSubtitle = [
+    lastSearchedQuery ? `Query: "${lastSearchedQuery}"` : 'Search Results',
+    activeTab !== 'all' ? `Type: ${activeTab}` : 'All Types',
+    selectedMatchFilter !== 'all' ? `Match: ${selectedMatchFilter}` : null,
+    `${filteredResults.length} records`,
+  ]
+    .filter(Boolean)
+    .join(' | ');
+
+  const buildSearchPrintHtml = () => {
+    return buildReportPrintHtml({
+      title: 'Global Search Results',
+      subtitle: searchExportSubtitle,
+      settings,
+      company,
+      summaryCards: [
+        { label: 'Query', value: lastSearchedQuery || '—' },
+        { label: 'Matching Records', value: String(filteredResults.length) },
+      ],
+      sections: [
+        {
+          columns: [
+            { label: '#', align: 'center', width: '6%' },
+            { label: 'Type', align: 'left', width: '12%' },
+            { label: 'Title / Reference', align: 'left', width: '28%' },
+            { label: 'Details', align: 'left', width: '36%' },
+            { label: 'Amount / Stock', align: 'right', width: '18%' },
+          ],
+          rows: filteredResults.map((r, idx) => {
+            const vDate = r.metadata?.v_date || r.metadata?.date;
+            return {
+              cells: [
+                String(idx + 1),
+                r.type.toUpperCase(),
+                vDate ? `${r.title} (${vDate})` : r.title,
+                r.subtitle || '—',
+                formatExportMetric(r),
+              ],
+            };
+          }),
+        },
+      ],
+    });
+  };
+
+  const handlePrint = () => {
+    if (filteredResults.length === 0) return;
+    executePrint(buildSearchPrintHtml());
+  };
+
+  const handleDownloadPDF = () => {
+    if (filteredResults.length === 0) return;
+    printToPDF({
+      title: 'Global Search Results',
+      subtitle: searchExportSubtitle,
+      fileName: `Search_Results_${(lastSearchedQuery || 'Export').replace(/[^a-zA-Z0-9_-]/g, '_')}`,
+      htmlContent: buildSearchPrintHtml(),
+      settings,
+      company,
+    });
+  };
+
+  const handleExportExcel = () => {
+    if (filteredResults.length === 0) return;
+    const headers = ['#', 'Type', 'Title / Reference', 'Date', 'Details', 'Matched In', 'Amount / Stock'];
+    const rows = filteredResults.map((r, idx) => ({
+      '#': idx + 1,
+      'Type': r.type.toUpperCase(),
+      'Title / Reference': r.title || '',
+      'Date': r.metadata?.v_date || r.metadata?.date || '',
+      'Details': r.subtitle || '',
+      'Matched In': (r.matchBadges || []).map((b) => `${b.label}: ${b.text}`).join('; '),
+      'Amount / Stock': formatExportMetric(r),
+    }));
+
+    exportStructuredExcel({
+      fileName: `Search_Results_${(lastSearchedQuery || 'Export').replace(/[^a-zA-Z0-9_-]/g, '_')}`,
+      sheetName: 'Search Results',
+      title: 'Global Search Results',
+      subtitle: searchExportSubtitle,
+      headers,
+      rows,
+      settings,
+      company,
+    });
+  };
+
+  const handleEmailReport = () => {
+    if (filteredResults.length === 0) return;
+    shareReportViaEmail({
+      title: 'Global Search Results',
+      subtitle: searchExportSubtitle,
+      settings,
+      company,
+      summaryLines: [
+        `Search Query: ${lastSearchedQuery || '—'}`,
+        `Total Matching Records: ${filteredResults.length}`,
+        '',
+        ...filteredResults.slice(0, 15).map(
+          (r, idx) => `${idx + 1}. [${r.type.toUpperCase()}] ${r.title} — ${formatExportMetric(r)}`
+        ),
+        ...(filteredResults.length > 15
+          ? [`... and ${filteredResults.length - 15} more records`]
+          : []),
+      ],
+    });
   };
 
   const getIcon = (type: string) => {
@@ -1033,10 +1171,15 @@ export default function SearchPage() {
       matchCounts={matchCounts}
       onTabSelect={handleTabSelect}
       onMatchFilterSelect={handleMatchFilterSelect}
+      onResetFilters={handleResetFilters}
       onExecuteSearch={executeSearch}
       onClear={handleClear}
       onSelectResult={handleSelect}
       onEditVoucher={handleEditVoucher}
+      onPrint={handlePrint}
+      onDownloadPDF={handleDownloadPDF}
+      onExportExcel={handleExportExcel}
+      onEmailReport={handleEmailReport}
     />
   );
 }

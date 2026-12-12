@@ -25,6 +25,7 @@ import { EditableHeader } from './EditableHeader';
 import { ReportConfigModal } from './ReportConfigModal';
 import { ReportConfig } from '../types';
 import { VoucherContextMenu } from './TableContextMenu';
+import { DaybookWorkbench } from './reports/DaybookWorkbench';
 
 const DEFAULT_CONFIG: ReportConfig = {
   showNarration: false,
@@ -107,7 +108,20 @@ export function Daybook() {
       setGodowns(gData);
       setUsers(uData);
       setLedgers(lData);
-      if (sData?.daybookConfig) setConfig(sData.daybookConfig);
+      let savedStripe: string | null = null;
+      try {
+        savedStripe = localStorage.getItem('wb_stripe_daybook');
+      } catch {
+        // Ignore storage errors
+      }
+      if (sData?.daybookConfig) {
+        setConfig({
+          ...sData.daybookConfig,
+          ...(savedStripe !== null ? { enableStripeView: savedStripe === 'true' } : {}),
+        });
+      } else if (savedStripe !== null) {
+        setConfig((prev) => ({ ...prev, enableStripeView: savedStripe === 'true' }));
+      }
 
       const processed = (vData || []).map(v => ({
         ...v,
@@ -203,12 +217,26 @@ export function Daybook() {
     if (!user?.companyId) return;
     try {
       await erpService.updateSettings(user.companyId, { daybookConfig: newConfig });
+      try {
+        localStorage.setItem('wb_stripe_daybook', String(!!newConfig.enableStripeView));
+      } catch {
+        // Ignore storage errors
+      }
       setConfig(newConfig);
       setIsConfigOpen(false);
       showNotification('Configuration saved', 'success');
     } catch (err) {
       showNotification('Failed to save configuration', 'error');
     }
+  };
+
+  const handleToggleStripeView = (nextVal: boolean) => {
+    try {
+      localStorage.setItem('wb_stripe_daybook', String(nextVal));
+    } catch {
+      // Ignore storage errors
+    }
+    setConfig((prev) => ({ ...prev, enableStripeView: nextVal }));
   };
 
   const getOtherPartyName = (v: any, currentLedgers: any[]) => {
@@ -667,11 +695,54 @@ export function Daybook() {
     showNotification('Opening Email Client...', 'success');
   };
 
+  const isWorkbenchMode = settings.daybookPageUiStyle === 'workbench';
+
   return (
     <div className={cn(
       "flex flex-col h-screen transition-colors overflow-hidden",
-      settings.reportsPageUiStyle === 'modern' ? "bg-muted/30" : "bg-background"
+      !isWorkbenchMode && settings.reportsPageUiStyle === 'modern' ? "bg-muted/30" : "bg-background"
     )}>
+      {isWorkbenchMode ? (
+        <DaybookWorkbench
+          vouchers={vouchers}
+          items={items}
+          godowns={godowns}
+          users={users}
+          config={config}
+          loading={loading}
+          startDate={startDate}
+          endDate={endDate}
+          highlightDates={highlightDates}
+          dateFormat={settings.dateFormat}
+          pageSize={pageSize}
+          isModalOrMenuOpen={isConfigOpen || !!fullPageHtml || contextMenu.isOpen}
+          onStartDateChange={setStartDate}
+          onEndDateChange={setEndDate}
+          onPageSizeChange={setPageSize}
+          onRefresh={() => {
+            fetchVouchers(true);
+            showNotification(t('daybook.refreshedToast'), 'success');
+          }}
+          onOpenConfig={() => setIsConfigOpen(true)}
+          onToggleStripeView={handleToggleStripeView}
+          onFullPageView={handleFullPageView}
+          onPrint={handlePrint}
+          onDownloadExcel={handleDownloadExcel}
+          onDownloadPDF={handleDownloadPDF}
+          onEmailReport={handleEmailReport}
+          onShareWhatsApp={handleShareWhatsApp}
+          onShareEmail={handleShareEmail}
+          onOpenVoucher={(voucherId) => navigate(`/vouchers/view/${voucherId}`)}
+          onOpenContextMenu={(payload) =>
+            setContextMenu({
+              isOpen: true,
+              ...payload,
+            })
+          }
+          getLedgerName={getLedgerName}
+        />
+      ) : (
+        <>
       {/* Fixed Header Section */}
       <div className={cn(
         "flex-none border-b shadow-sm px-4 lg:px-6 py-4 space-y-6 sticky top-0 z-30",
@@ -707,13 +778,13 @@ export function Daybook() {
               type="button"
               onClick={() => {
                 fetchVouchers(true);
-                showNotification('Daybook data refreshed', 'success');
+                showNotification(t('daybook.refreshedToast'), 'success');
               }}
               disabled={loading}
               className="px-3 py-2 bg-card border border-border rounded-lg text-muted-foreground hover:text-foreground transition-colors flex items-center gap-2 text-[10px] font-bold uppercase whitespace-nowrap cursor-pointer"
-              title="Refresh Daybook (Clear cache & fetch fresh)"
+              title={t('daybook.refreshTooltip')}
             >
-              <RotateCw className={cn("w-3 h-3", loading && "animate-spin")} /> REFRESH
+              <RotateCw className={cn("w-3 h-3", loading && "animate-spin")} /> {t('daybook.refreshBtn')}
             </button>
             <button 
               onClick={() => setIsConfigOpen(true)}
@@ -726,22 +797,22 @@ export function Daybook() {
               onClick={handleFullPageView}
               disabled={vouchers.length === 0}
               className="px-3 py-2 bg-card border border-border rounded-lg text-muted-foreground hover:text-foreground transition-colors flex justify-center items-center gap-2 text-[10px] font-bold uppercase whitespace-nowrap disabled:opacity-50"
-              title="Full Page Print Layout Preview"
+              title={t('daybook.fullPageTooltip')}
             >
-              <Eye className="w-3 h-3" /> FULL PAGE VIEW
+              <Eye className="w-3 h-3" /> {t('daybook.fullPageBtn')}
             </button>
             <button 
               onClick={handlePrint}
               disabled={vouchers.length === 0}
               className="px-3 py-2 bg-card border border-border rounded-lg text-muted-foreground hover:text-foreground transition-colors flex justify-center items-center gap-2 text-[10px] font-bold uppercase whitespace-nowrap disabled:opacity-50"
             >
-              <Printer className="w-3 h-3" /> PRINT
+              <Printer className="w-3 h-3" /> {t('common.print')}
             </button>
             <button 
               onClick={handleDownloadExcel}
               disabled={vouchers.length === 0}
               className="px-3 py-2 border border-emerald-200 rounded-lg bg-emerald-50/70 text-emerald-700 hover:bg-emerald-600 hover:text-white transition-colors flex items-center gap-2 disabled:opacity-50 text-[10px] font-bold uppercase whitespace-nowrap"
-              title="Export Excel (.xlsx)"
+              title={t('repWb.exportExcelTooltip')}
             >
               <FileSpreadsheet className="w-3.5 h-3.5" /> {t('common.excel')}
             </button>
@@ -749,29 +820,21 @@ export function Daybook() {
               onClick={handleDownloadPDF}
               disabled={vouchers.length === 0}
               className="px-3 py-2 bg-card border border-border rounded-lg text-muted-foreground hover:text-foreground transition-colors flex items-center gap-2 disabled:opacity-50 text-[10px] font-bold uppercase whitespace-nowrap"
-              title="Print to PDF (Save professional financial statement offline)"
+              title={t('repWb.printPdfTooltip')}
             >
-              <Download className="w-3 h-3" /> PRINT TO PDF
+              <Download className="w-3 h-3" /> {t('repWb.printToPdfLabel')}
             </button>
             <button
               onClick={handleEmailReport}
               disabled={vouchers.length === 0}
               className="px-3 py-2 bg-card border border-border rounded-lg text-muted-foreground hover:text-foreground transition-colors flex items-center gap-2 disabled:opacity-50 text-[10px] font-bold uppercase whitespace-nowrap"
-              title="Share Summary via Email"
+              title={t('repWb.emailShareTooltip')}
             >
-              <Mail className="w-3.5 h-3.5" /> EMAIL
+              <Mail className="w-3.5 h-3.5" /> {t('common.email')}
             </button>
           </div>
         </div>
       </div>
-
-      <ReportConfigModal 
-        isOpen={isConfigOpen}
-        onClose={() => setIsConfigOpen(false)}
-        config={config}
-        onSave={handleSaveConfig}
-        title="Daybook"
-      />
 
       {/* Report Content Section */}
       <div className="flex-1 overflow-y-auto no-scrollbar scroll-smooth">
@@ -790,7 +853,7 @@ export function Daybook() {
                 key={v.id} 
                 className={cn(
                   "p-4 space-y-3 hover:bg-muted/80 transition-colors cursor-pointer group border-l-4 border-transparent hover:border-primary",
-                  config.enableStripeView && idx % 2 !== 0 && "bg-muted/30"
+                  config.enableStripeView && idx % 2 !== 0 && "bg-foreground/[0.06]"
                 )}
                 onClick={() => navigate(`/vouchers/view/${v.id}`)}
                 onContextMenu={(e) => {
@@ -824,7 +887,7 @@ export function Daybook() {
                         });
                       }}
                       className="p-1 text-gray-400 hover:text-foreground rounded"
-                      title="Actions"
+                      title={t('common.actions')}
                     >
                       <MoreVertical className="w-3.5 h-3.5" />
                     </button>
@@ -842,7 +905,7 @@ export function Daybook() {
                       <span className="text-[9px] text-gray-500 italic">({v.narration})</span>
                     )}
                     {config.showEnteredBy && (
-                      <span className="text-[8px] text-gray-400 uppercase">{t('common.providedBy')}: {users.find(u => u.uid === v.createdBy)?.displayName || 'System'}</span>
+                      <span className="text-[8px] text-gray-400 uppercase">{t('common.providedBy')}: {users.find(u => u.uid === v.createdBy)?.displayName || t('daybook.systemUser')}</span>
                     )}
                     <span className="text-[10px] text-muted-foreground tabular-nums">{formatVoucherNo(v.v_no || v.reference_no)}{(v.serial_no || v.auto_serial_no) ? ` / SN:${v.serial_no || v.auto_serial_no}` : ''}</span>
                   </div>
@@ -874,8 +937,8 @@ export function Daybook() {
                   <th className="px-4 lg:px-6 py-4 font-medium border-b border-border sticky top-0 align-middle">{t('common.date')}</th>
                   <th className="px-4 lg:px-6 py-4 font-medium border-b border-border sticky top-0 align-middle">{t('common.particulars')}</th>
                   <th className="px-4 lg:px-6 py-4 font-medium uppercase border-b border-border sticky top-0 align-middle">{t('common.vchType')}</th>
-                  <th className="px-4 lg:px-6 py-4 font-medium uppercase border-b border-border sticky top-0 align-middle">Ref No</th>
-                  <th className="px-4 lg:px-6 py-4 font-medium uppercase border-b border-border sticky top-0 align-middle">Serial No</th>
+                  <th className="px-4 lg:px-6 py-4 font-medium uppercase border-b border-border sticky top-0 align-middle">{t('wb.refNo')}</th>
+                  <th className="px-4 lg:px-6 py-4 font-medium uppercase border-b border-border sticky top-0 align-middle">{t('wb.serialNo')}</th>
                   <th className="px-4 lg:px-6 py-4 font-medium uppercase text-right border-b border-border sticky top-0 align-middle">{t('common.amount')}</th>
                   <th className="px-4 lg:px-6 py-4 font-medium uppercase text-right border-b border-border sticky top-0 align-middle">{t('common.share')}</th>
                 </tr>
@@ -888,7 +951,7 @@ export function Daybook() {
                     <tr 
                       className={cn(
                         "border-b border-border/50 hover:bg-muted/80 cursor-pointer group transition-colors border-l-4 border-transparent hover:border-primary",
-                        config.enableStripeView && idx % 2 !== 0 && "bg-muted/30"
+                        config.enableStripeView && idx % 2 !== 0 && "bg-foreground/[0.06]"
                       )}
                       onClick={() => navigate(`/vouchers/view/${v.id}`)}
                       onContextMenu={(e) => {
@@ -921,7 +984,7 @@ export function Daybook() {
                             <span className="text-[9px] text-gray-500 italic">({v.narration})</span>
                           )}
                           {config.showEnteredBy && (
-                            <span className="text-[8px] text-gray-400 uppercase">{t('common.providedBy')}: {users.find(u => u.uid === v.createdBy)?.displayName || 'System'}</span>
+                            <span className="text-[8px] text-gray-400 uppercase">{t('common.providedBy')}: {users.find(u => u.uid === v.createdBy)?.displayName || t('daybook.systemUser')}</span>
                           )}
                         </div>
                       </td>
@@ -936,14 +999,14 @@ export function Daybook() {
                           <button 
                             onClick={(e) => { e.stopPropagation(); handleShareWhatsApp(v); }}
                             className="p-1.5 text-emerald-500 hover:bg-emerald-500/10 rounded transition-colors"
-                            title="Share via WhatsApp"
+                            title={t('wb.whatsappShare')}
                           >
                             <MessageCircle className="w-3.5 h-3.5" />
                           </button>
                           <button 
                             onClick={(e) => { e.stopPropagation(); handleShareEmail(v); }}
                             className="p-1.5 text-blue-500 hover:bg-blue-500/10 rounded transition-colors"
-                            title="Share via Email"
+                            title={t('wb.emailShare')}
                           >
                             <Mail className="w-3.5 h-3.5" />
                           </button>
@@ -961,7 +1024,7 @@ export function Daybook() {
                               });
                             }}
                             className="p-1.5 text-gray-400 hover:text-foreground hover:bg-muted rounded transition-colors"
-                            title="More Actions (Right-click)"
+                            title={t('daybook.moreActionsTitle')}
                           >
                             <MoreVertical className="w-3.5 h-3.5" />
                           </button>
@@ -990,7 +1053,7 @@ export function Daybook() {
                                 <tr key={iIdx} className="border-b border-border/10 last:border-0">
                                   <td className="py-1 align-middle">
                                     <div className="flex flex-col">
-                                      <span>{items.find(i => i.id === item.item_id)?.name || 'Unknown Item'}</span>
+                                      <span>{items.find(i => i.id === item.item_id)?.name || t('daybook.unknownItem')}</span>
                                       {config.showStockDescriptions && item.description && (
                                         <span className="text-[9px] italic text-gray-400">{item.description}</span>
                                       )}
@@ -1022,10 +1085,13 @@ export function Daybook() {
             <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-4 py-3 bg-muted/30 border-t border-border mt-4 rounded-xl">
               <div className="flex items-center gap-2 text-xs text-muted-foreground tabular-nums">
                 <span>
-                  Showing <strong className="text-foreground">{Math.min((currentPage - 1) * pageSize + 1, vouchers.length)}</strong> to <strong className="text-foreground">{Math.min(currentPage * pageSize, vouchers.length)}</strong> of <strong className="text-foreground">{vouchers.length}</strong> vouchers
+                  {t('wb.showingRows')
+                    .replace('{from}', String(Math.min((currentPage - 1) * pageSize + 1, vouchers.length)))
+                    .replace('{to}', String(Math.min(currentPage * pageSize, vouchers.length)))
+                    .replace('{total}', String(vouchers.length))}
                 </span>
                 <div className="flex items-center gap-1.5 ml-2 border-l border-border pl-3">
-                  <span className="text-[10px] uppercase font-sans">Rows:</span>
+                  <span className="text-[10px] uppercase font-sans">{t('wb.rowsPerPage')}:</span>
                   <select
                     value={pageSize}
                     onChange={(e) => {
@@ -1050,7 +1116,7 @@ export function Daybook() {
                   }}
                   disabled={currentPage === 1}
                   className="p-1.5 rounded border border-border bg-background hover:bg-muted text-foreground disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors shadow-xs"
-                  title="Previous Page"
+                  title={t('wb.previousPage')}
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
@@ -1097,7 +1163,7 @@ export function Daybook() {
                   }}
                   disabled={currentPage === totalPages}
                   className="p-1.5 rounded border border-border bg-background hover:bg-muted text-foreground disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors shadow-xs"
-                  title="Next Page"
+                  title={t('wb.nextPage')}
                 >
                   <ChevronRight className="w-4 h-4" />
                 </button>
@@ -1108,6 +1174,18 @@ export function Daybook() {
           )}
         </div>
       </div>
+      </div>
+        </>
+      )}
+
+      <ReportConfigModal
+        isOpen={isConfigOpen}
+        onClose={() => setIsConfigOpen(false)}
+        config={config}
+        onSave={handleSaveConfig}
+        title={t('nav.daybook')}
+      />
+
       <VoucherContextMenu
         isOpen={contextMenu.isOpen}
         position={contextMenu.position}
@@ -1123,7 +1201,10 @@ export function Daybook() {
       <EnterpriseModal
         isOpen={!!fullPageHtml}
         onClose={() => setFullPageHtml(null)}
-        title={`Full Page Preview — Daybook (${daybookPeriodSubtitle})`}
+        title={t('repWb.fullPagePreviewTitle', {
+          report: t('nav.daybook'),
+          period: daybookPeriodSubtitle,
+        })}
         size="full"
         className="h-[90vh]"
         bodyClassName="p-0 overflow-hidden bg-white"
@@ -1141,7 +1222,7 @@ export function Daybook() {
               onClick={handleDownloadPDF}
               className="px-3 py-1.5 text-xs font-bold uppercase bg-primary text-primary-foreground hover:opacity-90 rounded-lg flex items-center gap-1.5 transition-opacity cursor-pointer"
             >
-              <Download className="w-3.5 h-3.5" /> PDF
+              <Download className="w-3.5 h-3.5" /> {t('common.pdf')}
             </button>
           </div>
         }
@@ -1155,6 +1236,5 @@ export function Daybook() {
         )}
       </EnterpriseModal>
     </div>
-  </div>
-);
+  );
 }

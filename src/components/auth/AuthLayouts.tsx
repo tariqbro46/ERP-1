@@ -91,31 +91,71 @@ export const AUTH_TEMPLATE_OPTIONS = [
   }
 ];
 
-export function HomeButton({ onClick }: { onClick?: () => void }) {
+export function HomeButton({
+  onClick,
+  tone = 'semantic',
+}: {
+  onClick?: () => void;
+  tone?: 'light' | 'dark' | 'semantic';
+}) {
+  const { t } = useLanguage();
   return (
     <button
       type="button"
       id="auth-home-btn"
       onClick={onClick}
-      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 hover:text-slate-900 text-xs font-semibold shadow-sm transition-all active:scale-[0.98] cursor-pointer mb-6"
-      title="Go to Home landing page"
+      className={cn(
+        'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold shadow-2xs transition-colors active:scale-[0.98] cursor-pointer mb-6',
+        tone === 'light'
+          ? 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700 hover:text-slate-900'
+          : tone === 'dark'
+          ? 'border-white/15 bg-slate-900/80 hover:bg-slate-800 text-slate-100 backdrop-blur-sm'
+          : 'border-border bg-card hover:bg-muted text-foreground'
+      )}
+      title={t('nav.home')}
     >
-      <Home className="w-3.5 h-3.5 text-slate-600" />
-      <span>Home</span>
+      <Home
+        className={cn(
+          'w-3.5 h-3.5',
+          tone === 'light'
+            ? 'text-slate-600'
+            : tone === 'dark'
+            ? 'text-slate-300'
+            : 'text-muted-foreground'
+        )}
+      />
+      <span>{t('nav.home')}</span>
     </button>
   );
 }
 
-export function GoogleButton({ onClick, loading, text }: { onClick?: () => void; loading?: boolean; text?: string }) {
+export function GoogleButton({
+  onClick,
+  loading,
+  text,
+  tone = 'semantic',
+}: {
+  onClick?: () => void;
+  loading?: boolean;
+  text?: string;
+  tone?: 'light' | 'dark' | 'semantic';
+}) {
   return (
     <button
       type="button"
       onClick={onClick}
       disabled={loading}
       id="google-auth-btn"
-      className="w-full flex items-center justify-center gap-2.5 py-2.5 px-4 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-[13px] font-semibold transition-all duration-150 shadow-[0_1px_2px_rgba(0,0,0,0.04)] active:scale-[0.99] disabled:opacity-50 cursor-pointer"
+      className={cn(
+        'w-full flex items-center justify-center gap-2.5 py-2.5 px-4 rounded-lg border text-[13px] font-semibold transition-colors duration-150 shadow-2xs active:scale-[0.99] disabled:opacity-50 cursor-pointer',
+        tone === 'light'
+          ? 'border-slate-200 bg-white hover:bg-slate-50 text-slate-800'
+          : tone === 'dark'
+          ? 'border-white/15 bg-white/10 hover:bg-white/15 text-white'
+          : 'border-border bg-background hover:bg-muted text-foreground'
+      )}
     >
-      <svg className="w-4 h-4 shrink-0" viewBox="0 24 24" width="16" height="16">
+      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" width="16" height="16">
         <path
           fill="#4285F4"
           d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
@@ -133,33 +173,90 @@ export function GoogleButton({ onClick, loading, text }: { onClick?: () => void;
           d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
         />
       </svg>
-      <span>{text || "Continue with Google"}</span>
+      <span>{text || 'Continue with Google'}</span>
     </button>
   );
 }
 
-export function SSOButton({ onClick, text }: { onClick?: () => void; text?: string }) {
+export function SSOButton({
+  onClick,
+  text,
+  tone = 'semantic',
+}: {
+  onClick?: () => void;
+  text?: string;
+  tone?: 'light' | 'dark' | 'semantic';
+}) {
   return (
     <button
       type="button"
       onClick={onClick}
       id="sso-auth-btn"
-      className="w-full flex items-center justify-center gap-2.5 py-2.5 px-4 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-[13px] font-semibold transition-all duration-150 shadow-[0_1px_2px_rgba(0,0,0,0.04)] active:scale-[0.99] cursor-pointer"
+      className={cn(
+        'w-full flex items-center justify-center gap-2.5 py-2.5 px-4 rounded-lg border text-[13px] font-semibold transition-colors duration-150 shadow-2xs active:scale-[0.99] cursor-pointer',
+        tone === 'light'
+          ? 'border-slate-200 bg-white hover:bg-slate-50 text-slate-800'
+          : tone === 'dark'
+          ? 'border-white/15 bg-white/10 hover:bg-white/15 text-white'
+          : 'border-border bg-background hover:bg-muted text-foreground'
+      )}
     >
-      <KeyRound className="w-3.5 h-3.5 text-slate-600 rotate-45" />
-      <span>{text || "Continue with SSO"}</span>
+      <KeyRound
+        className={cn(
+          'w-3.5 h-3.5 rotate-45',
+          tone === 'light'
+            ? 'text-slate-600'
+            : tone === 'dark'
+            ? 'text-slate-300'
+            : 'text-muted-foreground'
+        )}
+      />
+      <span>{text || 'Continue with SSO'}</span>
     </button>
   );
 }
 
-export function SoftrDivider({ text }: { text?: string }) {
+export function SoftrDivider({
+  text,
+  tone = 'semantic',
+}: {
+  text?: string;
+  tone?: 'light' | 'dark' | 'semantic';
+}) {
   return (
     <div className="relative flex py-2.5 items-center">
-      <div className="flex-grow border-t border-slate-200"></div>
-      <span className="flex-shrink mx-3 text-[10px] font-medium uppercase tracking-wider text-slate-400">
-        {text || "OR"}
+      <div
+        className={cn(
+          'flex-grow border-t',
+          tone === 'light'
+            ? 'border-slate-200'
+            : tone === 'dark'
+            ? 'border-white/15'
+            : 'border-border'
+        )}
+      />
+      <span
+        className={cn(
+          'flex-shrink mx-3 text-[10px] font-medium uppercase tracking-wider',
+          tone === 'light'
+            ? 'text-slate-400'
+            : tone === 'dark'
+            ? 'text-slate-400'
+            : 'text-muted-foreground'
+        )}
+      >
+        {text || 'OR'}
       </span>
-      <div className="flex-grow border-t border-slate-200"></div>
+      <div
+        className={cn(
+          'flex-grow border-t',
+          tone === 'light'
+            ? 'border-slate-200'
+            : tone === 'dark'
+            ? 'border-white/15'
+            : 'border-border'
+        )}
+      />
     </div>
   );
 }
@@ -301,7 +398,7 @@ export function SoftrAuthLayout({
       <div className="w-full lg:w-[48%] xl:w-[46%] min-h-screen flex flex-col justify-between p-6 sm:p-10 md:p-14 lg:p-16 xl:p-20 bg-white z-10">
         <div className="w-full max-w-[360px] mx-auto my-auto py-6">
           {/* Top Left Home button */}
-          <HomeButton onClick={onBackToHome} />
+          <HomeButton onClick={onBackToHome} tone="light" />
 
           {/* App Identity Brand Logo */}
           <div className="flex items-center gap-2.5 mb-8">
@@ -338,15 +435,16 @@ export function SoftrAuthLayout({
 
           {/* Social Auth Buttons */}
           <div className="space-y-2.5 mb-4">
-            <GoogleButton onClick={onGoogleSignIn} loading={googleLoading} text={googleButtonText} />
+            <GoogleButton onClick={onGoogleSignIn} loading={googleLoading} text={googleButtonText} tone="light" />
             <SSOButton 
               onClick={() => showNotification(`Single Sign-On (SSO) is available for Enterprise workspaces. Contact ${DEFAULT_APP_BRANDING.supportEmail} for setup.`, "info")} 
-              text={ssoButtonText} 
+              text={ssoButtonText}
+              tone="light"
             />
           </div>
 
           {/* OR Divider */}
-          <SoftrDivider text={dividerText} />
+          <SoftrDivider text={dividerText} tone="light" />
 
           {/* Form Body (Inputs & Sign in button) */}
           <div className="mt-4">
@@ -470,7 +568,7 @@ export function SoftrSplitAuthLayout({
     <div className="min-h-screen w-full flex items-center justify-center p-4 sm:p-6 bg-[#f8fafc] text-slate-900 font-sans relative">
       {/* Absolute Home button */}
       <div className="absolute top-6 left-6 z-20">
-        <HomeButton onClick={onBackToHome} />
+        <HomeButton onClick={onBackToHome} tone="light" />
       </div>
 
       <div className="w-full max-w-[420px] bg-white rounded-2xl p-8 sm:p-10 shadow-[0_10px_30px_rgba(0,0,0,0.05)] border border-slate-200/80 mt-8">
@@ -498,10 +596,10 @@ export function SoftrSplitAuthLayout({
         </div>
 
         <div className="space-y-2 mb-4">
-          <GoogleButton onClick={onGoogleSignIn} loading={googleLoading} text={googleButtonText} />
+          <GoogleButton onClick={onGoogleSignIn} loading={googleLoading} text={googleButtonText} tone="light" />
         </div>
 
-        <SoftrDivider />
+        <SoftrDivider tone="light" />
 
         <div className="mt-4">{children}</div>
 
@@ -560,7 +658,7 @@ export function ClassicSplitAuthLayout({
         />
         <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/30 to-transparent" />
         <div className="absolute top-8 left-8 z-20">
-          <HomeButton onClick={onBackToHome} />
+          <HomeButton onClick={onBackToHome} tone="dark" />
         </div>
         <div className="absolute bottom-12 left-12 right-12 text-white">
           <h2 
@@ -635,7 +733,7 @@ export function GlassAuthLayout({
   return (
     <div className="min-h-screen w-full flex items-center justify-center p-6 bg-[#090d16] text-white relative overflow-hidden">
       <div className="absolute top-6 left-6 z-20">
-        <HomeButton onClick={onBackToHome} />
+        <HomeButton onClick={onBackToHome} tone="dark" />
       </div>
       <div className="absolute top-1/4 -left-20 w-96 h-96 bg-blue-600/20 rounded-full blur-3xl" />
       <div className="absolute bottom-1/4 -right-20 w-96 h-96 bg-indigo-600/20 rounded-full blur-3xl" />
@@ -649,7 +747,7 @@ export function GlassAuthLayout({
         {children}
 
         <div className="mt-6 text-center text-xs text-slate-400">
-          <button onClick={onToggle} className="text-blue-400 hover:underline cursor-pointer">
+          <button type="button" onClick={onToggle} className="text-blue-400 hover:underline cursor-pointer">
             {isRegister ? "Already have an account? Sign in" : "Need an account? Sign up"}
           </button>
         </div>
@@ -670,18 +768,18 @@ export function EnterpriseAuthLayout({
   children
 }: AuthLayoutProps) {
   return (
-    <div className="min-h-screen w-full flex flex-col justify-between bg-slate-100 dark:bg-slate-900 text-foreground p-6">
+    <div className="min-h-screen w-full flex flex-col justify-between bg-background text-foreground p-6">
       <div className="w-full max-w-md mx-auto my-auto bg-card border border-border p-8 rounded-xl shadow-sm">
-        <div className="mb-4">
-          <HomeButton onClick={onBackToHome} />
+        <div className="mb-2">
+          <HomeButton onClick={onBackToHome} tone="semantic" />
         </div>
         <div className="mb-6">
-          <h1 className="text-xl font-bold">{title}</h1>
+          <h1 className="text-xl font-bold text-foreground">{title}</h1>
           {subtitle && <p className="text-xs text-muted-foreground mt-1">{subtitle}</p>}
         </div>
         {children}
         <div className="mt-6 text-center text-xs text-muted-foreground">
-          <button onClick={onToggle} className="font-semibold text-primary hover:underline cursor-pointer">
+          <button type="button" onClick={onToggle} className="font-semibold text-primary hover:underline cursor-pointer">
             {isRegister ? "Back to Login" : "Create New Enterprise Account"}
           </button>
         </div>

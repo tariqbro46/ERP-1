@@ -13,6 +13,8 @@ import { exportToCSV, exportStructuredExcel, shareReportViaEmail } from '../util
 import { formatDate as formatReportDate } from '../utils/dateUtils';
 import { DateInput } from './DateInput';
 import { EditableHeader } from './EditableHeader';
+import { EnterpriseModal } from './ui/EnterpriseModal';
+import { RatioAnalysisWorkbench } from './reports/RatioAnalysisWorkbench';
 
 export function RatioAnalysis() {
   const navigate = useNavigate();
@@ -27,12 +29,31 @@ export function RatioAnalysis() {
     const now = new Date();
     return new Date(now.getFullYear(), now.getMonth() + 1, 0).toLocaleDateString('en-CA');
   });
+  const [fullPageHtml, setFullPageHtml] = useState<string | null>(null);
+  const [enableStripeView, setEnableStripeView] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('wb_stripe_ratio_analysis') === 'true';
+    } catch {
+      return false;
+    }
+  });
 
-  useEffect(() => {
-    async function fetchAnalysisData() {
-      if (!user?.companyId) return;
-      setLoading(true);
+  const toggleStripeView = () => {
+    setEnableStripeView((prev) => {
+      const next = !prev;
       try {
+        localStorage.setItem('wb_stripe_ratio_analysis', String(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const fetchAnalysisData = async () => {
+    if (!user?.companyId) return;
+    setLoading(true);
+    try {
         const [ledgers, vEntries, items, invEntries, vouchers] = await Promise.all([
           erpService.getLedgers(user.companyId),
           erpService.getVoucherEntriesByDate(user.companyId, asOnDate),
@@ -331,7 +352,9 @@ export function RatioAnalysis() {
       } finally {
         setLoading(false);
       }
-    }
+  };
+
+  useEffect(() => {
     fetchAnalysisData();
   }, [user?.companyId, asOnDate, settings.financialYearStart]);
 
@@ -491,10 +514,75 @@ export function RatioAnalysis() {
 
   const activeData = data || { groups: [], ratios: [] };
 
+  if (settings.ratioAnalysisPageUiStyle === 'workbench') {
+    return (
+      <>
+        <RatioAnalysisWorkbench
+          asOnDate={asOnDate}
+          onAsOnDateChange={setAsOnDate}
+          loading={loading}
+          groups={activeData.groups}
+          ratios={activeData.ratios}
+          showExplanation={showExplanation}
+          onToggleExplanation={() => setShowExplanation((prev) => !prev)}
+          viewVertical={viewVertical}
+          onToggleVertical={() => setViewVertical((prev) => !prev)}
+          enableStripeView={enableStripeView}
+          onToggleStripeView={toggleStripeView}
+          isModalOpen={!!fullPageHtml}
+          onRefresh={fetchAnalysisData}
+          onFullPageView={() => data && setFullPageHtml(buildRatioAnalysisPrintHtml())}
+          onPrint={handlePrint}
+          onDownloadPDF={handleDownloadPDF}
+          onDownloadExcel={handleDownloadExcel}
+          onEmailReport={handleEmailReport}
+        />
+
+        <EnterpriseModal
+          isOpen={!!fullPageHtml}
+          onClose={() => setFullPageHtml(null)}
+          title={t('repWb.fullPagePreviewTitle', {
+            report: t('nav.ratioAnalysis'),
+            period: asOnSubtitle,
+          })}
+          size="full"
+          className="h-[90vh]"
+          bodyClassName="p-0 overflow-hidden bg-white"
+          headerExtra={
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handlePrint}
+                className="px-3 py-1.5 text-xs font-bold uppercase border border-border bg-card text-foreground hover:bg-muted rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" /> {t('common.print')}
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadPDF}
+                className="px-3 py-1.5 text-xs font-bold uppercase bg-primary text-primary-foreground hover:opacity-90 rounded-lg flex items-center gap-1.5 transition-opacity cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" /> {t('common.pdf')}
+              </button>
+            </div>
+          }
+        >
+          {fullPageHtml && (
+            <iframe
+              title="Ratio Analysis Full Page Preview"
+              srcDoc={fullPageHtml}
+              className="w-full h-full border-0 bg-white"
+            />
+          )}
+        </EnterpriseModal>
+      </>
+    );
+  }
+
   const renderGroups = () => (
     <div className="flex flex-col">
       <div className="bg-muted px-4 py-2.5 border-b border-border flex justify-between items-center">
-        <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Principal Groups</span>
+        <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider">{t('repWb.principalGroups')}</span>
       </div>
       <div className="flex-1 divide-y divide-border/40">
         {activeData.groups.map((group: any) => (
@@ -528,7 +616,7 @@ export function RatioAnalysis() {
   const renderRatios = () => (
     <div className={cn("flex flex-col", viewVertical ? "" : "bg-muted/5")}>
       <div className="bg-muted px-4 py-2.5 border-b border-border flex justify-between items-center">
-        <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Principal Ratios</span>
+        <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider">{t('repWb.principalRatios')}</span>
       </div>
       <div className="flex-1 divide-y divide-border/40">
         {activeData.ratios.map((ratio: any) => (
@@ -545,7 +633,7 @@ export function RatioAnalysis() {
               <span className="text-[13px] font-bold text-foreground tabular-nums shrink-0">
                 {ratio.type === 'ratio' ? `${ratio.value.toFixed(2)} : 1` : 
                  ratio.type === 'percent' ? `${ratio.value.toFixed(2)} %` : 
-                 `${ratio.value.toFixed(2)} days`}
+                 `${ratio.value.toFixed(2)} ${t('repWb.daysUnit')}`}
               </span>
             </div>
           </div>
@@ -572,29 +660,29 @@ export function RatioAnalysis() {
               onClick={() => setShowExplanation(!showExplanation)}
               className={cn("px-3 py-2 rounded-lg border flex items-center gap-1.5 text-[11px] font-semibold transition-colors", showExplanation ? "bg-primary text-primary-foreground border-primary" : "bg-card border-border text-muted-foreground hover:text-foreground hover:bg-muted")}
             >
-              <Info className="w-3.5 h-3.5" /> {showExplanation ? 'Hide Explanation' : 'Show Explanation'}
+              <Info className="w-3.5 h-3.5" /> {showExplanation ? t('repWb.hideExplanation') : t('repWb.showExplanationBtn')}
             </button>
             <button 
               onClick={() => setViewVertical(!viewVertical)}
               className={cn("px-3 py-2 rounded-lg border flex items-center gap-1.5 text-[11px] font-semibold transition-colors", viewVertical ? "bg-primary text-primary-foreground border-primary" : "bg-card border-border text-muted-foreground hover:text-foreground hover:bg-muted")}
             >
-              <BarChart2 className="w-3.5 h-3.5" /> {viewVertical ? 'Standard View' : 'Vertical Analysis'}
+              <BarChart2 className="w-3.5 h-3.5" /> {viewVertical ? t('repWb.standardView') : t('repWb.verticalAnalysis')}
             </button>
             <button
               onClick={handleDownloadExcel}
               disabled={loading || !data}
               className="px-3 py-2 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-600 hover:text-white transition-colors flex items-center gap-1.5 text-[11px] font-semibold disabled:opacity-50"
-              title="Export Excel (.xlsx)"
+              title={t('repWb.exportExcelTooltip')}
             >
-              <FileSpreadsheet className="w-3.5 h-3.5" /> EXCEL
+              <FileSpreadsheet className="w-3.5 h-3.5" /> {t('common.excel')}
             </button>
             <button
               onClick={handleDownloadCSV}
               disabled={loading || !data}
               className="px-3 py-2 rounded-lg bg-card border border-border text-muted-foreground hover:text-foreground hover:bg-muted transition-colors flex items-center gap-1.5 text-[11px] font-semibold disabled:opacity-50"
-              title="Export CSV"
+              title={t('common.downloadCsv')}
             >
-              <Download className="w-3.5 h-3.5" /> CSV
+              <Download className="w-3.5 h-3.5" /> {t('common.csv')}
             </button>
             <button 
               onClick={handlePrint}
@@ -608,17 +696,17 @@ export function RatioAnalysis() {
               onClick={handleDownloadPDF}
               disabled={loading || !data}
               className="px-3.5 py-2 rounded-lg bg-primary text-primary-foreground border border-primary hover:bg-primary/90 transition-colors flex items-center gap-1.5 text-[11px] font-semibold shadow-xs disabled:opacity-50"
-              title="Print to PDF"
+              title={t('repWb.printPdfTooltip')}
             >
-              <Download className="w-3.5 h-3.5" /> PDF
+              <Download className="w-3.5 h-3.5" /> {t('common.pdf')}
             </button>
             <button
               onClick={handleEmailReport}
               disabled={loading || !data}
               className="px-3 py-2 rounded-lg bg-card border border-border text-muted-foreground hover:text-foreground hover:bg-muted transition-colors flex items-center gap-1.5 text-[11px] font-semibold disabled:opacity-50"
-              title="Share Summary via Email"
+              title={t('repWb.emailShareTooltip')}
             >
-              <Mail className="w-3.5 h-3.5" /> Email
+              <Mail className="w-3.5 h-3.5" /> {t('common.email')}
             </button>
           </div>
         </div>

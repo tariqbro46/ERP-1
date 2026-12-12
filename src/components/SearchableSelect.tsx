@@ -20,8 +20,10 @@ interface SearchableSelectProps {
   tabIndex?: number;
   allowCustom?: boolean;
   onFocus?: () => void;
+  onKeyDown?: (e: React.KeyboardEvent<HTMLInputElement>) => void;
   compact?: boolean;
   fieldSize?: 'small' | 'semi-compact' | 'medium' | 'large';
+  fallbackLabel?: string;
 }
 
 export function SearchableSelect({
@@ -36,8 +38,10 @@ export function SearchableSelect({
   tabIndex,
   allowCustom = false,
   onFocus,
+  onKeyDown,
   compact = false,
-  fieldSize
+  fieldSize,
+  fallbackLabel
 }: SearchableSelectProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
@@ -47,7 +51,11 @@ export function SearchableSelect({
 
   const listRef = useRef<HTMLDivElement>(null);
 
-  const selectedOption = options.find(opt => opt.id === value) || (allowCustom && value ? { id: value, name: value } : null);
+  const matchedOption = options.find(opt => opt.id === value);
+  const selectedOption =
+    matchedOption ||
+    (allowCustom && value ? { id: value, name: value } : null) ||
+    (fallbackLabel ? { id: value || fallbackLabel, name: fallbackLabel } : null);
 
   useEffect(() => {
     if (isOpen && activeIndex >= 0 && listRef.current) {
@@ -68,13 +76,28 @@ export function SearchableSelect({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleDocEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        (event as any).stopImmediatePropagation?.();
+        setIsOpen(false);
+        inputRef.current?.focus({ preventScroll: true });
+      }
+    };
+    window.addEventListener('keydown', handleDocEscape, true);
+    return () => window.removeEventListener('keydown', handleDocEscape, true);
+  }, [isOpen]);
+
   // Sync search term with selected value when not open
   useEffect(() => {
     if (!isOpen) {
       setSearchTerm(selectedOption ? selectedOption.name : '');
       setActiveIndex(-1);
     }
-  }, [selectedOption, isOpen]);
+  }, [selectedOption?.id, selectedOption?.name, isOpen]);
 
   const filteredOptions = options.filter(opt =>
     opt.name.toLowerCase().includes(searchTerm.toLowerCase())
@@ -95,11 +118,13 @@ export function SearchableSelect({
     if (onFocus) onFocus();
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (!isOpen) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         setIsOpen(true);
+        return;
       }
+      onKeyDown?.(e);
       return;
     }
 
@@ -115,18 +140,35 @@ export function SearchableSelect({
       if (activeIndex >= 0 && activeIndex < totalOptions) {
         e.preventDefault();
         handleSelect(filteredOptions[activeIndex].id, filteredOptions[activeIndex].name);
+        onKeyDown?.(e);
       } else if (allowCustom && searchTerm) {
         e.preventDefault();
         handleSelect(searchTerm, searchTerm);
+        onKeyDown?.(e);
+      } else if (
+        totalOptions > 0 &&
+        searchTerm.trim() !== '' &&
+        searchTerm.trim().toLowerCase() !== (selectedOption?.name || '').trim().toLowerCase()
+      ) {
+        e.preventDefault();
+        handleSelect(filteredOptions[0].id, filteredOptions[0].name);
+        onKeyDown?.(e);
+      } else {
+        setIsOpen(false);
+        onKeyDown?.(e);
       }
     } else if (e.key === 'Tab') {
       if (isOpen && activeIndex >= 0 && filteredOptions.length > 0) {
-        // e.preventDefault(); // Don't prevent default, we want to move to next field AFTER selection
         onChange(filteredOptions[activeIndex].id);
-        setIsOpen(false);
       }
-    } else if (e.key === 'Escape') {
       setIsOpen(false);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      (e.nativeEvent as any)?.stopImmediatePropagation?.();
+      setIsOpen(false);
+    } else {
+      onKeyDown?.(e);
     }
   };
 
@@ -147,7 +189,11 @@ export function SearchableSelect({
   };
 
   return (
-    <div className={cn("relative w-full", className)} ref={containerRef}>
+    <div
+      className={cn("relative w-full", className)}
+      ref={containerRef}
+      data-searchable-select-open={isOpen ? "true" : undefined}
+    >
       <div className="relative flex items-center group">
         <div className={cn(
           "absolute top-1/2 -translate-y-1/2 pointer-events-none flex items-center justify-center text-muted-foreground group-focus-within:text-primary transition-colors", 

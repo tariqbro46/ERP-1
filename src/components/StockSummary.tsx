@@ -1,9 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import { Package, Search, Printer, Download, ChevronDown, ChevronRight, Loader2, Filter, MapPin, Activity, AlertTriangle, X, Calendar, FileSpreadsheet, Mail } from 'lucide-react';
 import { exportToCSV, exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
 import { formatDate as formatReportDate } from '../utils/dateUtils';
-import { erpService } from '../services/erpService';
+import { erpService, deduplicateByName } from '../services/erpService';
 import { useAuth } from '../contexts/AuthContext';
 import { cn, formatNumber, formatQuantity, ensureDate, parseEntryDate, getMovementType, formatToYMD, compareInventorySequence } from '../lib/utils';
 import { SkeletonLoader } from './SkeletonLoader';
@@ -11,11 +11,18 @@ import { QuickItemModal } from './QuickItemModal';
 import { useNotification } from '../contexts/NotificationContext';
 import { useSettings } from '../contexts/SettingsContext';
 import { useLanguage } from '../contexts/LanguageContext';
+import { useCacheSync } from '../hooks/useCacheSync';
 import { DateInput } from './DateInput';
 import { buildReportPrintHtml, executePrint } from '../utils/printUtils';
 import { printToPDF } from '../utils/pdfExportService';
 import { resolveCompanyLegalIdentity, sanitizeAssetUrl } from '../constants/appIdentity';
 import { ResilientImage } from './ImageNotFoundFrame';
+import { EnterpriseModal } from './ui/EnterpriseModal';
+import { StockSummaryWorkbench } from './reports/StockSummaryWorkbench';
+import {
+  StockSummaryConfigModal,
+  type StockSummaryUiConfig,
+} from './reports/StockSummaryConfigModal';
 
 export function StockSummary() {
   const { user, company } = useAuth();
@@ -26,25 +33,70 @@ export function StockSummary() {
   const location = useLocation();
   const [searchParams] = useSearchParams();
   const { showNotification } = useNotification();
-  const locationState = location.state as { godownId?: string; categoryId?: string } | null;
+  const locationState = location.state as { godownId?: string; categoryId?: string; groupId?: string } | null;
   
   const [startDate, setStartDate] = useState(searchParams.get('from') || new Date(new Date().getFullYear(), new Date().getMonth(), 1).toLocaleDateString('en-CA'));
   const [endDate, setEndDate] = useState(searchParams.get('to') || new Date().toLocaleDateString('en-CA'));
   const [items, setItems] = useState<any[]>([]);
   const [godowns, setGodowns] = useState<any[]>([]);
   const [stockCategories, setStockCategories] = useState<any[]>([]);
-  const [selectedGodown, setSelectedGodown] = useState<string>(locationState?.godownId || '');
+  const [stockGroups, setStockGroups] = useState<any[]>([]);
+  const godownQuery = searchParams.get('godownId');
+  const [selectedGodown, setSelectedGodown] = useState<string>(locationState?.godownId || godownQuery || '');
   const [selectedCategory, setSelectedCategory] = useState<string>(locationState?.categoryId || '');
+  const [selectedGroup, setSelectedGroup] = useState<string>(locationState?.groupId || '');
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
   const [isQuickItemOpen, setIsQuickItemOpen] = useState(false);
+
+  useEffect(() => {
+    if (locationState?.godownId !== undefined) setSelectedGodown(locationState.godownId || '');
+    else if (godownQuery !== null) setSelectedGodown(godownQuery || '');
+    if (locationState?.categoryId !== undefined) setSelectedCategory(locationState.categoryId || '');
+    if (locationState?.groupId !== undefined) setSelectedGroup(locationState.groupId || '');
+  }, [locationState?.godownId, godownQuery, locationState?.categoryId, locationState?.groupId]);
   const [showLowStockOnly, setShowLowStockOnly] = useState(false);
   const [inventory, setInventory] = useState<any[]>([]);
   const [recalculating, setRecalculating] = useState(false);
 
   const [refreshKey, setRefreshKey] = useState(0);
   const isInitialMount = React.useRef(true);
+  const [isConfigOpen, setIsConfigOpen] = useState(false);
+  const [fullPageHtml, setFullPageHtml] = useState<string | null>(null);
+  const [uiConfig, setUiConfig] = useState<StockSummaryUiConfig>(() => {
+    try {
+      const savedStripe = localStorage.getItem('wb_stripe_stock_summary');
+      const savedMovements = localStorage.getItem('wb_ss_show_movements');
+      const savedValuation = localStorage.getItem('wb_ss_show_valuation');
+      const savedHideZero = localStorage.getItem('wb_ss_hide_zero');
+      return {
+        enableStripeView: savedStripe === 'true',
+        showMovements: savedMovements === null ? true : savedMovements === 'true',
+        showValuation: savedValuation === null ? true : savedValuation === 'true',
+        hideZeroStock: savedHideZero === 'true',
+      };
+    } catch {
+      return {
+        enableStripeView: false,
+        showMovements: true,
+        showValuation: true,
+        hideZeroStock: false,
+      };
+    }
+  });
+
+  const saveUiConfig = (next: StockSummaryUiConfig) => {
+    setUiConfig(next);
+    try {
+      localStorage.setItem('wb_stripe_stock_summary', String(next.enableStripeView));
+      localStorage.setItem('wb_ss_show_movements', String(next.showMovements));
+      localStorage.setItem('wb_ss_show_valuation', String(next.showValuation));
+      localStorage.setItem('wb_ss_hide_zero', String(next.hideZeroStock));
+    } catch {
+      // Ignore storage errors
+    }
+  };
 
   const handleRecalculateAll = async () => {
     if (!user?.companyId) return;
@@ -66,11 +118,11 @@ export function StockSummary() {
         }
       } catch (e) {}
       erpService.invalidateAllCaches(user.companyId);
-      showNotification('All item statistics recalculated successfully');
+      showNotification(t('stock.recalcSuccess'));
       setRefreshKey(prev => prev + 1);
     } catch (err) {
       console.error('Error recalculating:', err);
-      showNotification('Failed to recalculate statistics', 'error');
+      showNotification(t('stock.recalcFailed'), 'error');
     } finally {
       setRecalculating(false);
     }
@@ -78,7 +130,7 @@ export function StockSummary() {
 
   const handleQuickItemSuccess = (newItem: any) => {
     setItems(prev => [...prev, newItem].sort((a, b) => a.name.localeCompare(b.name)));
-    showNotification('Item created successfully');
+    showNotification(t('stock.itemCreated'));
   };
 
   useEffect(() => {
@@ -89,18 +141,43 @@ export function StockSummary() {
         const isForced = !isInitialMount.current && refreshKey > 0;
         isInitialMount.current = false;
 
-        const [allItems, godownsRes, allInv, catsRes, allVouchers] = await Promise.all([
+        const [allItems, godownsRes, allInv, catsRes, groupsRes, forcedVouchers] = await Promise.all([
           erpService.getItems(user.companyId, isForced),
           erpService.getGodowns(user.companyId, isForced),
-          erpService.getCollection('inventory_entries', user.companyId, 10000, isForced),
-          erpService.getCollection('stock_categories', user.companyId, 5000, isForced),
-          erpService.getCollection('vouchers', user.companyId, 10000, isForced)
+          erpService.getCollection('inventory_entries', user.companyId, 5000, isForced),
+          isForced
+            ? erpService.getCollection('stock_categories', user.companyId, 500, true)
+            : erpService.getStockCategories(user.companyId),
+          isForced
+            ? erpService.getCollection('stock_groups', user.companyId, 500, true)
+            : erpService.getStockGroups(user.companyId),
+          isForced
+            ? erpService.getCollection('vouchers', user.companyId, 5000, true)
+            : Promise.resolve(erpService.getCachedCollectionSnapshot('vouchers', user.companyId) || [])
         ]);
-        
-        const vMap = (allVouchers || []).reduce((acc: any, v: any) => {
-          acc[v.id] = v;
+
+        const vMap: Record<string, any> = (forcedVouchers || []).reduce((acc: any, v: any) => {
+          if (v?.id) acc[v.id] = v;
           return acc;
         }, {});
+
+        if (!isForced && Array.isArray(allInv) && allInv.length > 0) {
+          const missingVIds = Array.from(
+            new Set(
+              allInv
+                .filter((e: any) => !e.v_type && e.voucher_id && !vMap[e.voucher_id])
+                .map((e: any) => String(e.voucher_id).trim())
+                .filter(Boolean)
+            )
+          );
+          if (missingVIds.length > 0) {
+            const fetchedMap = await erpService.getVouchersByIds(user.companyId, missingVIds);
+            Object.entries(fetchedMap || {}).forEach(([id, v]) => {
+              if (v) vMap[id] = v;
+            });
+          }
+        }
+        const allVouchers = Object.values(vMap);
 
         const enrichedInv = (allInv || []).map((e: any) => {
           const v = vMap[e.voucher_id] || {};
@@ -159,8 +236,9 @@ export function StockSummary() {
         setItems(allItems);
         setGodowns(godownsRes || []);
         setStockCategories(catsRes || []);
+        setStockGroups(deduplicateByName(groupsRes || []));
         
-        const groups = new Set<string>(allItems.map(i => (i.category as string) || 'General Items'));
+        const groups = new Set<string>(allItems.map(i => (i.category as string) || t('stock.generalItems')));
         setExpandedGroups(groups);
       } catch (err) {
         console.error('Error fetching stock data:', err);
@@ -170,6 +248,117 @@ export function StockSummary() {
     }
     fetchData();
   }, [user?.companyId, startDate, endDate, refreshKey]);
+
+  const syncStockSummaryFromCache = useCallback((colName: string) => {
+    if (!user?.companyId) return;
+    if (colName === 'items') {
+      const itemsSnap = erpService.getCachedCollectionSnapshot('items', user.companyId);
+      if (itemsSnap) {
+        setItems(itemsSnap);
+        setExpandedGroups(prev => {
+          const next = new Set(prev);
+          itemsSnap.forEach((i: any) => next.add((i.category as string) || t('stock.generalItems')));
+          return next;
+        });
+      }
+      return;
+    }
+    if (colName === 'godowns') {
+      const gSnap = erpService.getCachedCollectionSnapshot('godowns', user.companyId);
+      if (gSnap) setGodowns(deduplicateByName(gSnap));
+      return;
+    }
+    if (colName === 'stock_categories') {
+      const scSnap = erpService.getCachedCollectionSnapshot('stock_categories', user.companyId);
+      if (scSnap) setStockCategories(deduplicateByName(scSnap));
+      return;
+    }
+    if (colName === 'stock_groups') {
+      const sgSnap = erpService.getCachedCollectionSnapshot('stock_groups', user.companyId);
+      if (sgSnap) setStockGroups(deduplicateByName(sgSnap));
+      return;
+    }
+    if (colName === 'vouchers' || colName === 'inventory_entries') {
+      const allVouchers = erpService.getCachedCollectionSnapshot('vouchers', user.companyId);
+      const allInv = erpService.getCachedCollectionSnapshot('inventory_entries', user.companyId);
+      if (!allVouchers && !allInv) return;
+
+      const vMap = (allVouchers || []).reduce((acc: any, v: any) => {
+        acc[v.id] = v;
+        return acc;
+      }, {});
+
+      const enrichedInv = (allInv || []).map((e: any) => {
+        const v = vMap[e.voucher_id] || {};
+        const vType = (e.v_type || v.v_type || '').toString();
+        const movementData = {
+          ...e,
+          v_type: vType,
+          m_type: e.m_type || e.movement_type || e.entry_type || v.m_type || v.movement_type || ''
+        };
+        return {
+          ...e,
+          v_type: vType,
+          date: e.date || v.v_date || '',
+          m_type: getMovementType(movementData)
+        };
+      });
+
+      const existingEntryIds = new Set(enrichedInv.map((e: any) => e.id).filter(Boolean));
+      const existingPairs = new Set(enrichedInv.map((e: any) => `${e.voucher_id}_${e.item_id}`));
+      (allVouchers || []).forEach((v: any) => {
+        const embeddedInv = v.inventory || v.inventory_entries;
+        if (Array.isArray(embeddedInv)) {
+          embeddedInv.forEach((e: any, idx: number) => {
+            if (e.item_id) {
+              const pairKey = `${v.id}_${e.item_id}`;
+              const pseudoId = e.id || `${v.id}_inv_${idx}`;
+              if (!existingEntryIds.has(pseudoId) && !existingPairs.has(pairKey)) {
+                const vType = (e.v_type || v.v_type || '').toString();
+                const dateStr = e.date || v.v_date || v.date || '';
+                const movementData = {
+                  ...e,
+                  v_type: vType,
+                  m_type: e.m_type || e.movement_type || e.entry_type || v.m_type || v.movement_type || ''
+                };
+                enrichedInv.push({
+                  ...e,
+                  id: pseudoId,
+                  voucher_id: v.id,
+                  v_type: vType,
+                  date: dateStr,
+                  created_at: e.created_at || v.created_at,
+                  m_type: getMovementType(movementData)
+                });
+                existingPairs.add(pairKey);
+                existingEntryIds.add(pseudoId);
+              }
+            }
+          });
+        }
+      });
+      setInventory(enrichedInv);
+    }
+  }, [user?.companyId, t]);
+
+  useCacheSync(
+    user?.companyId,
+    ['items', 'godowns', 'stock_categories', 'stock_groups', 'vouchers', 'inventory_entries'],
+    syncStockSummaryFromCache
+  );
+
+  useEffect(() => {
+    if (settings.stockSummaryPageUiStyle === 'workbench') return;
+    const handleClassicF12 = (e: KeyboardEvent) => {
+      if (e.key !== 'F12') return;
+      if (isConfigOpen || isQuickItemOpen || !!fullPageHtml) return;
+      if (typeof document !== 'undefined' && document.body.classList.contains('erp-modal-open')) return;
+      e.preventDefault();
+      setIsConfigOpen(true);
+    };
+    window.addEventListener('keydown', handleClassicF12);
+    return () => window.removeEventListener('keydown', handleClassicF12);
+  }, [settings.stockSummaryPageUiStyle, isConfigOpen, isQuickItemOpen, fullPageHtml]);
 
   const getStockDetails = (itemId: string, godownId: string | null) => {
     const item = items.find(i => i.id === itemId);
@@ -258,8 +447,10 @@ export function StockSummary() {
     };
   };
 
+  const effectiveGodownId = selectedGodown && selectedGodown !== 'ALL' ? selectedGodown : '';
+
   const processedItems = items.map(item => {
-    const details = getStockDetails(item.id, selectedGodown);
+    const details = getStockDetails(item.id, effectiveGodownId);
     return {
       ...item,
       ...details,
@@ -271,14 +462,19 @@ export function StockSummary() {
       if (selectedCategory === 'uncategorized' && item.category_id) return false;
       if (selectedCategory !== 'uncategorized') return false;
     }
+    if (selectedGroup && item.group_id !== selectedGroup) {
+      if (selectedGroup === 'uncategorized' && item.group_id) return false;
+      if (selectedGroup !== 'uncategorized') return false;
+    }
     // Only show items with any movement or balance in the period
-    if (selectedGodown && item.displayStock === 0 && item.opening === 0 && item.inward === 0 && item.outward === 0) return false;
+    if (effectiveGodownId && item.displayStock === 0 && item.opening === 0 && item.inward === 0 && item.outward === 0) return false;
+    if (uiConfig.hideZeroStock && item.displayStock === 0 && item.opening === 0 && item.inward === 0 && item.outward === 0) return false;
     if (showLowStockOnly && !item.isLowStock) return false;
     return true;
   }).sort((a, b) => a.name.localeCompare(b.name));
 
   const finalFilteredItems = processedItems.filter(item => {
-    const groupName = item.category || 'General Items';
+    const groupName = item.category || t('stock.generalItems');
     return !search || 
       item.name.toLowerCase().includes(search.toLowerCase()) || 
       groupName.toLowerCase().includes(search.toLowerCase());
@@ -286,7 +482,7 @@ export function StockSummary() {
 
   const groupedItems: Record<string, any[]> = {};
   finalFilteredItems.forEach(item => {
-    const group = item.category || 'General Items';
+    const group = item.category || t('stock.generalItems');
     if (!groupedItems[group]) groupedItems[group] = [];
     groupedItems[group].push(item);
   });
@@ -303,8 +499,12 @@ export function StockSummary() {
   const totalStockValue = finalFilteredItems.reduce((sum, item) => sum + (item.displayStock * (item.avg_cost || item.opening_rate || 0)), 0);
 
   const activeCategoryName = selectedCategory === 'uncategorized' 
-    ? 'Uncategorized' 
+    ? t('stock.uncategorized') 
     : stockCategories.find(c => c.id === selectedCategory)?.name;
+
+  const activeGroupName = selectedGroup === 'uncategorized'
+    ? t('stock.uncategorized')
+    : stockGroups.find(g => g.id === selectedGroup)?.name || (selectedGroup || undefined);
 
   const getItemUnit = (item: any) => String(item.unit || item.units?.name || 'Pcs');
   const isWholeNumberUnit = (unit: string) => ['pcs', 'pc', 'nos'].includes(unit.toLowerCase().trim());
@@ -318,8 +518,9 @@ export function StockSummary() {
   };
 
   const stockScopeSubtitle = [
-    selectedGodown ? `Location: ${godowns.find(g => g.id === selectedGodown)?.name || ''}` : 'All Locations',
+    effectiveGodownId ? `Location: ${godowns.find(g => g.id === effectiveGodownId)?.name || ''}` : 'All Locations',
     selectedCategory ? `Category: ${activeCategoryName || ''}` : '',
+    selectedGroup ? `${t('stock.groupFilterPrefix')}: ${activeGroupName || ''}` : '',
     `Period: ${formatReportDate(startDate, settings.dateFormat)} to ${formatReportDate(endDate, settings.dateFormat)}`
   ].filter(Boolean).join(' | ');
 
@@ -374,7 +575,7 @@ export function StockSummary() {
         { label: 'Total Stock Value', value: `৳ ${formatNumber(totalStockValue)}` },
         {
           label: 'Scope',
-          value: selectedGodown ? (godowns.find(g => g.id === selectedGodown)?.name || 'Location') : 'All Locations'
+          value: effectiveGodownId ? (godowns.find(g => g.id === effectiveGodownId)?.name || 'Location') : 'All Locations'
         }
       ],
       sections: [
@@ -547,169 +748,243 @@ export function StockSummary() {
     );
   };
 
-  return (
-    <div className="flex flex-col h-screen bg-background transition-colors overflow-hidden">
-      {/* Fixed Header Section */}
-      <div className="flex-none bg-background border-b border-border shadow-sm px-4 lg:px-6 py-4 space-y-4 z-30">
-        <div className="flex flex-col sm:flex-row justify-between items-start md:items-end border-b border-border pb-4 gap-4">
-          <div className="flex items-center gap-4">
-            {sanitizeAssetUrl(legal.companyLogo || '') && (
-              <div className="w-10 h-10 bg-foreground/5 rounded-lg overflow-hidden flex items-center justify-center border border-border">
-                <ResilientImage
-                  src={sanitizeAssetUrl(legal.companyLogo || '')}
-                  alt="Logo"
-                  className="w-full h-full object-contain"
-                  fallbackClassName="w-full h-full border-0 rounded-none"
-                  compact
-                />
-              </div>
-            )}
-            <div className="flex flex-col">
-              <h1 className="text-xl text-foreground uppercase tracking-tighter">{t('stock.title')}</h1>
-              <p className="text-[10px] text-muted-foreground uppercase tracking-widest">{legal.companyName || 'ERP System'} • {t('reports.asOnDate')} {asOnDate}</p>
-            </div>
-          </div>
-          <div className="flex-1 max-w-sm">
-            <div className="flex items-center gap-2">
-              <div className="flex-1">
-                <DateInput
-                  label="From"
-                  value={startDate}
-                  onChange={setStartDate}
-                  className="w-full bg-muted/50 border-0 shadow-none focus:bg-background"
-                />
-              </div>
-              <div className="flex-1">
-                <DateInput
-                  label="To"
-                  value={endDate}
-                  onChange={setEndDate}
-                  className="w-full bg-muted/50 border-0 shadow-none focus:bg-background"
-                />
-              </div>
-            </div>
-          </div>
-          <div className="flex flex-col sm:flex-row items-start sm:items-end gap-6 w-full sm:w-auto">
-            <div className="text-left sm:text-right">
-              <p className="text-[9px] text-muted-foreground uppercase tracking-widest">{t('common.totalValue')}</p>
-              <p className="text-lg text-foreground font-bold tabular-nums">
-                {loading ? '—' : `৳ ${formatNumber(totalStockValue)}`}
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-2 w-full sm:w-auto justify-end">
-              <button 
-                onClick={handlePrint}
-                disabled={loading}
-                className="px-3 py-1.5 bg-card border border-border text-muted-foreground hover:text-foreground transition-colors flex items-center gap-2 text-[10px] font-bold uppercase rounded-lg shadow-sm disabled:opacity-50"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                {t('common.print')}
-              </button>
-              <button 
-                onClick={handleDownloadExcel}
-                disabled={loading || finalFilteredItems.length === 0}
-                className="px-3 py-1.5 bg-emerald-600 text-white hover:bg-emerald-700 transition-colors flex items-center gap-1.5 disabled:opacity-50 text-[10px] font-bold uppercase rounded-lg shadow-sm"
-                title="Export Genuine Excel (.xlsx)"
-              >
-                <FileSpreadsheet className="w-3.5 h-3.5" /> EXCEL
-              </button>
-              <button 
-                onClick={handleDownload}
-                disabled={loading || finalFilteredItems.length === 0}
-                className="px-3 py-1.5 bg-card border border-border text-muted-foreground hover:text-foreground transition-colors flex items-center gap-2 disabled:opacity-50 text-[10px] font-bold uppercase rounded-lg shadow-sm"
-                title={t('common.csv')}
-              >
-                <Download className="w-3 h-3" /> {t('common.csv')}
-              </button>
-              <button 
-                onClick={handleDownloadPDF}
-                disabled={loading || finalFilteredItems.length === 0}
-                className="px-3 py-1.5 bg-card border border-border text-muted-foreground hover:text-foreground transition-colors flex items-center gap-2 disabled:opacity-50 text-[10px] font-bold uppercase rounded-lg shadow-sm"
-                title={t('common.pdf')}
-              >
-                <Download className="w-3 h-3" /> {t('common.pdf')}
-              </button>
-              <button 
-                onClick={handleEmailReport}
-                disabled={loading || finalFilteredItems.length === 0}
-                className="px-3 py-1.5 bg-card border border-border text-muted-foreground hover:text-foreground transition-colors flex items-center gap-1.5 disabled:opacity-50 text-[10px] font-bold uppercase rounded-lg shadow-sm"
-                title="Share Stock Summary via Email"
-              >
-                <Mail className="w-3.5 h-3.5" /> EMAIL
-              </button>
-              <button 
-                onClick={() => setIsQuickItemOpen(true)}
-                disabled={loading}
-                className="px-3 py-1.5 bg-amber-600/10 border border-amber-600/20 text-amber-600 hover:bg-amber-600 hover:text-white transition-all flex items-center gap-2 text-[10px] font-bold uppercase rounded-lg shadow-sm disabled:opacity-50"
-                title={t('stock.quickCreateItem')}
-              >
-                <Package className="w-3.5 h-3.5" /> {t('item.new')}
-              </button>
-            </div>
-          </div>
-        </div>
+  const classicColCount = 2 + (uiConfig.showMovements ? 3 : 0) + (uiConfig.showValuation ? 2 : 0);
 
-        {/* Toolbar */}
-        <div className="flex flex-col lg:flex-row justify-between items-stretch lg:items-center bg-card border border-border rounded-xl px-4 py-2.5 gap-4">
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-4 flex-1">
-            <div className="relative flex-1 max-w-md">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground z-10" />
-              <input
-                type="text"
-                placeholder={t('stock.searchPlaceholder')}
-                value={search || ''}
-                onChange={(e) => setSearch(e.target.value)}
-                className="w-full bg-background border border-border rounded-lg text-foreground pl-10 pr-4 py-2 text-xs outline-none focus:border-primary focus:ring-2 focus:ring-primary/15 transition-colors"
-              />
-            </div>
-            <div className="flex flex-wrap items-center gap-4">
-              {selectedCategory && (
-                <div className="flex items-center gap-2 bg-primary/10 border border-primary/20 text-primary px-3 py-1.5 text-[10px] font-bold uppercase rounded-lg">
-                  {activeCategoryName}
-                  <button onClick={() => setSelectedCategory('')} className="hover:text-amber-700">
-                    <X className="w-3 h-3" />
+  return (
+    <>
+      {settings.stockSummaryPageUiStyle === 'workbench' ? (
+        <StockSummaryWorkbench
+          startDate={startDate}
+          endDate={endDate}
+          onStartDateChange={setStartDate}
+          onEndDateChange={setEndDate}
+          search={search}
+          onSearchChange={setSearch}
+          selectedGodown={selectedGodown}
+          onGodownChange={setSelectedGodown}
+          selectedCategory={selectedCategory}
+          activeCategoryName={activeCategoryName}
+          onClearCategory={() => setSelectedCategory('')}
+          selectedGroup={selectedGroup}
+          activeGroupName={activeGroupName}
+          onClearGroup={() => setSelectedGroup('')}
+          godowns={godowns}
+          showLowStockOnly={showLowStockOnly}
+          onToggleLowStockOnly={() => setShowLowStockOnly((prev) => !prev)}
+          loading={loading}
+          recalculating={recalculating}
+          filteredGroups={groupsToRender}
+          groupedItems={activeGroupedItems}
+          expandedGroups={expandedGroups}
+          onToggleGroup={toggleGroup}
+          onExpandAllGroups={() => setExpandedGroups(new Set(groupsToRender))}
+          onCollapseAllGroups={() => setExpandedGroups(new Set())}
+          finalFilteredItems={finalFilteredItems}
+          grandOpening={grandOpening}
+          grandInward={grandInward}
+          grandOutward={grandOutward}
+          grandClosing={grandClosing}
+          grandAggregateUnit={grandAggregateUnit}
+          totalStockValue={totalStockValue}
+          getItemUnit={getItemUnit}
+          aggregateUnitForItems={aggregateUnitForItems}
+          uiConfig={uiConfig}
+          isModalOpen={isConfigOpen || isQuickItemOpen || !!fullPageHtml}
+          onToggleStripeView={() =>
+            saveUiConfig({ ...uiConfig, enableStripeView: !uiConfig.enableStripeView })
+          }
+          onOpenConfig={() => setIsConfigOpen(true)}
+          onNewItem={() => setIsQuickItemOpen(true)}
+          onRecalculate={handleRecalculateAll}
+          onRefresh={() => {
+            isInitialMount.current = false;
+            setRefreshKey((prev) => prev + 1);
+          }}
+          onFullPageView={() => setFullPageHtml(buildStockSummaryPrintHtml())}
+          onPrint={handlePrint}
+          onDownloadPDF={handleDownloadPDF}
+          onDownloadExcel={handleDownloadExcel}
+          onEmailReport={handleEmailReport}
+          onNavigateItem={(itemId) =>
+            navigate(`/reports/stock-item?id=${itemId}&from=${startDate}&to=${endDate}`)
+          }
+        />
+      ) : (
+        <div className="flex flex-col h-screen bg-background transition-colors overflow-hidden">
+          {/* Fixed Header Section */}
+          <div className="flex-none bg-background border-b border-border shadow-sm px-4 lg:px-6 py-4 space-y-4 z-30">
+            <div className="flex flex-col sm:flex-row justify-between items-start md:items-end border-b border-border pb-4 gap-4">
+              <div className="flex items-center gap-4">
+                {sanitizeAssetUrl(legal.companyLogo || '') && (
+                  <div className="w-10 h-10 bg-foreground/5 rounded-lg overflow-hidden flex items-center justify-center border border-border">
+                    <ResilientImage
+                      src={sanitizeAssetUrl(legal.companyLogo || '')}
+                      alt="Logo"
+                      className="w-full h-full object-contain"
+                      fallbackClassName="w-full h-full border-0 rounded-none"
+                      compact
+                    />
+                  </div>
+                )}
+                <div className="flex flex-col">
+                  <h1 className="text-xl text-foreground uppercase tracking-tighter">{t('stock.title')}</h1>
+                  <p className="text-[10px] text-muted-foreground uppercase tracking-widest">{legal.companyName || 'ERP System'} • {t('reports.asOnDate')} {asOnDate}</p>
+                </div>
+              </div>
+              <div className="flex-1 max-w-sm">
+                <div className="flex items-center gap-2">
+                  <div className="flex-1">
+                    <DateInput
+                      label={t('common.from')}
+                      value={startDate}
+                      onChange={setStartDate}
+                      className="w-full bg-muted/50 border-0 shadow-none focus:bg-background"
+                    />
+                  </div>
+                  <div className="flex-1">
+                    <DateInput
+                      label={t('common.to')}
+                      value={endDate}
+                      onChange={setEndDate}
+                      className="w-full bg-muted/50 border-0 shadow-none focus:bg-background"
+                    />
+                  </div>
+                </div>
+              </div>
+              <div className="flex flex-col sm:flex-row items-start sm:items-end gap-6 w-full sm:w-auto">
+                <div className="text-left sm:text-right">
+                  <p className="text-[9px] text-muted-foreground uppercase tracking-widest">{t('common.totalValue')}</p>
+                  <p className="text-lg text-foreground font-bold tabular-nums">
+                    {loading ? '—' : `৳ ${formatNumber(totalStockValue)}`}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2 w-full sm:w-auto justify-end">
+                  <button 
+                    onClick={handlePrint}
+                    disabled={loading}
+                    className="px-3 py-1.5 bg-card border border-border text-muted-foreground hover:text-foreground transition-colors flex items-center gap-2 text-[10px] font-bold uppercase rounded-lg shadow-sm disabled:opacity-50"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    {t('common.print')}
+                  </button>
+                  <button 
+                    onClick={handleDownloadExcel}
+                    disabled={loading || finalFilteredItems.length === 0}
+                    className="px-3 py-1.5 bg-emerald-600 text-white hover:bg-emerald-700 transition-colors flex items-center gap-1.5 disabled:opacity-50 text-[10px] font-bold uppercase rounded-lg shadow-sm"
+                    title={t('repWb.exportExcelTooltip')}
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5" /> {t('common.excel')}
+                  </button>
+                  <button 
+                    onClick={handleDownload}
+                    disabled={loading || finalFilteredItems.length === 0}
+                    className="px-3 py-1.5 bg-card border border-border text-muted-foreground hover:text-foreground transition-colors flex items-center gap-2 disabled:opacity-50 text-[10px] font-bold uppercase rounded-lg shadow-sm"
+                    title={t('common.csv')}
+                  >
+                    <Download className="w-3 h-3" /> {t('common.csv')}
+                  </button>
+                  <button 
+                    onClick={handleDownloadPDF}
+                    disabled={loading || finalFilteredItems.length === 0}
+                    className="px-3 py-1.5 bg-card border border-border text-muted-foreground hover:text-foreground transition-colors flex items-center gap-2 disabled:opacity-50 text-[10px] font-bold uppercase rounded-lg shadow-sm"
+                    title={t('common.pdf')}
+                  >
+                    <Download className="w-3 h-3" /> {t('common.pdf')}
+                  </button>
+                  <button 
+                    onClick={handleEmailReport}
+                    disabled={loading || finalFilteredItems.length === 0}
+                    className="px-3 py-1.5 bg-card border border-border text-muted-foreground hover:text-foreground transition-colors flex items-center gap-1.5 disabled:opacity-50 text-[10px] font-bold uppercase rounded-lg shadow-sm"
+                    title={t('repWb.emailShareTooltip')}
+                  >
+                    <Mail className="w-3.5 h-3.5" /> {t('common.email')}
+                  </button>
+                  <button 
+                    onClick={() => setIsQuickItemOpen(true)}
+                    disabled={loading}
+                    className="px-3 py-1.5 bg-amber-600/10 border border-amber-600/20 text-amber-600 hover:bg-amber-600 hover:text-white transition-all flex items-center gap-2 text-[10px] font-bold uppercase rounded-lg shadow-sm disabled:opacity-50"
+                    title={t('stock.quickCreateItem')}
+                  >
+                    <Package className="w-3.5 h-3.5" /> {t('item.new')}
                   </button>
                 </div>
-              )}
-              <div className="flex items-center gap-2">
-                <select
-                  value={selectedGodown}
-                  onChange={(e) => setSelectedGodown(e.target.value)}
-                  className="bg-background border border-border rounded-lg text-foreground px-3 py-1.5 text-[10px] uppercase tracking-widest outline-none focus:border-primary transition-colors"
-                >
-                  <option value="">{t('stock.allGodowns')}</option>
-                  {godowns.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
-                </select>
               </div>
-              <div className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  id="lowStockOnly"
-                  checked={showLowStockOnly}
-                  onChange={e => setShowLowStockOnly(e.target.checked)}
-                  className="w-3.5 h-3.5 accent-foreground"
-                />
-                <label htmlFor="lowStockOnly" className="text-[10px] text-muted-foreground uppercase tracking-widest cursor-pointer whitespace-nowrap">
-                  {t('stock.lowStockOnly')}
-                </label>
+            </div>
+
+            {/* Toolbar */}
+            <div className="flex flex-col lg:flex-row justify-between items-stretch lg:items-center bg-card border border-border rounded-xl px-4 py-2.5 gap-4">
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-4 flex-1">
+                <div className="relative flex-1 max-w-md">
+                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground z-10" />
+                  <input
+                    type="text"
+                    placeholder={t('stock.searchPlaceholder')}
+                    value={search || ''}
+                    onChange={(e) => setSearch(e.target.value)}
+                    className="w-full bg-background border border-border rounded-lg text-foreground pl-10 pr-4 py-2 text-xs outline-none focus:border-primary focus:ring-2 focus:ring-primary/15 transition-colors"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center gap-4">
+                  {selectedCategory && (
+                    <div className="flex items-center gap-2 bg-primary/10 border border-primary/20 text-primary px-3 py-1.5 text-[10px] font-bold uppercase rounded-lg">
+                      {activeCategoryName}
+                      <button type="button" onClick={() => setSelectedCategory('')} className="hover:text-amber-700" title={t('wb.clearFilter')}>
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  )}
+                  {selectedGroup && (
+                    <div className="flex items-center gap-2 bg-primary/10 border border-primary/20 text-primary px-3 py-1.5 text-[10px] font-bold uppercase rounded-lg">
+                      {activeGroupName}
+                      <button type="button" onClick={() => setSelectedGroup('')} className="hover:text-amber-700" title={t('wb.clearFilter')}>
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  )}
+                  <div className="flex items-center gap-2">
+                    <select
+                      value={selectedGodown === 'ALL' ? '' : selectedGodown}
+                      onChange={(e) => setSelectedGodown(e.target.value)}
+                      className="bg-background border border-border rounded-lg text-foreground px-3 py-1.5 text-[10px] uppercase tracking-widest outline-none focus:border-primary transition-colors"
+                    >
+                      <option value="">{t('stock.allGodowns')}</option>
+                      {godowns.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
+                    </select>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      id="lowStockOnly"
+                      checked={showLowStockOnly}
+                      onChange={e => setShowLowStockOnly(e.target.checked)}
+                      className="w-3.5 h-3.5 accent-foreground"
+                    />
+                    <label htmlFor="lowStockOnly" className="text-[10px] text-muted-foreground uppercase tracking-widest cursor-pointer whitespace-nowrap">
+                      {t('stock.lowStockOnly')}
+                    </label>
+                  </div>
+                </div>
+              </div>
+              <div className="flex gap-4 justify-end">
+                <button 
+                  type="button"
+                  onClick={handleRecalculateAll}
+                  disabled={recalculating || loading}
+                  className="flex items-center gap-2 text-[10px] text-muted-foreground uppercase tracking-widest hover:text-foreground disabled:opacity-50"
+                >
+                  {recalculating ? <Loader2 className="w-3 h-3 animate-spin" /> : <Activity className="w-3 h-3" />}
+                  {t('common.recalculate')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsConfigOpen(true)}
+                  className="flex items-center gap-2 text-[10px] text-muted-foreground uppercase tracking-widest hover:text-foreground cursor-pointer"
+                >
+                  <Filter className="w-3 h-3" /> {t('common.f12Configure')}
+                </button>
               </div>
             </div>
           </div>
-          <div className="flex gap-4 justify-end">
-            <button 
-              onClick={handleRecalculateAll}
-              disabled={recalculating || loading}
-              className="flex items-center gap-2 text-[10px] text-muted-foreground uppercase tracking-widest hover:text-foreground disabled:opacity-50"
-            >
-              {recalculating ? <Loader2 className="w-3 h-3 animate-spin" /> : <Activity className="w-3 h-3" />}
-              {t('common.recalculate')}
-            </button>
-            <button className="flex items-center gap-2 text-[10px] text-muted-foreground uppercase tracking-widest hover:text-foreground">
-              <Filter className="w-3 h-3" /> {t('common.f12Configure')}
-            </button>
-          </div>
-        </div>
-      </div>
 
       {/* Report Content Section */}
       <div className="flex-1 overflow-y-auto no-scrollbar scroll-smooth">
@@ -747,7 +1022,7 @@ export function StockSummary() {
                       <p className="text-xs font-bold text-foreground tabular-nums">৳ {formatNumber(groupValue)}</p>
                     </div>
                   </div>
-                  {isExpanded && groupItems.map(item => {
+                  {isExpanded && groupItems.map((item, idx) => {
                     const itemUnit = getItemUnit(item);
                     return (
                     <div 
@@ -755,7 +1030,10 @@ export function StockSummary() {
                       onClick={() => {
                         navigate(`/reports/stock-item?id=${item.id}&from=${startDate}&to=${endDate}`);
                       }}
-                      className="p-4 pl-8 border-t border-border/30 space-y-2 hover:bg-muted/60 transition-colors cursor-pointer border-l-4 border-transparent hover:border-primary/40"
+                      className={cn(
+                        "p-4 pl-8 border-t border-border/30 space-y-2 hover:bg-muted/60 transition-colors cursor-pointer border-l-4 border-transparent hover:border-primary/40",
+                        uiConfig.enableStripeView && idx % 2 !== 0 && "bg-foreground/[0.04]"
+                      )}
                     >
                       <div className="flex justify-between items-start">
                         <span className="text-xs text-foreground/80 italic">
@@ -763,20 +1041,28 @@ export function StockSummary() {
                         </span>
                         <span className="text-xs font-bold text-foreground tabular-nums">{formatQuantity(item.displayStock, itemUnit)}</span>
                       </div>
-                      <div className="grid grid-cols-2 gap-2 mt-1">
-                        <div className="text-[9px] text-muted-foreground uppercase">
-                          Op: <span className="text-foreground font-bold tabular-nums">{formatQuantity(item.opening, itemUnit)}</span>
+                      {(uiConfig.showMovements || uiConfig.showValuation) && (
+                        <div className="grid grid-cols-2 gap-2 mt-1">
+                          {uiConfig.showMovements && (
+                            <>
+                              <div className="text-[9px] text-muted-foreground uppercase">
+                                {t('repWb.opening')}: <span className="text-foreground font-bold tabular-nums">{formatQuantity(item.opening, itemUnit)}</span>
+                              </div>
+                              <div className="text-[9px] text-muted-foreground uppercase text-right">
+                                {t('repWb.inward')}: <span className="text-foreground font-bold tabular-nums">{formatQuantity(item.inward, itemUnit)}</span>
+                              </div>
+                              <div className="text-[9px] text-muted-foreground uppercase">
+                                {t('repWb.outward')}: <span className="text-foreground font-bold tabular-nums">{formatQuantity(item.outward, itemUnit)}</span>
+                              </div>
+                            </>
+                          )}
+                          {uiConfig.showValuation && (
+                            <div className="text-[9px] text-muted-foreground uppercase text-right font-bold text-foreground">
+                              {t('common.value')}: <span className="tabular-nums">৳ {formatNumber(item.displayStock * (item.avg_cost || item.opening_rate || 0))}</span>
+                            </div>
+                          )}
                         </div>
-                        <div className="text-[9px] text-muted-foreground uppercase text-right">
-                          In: <span className="text-foreground font-bold tabular-nums">{formatQuantity(item.inward, itemUnit)}</span>
-                        </div>
-                        <div className="text-[9px] text-muted-foreground uppercase">
-                          Out: <span className="text-foreground font-bold tabular-nums">{formatQuantity(item.outward, itemUnit)}</span>
-                        </div>
-                        <div className="text-[9px] text-muted-foreground uppercase text-right font-bold text-foreground">
-                          Val: <span className="tabular-nums">৳ {formatNumber(item.displayStock * (item.avg_cost || item.opening_rate || 0))}</span>
-                        </div>
-                      </div>
+                      )}
                     </div>
                     );
                   })}
@@ -801,12 +1087,20 @@ export function StockSummary() {
               <thead className="sticky top-0 z-20 bg-muted/95 backdrop-blur-sm shadow-sm ring-1 ring-border">
                 <tr className="text-muted-foreground uppercase text-[9px] font-bold tracking-widest">
                   <th className="px-4 py-3 font-medium border-b border-border sticky top-0 bg-inherit align-middle">{t('common.particulars')}</th>
-                  <th className="px-4 py-3 font-medium text-right w-24 border-b border-border sticky top-0 bg-inherit border-l align-middle">Opening</th>
-                  <th className="px-4 py-3 font-medium text-right w-24 border-b border-border sticky top-0 bg-inherit border-l align-middle">Inward</th>
-                  <th className="px-4 py-3 font-medium text-right w-24 border-b border-border sticky top-0 bg-inherit border-l align-middle">Outward</th>
+                  {uiConfig.showMovements && (
+                    <>
+                      <th className="px-4 py-3 font-medium text-right w-24 border-b border-border sticky top-0 bg-inherit border-l align-middle">{t('repWb.opening')}</th>
+                      <th className="px-4 py-3 font-medium text-right w-24 border-b border-border sticky top-0 bg-inherit border-l align-middle">{t('repWb.inward')}</th>
+                      <th className="px-4 py-3 font-medium text-right w-24 border-b border-border sticky top-0 bg-inherit border-l align-middle">{t('repWb.outward')}</th>
+                    </>
+                  )}
                   <th className="px-4 py-3 font-medium text-right w-24 border-b border-border sticky top-0 border-l bg-amber-600 text-white z-10 shadow-sm align-middle">{t('common.quantity')}</th>
-                  <th className="px-4 py-3 font-medium text-right w-28 border-b border-border sticky top-0 bg-inherit border-l align-middle">Rate (Avg)</th>
-                  <th className="px-4 py-3 font-medium text-right w-32 border-b border-border sticky top-0 bg-inherit border-l align-middle">{t('common.value')} (৳)</th>
+                  {uiConfig.showValuation && (
+                    <>
+                      <th className="px-4 py-3 font-medium text-right w-28 border-b border-border sticky top-0 bg-inherit border-l align-middle">{t('repWb.rateAvg')}</th>
+                      <th className="px-4 py-3 font-medium text-right w-32 border-b border-border sticky top-0 bg-inherit border-l align-middle">{t('common.value')} (৳)</th>
+                    </>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/50 bg-card">
@@ -834,26 +1128,34 @@ export function StockSummary() {
                             </span>
                           </div>
                         </td>
-                        <td className="px-4 py-3 text-right text-foreground tabular-nums font-bold border-l border-border/10 align-middle">
-                          {formatQuantity(groupOpening, groupAggregateUnit || undefined)}
-                        </td>
-                        <td className="px-4 py-3 text-right text-foreground tabular-nums font-bold border-l border-border/10 align-middle">
-                          {formatQuantity(groupInward, groupAggregateUnit || undefined)}
-                        </td>
-                        <td className="px-4 py-3 text-right text-foreground tabular-nums font-bold border-l border-border/10 align-middle">
-                          {formatQuantity(groupOutward, groupAggregateUnit || undefined)}
-                        </td>
+                        {uiConfig.showMovements && (
+                          <>
+                            <td className="px-4 py-3 text-right text-foreground tabular-nums font-bold border-l border-border/10 align-middle">
+                              {formatQuantity(groupOpening, groupAggregateUnit || undefined)}
+                            </td>
+                            <td className="px-4 py-3 text-right text-foreground tabular-nums font-bold border-l border-border/10 align-middle">
+                              {formatQuantity(groupInward, groupAggregateUnit || undefined)}
+                            </td>
+                            <td className="px-4 py-3 text-right text-foreground tabular-nums font-bold border-l border-border/10 align-middle">
+                              {formatQuantity(groupOutward, groupAggregateUnit || undefined)}
+                            </td>
+                          </>
+                        )}
                         <td className="px-4 py-3 text-right text-amber-700 tabular-nums font-bold border-l border-amber-500/10 bg-amber-500/5 align-middle">
                           {formatQuantity(groupQty, groupAggregateUnit || undefined)}
                         </td>
-                        <td className="px-4 py-3 text-right text-muted-foreground border-l border-border/10 align-middle">
-                          -
-                        </td>
-                        <td className="px-4 py-3 text-right text-foreground tabular-nums font-bold border-l border-border/10 align-middle">
-                          {formatNumber(groupValue)}
-                        </td>
+                        {uiConfig.showValuation && (
+                          <>
+                            <td className="px-4 py-3 text-right text-muted-foreground border-l border-border/10 align-middle">
+                              -
+                            </td>
+                            <td className="px-4 py-3 text-right text-foreground tabular-nums font-bold border-l border-border/10 align-middle">
+                              {formatNumber(groupValue)}
+                            </td>
+                          </>
+                        )}
                       </tr>
-                      {isExpanded && groupItems.map(item => {
+                      {isExpanded && groupItems.map((item, idx) => {
                         const itemUnit = getItemUnit(item);
                         return (
                         <tr 
@@ -861,7 +1163,14 @@ export function StockSummary() {
                           onClick={() => {
                             navigate(`/reports/stock-item?id=${item.id}&from=${startDate}&to=${endDate}`);
                           }}
-                          className={cn("bg-muted/5 hover:bg-muted/60 transition-colors group/item cursor-pointer border-l-4 border-transparent hover:border-primary/40", item.isLowStock && "bg-rose-500/5")}
+                          className={cn(
+                            "hover:bg-muted/60 transition-colors group/item cursor-pointer border-l-4 border-transparent hover:border-primary/40",
+                            item.isLowStock
+                              ? "bg-rose-500/5"
+                              : uiConfig.enableStripeView && idx % 2 !== 0
+                              ? "bg-foreground/[0.06]"
+                              : "bg-muted/5"
+                          )}
                         >
                         <td className="px-10 py-2.5 text-foreground/60 italic align-middle">
                           <div className="flex items-center gap-2">
@@ -869,29 +1178,37 @@ export function StockSummary() {
                             {highlightText(item.name, search)}
                             {item.isLowStock && (
                               <span className="px-1.5 py-0.5 bg-rose-500 text-white text-[8px] font-bold uppercase rounded flex items-center gap-1">
-                                <AlertTriangle className="w-2 h-2" /> Low
+                                <AlertTriangle className="w-2 h-2" /> {t('wb.lowBadge')}
                               </span>
                             )}
                           </div>
                         </td>
-                         <td className="px-4 py-2.5 text-right text-foreground/60 tabular-nums border-l border-border/5 align-middle">
-                           {formatQuantity(item.opening, itemUnit)}
-                         </td>
-                         <td className="px-4 py-2.5 text-right text-foreground/60 tabular-nums border-l border-border/5 align-middle">
-                           {formatQuantity(item.inward, itemUnit)}
-                         </td>
-                         <td className="px-4 py-2.5 text-right text-foreground/60 tabular-nums border-l border-border/5 align-middle">
-                           {formatQuantity(item.outward, itemUnit)}
-                         </td>
+                        {uiConfig.showMovements && (
+                          <>
+                            <td className="px-4 py-2.5 text-right text-foreground/60 tabular-nums border-l border-border/5 align-middle">
+                              {formatQuantity(item.opening, itemUnit)}
+                            </td>
+                            <td className="px-4 py-2.5 text-right text-foreground/60 tabular-nums border-l border-border/5 align-middle">
+                              {formatQuantity(item.inward, itemUnit)}
+                            </td>
+                            <td className="px-4 py-2.5 text-right text-foreground/60 tabular-nums border-l border-border/5 align-middle">
+                              {formatQuantity(item.outward, itemUnit)}
+                            </td>
+                          </>
+                        )}
                          <td className="px-4 py-2.5 text-right text-amber-700 font-bold tabular-nums border-l border-amber-500/20 bg-amber-500/10 align-middle">
                            {formatQuantity(item.displayStock, itemUnit)}
                          </td>
-                           <td className="px-4 py-2.5 text-right text-foreground/80 tabular-nums border-l border-border/5 align-middle">
-                             {formatNumber(item.avg_cost || item.opening_rate || 0)}
-                           </td>
-                           <td className="px-4 py-2.5 text-right text-foreground/80 tabular-nums border-l border-border/5 align-middle">
-                             {formatNumber(item.displayStock * (item.avg_cost || item.opening_rate || 0))}
-                           </td>
+                        {uiConfig.showValuation && (
+                          <>
+                            <td className="px-4 py-2.5 text-right text-foreground/80 tabular-nums border-l border-border/5 align-middle">
+                              {formatNumber(item.avg_cost || item.opening_rate || 0)}
+                            </td>
+                            <td className="px-4 py-2.5 text-right text-foreground/80 tabular-nums border-l border-border/5 align-middle">
+                              {formatNumber(item.displayStock * (item.avg_cost || item.opening_rate || 0))}
+                            </td>
+                          </>
+                        )}
                         </tr>
                         );
                       })}
@@ -900,31 +1217,39 @@ export function StockSummary() {
                 })}
                 {filteredGroups.length === 0 && (
                   <tr>
-                    <td colSpan={7} className="px-6 py-10 text-center text-muted-foreground uppercase tracking-widest align-middle">{t('stock.noItems')}</td>
+                    <td colSpan={classicColCount} className="px-6 py-10 text-center text-muted-foreground uppercase tracking-widest align-middle">{t('stock.noItems')}</td>
                   </tr>
                 )}
               </tbody>
               <tfoot className="bg-background border-t-2 border-border sticky bottom-0 text-[10px] z-20 shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.1)]">
                 <tr className="font-bold text-foreground bg-background">
                   <td className="px-4 py-3 uppercase text-[9px] text-muted-foreground tracking-widest bg-background align-middle">{t('common.grandTotal')}</td>
-                  <td className="px-4 py-3 text-right tabular-nums border-l border-border bg-background align-middle">
-                    {formatQuantity(grandOpening, grandAggregateUnit || undefined)}
-                  </td>
-                  <td className="px-4 py-3 text-right tabular-nums border-l border-border bg-background align-middle">
-                    {formatQuantity(grandInward, grandAggregateUnit || undefined)}
-                  </td>
-                  <td className="px-4 py-3 text-right tabular-nums border-l border-border bg-background align-middle">
-                    {formatQuantity(grandOutward, grandAggregateUnit || undefined)}
-                  </td>
+                  {uiConfig.showMovements && (
+                    <>
+                      <td className="px-4 py-3 text-right tabular-nums border-l border-border bg-background align-middle">
+                        {formatQuantity(grandOpening, grandAggregateUnit || undefined)}
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums border-l border-border bg-background align-middle">
+                        {formatQuantity(grandInward, grandAggregateUnit || undefined)}
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums border-l border-border bg-background align-middle">
+                        {formatQuantity(grandOutward, grandAggregateUnit || undefined)}
+                      </td>
+                    </>
+                  )}
                   <td className="px-4 py-3 text-right tabular-nums border-l border-amber-600 bg-amber-600 text-white align-middle">
                     {formatQuantity(grandClosing, grandAggregateUnit || undefined)}
                   </td>
-                  <td className="px-4 py-3 text-right tabular-nums border-l border-border bg-background align-middle">
-                    -
-                  </td>
-                  <td className="px-4 py-3 text-right tabular-nums border-l border-border bg-background align-middle">
-                    <span>৳ {formatNumber(totalStockValue)}</span>
-                  </td>
+                  {uiConfig.showValuation && (
+                    <>
+                      <td className="px-4 py-3 text-right tabular-nums border-l border-border bg-background align-middle">
+                        -
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums border-l border-border bg-background align-middle">
+                        <span>৳ {formatNumber(totalStockValue)}</span>
+                      </td>
+                    </>
+                  )}
                 </tr>
               </tfoot>
             </table>
@@ -939,14 +1264,65 @@ export function StockSummary() {
           <span>{t('common.f1Help')}</span>
         </div>
       </div>
+    </div>
+    </div>
+      )}
+
+      <StockSummaryConfigModal
+        isOpen={isConfigOpen}
+        onClose={() => setIsConfigOpen(false)}
+        config={uiConfig}
+        showLowStockOnly={showLowStockOnly}
+        onSave={(nextCfg, nextLowStock) => {
+          saveUiConfig(nextCfg);
+          setShowLowStockOnly(nextLowStock);
+        }}
+      />
+
+      <EnterpriseModal
+        isOpen={!!fullPageHtml}
+        onClose={() => setFullPageHtml(null)}
+        title={t('repWb.fullPagePreviewTitle', {
+          report: t('stock.title'),
+          period: `${formatReportDate(startDate, settings.dateFormat)} - ${asOnDate}`,
+        })}
+        size="full"
+        className="h-[90vh]"
+        bodyClassName="p-0 overflow-hidden bg-white"
+        headerExtra={
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handlePrint}
+              className="px-3 py-1.5 text-xs font-bold uppercase border border-border bg-card text-foreground hover:bg-muted rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5" /> {t('common.print')}
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadPDF}
+              className="px-3 py-1.5 text-xs font-bold uppercase bg-primary text-primary-foreground hover:opacity-90 rounded-lg flex items-center gap-1.5 transition-opacity cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" /> {t('common.pdf')}
+            </button>
+          </div>
+        }
+      >
+        {fullPageHtml && (
+          <iframe
+            title="Stock Summary Full Page Preview"
+            srcDoc={fullPageHtml}
+            className="w-full h-full border-0 bg-white"
+          />
+        )}
+      </EnterpriseModal>
 
       <QuickItemModal
         isOpen={isQuickItemOpen}
         onClose={() => setIsQuickItemOpen(false)}
         onSuccess={handleQuickItemSuccess}
       />
-    </div>
-  </div>
-);
+    </>
+  );
 }
 

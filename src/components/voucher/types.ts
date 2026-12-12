@@ -5,6 +5,8 @@ export type VoucherUiFieldSize = 'small' | 'semi-compact' | 'medium' | 'large';
 
 export interface InventoryRow {
   item_id: string;
+  item_name?: string;
+  isLegacyRow?: boolean;
   godown_id: string;
   qty: number;
   free_qty: number;
@@ -20,6 +22,8 @@ export interface InventoryRow {
 
 export interface StockJournalRow {
   item_id: string;
+  item_name?: string;
+  isLegacyRow?: boolean;
   godown_id: string;
   qty: number;
   rate: number;
@@ -270,34 +274,25 @@ export interface VoucherWorkbenchProps {
 const VOUCHER_TABBABLE_SELECTOR =
   'input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
 
-export function containVoucherTab(
-  e: React.KeyboardEvent<HTMLElement>,
-  container: HTMLElement | null
-): void {
-  if (e.key !== 'Tab' || e.defaultPrevented || !container) return;
-  if (typeof document !== 'undefined' && document.body.classList.contains('erp-modal-open')) {
-    return;
-  }
-  const targetEl = e.target instanceof Element ? e.target : null;
-  if (targetEl?.closest('[role="dialog"], [data-enterprise-modal="true"]')) {
-    return;
-  }
+const TOOLBAR_ENTER_SELECTOR =
+  'input:not([type="hidden"]):not([disabled]), select:not([disabled]), button:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-  const candidates = Array.from(
-    container.querySelectorAll<HTMLElement>(VOUCHER_TABBABLE_SELECTOR)
-  );
+export function isVisibleFocusableElement(el: HTMLElement): boolean {
+  if (el.tabIndex < 0 || el.getAttribute('tabindex') === '-1') return false;
+  if ((el as HTMLButtonElement).disabled) return false;
+  if (el.closest('[hidden], [aria-hidden="true"], [inert]')) return false;
+  if (el.getClientRects().length === 0) return false;
+  if (typeof window !== 'undefined' && window.getComputedStyle(el).visibility === 'hidden') {
+    return false;
+  }
+  return true;
+}
 
-  const visibleTabbables = candidates
-    .filter((el) => {
-      if (el.tabIndex < 0 || el.getAttribute('tabindex') === '-1') return false;
-      if ((el as HTMLButtonElement).disabled) return false;
-      if (el.closest('[hidden], [aria-hidden="true"], [inert]')) return false;
-      if (el.getClientRects().length === 0) return false;
-      if (typeof window !== 'undefined' && window.getComputedStyle(el).visibility === 'hidden') {
-        return false;
-      }
-      return true;
-    })
+export function getVisibleTabbableElements(container: HTMLElement | null): HTMLElement[] {
+  if (!container) return [];
+
+  return Array.from(container.querySelectorAll<HTMLElement>(VOUCHER_TABBABLE_SELECTOR))
+    .filter(isVisibleFocusableElement)
     .map((el, domIdx) => ({
       el,
       tabOrder: el.tabIndex > 0 ? el.tabIndex : 0,
@@ -314,7 +309,56 @@ export function containVoucherTab(
       return a.domIdx - b.domIdx;
     })
     .map((item) => item.el);
+}
 
+export function advanceToolbarFocus(
+  scope: HTMLElement | null,
+  currentEl: HTMLElement | null
+): void {
+  if (!scope || !currentEl) return;
+
+  const focusables = Array.from(
+    scope.querySelectorAll<HTMLElement>(TOOLBAR_ENTER_SELECTOR)
+  ).filter(isVisibleFocusableElement);
+
+  const idx = focusables.indexOf(currentEl);
+  if (idx === -1 || focusables.length === 0) return;
+
+  const nextEl = focusables[(idx + 1) % focusables.length];
+  nextEl?.focus();
+  if (
+    nextEl instanceof HTMLInputElement &&
+    nextEl.type === 'text' &&
+    nextEl.dataset.segmentedDate !== 'true'
+  ) {
+    nextEl.select();
+  }
+}
+
+export function focusFirstInContainer(container: HTMLElement | null): boolean {
+  if (!container) return false;
+  const tabbables = getVisibleTabbableElements(container);
+  if (tabbables.length > 0) {
+    tabbables[0].focus({ preventScroll: true });
+    return true;
+  }
+  return false;
+}
+
+export function containVoucherTab(
+  e: React.KeyboardEvent<HTMLElement>,
+  container: HTMLElement | null
+): void {
+  if (e.key !== 'Tab' || e.defaultPrevented || !container) return;
+  if (typeof document !== 'undefined' && document.body.classList.contains('erp-modal-open')) {
+    return;
+  }
+  const targetEl = e.target instanceof Element ? e.target : null;
+  if (targetEl?.closest('[role="dialog"], [data-enterprise-modal="true"]')) {
+    return;
+  }
+
+  const visibleTabbables = getVisibleTabbableElements(container);
   if (visibleTabbables.length === 0) return;
 
   const activeEl =
@@ -335,4 +379,5 @@ export function containVoucherTab(
   e.preventDefault();
   visibleTabbables[nextIdx].focus();
 }
+
 

@@ -23,6 +23,10 @@ interface NotificationSettings {
   ledgerCreated: string;
   itemCreated: string;
   settingsUpdated: string;
+  largeTransactionAlert?: boolean;
+  dailySummaryReport?: boolean;
+  reorderLevelAlert?: boolean;
+  systemUpdateAlert?: boolean;
 }
 
 interface FeatureSettings {
@@ -34,8 +38,10 @@ interface FeatureSettings {
 export type MenuBarStyle = 'classic' | 'workbench' | 'ribbon' | 'macos' | 'windows11' | 'colorful' | 'firebase_console';
 export type ReportLayout = 'Layout 1' | 'Layout 2';
 export type VoucherEntryUiMode = 'classic' | 'workbench';
+export type PageWorkbenchUiStyle = 'classic' | 'workbench';
 export type DashboardDesign = 'workbench' | 'Design 1' | 'Design 2' | 'Design 3' | 'Design 4' | 'Design 5' | 'Design 6';
 export type UIStyle = 'UI/UX 1' | 'UI/UX 2' | 'UI/UX 3' | 'UI/UX 4';
+export type ColourSystemMode = 'current' | 'tallyflow_enterprise';
 export type NotificationAnimationStyle = 'default' | 'neon' | 'snake' | 'liquid' | 'glitch' | 'shimmer';
 export type NotificationStyle = 'default' | 'google' | 'facebook' | 'figma' | 'erpnext' | 'apple_ios' | 'linear_dark' | 'stripe' | 'windows11' | 'neon_cyber';
 export type NotificationPosition = 'bottom-right' | 'top-right' | 'top-center' | 'bottom-center' | 'top-left' | 'bottom-left';
@@ -206,12 +212,51 @@ interface SettingsContextType {
   enableHelpButton: boolean;
   pwaEnabled: boolean;
   uiStyle: UIStyle;
+  colourSystemMode: ColourSystemMode;
   systemUiStyle?: UIStyle;
   systemMenuBarStyle?: MenuBarStyle;
   alterPageUiStyle?: 'classic' | 'modern' | 'workbench';
   reportsPageUiStyle?: 'classic' | 'modern' | 'grid' | 'workbench';
   groupPageUiStyle?: 'classic' | 'workbench';
   searchPageUiStyle?: 'classic' | 'modern' | 'workbench';
+  itemPageUiStyle: PageWorkbenchUiStyle;
+  accountsPageUiStyle: PageWorkbenchUiStyle;
+  daybookPageUiStyle: PageWorkbenchUiStyle;
+  balanceSheetPageUiStyle: PageWorkbenchUiStyle;
+  profitAndLossPageUiStyle: PageWorkbenchUiStyle;
+  stockSummaryPageUiStyle: PageWorkbenchUiStyle;
+  ratioAnalysisPageUiStyle: PageWorkbenchUiStyle;
+  productionOrdersPageUiStyle: PageWorkbenchUiStyle;
+  productionMachinesPageUiStyle: PageWorkbenchUiStyle;
+  productionReportsPageUiStyle: PageWorkbenchUiStyle;
+  taxManagementPageUiStyle: PageWorkbenchUiStyle;
+  crmPageUiStyle: PageWorkbenchUiStyle;
+  supplyChainPageUiStyle: PageWorkbenchUiStyle;
+  inventoryAdvancedPageUiStyle: PageWorkbenchUiStyle;
+  dataCenterPageUiStyle: PageWorkbenchUiStyle;
+  aiInsightsPageUiStyle: PageWorkbenchUiStyle;
+  payrollPageUiStyle: PageWorkbenchUiStyle;
+  settingsPageUiStyle: PageWorkbenchUiStyle;
+  notesPageUiStyle: PageWorkbenchUiStyle;
+  companiesPageUiStyle: PageWorkbenchUiStyle;
+  usersPageUiStyle: PageWorkbenchUiStyle;
+  subscriptionPageUiStyle: PageWorkbenchUiStyle;
+  businessIntelligencePageUiStyle: PageWorkbenchUiStyle;
+  notificationPageUiStyle: PageWorkbenchUiStyle;
+  userProfilePageUiStyle: PageWorkbenchUiStyle;
+  inventoryOverviewPageUiStyle: PageWorkbenchUiStyle;
+  tallyVaultEnabled?: boolean;
+  securityControlEnabled?: boolean;
+  smtpEnabled?: boolean;
+  smtpHost?: string;
+  smtpPort?: string;
+  smtpUser?: string;
+  smtpFromName?: string;
+  integrationGoogleDriveEnabled?: boolean;
+  integrationGoogleDriveFolder?: string;
+  integrationSmsGatewayEnabled?: boolean;
+  integrationSmsProvider?: string;
+  integrationSmsSenderId?: string;
   reportsColumnsPerRow?: number;
   alterColumnsPerRow?: number;
   enableUserSortViewPref?: boolean;
@@ -419,12 +464,51 @@ const defaultSettings: SettingsContextType = {
   pwaEnabled: true,
   showScrollingBar: false,
   uiStyle: 'UI/UX 1',
+  colourSystemMode: 'current',
   systemUiStyle: undefined,
   systemMenuBarStyle: undefined,
   alterPageUiStyle: 'workbench',
   reportsPageUiStyle: 'workbench',
   groupPageUiStyle: 'workbench',
   searchPageUiStyle: 'workbench',
+  itemPageUiStyle: 'classic',
+  accountsPageUiStyle: 'classic',
+  daybookPageUiStyle: 'classic',
+  balanceSheetPageUiStyle: 'classic',
+  profitAndLossPageUiStyle: 'classic',
+  stockSummaryPageUiStyle: 'classic',
+  ratioAnalysisPageUiStyle: 'classic',
+  productionOrdersPageUiStyle: 'classic',
+  productionMachinesPageUiStyle: 'classic',
+  productionReportsPageUiStyle: 'classic',
+  taxManagementPageUiStyle: 'classic',
+  crmPageUiStyle: 'classic',
+  supplyChainPageUiStyle: 'classic',
+  inventoryAdvancedPageUiStyle: 'classic',
+  dataCenterPageUiStyle: 'classic',
+  aiInsightsPageUiStyle: 'classic',
+  payrollPageUiStyle: 'classic',
+  settingsPageUiStyle: 'classic',
+  notesPageUiStyle: 'classic',
+  companiesPageUiStyle: 'classic',
+  usersPageUiStyle: 'classic',
+  subscriptionPageUiStyle: 'classic',
+  businessIntelligencePageUiStyle: 'workbench',
+  notificationPageUiStyle: 'workbench',
+  userProfilePageUiStyle: 'workbench',
+  inventoryOverviewPageUiStyle: 'workbench',
+  tallyVaultEnabled: false,
+  securityControlEnabled: true,
+  smtpEnabled: false,
+  smtpHost: '',
+  smtpPort: '587',
+  smtpUser: '',
+  smtpFromName: '',
+  integrationGoogleDriveEnabled: false,
+  integrationGoogleDriveFolder: 'TallyFlow Backups',
+  integrationSmsGatewayEnabled: false,
+  integrationSmsProvider: 'SSLWireless',
+  integrationSmsSenderId: '',
   reportsColumnsPerRow: 4,
   alterColumnsPerRow: 3,
   enableUserSortViewPref: false,
@@ -480,7 +564,11 @@ const defaultSettings: SettingsContextType = {
     voucherSaved: 'Voucher has been saved successfully!',
     ledgerCreated: 'New ledger account created.',
     itemCreated: 'Stock item added to inventory.',
-    settingsUpdated: 'System settings updated.'
+    settingsUpdated: 'System settings updated.',
+    largeTransactionAlert: true,
+    dailySummaryReport: false,
+    reorderLevelAlert: true,
+    systemUpdateAlert: true
   },
   warningSelectItemsInPhysicalStock: 'Please select Item Name in the item table.',
   warningInvalidQtyInPhysicalStock: 'Please fill in a valid Quantity for all selected items.',
@@ -583,6 +671,33 @@ const sanitizeCompanySettingsPayload = (raw: Record<string, any> | null | undefi
   delete cleaned.voucherShowBalance;
   delete cleaned.voucherShowQuantity;
   delete cleaned.voucherShowBalancedBadge;
+  delete cleaned.itemPageUiStyle;
+  delete cleaned.accountsPageUiStyle;
+  delete cleaned.daybookPageUiStyle;
+  delete cleaned.balanceSheetPageUiStyle;
+  delete cleaned.profitAndLossPageUiStyle;
+  delete cleaned.stockSummaryPageUiStyle;
+  delete cleaned.ratioAnalysisPageUiStyle;
+  delete cleaned.productionOrdersPageUiStyle;
+  delete cleaned.productionMachinesPageUiStyle;
+  delete cleaned.productionReportsPageUiStyle;
+  delete cleaned.taxManagementPageUiStyle;
+  delete cleaned.crmPageUiStyle;
+  delete cleaned.supplyChainPageUiStyle;
+  delete cleaned.inventoryAdvancedPageUiStyle;
+  delete cleaned.dataCenterPageUiStyle;
+  delete cleaned.aiInsightsPageUiStyle;
+  delete cleaned.payrollPageUiStyle;
+  delete cleaned.settingsPageUiStyle;
+  delete cleaned.notesPageUiStyle;
+  delete cleaned.companiesPageUiStyle;
+  delete cleaned.usersPageUiStyle;
+  delete cleaned.subscriptionPageUiStyle;
+  delete cleaned.businessIntelligencePageUiStyle;
+  delete cleaned.notificationPageUiStyle;
+  delete cleaned.userProfilePageUiStyle;
+  delete cleaned.inventoryOverviewPageUiStyle;
+  delete cleaned.colourSystemMode;
   if (typeof cleaned.companyName === 'string' && isLegacyAppBrandString(cleaned.companyName)) {
     delete cleaned.companyName;
   }
@@ -643,7 +758,7 @@ const normalizeSystemConfig = (raw: Record<string, any> | null | undefined): Par
     'warningProductionItems', 'warningDestItemName', 'warningDestItemQty',
     'warningSingleAccount', 'warningSingleParticulars', 'warningSingleAmount',
     'warningJournalLedgerName', 'warningJournalDebitCreditAmount', 'warningJournalNotBalanced',
-    'alterPageUiStyle', 'reportsPageUiStyle', 'groupPageUiStyle', 'searchPageUiStyle', 'enableUserSortViewPref',
+    'alterPageUiStyle', 'reportsPageUiStyle', 'groupPageUiStyle', 'searchPageUiStyle', 'itemPageUiStyle', 'accountsPageUiStyle', 'daybookPageUiStyle', 'balanceSheetPageUiStyle', 'profitAndLossPageUiStyle', 'stockSummaryPageUiStyle', 'ratioAnalysisPageUiStyle', 'productionOrdersPageUiStyle', 'productionMachinesPageUiStyle', 'productionReportsPageUiStyle', 'taxManagementPageUiStyle', 'crmPageUiStyle', 'supplyChainPageUiStyle', 'inventoryAdvancedPageUiStyle', 'dataCenterPageUiStyle', 'aiInsightsPageUiStyle', 'payrollPageUiStyle', 'settingsPageUiStyle', 'notesPageUiStyle', 'companiesPageUiStyle', 'usersPageUiStyle', 'subscriptionPageUiStyle', 'businessIntelligencePageUiStyle', 'notificationPageUiStyle', 'userProfilePageUiStyle', 'inventoryOverviewPageUiStyle', 'enableUserSortViewPref',
     'sidebarBgColor', 'sidebarTextColor', 'sidebarDefaultExpanded', 'layoutWidth', 'showScrollingBar',
     'showQuickActions', 'dashboardQuickActions', 'dashboardCards',
     'landingPageEnabled', 'heroThreeUiTheme', 'heroThreeUiGlowColor', 'heroThreeUiPerspective',
@@ -663,6 +778,7 @@ const normalizeSystemConfig = (raw: Record<string, any> | null | undefined): Par
   copyIfDefined('skeletonRows', (v) => Number(v) || 5);
   copyIfDefined('soundVolume', (v) => (typeof v === 'number' ? v : Number(v ?? 0.5)));
 
+  copyIfDefined('colourSystemMode', (v) => (v === 'tallyflow_enterprise' ? 'tallyflow_enterprise' : 'current'));
   if (raw.heroDesignStyle !== undefined) {
     out.heroDesignStyle = normalizeHeroStyle(raw.heroDesignStyle) || 'monochrome-parallax';
   }
@@ -1084,6 +1200,32 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         reportsPageUiStyle: prev.reportsPageUiStyle,
         groupPageUiStyle: prev.groupPageUiStyle,
         searchPageUiStyle: prev.searchPageUiStyle,
+        itemPageUiStyle: prev.itemPageUiStyle,
+        accountsPageUiStyle: prev.accountsPageUiStyle,
+        daybookPageUiStyle: prev.daybookPageUiStyle,
+        balanceSheetPageUiStyle: prev.balanceSheetPageUiStyle,
+        profitAndLossPageUiStyle: prev.profitAndLossPageUiStyle,
+        stockSummaryPageUiStyle: prev.stockSummaryPageUiStyle,
+        ratioAnalysisPageUiStyle: prev.ratioAnalysisPageUiStyle,
+        productionOrdersPageUiStyle: prev.productionOrdersPageUiStyle,
+        productionMachinesPageUiStyle: prev.productionMachinesPageUiStyle,
+        productionReportsPageUiStyle: prev.productionReportsPageUiStyle,
+        taxManagementPageUiStyle: prev.taxManagementPageUiStyle,
+        crmPageUiStyle: prev.crmPageUiStyle,
+        supplyChainPageUiStyle: prev.supplyChainPageUiStyle,
+        inventoryAdvancedPageUiStyle: prev.inventoryAdvancedPageUiStyle,
+        dataCenterPageUiStyle: prev.dataCenterPageUiStyle,
+        aiInsightsPageUiStyle: prev.aiInsightsPageUiStyle,
+        payrollPageUiStyle: prev.payrollPageUiStyle,
+        settingsPageUiStyle: prev.settingsPageUiStyle,
+        notesPageUiStyle: prev.notesPageUiStyle,
+        companiesPageUiStyle: prev.companiesPageUiStyle,
+        usersPageUiStyle: prev.usersPageUiStyle,
+        subscriptionPageUiStyle: prev.subscriptionPageUiStyle,
+        businessIntelligencePageUiStyle: prev.businessIntelligencePageUiStyle,
+        notificationPageUiStyle: prev.notificationPageUiStyle,
+        userProfilePageUiStyle: prev.userProfilePageUiStyle,
+        inventoryOverviewPageUiStyle: prev.inventoryOverviewPageUiStyle,
         reportsColumnsPerRow: prev.reportsColumnsPerRow,
         alterColumnsPerRow: prev.alterColumnsPerRow,
         enableUserSortViewPref: prev.enableUserSortViewPref,
@@ -1212,12 +1354,42 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         // If no settings exist for this company, use defaults (but keep system settings)
         setSettings(prev => ({ 
           ...defaultSettings, 
+          colourSystemMode: prev.colourSystemMode,
+          englishFont: prev.englishFont,
+          banglaFont: prev.banglaFont,
+          systemConfig: prev.systemConfig,
           systemUiStyle: prev.systemUiStyle,
           systemMenuBarStyle: prev.systemMenuBarStyle,
           alterPageUiStyle: prev.alterPageUiStyle,
           reportsPageUiStyle: prev.reportsPageUiStyle,
           groupPageUiStyle: prev.groupPageUiStyle,
           searchPageUiStyle: prev.searchPageUiStyle,
+          itemPageUiStyle: prev.itemPageUiStyle,
+          accountsPageUiStyle: prev.accountsPageUiStyle,
+          daybookPageUiStyle: prev.daybookPageUiStyle,
+          balanceSheetPageUiStyle: prev.balanceSheetPageUiStyle,
+          profitAndLossPageUiStyle: prev.profitAndLossPageUiStyle,
+          stockSummaryPageUiStyle: prev.stockSummaryPageUiStyle,
+          ratioAnalysisPageUiStyle: prev.ratioAnalysisPageUiStyle,
+          productionOrdersPageUiStyle: prev.productionOrdersPageUiStyle,
+          productionMachinesPageUiStyle: prev.productionMachinesPageUiStyle,
+          productionReportsPageUiStyle: prev.productionReportsPageUiStyle,
+          taxManagementPageUiStyle: prev.taxManagementPageUiStyle,
+          crmPageUiStyle: prev.crmPageUiStyle,
+          supplyChainPageUiStyle: prev.supplyChainPageUiStyle,
+          inventoryAdvancedPageUiStyle: prev.inventoryAdvancedPageUiStyle,
+          dataCenterPageUiStyle: prev.dataCenterPageUiStyle,
+          aiInsightsPageUiStyle: prev.aiInsightsPageUiStyle,
+          payrollPageUiStyle: prev.payrollPageUiStyle,
+          settingsPageUiStyle: prev.settingsPageUiStyle,
+          notesPageUiStyle: prev.notesPageUiStyle,
+          companiesPageUiStyle: prev.companiesPageUiStyle,
+          usersPageUiStyle: prev.usersPageUiStyle,
+          subscriptionPageUiStyle: prev.subscriptionPageUiStyle,
+          businessIntelligencePageUiStyle: prev.businessIntelligencePageUiStyle,
+          notificationPageUiStyle: prev.notificationPageUiStyle,
+          userProfilePageUiStyle: prev.userProfilePageUiStyle,
+          inventoryOverviewPageUiStyle: prev.inventoryOverviewPageUiStyle,
           reportsColumnsPerRow: prev.reportsColumnsPerRow,
           alterColumnsPerRow: prev.alterColumnsPerRow,
           enableUserSortViewPref: prev.enableUserSortViewPref,
@@ -1576,6 +1748,32 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       reportsPageUiStyle: settings.reportsPageUiStyle || 'workbench',
       groupPageUiStyle: settings.groupPageUiStyle || 'workbench',
       searchPageUiStyle: settings.searchPageUiStyle || 'workbench',
+      itemPageUiStyle: settings.itemPageUiStyle === 'workbench' ? 'workbench' : 'classic',
+      accountsPageUiStyle: settings.accountsPageUiStyle === 'workbench' ? 'workbench' : 'classic',
+      daybookPageUiStyle: settings.daybookPageUiStyle === 'workbench' ? 'workbench' : 'classic',
+      balanceSheetPageUiStyle: settings.balanceSheetPageUiStyle === 'workbench' ? 'workbench' : 'classic',
+      profitAndLossPageUiStyle: settings.profitAndLossPageUiStyle === 'workbench' ? 'workbench' : 'classic',
+      stockSummaryPageUiStyle: settings.stockSummaryPageUiStyle === 'workbench' ? 'workbench' : 'classic',
+      ratioAnalysisPageUiStyle: settings.ratioAnalysisPageUiStyle === 'workbench' ? 'workbench' : 'classic',
+      productionOrdersPageUiStyle: settings.productionOrdersPageUiStyle === 'workbench' ? 'workbench' : 'classic',
+      productionMachinesPageUiStyle: settings.productionMachinesPageUiStyle === 'workbench' ? 'workbench' : 'classic',
+      productionReportsPageUiStyle: settings.productionReportsPageUiStyle === 'workbench' ? 'workbench' : 'classic',
+      taxManagementPageUiStyle: settings.taxManagementPageUiStyle === 'workbench' ? 'workbench' : 'classic',
+      crmPageUiStyle: settings.crmPageUiStyle === 'workbench' ? 'workbench' : 'classic',
+      supplyChainPageUiStyle: settings.supplyChainPageUiStyle === 'workbench' ? 'workbench' : 'classic',
+      inventoryAdvancedPageUiStyle: settings.inventoryAdvancedPageUiStyle === 'workbench' ? 'workbench' : 'classic',
+      dataCenterPageUiStyle: settings.dataCenterPageUiStyle === 'workbench' ? 'workbench' : 'classic',
+      aiInsightsPageUiStyle: settings.aiInsightsPageUiStyle === 'workbench' ? 'workbench' : 'classic',
+      payrollPageUiStyle: settings.payrollPageUiStyle === 'workbench' ? 'workbench' : 'classic',
+      settingsPageUiStyle: settings.settingsPageUiStyle === 'workbench' ? 'workbench' : 'classic',
+      notesPageUiStyle: settings.notesPageUiStyle === 'workbench' ? 'workbench' : 'classic',
+      companiesPageUiStyle: settings.companiesPageUiStyle === 'workbench' ? 'workbench' : 'classic',
+      usersPageUiStyle: settings.usersPageUiStyle === 'workbench' ? 'workbench' : 'classic',
+      subscriptionPageUiStyle: settings.subscriptionPageUiStyle === 'workbench' ? 'workbench' : 'classic',
+      businessIntelligencePageUiStyle: settings.businessIntelligencePageUiStyle === 'classic' ? 'classic' : 'workbench',
+      notificationPageUiStyle: settings.notificationPageUiStyle === 'classic' ? 'classic' : 'workbench',
+      userProfilePageUiStyle: settings.userProfilePageUiStyle === 'classic' ? 'classic' : 'workbench',
+      inventoryOverviewPageUiStyle: settings.inventoryOverviewPageUiStyle === 'classic' ? 'classic' : 'workbench',
       reportsColumnsPerRow: settings.reportsColumnsPerRow || 4,
       alterColumnsPerRow: settings.alterColumnsPerRow || 3,
       voucherEntryUiMode: settings.voucherEntryUiMode === 'workbench' ? 'workbench' : 'classic',
@@ -1583,6 +1781,9 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       voucherShowQuantity: settings.voucherShowQuantity !== false,
       voucherShowBalancedBadge: settings.voucherShowBalancedBadge !== false,
       enableUserSortViewPref: settings.enableUserSortViewPref !== undefined ? settings.enableUserSortViewPref : false,
+      englishFont: userSettings.englishFont || settings.englishFont || 'Inter',
+      banglaFont: userSettings.banglaFont || settings.banglaFont || 'Hind Siliguri',
+      colourSystemMode: settings.colourSystemMode === 'tallyflow_enterprise' ? 'tallyflow_enterprise' : 'current',
       uiStyle: settings.systemUiStyle || pickPref(userSettings.uiStyle, settings.uiStyle, 'UI/UX 1'),
       menuBarStyle: settings.systemMenuBarStyle || pickPref(userSettings.menuBarStyle, settings.menuBarStyle, 'classic'),
       dashboardDesign: settings.globalDashboardDesign || pickPref(userSettings.dashboardDesign, settings.dashboardDesign, 'workbench'),

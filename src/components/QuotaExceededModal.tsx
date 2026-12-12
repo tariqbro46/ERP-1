@@ -1,403 +1,349 @@
-import React, { useState, useEffect } from 'react';
-import { createPortal } from 'react-dom';
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+  AlertTriangle,
+  Clock,
+  Crown,
+  Sparkles,
+  RefreshCw,
+  ArrowRight,
+  Zap,
+  Send,
+  CheckCircle2,
+  ShieldCheck,
+} from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
-import { ShieldAlert, RefreshCw, X, Database, Clock, Mail, Phone, AlertCircle, RotateCcw, Loader2 } from 'lucide-react';
-import { cn } from '../lib/utils';
-import { motion, AnimatePresence } from 'motion/react';
+import { useLanguage } from '../contexts/LanguageContext';
+import { useNavigate } from 'react-router-dom';
 import { erpService } from '../services/erpService';
 import { QuotaResetRequestModal } from './QuotaResetRequestModal';
 import { useNotification } from '../contexts/NotificationContext';
+import { EnterpriseModal } from './ui/EnterpriseModal';
 
 interface QuotaExceededModalProps {
   isOpen: boolean;
   onClose: () => void;
-  company: any;
+  company?: any;
+  quotaData?: {
+    reads: number;
+    writes: number;
+    deletes: number;
+    total: number;
+    limit: number;
+    scope?: 'user' | 'company';
+    userUsed?: number;
+    userLimit?: number;
+  };
 }
 
-export default function QuotaExceededModal({ isOpen, onClose, company }: QuotaExceededModalProps) {
-  const { logout, user, isFounder, isSuperAdmin, isAdmin } = useAuth();
+export const QuotaExceededModal: React.FC<QuotaExceededModalProps> = ({
+  isOpen,
+  onClose,
+  company: companyProp,
+  quotaData,
+}) => {
+  const { user, company: authCompany, isFounder } = useAuth();
+  const activeCompany = companyProp || authCompany;
+  const { t, language } = useLanguage();
+  const navigate = useNavigate();
   const { showNotification } = useNotification();
-  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [timeRemaining, setTimeRemaining] = useState<{
+    hours: number;
+    minutes: number;
+    seconds: number;
+  }>({ hours: 0, minutes: 0, seconds: 0 });
   const [isResetting, setIsResetting] = useState(false);
-  const [timeLeft, setTimeLeft] = useState('');
-  const [showRequestModal, setShowRequestModal] = useState(false);
+  const [isResetRequestModalOpen, setIsResetRequestModalOpen] = useState(false);
+  const [resetRequested, setResetRequested] = useState(false);
 
-  const isUnlimited = company?.quotaLimit === -1;
-  const quotaLimit = company?.quotaLimit !== undefined ? Number(company.quotaLimit) : 10000;
-  const rawQuotaUsed = company?.quotaUsed || 0;
-  // Strict 100% cap
-  const quotaUsed = isUnlimited ? rawQuotaUsed : Math.min(quotaLimit, rawQuotaUsed);
-  const percentUsed = isUnlimited ? 0 : Math.min(100, Math.max(0, Math.round((quotaUsed / quotaLimit) * 100)));
-
-  // Helper to calculate exact next 01:00 PM Bangladesh Time (Asia/Dhaka)
-  const getNextResetTime = (): Date => {
+  const nextMidnightUTC = useMemo(() => {
     const now = new Date();
-    const tz = "Asia/Dhaka";
-    try {
-      const formatter = new Intl.DateTimeFormat("en-US", {
-        timeZone: tz,
-        year: "numeric",
-        month: "numeric",
-        day: "numeric",
-      });
-      const parts = formatter.formatToParts(now);
-      const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+    const midnight = new Date(
+      Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 0, 0)
+    );
+    return midnight;
+  }, []);
 
-      // 01:00 PM BST is 07:00 AM UTC (synchronized with Firestore midnight PDT reset)
-      const today130PM = new Date(
-        Date.UTC(
-          parseInt(map.year),
-          parseInt(map.month) - 1,
-          parseInt(map.day),
-          7,
-          0,
-          0,
-          0
-        )
-      );
+  const formattedTimes = useMemo(() => {
+    const localTime = nextMidnightUTC.toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    });
+    const bnDate = nextMidnightUTC.toLocaleTimeString('bn-BD', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    });
+    const enDate = `${localTime} (Local) / 00:00 AM UTC`;
+    return {
+      en: enDate,
+      bn: `${bnDate} (স্থানীয় সময়) / রাত ১২:০০ টা (UTC)`,
+    };
+  }, [nextMidnightUTC]);
 
-      if (now.getTime() < today130PM.getTime()) {
-        return today130PM;
-      } else {
-        const tomorrow = new Date(now.getTime() + 24 * 60 * 60 * 1000);
-        const tParts = formatter.formatToParts(tomorrow);
-        const tMap = Object.fromEntries(tParts.map((p) => [p.type, p.value]));
-        return new Date(
-          Date.UTC(
-            parseInt(tMap.year),
-            parseInt(tMap.month) - 1,
-            parseInt(tMap.day),
-            7,
-            30,
-            0,
-            0
-          )
-        );
-      }
-    } catch (e) {
-      const fallback = new Date();
-      fallback.setUTCHours(7, 0, 0, 0);
-      if (now.getTime() < fallback.getTime()) {
-        return fallback;
-      } else {
-        return new Date(fallback.getTime() + 24 * 60 * 60 * 1000);
-      }
-    }
-  };
-
-  const nextResetDate = getNextResetTime();
-
-  // Live countdown to next reset
   useEffect(() => {
     if (!isOpen) return;
-    
-    const updateCountdown = () => {
-      const diff = nextResetDate.getTime() - Date.now();
-      if (diff <= 0) {
-        setTimeLeft('00:00:00');
-        return;
-      }
-      const hrs = Math.floor(diff / (1000 * 60 * 60));
-      const mins = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
-      const secs = Math.floor((diff % (1000 * 60)) / 1000);
 
-      const pad = (num: number) => String(num).padStart(2, '0');
-      setTimeLeft(`${pad(hrs)}h ${pad(mins)}m ${pad(secs)}s`);
+    const updateTimer = () => {
+      const now = new Date();
+      const diff = Math.max(0, nextMidnightUTC.getTime() - now.getTime());
+      const hours = Math.floor(diff / (1000 * 60 * 60));
+      const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
+      const seconds = Math.floor((diff % (1000 * 60)) / 1000);
+      setTimeRemaining({ hours, minutes, seconds });
     };
 
-    updateCountdown();
-    const interval = setInterval(updateCountdown, 1000);
+    updateTimer();
+    const interval = setInterval(updateTimer, 1000);
     return () => clearInterval(interval);
-  }, [nextResetDate, isOpen]);
+  }, [isOpen, nextMidnightUTC]);
 
-  // Format date/time nicely
-  const getFormattedResetTime = () => {
-    const tz = "Asia/Dhaka";
+  const handleUpgrade = () => {
+    onClose();
+    navigate('/subscription');
+  };
+
+  const handleFounderReset = async () => {
+    if (!isFounder || !activeCompany?.id) return;
+    setIsResetting(true);
     try {
-      const options: Intl.DateTimeFormatOptions = {
-        timeZone: tz,
-        weekday: 'long',
-        month: 'short',
-        day: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: true
-      };
-      const en = new Intl.DateTimeFormat("en-US", options).format(nextResetDate);
-      const bn = new Intl.DateTimeFormat("bn-BD", options).format(nextResetDate);
-      return { en, bn };
-    } catch (e) {
-      return {
-        en: "Today/Tomorrow at 01:00 PM (BST)",
-        bn: "আজ/আগামীকাল দুপুর ১:৩০ মিনিটে"
-      };
+      await erpService.resetCompanyQuota(activeCompany.id);
+      if (user?.uid) {
+        await erpService.resetUserQuota(user.uid, activeCompany.id);
+      }
+      showNotification(t('quotaExceeded.founderResetSuccess'), 'success');
+      onClose();
+      setTimeout(() => {
+        window.location.reload();
+      }, 500);
+    } catch (err: any) {
+      console.error('Error resetting quota:', err);
+      showNotification(err.message || t('quotaExceeded.founderResetFailed'), 'error');
+    } finally {
+      setIsResetting(false);
     }
   };
 
-  const formattedTimes = getFormattedResetTime();
+  const resolvedReads = quotaData?.reads ?? Number(activeCompany?.quotaReads || 0);
+  const resolvedWrites = quotaData?.writes ?? Number(activeCompany?.quotaWrites || 0);
+  const resolvedDeletes = quotaData?.deletes ?? Number(activeCompany?.quotaDeletes || 0);
+  const totalUsed =
+    quotaData?.total ?? Number(activeCompany?.quotaUsed || resolvedReads + resolvedWrites + resolvedDeletes);
+  const limit = quotaData?.limit ?? Number(activeCompany?.quotaLimit || 20000);
+  const resolvedUserUsed = quotaData?.userUsed ?? Number((user as any)?.quotaUsed || 0);
+  const resolvedUserLimit = quotaData?.userLimit ?? (user as any)?.quotaLimit;
+  const isUserLimitExceeded =
+    quotaData?.scope === 'user' ||
+    (resolvedUserLimit !== undefined && resolvedUserLimit > 0 && resolvedUserUsed >= resolvedUserLimit);
+  const progressPercent = isUserLimitExceeded
+    ? Math.min(100, Math.round((resolvedUserUsed / Math.max(1, resolvedUserLimit || 100)) * 100))
+    : limit < 0
+      ? 0
+      : Math.min(100, Math.round((totalUsed / Math.max(1, limit)) * 100));
 
-  const handleRefresh = () => {
-    setIsRefreshing(true);
-    setTimeout(() => {
-      window.location.reload();
-    }, 800);
-  };
+  const formatTwoDigits = (n: number) => String(n).padStart(2, '0');
 
-  if (typeof document === 'undefined') return null;
-
-  return createPortal(
+  return (
     <>
-      <AnimatePresence>
-      {isOpen && (
-        <div
-          data-enterprise-modal="true"
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-[99990] flex items-center justify-center p-4 sm:p-6 overflow-y-auto"
-        >
-          {/* Full-screen backdrop */}
-          <motion.div
-            data-modal-ignore="true"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={onClose}
-            className="fixed inset-0 z-0 bg-slate-950/65 backdrop-blur-md cursor-pointer"
-          />
-
-          {/* Modal Container matching App Theme */}
-          <motion.div
-            initial={{ scale: 0.96, opacity: 0, y: 12 }}
-            animate={{ scale: 1, opacity: 1, y: 0 }}
-            exit={{ scale: 0.98, opacity: 0, y: 8 }}
-            transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-            className="relative w-full max-w-3xl max-h-[92vh] bg-card border border-border rounded-2xl shadow-2xl overflow-hidden text-foreground font-sans select-none z-20 flex flex-col my-auto"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Header Bar matching QuotaDashboardModal */}
-            <div className="flex items-center justify-between px-6 py-4 border-b border-border bg-card/90 shrink-0">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center justify-center border border-rose-500/20 shrink-0">
-                  <Database className="w-5 h-5" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h2 className="text-base sm:text-lg font-bold text-foreground tracking-tight">
-                      Daily Database Quota Exceeded
-                    </h2>
-                    <span className="text-[10px] text-rose-600 dark:text-rose-400 bg-rose-500/10 border border-rose-500/20 px-2 py-0.5 rounded font-mono font-semibold">
-                      Safety Active
-                    </span>
+      <EnterpriseModal
+        isOpen={isOpen}
+        onClose={onClose}
+        size="xl"
+        closeOnBackdropClick={false}
+        title={
+          isUserLimitExceeded
+            ? t('quotaExceeded.userTitle')
+            : t('quotaExceeded.companyTitle')
+        }
+        subtitle={
+          isUserLimitExceeded
+            ? t('quotaExceeded.userSubtitle')
+            : t('quotaExceeded.companySubtitle')
+        }
+        icon={<AlertTriangle className="w-4 h-4 text-rose-500" />}
+        headerClassName="bg-rose-500/10 border-rose-500/20"
+        footerClassName="bg-muted/40 border-t border-border"
+        footer={
+          <div className="w-full flex flex-wrap items-center justify-between gap-2.5">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 rounded-lg border border-border bg-card hover:bg-muted text-xs font-semibold text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+            >
+              {t('quotaExceeded.closeBtn')}
+            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {!isFounder && (
+                resetRequested ? (
+                  <div className="px-3.5 py-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 text-xs font-semibold flex items-center gap-1.5">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>{t('quotaExceeded.resetRequested')}</span>
                   </div>
-                  <div className="flex items-center gap-2 text-xs text-muted-foreground font-mono mt-0.5">
-                    <span className="font-semibold text-foreground">{company?.name || 'Your Company'}</span>
-                    <span aria-hidden="true" className="text-muted-foreground/60">·</span>
-                    <span>Reset Time: 01:00 PM BST</span>
-                  </div>
-                </div>
-              </div>
-
-              <button
-                onClick={onClose}
-                className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
-                title="Close"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Scrollable Content Body */}
-            <div className="p-6 space-y-4 overflow-y-auto flex-1 no-scrollbar bg-background/50">
-              {/* Usage Analytics Highlight Panel */}
-              <div className="bg-card border border-border rounded-xl p-5 shadow-xs space-y-3.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                    Current Day Operations Usage
-                  </span>
-                  <span className="text-xs font-mono font-bold text-rose-600 dark:text-rose-400 bg-rose-500/10 px-2 py-0.5 rounded border border-rose-500/20">
-                    {percentUsed}% Exhausted
-                  </span>
-                </div>
-
-                <div>
-                  <div className="text-2xl sm:text-3xl font-bold font-mono text-foreground">
-                    {quotaUsed.toLocaleString()}{' '}
-                    <span className="text-sm font-normal text-muted-foreground font-sans">
-                      / {quotaLimit.toLocaleString()} Ops
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-muted-foreground mt-0.5">
-                    দৈনিক ডেটাবেজ সীমা স্পর্শ করায় অতিরিক্ত এন্ট্রি সাময়িকভাবে স্থগিত রাখা হয়েছে।
-                  </p>
-                </div>
-
-                {/* Progress bar */}
-                <div className="w-full bg-muted border border-border h-3 rounded-full overflow-hidden p-0.5 relative">
-                  <div
-                    className="h-full rounded-full bg-gradient-to-r from-orange-500 to-rose-600 transition-all duration-700"
-                    style={{ width: `${Math.min(100, percentUsed)}%` }}
-                  />
-                </div>
-
-                {/* Dual Details Tiles */}
-                <div className="grid grid-cols-2 gap-3 pt-1">
-                  <div className="bg-muted/40 border border-border rounded-lg p-2.5">
-                    <span className="text-[10px] text-muted-foreground uppercase font-bold tracking-wider block">ব্যবহৃত অপারেশন (Used)</span>
-                    <span className="text-sm font-bold font-mono text-rose-600 dark:text-rose-400 mt-0.5 block">
-                      {quotaUsed.toLocaleString()} Ops
-                    </span>
-                  </div>
-                  <div className="bg-muted/40 border border-border rounded-lg p-2.5">
-                    <span className="text-[10px] text-muted-foreground uppercase font-bold tracking-wider block">বরাদ্দকৃত সীমা (Daily Limit)</span>
-                    <span className="text-sm font-bold font-mono text-foreground mt-0.5 block">
-                      {quotaLimit.toLocaleString()} Ops
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Countdown & Schedule Banner */}
-              <div className="bg-muted/40 border border-border rounded-xl p-4 flex flex-col sm:flex-row items-center justify-between gap-4">
-                <div className="flex items-center gap-3">
-                  <div className="p-2 bg-primary/10 border border-primary/20 text-primary rounded-lg shrink-0">
-                    <Clock className="w-4.5 h-4.5" />
-                  </div>
-                  <div>
-                    <h4 className="text-xs font-bold text-foreground">স্বয়ংক্রিয় রিসেট সময়সূচি (Automatic Reset Schedule)</h4>
-                    <p className="text-[11px] text-muted-foreground">প্রতিদিন দুপুর ০১:০০ টায় (বাংলাদেশ সময়) স্বয়ংক্রিয়ভাবে কোটা ০-তে রিসেট হবে।</p>
-                  </div>
-                </div>
-                <div className="text-center sm:text-right shrink-0">
-                  <p className="text-[10px] text-muted-foreground uppercase font-mono font-bold tracking-wider">রিসেট বাকি</p>
-                  <p className="text-base font-black font-mono text-primary tracking-tight">{timeLeft || '--h --m --s'}</p>
-                </div>
-              </div>
-
-              {/* Direct Quick Action Note & Developer Contact */}
-              <div className="bg-card border border-border rounded-xl p-4 space-y-3">
-                <div className="flex items-center justify-between border-b border-border pb-2">
-                  <span className="text-[10px] text-muted-foreground uppercase font-bold tracking-wider flex items-center gap-1.5">
-                    <Mail className="w-3.5 h-3.5 text-amber-500" />
-                    তাত্ক্ষণিক অনুমোদন ও যোগাযোগ (Instant Clearance Support)
-                  </span>
-                  <span className="text-[10px] text-muted-foreground">Founder Hotline</span>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <a
-                    href="tel:+8801742058246"
-                    className="p-3 bg-muted/40 hover:bg-muted border border-border rounded-xl flex items-center gap-2.5 transition-all group"
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setIsResetRequestModalOpen(true)}
+                    className="px-4 py-2 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-600 dark:text-amber-400 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
                   >
-                    <div className="p-2 rounded-lg bg-amber-500/10 text-amber-600 border border-amber-500/20 group-hover:scale-105 transition-transform">
-                      <Phone className="w-4 h-4" />
-                    </div>
-                    <div className="min-w-0">
-                      <p className="text-[10px] text-muted-foreground uppercase font-bold tracking-wider">Call Founder</p>
-                      <p className="text-xs font-bold font-mono text-foreground mt-0.5 truncate">+880 1742 058246</p>
-                    </div>
-                  </a>
+                    <Send className="w-3.5 h-3.5" />
+                    <span>{t('quotaExceeded.requestReset')}</span>
+                  </button>
+                )
+              )}
 
-                  <a
-                    href="mailto:sapientman46@gmail.com?subject=TallyFlow ERP Daily Quota Limit Increase Request"
-                    className="p-3 bg-muted/40 hover:bg-muted border border-border rounded-xl flex items-center gap-2.5 transition-all group"
-                  >
-                    <div className="p-2 rounded-lg bg-primary/10 text-primary border border-primary/20 group-hover:scale-105 transition-transform">
-                      <Mail className="w-4 h-4" />
-                    </div>
-                    <div className="min-w-0">
-                      <p className="text-[10px] text-muted-foreground uppercase font-bold tracking-wider">Email Founder</p>
-                      <p className="text-xs font-medium text-foreground mt-0.5 truncate">sapientman46@gmail.com</p>
-                    </div>
-                  </a>
-                </div>
-              </div>
-            </div>
-
-            {/* Actions Footer Bar */}
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-6 py-4 border-t border-border bg-card/90 shrink-0">
-              <button
-                onClick={onClose}
-                className="w-full sm:w-auto px-4 py-2 text-xs font-semibold text-muted-foreground hover:text-foreground bg-muted hover:bg-muted/80 rounded-lg transition-colors cursor-pointer"
-              >
-                Close / সাময়িকভাবে বন্ধ করুন
-              </button>
-
-              <div className="flex flex-col sm:flex-row items-center gap-2.5 w-full sm:w-auto justify-end">
+              {!isUserLimitExceeded && (
                 <button
-                  onClick={handleRefresh}
-                  className="w-full sm:w-auto px-4 py-2 text-xs font-semibold text-foreground bg-card hover:bg-muted border border-border rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
+                  type="button"
+                  onClick={handleUpgrade}
+                  className="px-4 py-2 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 text-xs font-semibold flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
                 >
-                  <RefreshCw className={cn("w-3.5 h-3.5", isRefreshing && "animate-spin")} />
-                  <span>{isRefreshing ? "Refreshing..." : "Reload & Check Status"}</span>
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>{t('quotaExceeded.upgradeNow')}</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
                 </button>
+              )}
 
-                {company?.id && (
-                  (isFounder || isSuperAdmin) ? (
-                    <button
-                      type="button"
-                      disabled={isResetting}
-                      onClick={async () => {
-                        setIsResetting(true);
-                        try {
-                          await erpService.resetQuotaNow(company.id);
-                          showNotification('Quota reset successfully to 0 Ops!', 'success');
-                          onClose();
-                          window.location.reload();
-                        } catch (err) {
-                          showNotification('Failed to reset quota. Please check network connection.', 'error');
-                        } finally {
-                          setIsResetting(false);
-                        }
-                      }}
-                      className="w-full sm:w-auto px-4 py-2 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-xs font-bold text-white rounded-lg transition-all flex items-center justify-center gap-2 cursor-pointer shadow-sm disabled:opacity-50"
-                      title="Founder: Reset quota usage now"
-                    >
-                      {isResetting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RotateCcw className="w-3.5 h-3.5" />}
-                      <span>{isResetting ? 'Resetting...' : 'Founder: Reset Quota Now (কোটা রিসেট)'}</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={isResetting}
-                      onClick={async () => {
-                        setIsResetting(true);
-                        try {
-                          await erpService.requestQuotaReset(company.id, company.name, {
-                            name: user?.displayName || (user as any)?.name,
-                            email: user?.email,
-                            userId: user?.uid,
-                            quotaUsed,
-                            quotaLimit
-                          });
-                          showNotification('কোটা বৃদ্ধির অনুরোধ ফাউন্ডারকে পাঠানো হয়েছে!', 'success');
-                          setShowRequestModal(true);
-                        } catch (err) {
-                          setShowRequestModal(true);
-                        } finally {
-                          setIsResetting(false);
-                        }
-                      }}
-                      className="w-full sm:w-auto px-5 py-2.5 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 active:scale-95 text-xs font-bold text-slate-950 rounded-lg transition-all flex items-center justify-center gap-2 cursor-pointer shadow-md disabled:opacity-50"
-                      title="Request quota increase from Founder"
-                    >
-                      {isResetting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RotateCcw className="w-3.5 h-3.5" />}
-                      <span>{isResetting ? 'অনুরোধ পাঠানো হচ্ছে...' : 'Request Quota Increase (কোটা বৃদ্ধির অনুরোধ)'}</span>
-                    </button>
-                  )
-                )}
+              {isFounder && (
+                <button
+                  type="button"
+                  onClick={handleFounderReset}
+                  disabled={isResetting}
+                  className="px-4 py-2 rounded-lg bg-amber-500 text-slate-950 hover:bg-amber-400 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isResetting ? 'animate-spin' : ''}`} />
+                  <span>
+                    {isResetting ? t('quotaExceeded.resetting') : t('quotaExceeded.founderReset')}
+                  </span>
+                </button>
+              )}
+            </div>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          {/* Status Banner */}
+          <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/25 flex items-start gap-3">
+            <AlertTriangle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+            <p className="text-xs text-foreground leading-relaxed">
+              {isUserLimitExceeded
+                ? t('quotaExceeded.userNotice', {
+                    used: resolvedUserUsed.toLocaleString(),
+                    limit: (resolvedUserLimit || 0).toLocaleString(),
+                  })
+                : t('quotaExceeded.companyNotice')}
+            </p>
+          </div>
+
+          {/* Usage Progress Card */}
+          <div className="p-4 rounded-xl bg-muted/40 border border-border space-y-3">
+            <div className="flex items-center justify-between gap-2 text-xs font-semibold">
+              <span className="text-muted-foreground flex items-center gap-1.5 uppercase tracking-wider text-[11px]">
+                <Zap className="w-3.5 h-3.5 text-amber-500" />
+                {isUserLimitExceeded
+                  ? t('quotaExceeded.userUsageLabel')
+                  : t('quotaExceeded.companyUsageLabel')}
+              </span>
+              <span className="text-rose-600 dark:text-rose-400 font-bold font-mono">
+                {isUserLimitExceeded
+                  ? `${resolvedUserUsed.toLocaleString()} / ${(resolvedUserLimit || 0).toLocaleString()} (${progressPercent}%)`
+                  : `${totalUsed.toLocaleString()} / ${limit < 0 ? '∞' : limit.toLocaleString()} (${progressPercent}%)`}
+              </span>
+            </div>
+
+            <div className="w-full h-2.5 bg-muted rounded-full overflow-hidden border border-border">
+              <div
+                className="h-full bg-gradient-to-r from-amber-500 to-rose-600 transition-all duration-500"
+                style={{ width: `${progressPercent}%` }}
+              />
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 pt-1 text-center">
+              <div className="p-2.5 rounded-lg bg-card border border-border">
+                <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider block">
+                  {t('quotaDash.reads')}
+                </span>
+                <span className="text-sm font-black font-mono text-sky-600 dark:text-sky-400">
+                  {resolvedReads.toLocaleString()}
+                </span>
+              </div>
+              <div className="p-2.5 rounded-lg bg-card border border-border">
+                <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider block">
+                  {t('quotaDash.writes')}
+                </span>
+                <span className="text-sm font-black font-mono text-amber-600 dark:text-amber-400">
+                  {resolvedWrites.toLocaleString()}
+                </span>
+              </div>
+              <div className="p-2.5 rounded-lg bg-card border border-border">
+                <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider block">
+                  {t('quotaDash.deletes')}
+                </span>
+                <span className="text-sm font-black font-mono text-rose-600 dark:text-rose-400">
+                  {resolvedDeletes.toLocaleString()}
+                </span>
               </div>
             </div>
-          </motion.div>
-        </div>
-      )}
-    </AnimatePresence>
+          </div>
 
-    {/* Quota Reset Request Contact Modal for Users */}
+          {/* Countdown */}
+          <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <Clock className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <h4 className="text-xs font-bold text-foreground">
+                  {t('quotaExceeded.nextResetTitle')}
+                </h4>
+                <p className="text-xs text-muted-foreground">
+                  {language === 'bn' ? formattedTimes.bn : formattedTimes.en}
+                </p>
+              </div>
+            </div>
+
+            <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-card border border-border font-mono text-sm font-black text-amber-600 dark:text-amber-400 shrink-0">
+              <span>{formatTwoDigits(timeRemaining.hours)}</span>
+              <span className="text-muted-foreground">:</span>
+              <span>{formatTwoDigits(timeRemaining.minutes)}</span>
+              <span className="text-muted-foreground">:</span>
+              <span>{formatTwoDigits(timeRemaining.seconds)}</span>
+            </div>
+          </div>
+
+          {/* Plan Info */}
+          <div className="p-3.5 rounded-xl bg-muted/30 border border-border flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              {isUserLimitExceeded ? (
+                <ShieldCheck className="w-4 h-4 text-primary shrink-0" />
+              ) : (
+                <Crown className="w-4 h-4 text-primary shrink-0" />
+              )}
+              <div className="min-w-0">
+                <p className="text-[11px] font-bold text-foreground truncate">
+                  {t('quotaExceeded.currentPlanLabel', {
+                    plan:
+                      activeCompany?.subscription_plan ||
+                      activeCompany?.plan ||
+                      t('quotaDash.freePlan'),
+                  })}
+                </p>
+                <p className="text-[11px] text-muted-foreground truncate">
+                  {isUserLimitExceeded
+                    ? t('quotaExceeded.userGuidance')
+                    : t('quotaExceeded.companyGuidance')}
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </EnterpriseModal>
+
       <QuotaResetRequestModal
-        isOpen={showRequestModal}
-        onClose={() => setShowRequestModal(false)}
-        companyName={company?.name || 'Your Company'}
+        isOpen={isResetRequestModalOpen}
+        onClose={() => setIsResetRequestModalOpen(false)}
+        onSuccess={() => setResetRequested(true)}
+        companyName={activeCompany?.name}
       />
-    </>,
-    document.body
+    </>
   );
-}
+};
+
+export default QuotaExceededModal;

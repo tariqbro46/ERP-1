@@ -22,10 +22,80 @@ export interface ReleaseVersion {
   bugFixes: ReleaseNoteItem[];
 }
 
-export const LATEST_VERSION = "v1.9.9.33";
+export const LATEST_VERSION = "v1.9.9.50";
 export const LAST_SEEN_VERSION_KEY = "tallyflow_last_seen_release_version";
 
 export const RELEASE_NOTES: ReleaseVersion[] = [
+  {
+    version: "v1.9.9.50",
+    releaseDate: "December 11, 2026",
+    bnReleaseDate: "১১ ডিসেম্বর, ২০২৬",
+    title: "TallyPrime Chart of Accounts & Alter Suite, Dynamic Sub-View Titles, Custom Colour & Font System, and Enterprise Workbench Hardening",
+    bnTitle: "ট্যালিপ্রাইম চার্ট অব অ্যাকাউন্টস ও অল্টার সুইট, ডাইনামিক সাব-ভিউ টাইটেল, কাস্টম কালার ও ফন্ট সিস্টেম এবং এন্টারপ্রাইজ ওয়ার্কবেঞ্চ উন্নয়ন",
+    summary: "Major milestone introducing the TallyPrime-style Chart of Accounts List of Masters (13 Accounting, Inventory, and Payroll master lists) with dynamic header/topbar sub-view titles, a 15-category Create/Alter workbench with full Stock Group & Payroll CRUD, Founder-selectable Primary/Secondary/Highlight colour tokens & JetBrains Mono/DM Sans/Plus Jakarta Sans typography, and full Batch 1–4 EnterpriseModal/Workbench audit hardening—with 1-to-1 English/Bangla parity and zero extra Firestore reads.",
+    bnSummary: "ট্যালিপ্রাইম-স্টাইলের চার্ট অব অ্যাকাউন্টস List of Masters (অ্যাকাউন্টিং, ইনভেন্টরি ও পেরোলের ১৩টি মাস্টার তালিকা) এবং ডাইনামিক টপবার সাব-ভিউ টাইটেল, স্টক গ্রুপ ও পেরোল CRUD-সহ ১৫-ক্যাটাগরির Create/Alter ওয়ার্কবেঞ্চ, ফাউন্ডার প্যানেল থেকে নির্বাচনযোগ্য Primary/Secondary/Highlight কালার ও JetBrains Mono/DM Sans/Plus Jakarta Sans ফন্ট সিস্টেম এবং সম্পূর্ণ Batch 1–4 এন্টারপ্রাইজ মডাল ও ওয়ার্কবেঞ্চ অডিট ফিক্স যুক্ত করা হয়েছে—সম্পূর্ণ বাংলা/ইংরেজি সমতা ও শূন্য অতিরিক্ত Firestore রিডসহ।",
+    isLatest: true,
+    newFeatures: [
+      {
+        id: "feat-tallyprime-coa-list-of-masters",
+        title: "TallyPrime Chart of Accounts: List of Masters & 13 Master Lists",
+        bnTitle: "ট্যালিপ্রাইম চার্ট অব অ্যাকাউন্টস: List of Masters ও ১৩টি মাস্টার তালিকা",
+        description: "Rebuilt /accounts into a TallyPrime-style List of Masters grouped under Accounting (Groups, Ledgers, Voucher Types), Inventory (Stock Groups, Stock Items, Stock Categories, Units, Locations/Godowns), and Payroll (Employee Categories, Employee Groups, Employees, Attendance Types, Pay Heads) with lazy cache-first drill-down, inline editing, and keyboard navigation.",
+        bnDescription: "/accounts পেজকে ট্যালিপ্রাইম-স্টাইল List of Masters-এ রূপান্তর করা হয়েছে—যার মধ্যে অ্যাকাউন্টিং, ইনভেন্টরি ও পেরোলের ১৩টি মাস্টার তালিকা, লেজি ক্যাশ-ফার্স্ট ড্রিল-ডাউন, ইনলাইন এডিটিং ও কীবোর্ড নেভিগেশন রয়েছে।",
+        module: "Chart of Accounts",
+        badge: "NEW"
+      },
+      {
+        id: "feat-15-category-alter-and-group-preselect",
+        title: "15-Category Create / Alter Workbench & Ledger Group Preselection",
+        bnTitle: "১৫-ক্যাটাগরির Create / Alter ওয়ার্কবেঞ্চ ও লেজার গ্রুপ প্রি-সিলেকশন",
+        description: "Expanded /alter to cover all 15 Accounting, Inventory, and Payroll master types with URL state (?type=), Stock Group & Payroll CRUD, shared MasterInlineFormModal editing, fixed ledger creation/statement routes, and ?group_id= preselection in LedgerCreation.",
+        bnDescription: "/alter পেজে অ্যাকাউন্টিং, ইনভেন্টরি ও পেরোলের ১৫টি মাস্টার ক্যাটাগরি, URL স্টেট (?type=), স্টক গ্রুপ ও পেরোল CRUD, সমন্বিত ইনলাইন মডাল এবং লেজার তৈরিতে ?group_id= গ্রুপ প্রি-সিলেকশন ও সঠিক রাউটিং যুক্ত করা হয়েছে।",
+        module: "Create & Alter",
+        badge: "NEW"
+      },
+      {
+        id: "feat-dynamic-coa-topbar-titles",
+        title: "Dynamic Active Sub-View Titles & Clean Chart of Accounts Headers",
+        bnTitle: "চার্ট অব অ্যাকাউন্টসে ডাইনামিক সাব-ভিউ টাইটেল ও পরিচ্ছন্ন হেডার",
+        description: "Updated the application topbar to reflect the exact active Chart of Accounts view, master list (e.g., List of Ledgers), or alteration modal title dynamically while removing redundant inner back arrows and icons.",
+        bnDescription: "চার্ট অব অ্যাকাউন্টসের সক্রিয় সাব-ভিউ, মাস্টার তালিকা (যেমন List of Ledgers) বা এডিট মডাল অনুযায়ী অ্যাপের টপবার শিরোনাম স্বয়ংক্রিয়ভাবে পরিবর্তিত হয় এবং ভেতরের অপ্রয়োজনীয় ব্যাক অ্যারো ও আইকন সরানো হয়েছে।",
+        module: "Navigation & Header",
+        badge: "UX"
+      },
+      {
+        id: "feat-founder-colour-and-typography-system",
+        title: "Selectable Colour System & Numeric Typography Controls",
+        bnTitle: "নির্বাচনযোগ্য কালার সিস্টেম ও নিউমেরিক টাইপোগ্রাফি কন্ট্রোল",
+        description: "Added Founder-selectable Primary, Secondary, and Highlight colour palettes alongside JetBrains Mono (with tabular-nums for amounts, rates, and balances), DM Sans, and Plus Jakarta Sans font options across Settings and Founder Panel.",
+        bnDescription: "ফাউন্ডার প্যানেল ও সেটিংসে Primary, Secondary ও Highlight কালার প্যালেট সিলেক্টর এবং পরিমাণ, রেট ও ব্যালেন্সের জন্য tabular-nums সহ JetBrains Mono, DM Sans ও Plus Jakarta Sans ফন্ট অপশন যুক্ত করা হয়েছে।",
+        module: "Appearance & Theme",
+        badge: "NEW"
+      }
+    ],
+    improvements: [
+      {
+        id: "imp-enterprise-workbench-modal-unification",
+        title: "Batch 1–4 Enterprise Workbench & Modal Migration",
+        bnTitle: "Batch 1–4 এন্টারপ্রাইজ ওয়ার্কবেঞ্চ ও মডাল সমন্বয়",
+        description: "Unified Business Intelligence, Inventory Overview, Movement Analysis, Audit Trail, Notification Center, User Profile, Search palettes, and 18 report configuration modals under EnterpriseModal and Workbench components while keeping Classic views intact.",
+        bnDescription: "বিজনেস ইন্টেলিজেন্স, ইনভেন্টরি ওভারভিউ, মুভমেন্ট অ্যানালাইসিস, অডিট ট্রেইল, নোটিফিকেশন সেন্টার, প্রোফাইল, সার্চ প্যালেট এবং ১৮টি রিপোর্ট কনফিগ মডাল ক্লাসিক ভিউ অক্ষুণ্ণ রেখে EnterpriseModal ও Workbench-এ উন্নীত করা হয়েছে।",
+        module: "Workbench Suite",
+        badge: "IMPROVEMENT"
+      }
+    ],
+    bugFixes: [
+      {
+        id: "fix-pre-github-hard-audit-stability",
+        title: "Stacked Modal Scroll Lock, Focus Restoration & Quota Safeguards",
+        bnTitle: "মডাল স্ক্রল লক, ফোকাস রিস্টোরেশন ও কোটা সুরক্ষা ফিক্স",
+        description: "Fixed stacked EnterpriseModal body overflow locking and focus restoration, guarded negative/empty states across Movement Analysis and Alter views, eliminated remaining cold collection scans, and preserved 1-to-1 English/Bangla key parity.",
+        bnDescription: "স্ট্যাকড EnterpriseModal-এ বডি স্ক্রল লক ও ফোকাস রিস্টোরেশন ঠিক করা হয়েছে, Movement Analysis ও Alter-এ ফাঁকা/এজ-কেস স্টেট সুরক্ষিত করা হয়েছে, অতিরিক্ত কোয়েরি বন্ধ রাখা হয়েছে এবং শতভাগ বাংলা/ইংরেজি সমতা নিশ্চিত করা হয়েছে।",
+        module: "Stability & Quota",
+        badge: "FIX"
+      }
+    ]
+  },
   {
     version: "v1.9.9.33",
     releaseDate: "December 1, 2026",
@@ -34,7 +104,7 @@ export const RELEASE_NOTES: ReleaseVersion[] = [
     bnTitle: "এন্টারপ্রাইজ লেজার ও ওয়ার্কবেঞ্চ সাইডবার, ড্যাশবোর্ড, অপারেশনাল হাব ও সেগমেন্টেড ভাউচার তারিখ ইনপুট",
     summary: "Extended the keyboard-first Enterprise Ledger & Workbench mode to the left navigation sidebar (SidebarWorkbench), Dashboard launchpad, Alter, Reports, and Group Statement of Account—with clean group headers, unified top toolbars, Founder default UI selectors, and a segmented auto-advancing DD-MM-YYYY voucher Date input—all with full English/Bangla parity and zero extra Firestore reads.",
     bnSummary: "কীবোর্ড-ফার্স্ট এন্টারপ্রাইজ লেজার ও ওয়ার্কবেঞ্চ মোড এখন বাম সাইডবার (SidebarWorkbench), ড্যাশবোর্ড, অল্টার, রিপোর্টস ও গ্রুপ স্টেটমেন্ট অব অ্যাকাউন্টে বিস্তৃত করা হয়েছে। এতে পরিচ্ছন্ন গ্রুপ হেডার, সমন্বিত টুলবার, ফাউন্ডার ডিফল্ট UI সিলেক্টর এবং অটো-সিলেক্ট সুবিধাসহ সেগমেন্টেড DD-MM-YYYY ভাউচার তারিখ ইনপুট যুক্ত হয়েছে—সম্পূর্ণ বাংলা/ইংরেজি সমতা ও শূন্য অতিরিক্ত Firestore রিড বজায় রেখে।",
-    isLatest: true,
+    isLatest: false,
     newFeatures: [
       {
         id: "feat-workbench-sidebar",

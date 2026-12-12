@@ -39,6 +39,7 @@ import { AVAILABLE_FEATURES } from '../../constants/features';
 import { SubscriptionPlan, UserProfile } from '../../types';
 import { cn } from '../../lib/utils';
 import { CompanyStats, QuotaModalData, safeFormatDate } from './types';
+import { DateInput } from '../DateInput';
 
 interface FounderTenantsViewProps {
   companies: CompanyStats[];
@@ -834,17 +835,17 @@ export const FounderTenantsView: React.FC<FounderTenantsViewProps> = ({
                       Expiry Date
                     </p>
                     {isEditingSubscription && editDraft ? (
-                      <input
-                        type="date"
+                      <DateInput
                         value={editDraft.expiryDate ? safeFormatDate(editDraft.expiryDate, 'yyyy-MM-dd') : ''}
-                        onChange={(e) =>
+                        onChange={(val) =>
                           setEditDraft((prev) =>
                             prev
-                              ? { ...prev, expiryDate: e.target.value ? new Date(e.target.value).toISOString() : '' }
+                              ? { ...prev, expiryDate: val ? new Date(val).toISOString() : '' }
                               : null
                           )
                         }
-                        className="w-full bg-background border border-border rounded-lg p-2.5 text-sm outline-none focus:border-primary"
+                        ariaLabel="Expiry Date"
+                        inputClassName="w-full bg-background border border-border rounded-lg p-2.5 h-[42px] text-sm outline-none focus:border-primary"
                       />
                     ) : (
                       <div className="flex items-center gap-2 text-sm font-medium text-foreground bg-muted/50 px-3 py-1.5 rounded-lg w-fit">

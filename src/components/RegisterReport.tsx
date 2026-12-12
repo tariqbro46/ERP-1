@@ -1,19 +1,20 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Search, Printer, Download, ArrowLeft, Loader2, MoreVertical } from 'lucide-react';
+import { Search, Printer, Download, ArrowLeft, Loader2, MoreVertical, FileSpreadsheet, Mail, RotateCw } from 'lucide-react';
 import { erpService } from '../services/erpService';
 import { useAuth } from '../contexts/AuthContext';
 import { useLanguage } from '../contexts/LanguageContext';
-import { formatCurrency, formatVoucherNo, cn } from '../lib/utils';
+import { formatCurrency, formatNumber, formatVoucherNo, cn } from '../lib/utils';
 import { DateInput } from './DateInput';
 import { formatDate as formatReportDate } from '../utils/dateUtils';
 import { EditableHeader } from './EditableHeader';
 import { useSettings } from '../contexts/SettingsContext';
 import { ReportPrintHeader, ReportPrintFooter } from './ReportPrintHeader';
-import { printUtils } from '../utils/printUtils';
-import { exportUtils } from '../utils/exportUtils';
-import { pdfExportService } from '../utils/pdfExportService';
+import { buildReportPrintHtml, executePrint } from '../utils/printUtils';
+import { exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
+import { printToPDF } from '../utils/pdfExportService';
 import { VoucherContextMenu } from './TableContextMenu';
+import { RegisterReportWorkbench } from './reports/RegisterReportWorkbench';
 
 interface RegisterReportProps {
   type: 'Contra' | 'Payment' | 'Receipt' | 'Sales' | 'Purchase' | 'Journal' | 'Stock Transfer' | 'Physical Stock';
@@ -21,17 +22,29 @@ interface RegisterReportProps {
 }
 
 export function RegisterReport({ type, title }: RegisterReportProps) {
-  const { user } = useAuth();
+  const { user, company } = useAuth();
   const { t } = useLanguage();
   const settings = useSettings();
   const navigate = useNavigate();
+  const isWorkbenchMode =
+    settings.reportsPageUiStyle !== 'classic' &&
+    settings.reportsPageUiStyle !== 'modern' &&
+    settings.reportsPageUiStyle !== 'grid';
+
+  const defaultFromDate = useMemo(
+    () => new Date(new Date().getFullYear(), new Date().getMonth(), 1).toLocaleDateString('en-CA'),
+    []
+  );
+  const defaultToDate = useMemo(() => new Date().toLocaleDateString('en-CA'), []);
+
   const [loading, setLoading] = useState(true);
   const [vouchers, setVouchers] = useState<any[]>([]);
   const [ledgers, setLedgers] = useState<any[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
+  const [stripeView, setStripeView] = useState(false);
   const [dateRange, setDateRange] = useState({
-    from: new Date(new Date().getFullYear(), new Date().getMonth(), 1).toLocaleDateString('en-CA'),
-    to: new Date().toLocaleDateString('en-CA')
+    from: defaultFromDate,
+    to: defaultToDate,
   });
   const [contextMenu, setContextMenu] = useState<{
     isOpen: boolean;
@@ -43,7 +56,7 @@ export function RegisterReport({ type, title }: RegisterReportProps) {
   }>({
     isOpen: false,
     position: null,
-    voucher: null
+    voucher: null,
   });
 
   const fetchData = async () => {
@@ -52,10 +65,10 @@ export function RegisterReport({ type, title }: RegisterReportProps) {
     try {
       const [vData, lData] = await Promise.all([
         erpService.getVouchersByType(user.companyId, type, dateRange.from, dateRange.to),
-        erpService.getLedgers(user.companyId)
+        erpService.getLedgers(user.companyId),
       ]);
-      setVouchers(vData);
-      setLedgers(lData);
+      setVouchers(vData || []);
+      setLedgers(lData || []);
     } catch (err) {
       console.error(`Error fetching ${type} register:`, err);
     } finally {
@@ -65,46 +78,82 @@ export function RegisterReport({ type, title }: RegisterReportProps) {
 
   useEffect(() => {
     fetchData();
-  }, [user?.companyId, type, dateRange]);
+  }, [user?.companyId, type, dateRange.from, dateRange.to]);
+
+  const handleFromDateChange = (val: string) => {
+    setDateRange((prev) => ({
+      from: val,
+      to: prev.to && val > prev.to ? val : prev.to,
+    }));
+  };
+
+  const handleToDateChange = (val: string) => {
+    setDateRange((prev) => ({
+      from: prev.from && val < prev.from ? val : prev.from,
+      to: val,
+    }));
+  };
+
+  const handleResetFilters = () => {
+    setSearchTerm('');
+    setDateRange({ from: defaultFromDate, to: defaultToDate });
+  };
 
   const getCounterpartyName = (v: any) => {
-    if (!v.entries || v.entries.length === 0) return v.party_ledger_name || 'Multiple Ledgers';
+    if (!v.entries || v.entries.length === 0) return v.party_ledger_name || t('regWb.multipleLedgers');
 
     const isBankCash = (l: any) => {
-      const name = l.name?.toLowerCase() || '';
-      const group = l.ledger_groups?.name?.toLowerCase() || l.group_name?.toLowerCase() || '';
-      return name.includes('cash') || name.includes('bank') || 
-             group.includes('cash') || group.includes('bank');
+      const name = String(l.name || '').toLowerCase();
+      const group = String(l.ledger_groups?.name || l.group_name || '').toLowerCase();
+      return (
+        name.includes('cash') ||
+        name.includes('bank') ||
+        group.includes('cash') ||
+        group.includes('bank')
+      );
     };
 
     if (['Receipt', 'Payment', 'Contra'].includes(v.v_type)) {
       const otherEntries = (v.entries || []).filter((e: any) => {
-        const ledger = ledgers.find(l => l.id === e.ledger_id);
+        const ledger = ledgers.find((l) => l.id === e.ledger_id);
         return ledger ? !isBankCash(ledger) : true;
       });
 
       if (otherEntries.length === 1) {
-        return ledgers.find(l => l.id === otherEntries[0].ledger_id)?.name || otherEntries[0].ledger_name || v.party_ledger_name || v.particulars || 'General Ledger';
+        return (
+          ledgers.find((l) => l.id === otherEntries[0].ledger_id)?.name ||
+          otherEntries[0].ledger_name ||
+          v.party_ledger_name ||
+          v.particulars ||
+          t('regWb.generalLedger')
+        );
       } else if (otherEntries.length > 1) {
-        const names = otherEntries.map((e: any) => ledgers.find(l => l.id === e.ledger_id)?.name || e.ledger_name).filter(Boolean);
-        return names.length > 0 ? names.join(', ') : 'Multiple Ledgers';
+        const names = otherEntries
+          .map((e: any) => ledgers.find((l) => l.id === e.ledger_id)?.name || e.ledger_name)
+          .filter(Boolean);
+        return names.length > 0 ? names.join(', ') : t('regWb.multipleLedgers');
       }
     }
 
     if (['Sales', 'Purchase'].includes(v.v_type)) {
       const isSalesPurchaseAccount = (l: any) => {
-        const name = (l.name || '').toLowerCase();
-        const group = (l.ledger_groups?.name || l.group_name || '').toLowerCase();
-        return group.includes('sales') || group.includes('purchase') ||
-               name.includes('sales account') || name.includes('purchase account');
+        const name = String(l.name || '').toLowerCase();
+        const group = String(l.ledger_groups?.name || l.group_name || '').toLowerCase();
+        return (
+          group.includes('sales') ||
+          group.includes('purchase') ||
+          name.includes('sales account') ||
+          name.includes('purchase account')
+        );
       };
 
       const otherEntries = (v.entries || []).filter((e: any) => {
-        const ledger = ledgers.find(l => l.id === e.ledger_id);
+        const ledger = ledgers.find((l) => l.id === e.ledger_id);
         return ledger ? !isSalesPurchaseAccount(ledger) : true;
       });
       if (otherEntries.length > 0) {
-        const foundName = ledgers.find(l => l.id === otherEntries[0].ledger_id)?.name || otherEntries[0].ledger_name;
+        const foundName =
+          ledgers.find((l) => l.id === otherEntries[0].ledger_id)?.name || otherEntries[0].ledger_name;
         if (foundName) return foundName;
       }
     }
@@ -112,211 +161,422 @@ export function RegisterReport({ type, title }: RegisterReportProps) {
     if (v.v_type === 'Journal') {
       const drEntries = (v.entries || []).filter((e: any) => e.type === 'Dr');
       if (drEntries.length > 0) {
-        return ledgers.find(l => l.id === drEntries[0].ledger_id)?.name || drEntries[0].ledger_name || 'Journal Entry';
+        return (
+          ledgers.find((l) => l.id === drEntries[0].ledger_id)?.name ||
+          drEntries[0].ledger_name ||
+          t('regWb.journalEntry')
+        );
       }
     }
 
-    return v.party_ledger_name || v.particulars || (v.entries && v.entries[0]?.ledger_name) || 'General Account';
+    return (
+      v.party_ledger_name ||
+      v.particulars ||
+      (v.entries && v.entries[0]?.ledger_name) ||
+      t('regWb.generalAccount')
+    );
   };
 
-  const filteredVouchers = vouchers.filter(v => 
-    v.v_no.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    (v.party_ledger_name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-    getCounterpartyName(v).toLowerCase().includes(searchTerm.toLowerCase()) ||
-    (v.narration || '').toLowerCase().includes(searchTerm.toLowerCase())
+  const filteredVouchers = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    if (!q) return vouchers;
+    return vouchers.filter((v) => {
+      const vNo = String(v.v_no || v.reference_no || '').toLowerCase();
+      const sNo = String(v.serial_no || v.auto_serial_no || '').toLowerCase();
+      const party = String(v.party_ledger_name || '').toLowerCase();
+      const counterparty = getCounterpartyName(v).toLowerCase();
+      const narration = String(v.narration || '').toLowerCase();
+      return (
+        vNo.includes(q) ||
+        sNo.includes(q) ||
+        party.includes(q) ||
+        counterparty.includes(q) ||
+        narration.includes(q)
+      );
+    });
+  }, [vouchers, searchTerm, ledgers]);
+
+  const totalAmount = useMemo(
+    () => filteredVouchers.reduce((sum, v) => sum + (Number(v.total_amount) || 0), 0),
+    [filteredVouchers]
   );
 
-  const totalAmount = filteredVouchers.reduce((sum, v) => sum + (v.total_amount || 0), 0);
+  const reportSubtitle = `${t('common.from')} ${formatReportDate(dateRange.from, settings.dateFormat)} ${t('common.to')} ${formatReportDate(dateRange.to, settings.dateFormat)}`;
 
-  const handlePrint = () => {
-    printUtils.printElement('register-report', `${title} Report`);
+  const buildRegisterPrintHtml = () => {
+    return buildReportPrintHtml({
+      title,
+      subtitle: reportSubtitle,
+      settings,
+      company,
+      summaryCards: [
+        { label: t('regWb.colVoucherType'), value: type },
+        { label: t('regWb.totalVouchers'), value: String(filteredVouchers.length) },
+        { label: t('regWb.totalValue'), value: formatCurrency(totalAmount) },
+      ],
+      sections: [
+        {
+          columns: [
+            { label: '#', align: 'center', width: '6%' },
+            { label: t('regWb.colDate'), width: '13%' },
+            { label: t('regWb.colRefNo'), width: '13%' },
+            { label: t('regWb.colSerialNo'), width: '12%' },
+            { label: t('regWb.colParticulars'), width: '38%' },
+            { label: t('regWb.colAmount'), align: 'right', width: '18%' },
+          ],
+          rows: filteredVouchers.map((v, idx) => ({
+            cells: [
+              String(idx + 1),
+              formatReportDate(v.v_date, settings.dateFormat),
+              formatVoucherNo(v.v_no || v.reference_no || '-'),
+              String(v.serial_no || v.auto_serial_no || '-'),
+              getCounterpartyName(v),
+              formatCurrency(Number(v.total_amount) || 0),
+            ],
+          })),
+          emptyMessage: t('regWb.empty'),
+        },
+      ],
+    });
   };
 
-  const handleDownload = () => {
-    pdfExportService.printToPDF({
-      elementId: 'register-report',
-      title: `${title} Report`,
-      fileName: `${type}_Register_Report`,
-      settings
+  const handlePrint = () => {
+    executePrint(buildRegisterPrintHtml());
+  };
+
+  const handleDownloadPDF = () => {
+    printToPDF({
+      title,
+      subtitle: reportSubtitle,
+      fileName: `${type}_Register_${dateRange.from}_to_${dateRange.to}`,
+      htmlContent: buildRegisterPrintHtml(),
+      settings,
+      company,
+    });
+  };
+
+  const handleDownloadExcel = () => {
+    exportStructuredExcel({
+      fileName: `${type}_Register_${dateRange.from}_to_${dateRange.to}`,
+      sheetName: `${type} Register`.slice(0, 31),
+      title,
+      subtitle: reportSubtitle,
+      headers: [
+        t('regWb.colDate'),
+        t('regWb.colRefNo'),
+        t('regWb.colSerialNo'),
+        t('regWb.colParticulars'),
+        t('regWb.colVoucherType'),
+        t('regWb.colAmount'),
+      ],
+      rows: filteredVouchers.map((v) => ({
+        date: formatReportDate(v.v_date, settings.dateFormat),
+        ref_no: formatVoucherNo(v.v_no || v.reference_no || '-'),
+        serial_no: v.serial_no || v.auto_serial_no || '-',
+        particulars: getCounterpartyName(v),
+        voucher_type: v.v_type || type,
+        amount: Number(v.total_amount) || 0,
+      })),
+      settings,
+      company,
+    });
+  };
+
+  const handleEmailReport = () => {
+    shareReportViaEmail({
+      title,
+      subtitle: reportSubtitle,
+      settings,
+      company,
+      summaryLines: [
+        `${t('regWb.totalVouchers')}: ${formatNumber(filteredVouchers.length)}`,
+        `${t('regWb.totalValue')}: ${formatCurrency(totalAmount)}`,
+        ...filteredVouchers
+          .slice(0, 10)
+          .map(
+            (v) =>
+              `${formatReportDate(v.v_date, settings.dateFormat)} | ${formatVoucherNo(v.v_no || v.reference_no || '-')} | ${getCounterpartyName(v)} | ${formatCurrency(Number(v.total_amount) || 0)}`
+          ),
+      ],
     });
   };
 
   return (
-    <div className="h-full flex flex-col overflow-hidden">
-      <div className="p-6 pb-4 shrink-0">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
-          <div className="flex items-center gap-4">
-            <button 
-              onClick={() => navigate(-1)}
-              className="p-2 hover:bg-gray-100 rounded-full transition-colors"
-            >
-              <ArrowLeft className="w-6 h-6" />
-            </button>
-            <EditableHeader 
-              pageId={`register_${type.toLowerCase()}`}
-              defaultTitle={title}
-              defaultSubtitle={`List of all ${type} vouchers`}
-            />
-          </div>
-          <div className="flex items-center gap-2">
-            <button 
-              onClick={handlePrint}
-              className="flex items-center gap-2 px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors"
-            >
-              <Printer className="w-4 h-4" />
-              {t('common.print')}
-            </button>
-            <button 
-              onClick={handleDownload}
-              className="flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-primary rounded-lg hover:bg-primary/90 transition-colors shadow-sm"
-              title="Print to PDF (Save professional report offline)"
-            >
-              <Download className="w-4 h-4" />
-              Print to PDF
-            </button>
-          </div>
-        </div>
-
-        <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-sm">
-          <div className="flex flex-col md:flex-row gap-4">
-            <div className="flex-1 relative">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-              <input
-                type="text"
-                placeholder="Search by voucher no, party name or narration..."
-                value={searchTerm}
-                onChange={e => setSearchTerm(e.target.value)}
-                className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent outline-none"
-              />
+    <>
+      {isWorkbenchMode ? (
+        <RegisterReportWorkbench
+          type={type}
+          loading={loading}
+          vouchers={filteredVouchers}
+          searchTerm={searchTerm}
+          onSearchTermChange={setSearchTerm}
+          fromDate={dateRange.from}
+          toDate={dateRange.to}
+          onFromDateChange={handleFromDateChange}
+          onToDateChange={handleToDateChange}
+          totalAmount={totalAmount}
+          dateFormat={settings.dateFormat}
+          stripeView={stripeView}
+          onToggleStripeView={() => setStripeView((p) => !p)}
+          getCounterpartyName={getCounterpartyName}
+          onOpenVoucher={(voucherId) => navigate(`/vouchers/view/${voucherId}`)}
+          onContextMenu={(e, v) => {
+            e.preventDefault();
+            setContextMenu({
+              isOpen: true,
+              position: { x: e.clientX, y: e.clientY },
+              voucher: v,
+              particulars: getCounterpartyName(v),
+              amount: v.total_amount,
+              date: v.v_date,
+            });
+          }}
+          onActionButtonClick={(ev, v) => {
+            ev.stopPropagation();
+            const rect = ev.currentTarget.getBoundingClientRect();
+            setContextMenu({
+              isOpen: true,
+              position: { x: rect.left - 180, y: rect.bottom + 4 },
+              voucher: v,
+              particulars: getCounterpartyName(v),
+              amount: v.total_amount,
+              date: v.v_date,
+            });
+          }}
+          onRefresh={fetchData}
+          onResetFilters={handleResetFilters}
+          onPrint={handlePrint}
+          onDownloadPDF={handleDownloadPDF}
+          onDownloadExcel={handleDownloadExcel}
+          onEmailReport={handleEmailReport}
+        />
+      ) : (
+        <div className="h-full flex flex-col overflow-hidden bg-background text-foreground">
+          <div className="p-6 pb-4 shrink-0">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
+              <div className="flex items-center gap-4">
+                <button
+                  onClick={() => navigate(-1)}
+                  className="p-2 hover:bg-muted rounded-full transition-colors text-foreground cursor-pointer"
+                  title={t('common.back')}
+                >
+                  <ArrowLeft className="w-6 h-6" />
+                </button>
+                <EditableHeader
+                  pageId={`register_${type.toLowerCase()}`}
+                  defaultTitle={title}
+                  defaultSubtitle={`${t('regWb.subtitlePrefix')} ${type}`}
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  onClick={fetchData}
+                  disabled={loading}
+                  className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-foreground bg-card border border-border rounded-lg hover:bg-muted transition-colors cursor-pointer"
+                >
+                  <RotateCw className={cn('w-3.5 h-3.5', loading && 'animate-spin')} />
+                  {t('wb.refresh')}
+                </button>
+                <button
+                  onClick={handleDownloadExcel}
+                  className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 rounded-lg hover:bg-emerald-600 hover:text-white transition-colors cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  {t('negWb.excel')}
+                </button>
+                <button
+                  onClick={handlePrint}
+                  className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-foreground bg-card border border-border rounded-lg hover:bg-muted transition-colors cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  {t('common.print')}
+                </button>
+                <button
+                  onClick={handleDownloadPDF}
+                  className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-primary-foreground bg-primary rounded-lg hover:bg-primary/90 transition-colors shadow-sm cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  {t('vdWb.printToPdf')}
+                </button>
+                <button
+                  onClick={handleEmailReport}
+                  className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-foreground bg-card border border-border rounded-lg hover:bg-muted transition-colors cursor-pointer"
+                >
+                  <Mail className="w-3.5 h-3.5" />
+                  {t('negWb.email')}
+                </button>
+              </div>
             </div>
-            <div className="flex items-center gap-2">
-              <DateInput
-                value={dateRange.from}
-                onChange={val => setDateRange({ ...dateRange, from: val })}
-                className="w-32"
-              />
-              <span className="text-gray-500 font-bold uppercase text-[9px] px-1 italic">to</span>
-              <DateInput
-                value={dateRange.to}
-                onChange={val => setDateRange({ ...dateRange, to: val })}
-                className="w-32"
-              />
+
+            <div className="bg-card p-4 rounded-xl border border-border shadow-sm">
+              <div className="flex flex-col md:flex-row gap-4">
+                <div className="flex-1 relative">
+                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                  <input
+                    type="text"
+                    placeholder={t('regWb.searchPlaceholder')}
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(e.target.value)}
+                    className="w-full pl-10 pr-4 py-2 bg-background border border-border text-foreground rounded-lg focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none text-sm"
+                  />
+                </div>
+                <div className="flex items-center gap-2">
+                  <DateInput
+                    value={dateRange.from}
+                    onChange={handleFromDateChange}
+                    className="w-32"
+                  />
+                  <span className="text-muted-foreground font-bold uppercase text-[9px] px-1 italic">
+                    {t('common.to')}
+                  </span>
+                  <DateInput
+                    value={dateRange.to}
+                    onChange={handleToDateChange}
+                    className="w-32"
+                  />
+                </div>
+              </div>
             </div>
           </div>
-        </div>
-      </div>
 
-      <div className="flex-1 overflow-hidden p-6 pt-0">
-        <div id="register-report" className="h-full bg-background rounded-xl border border-border shadow-sm flex flex-col min-h-0 print:p-8 print:border-none print:shadow-none">
-          <div className="shrink-0">
-            <ReportPrintHeader title={title} subtitle={`From ${formatReportDate(dateRange.from, settings.dateFormat)} to ${formatReportDate(dateRange.to, settings.dateFormat)}`} />
-          </div>
-          
-          <div className="flex-1 overflow-auto">
-            <table className="w-full text-left border-collapse">
-              <thead className="sticky top-0 z-20 bg-background shadow-sm">
-                <tr className="border-b border-border">
-                  <th className="px-6 py-4 text-[10px] uppercase tracking-widest font-mono text-gray-500">Date</th>
-                  <th className="px-6 py-4 text-[10px] uppercase tracking-widest font-mono text-gray-500">Ref No</th>
-                  <th className="px-6 py-4 text-[10px] uppercase tracking-widest font-mono text-gray-500">Serial No</th>
-                  <th className="px-6 py-4 text-[10px] uppercase tracking-widest font-mono text-gray-500">Particulars</th>
-                  <th className="px-6 py-4 text-[10px] uppercase tracking-widest font-mono text-gray-500">Voucher Type</th>
-                  <th className="px-6 py-4 text-[10px] uppercase tracking-widest font-mono text-gray-500 text-right">Amount</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-100">
-                {loading ? (
-                  <tr>
-                    <td colSpan={6} className="px-6 py-12 text-center">
-                      <Loader2 className="w-6 h-6 animate-spin mx-auto text-primary" />
-                    </td>
-                  </tr>
-                ) : filteredVouchers.length > 0 ? filteredVouchers.map((v) => (
-                  <tr 
-                    key={v.id} 
-                    className="hover:bg-gray-50 transition-colors cursor-pointer group"
-                    onClick={() => navigate(`/vouchers/view/${v.id}`)}
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      setContextMenu({
-                        isOpen: true,
-                        position: { x: e.clientX, y: e.clientY },
-                        voucher: v,
-                        particulars: getCounterpartyName(v),
-                        amount: v.total_amount,
-                        date: v.v_date
-                      });
-                    }}
-                  >
-                    <td className="px-6 py-4 text-sm text-gray-600">
-                      {formatReportDate(v.v_date, settings.dateFormat)}
-                    </td>
-                    <td className="px-6 py-4 text-sm font-medium text-gray-900">
-                      {formatVoucherNo(v.v_no || v.reference_no)}
-                    </td>
-                    <td className="px-6 py-4 text-sm font-mono text-emerald-600">
-                      {v.serial_no || v.auto_serial_no || '-'}
-                    </td>
-                    <td className="px-6 py-4 text-sm text-gray-600">
-                      <div className="font-medium text-gray-900 group-hover:text-primary transition-colors">{getCounterpartyName(v)}</div>
-                      {v.narration && <div className="text-xs text-gray-400 mt-1 italic line-clamp-1">{v.narration}</div>}
-                    </td>
-                    <td className="px-6 py-4 text-sm text-gray-600">
-                      {v.v_type}
-                    </td>
-                    <td className="px-6 py-4 text-sm font-bold text-gray-900 text-right">
-                      <div className="flex items-center justify-end gap-2">
-                        <span>{formatCurrency(v.total_amount)}</span>
-                        <button
-                          type="button"
-                          onClick={(ev) => {
-                            ev.stopPropagation();
-                            const rect = ev.currentTarget.getBoundingClientRect();
+          <div className="flex-1 overflow-hidden p-6 pt-0">
+            <div
+              id="register-report"
+              className="h-full bg-card rounded-xl border border-border shadow-sm flex flex-col min-h-0 print:p-8 print:border-none print:shadow-none"
+            >
+              <div className="shrink-0">
+                <ReportPrintHeader title={title} subtitle={reportSubtitle} />
+              </div>
+
+              <div className="flex-1 overflow-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead className="sticky top-0 z-20 bg-muted shadow-sm">
+                    <tr className="border-b border-border">
+                      <th className="px-6 py-4 text-[10px] uppercase tracking-widest font-mono text-muted-foreground align-middle">
+                        {t('regWb.colDate')}
+                      </th>
+                      <th className="px-6 py-4 text-[10px] uppercase tracking-widest font-mono text-muted-foreground align-middle">
+                        {t('regWb.colRefNo')}
+                      </th>
+                      <th className="px-6 py-4 text-[10px] uppercase tracking-widest font-mono text-muted-foreground align-middle">
+                        {t('regWb.colSerialNo')}
+                      </th>
+                      <th className="px-6 py-4 text-[10px] uppercase tracking-widest font-mono text-muted-foreground align-middle">
+                        {t('regWb.colParticulars')}
+                      </th>
+                      <th className="px-6 py-4 text-[10px] uppercase tracking-widest font-mono text-muted-foreground align-middle">
+                        {t('regWb.colVoucherType')}
+                      </th>
+                      <th className="px-6 py-4 text-[10px] uppercase tracking-widest font-mono text-muted-foreground text-right align-middle">
+                        {t('regWb.colAmount')}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border/60">
+                    {loading ? (
+                      <tr>
+                        <td colSpan={6} className="px-6 py-12 text-center align-middle">
+                          <Loader2 className="w-6 h-6 animate-spin mx-auto text-primary" />
+                        </td>
+                      </tr>
+                    ) : filteredVouchers.length > 0 ? (
+                      filteredVouchers.map((v) => (
+                        <tr
+                          key={v.id}
+                          className="hover:bg-muted/40 transition-colors cursor-pointer group"
+                          onClick={() => navigate(`/vouchers/view/${v.id}`)}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
                             setContextMenu({
                               isOpen: true,
-                              position: { x: rect.left - 180, y: rect.bottom + 4 },
+                              position: { x: e.clientX, y: e.clientY },
                               voucher: v,
                               particulars: getCounterpartyName(v),
                               amount: v.total_amount,
-                              date: v.v_date
+                              date: v.v_date,
                             });
                           }}
-                          className="opacity-0 group-hover:opacity-100 p-1 hover:bg-gray-200 rounded text-gray-400 hover:text-gray-700 transition-opacity"
-                          title="Actions (Right-click)"
                         >
-                          <MoreVertical className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                )) : (
-                  <tr>
-                    <td colSpan={6} className="px-6 py-12 text-center text-gray-500">
-                      No vouchers found for the selected period.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
+                          <td className="px-6 py-4 text-sm text-muted-foreground align-middle">
+                            {formatReportDate(v.v_date, settings.dateFormat)}
+                          </td>
+                          <td className="px-6 py-4 text-sm font-medium text-foreground align-middle">
+                            {formatVoucherNo(v.v_no || v.reference_no || '-')}
+                          </td>
+                          <td className="px-6 py-4 text-sm font-mono text-emerald-600 dark:text-emerald-400 align-middle">
+                            {v.serial_no || v.auto_serial_no || '-'}
+                          </td>
+                          <td className="px-6 py-4 text-sm text-muted-foreground align-middle">
+                            <div className="font-medium text-foreground group-hover:text-primary transition-colors">
+                              {getCounterpartyName(v)}
+                            </div>
+                            {v.narration && (
+                              <div className="text-xs text-muted-foreground mt-1 italic line-clamp-1">
+                                {v.narration}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-6 py-4 text-sm text-muted-foreground align-middle">
+                            {v.v_type}
+                          </td>
+                          <td className="px-6 py-4 text-sm font-bold text-foreground text-right align-middle">
+                            <div className="flex items-center justify-end gap-2">
+                              <span>{formatCurrency(Number(v.total_amount) || 0)}</span>
+                              <button
+                                type="button"
+                                onClick={(ev) => {
+                                  ev.stopPropagation();
+                                  const rect = ev.currentTarget.getBoundingClientRect();
+                                  setContextMenu({
+                                    isOpen: true,
+                                    position: { x: rect.left - 180, y: rect.bottom + 4 },
+                                    voucher: v,
+                                    particulars: getCounterpartyName(v),
+                                    amount: v.total_amount,
+                                    date: v.v_date,
+                                  });
+                                }}
+                                className="opacity-0 group-hover:opacity-100 p-1 hover:bg-muted rounded text-muted-foreground hover:text-foreground transition-opacity cursor-pointer"
+                                title={t('regWb.actionsTip')}
+                              >
+                                <MoreVertical className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))
+                    ) : (
+                      <tr>
+                        <td colSpan={6} className="px-6 py-12 text-center text-muted-foreground align-middle">
+                          {t('regWb.empty')}
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
 
-          {filteredVouchers.length > 0 && (
-            <div className="shrink-0 bg-gray-50 p-6 flex justify-between items-center font-bold border-t border-gray-200">
-              <span className="text-gray-900 uppercase tracking-widest text-[10px] font-mono">Total</span>
-              <span className="text-primary text-lg">{formatCurrency(totalAmount)}</span>
+              {filteredVouchers.length > 0 && (
+                <div className="shrink-0 bg-muted/50 p-6 flex justify-between items-center font-bold border-t border-border">
+                  <span className="text-foreground uppercase tracking-widest text-[10px] font-mono">
+                    {t('common.total')}
+                  </span>
+                  <span className="text-primary text-lg">{formatCurrency(totalAmount)}</span>
+                </div>
+              )}
+
+              <div className="print:block hidden">
+                <ReportPrintFooter />
+              </div>
             </div>
-          )}
-
-          <div className="print:block hidden">
-            <ReportPrintFooter />
           </div>
         </div>
-      </div>
+      )}
 
       <VoucherContextMenu
         isOpen={contextMenu.isOpen}
         position={contextMenu.position}
-        onClose={() => setContextMenu(prev => ({ ...prev, isOpen: false, position: null }))}
+        onClose={() => setContextMenu((prev) => ({ ...prev, isOpen: false, position: null }))}
         voucher={contextMenu.voucher}
         particulars={contextMenu.particulars}
         amount={contextMenu.amount}
@@ -324,6 +584,6 @@ export function RegisterReport({ type, title }: RegisterReportProps) {
         onRefresh={fetchData}
         onDeleted={fetchData}
       />
-    </div>
+    </>
   );
 }

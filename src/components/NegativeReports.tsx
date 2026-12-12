@@ -1,13 +1,13 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { 
-  AlertCircle, 
-  ArrowLeft, 
-  Search, 
-  Download, 
+import {
+  AlertCircle,
+  ArrowLeft,
+  Search,
+  Download,
   Printer,
   FileSpreadsheet,
-  Mail
+  Mail,
 } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useSettings } from '../contexts/SettingsContext';
@@ -18,6 +18,7 @@ import { buildReportPrintHtml, executePrint } from '../utils/printUtils';
 import { printToPDF } from '../utils/pdfExportService';
 import { exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
 import { SkeletonLoader } from './SkeletonLoader';
+import { NegativeReportsWorkbench } from './reports/NegativeReportsWorkbench';
 
 interface NegativeReportsProps {
   type: 'ledger' | 'stock';
@@ -28,9 +29,15 @@ export const NegativeReports: React.FC<NegativeReportsProps> = ({ type }) => {
   const { company } = useAuth();
   const settings = useSettings();
   const navigate = useNavigate();
+  const isWorkbenchMode =
+    settings.reportsPageUiStyle !== 'classic' &&
+    settings.reportsPageUiStyle !== 'modern' &&
+    settings.reportsPageUiStyle !== 'grid';
+
   const [items, setItems] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
+  const [stripeView, setStripeView] = useState(false);
 
   useEffect(() => {
     if (company) {
@@ -45,29 +52,28 @@ export const NegativeReports: React.FC<NegativeReportsProps> = ({ type }) => {
       if (type === 'ledger') {
         const [ledgers, groups] = await Promise.all([
           erpService.getLedgers(company.id),
-          erpService.getLedgerGroups(company.id)
+          erpService.getLedgerGroups(company.id),
         ]);
         const groupMap = new Map<string, any>();
-        groups.forEach(g => groupMap.set(g.id, g));
+        groups.forEach((g) => groupMap.set(g.id, g));
 
-        const negativeLedgers = ledgers.filter(ledger => {
+        const negativeLedgers = ledgers.filter((ledger) => {
           const group = groupMap.get(ledger.group_id);
-          const balance = ledger.current_balance || 0;
+          const balance = Number(ledger.current_balance ?? ledger.opening_balance ?? 0);
 
-          if (!group) return false;
+          if (!group || balance === 0) return false;
 
           // Assets and Expenses are normally Debit (+)
           // Liabilities and Incomes are normally Credit (-)
           if (group.nature === 'Asset' || group.nature === 'Expense') {
-            return balance < 0; // Negative if Credit
-          } else {
-            return balance > 0; // Negative if Debit
+            return balance < 0;
           }
+          return balance > 0;
         });
         setItems(negativeLedgers);
       } else {
         const stockItems = await erpService.getItems(company.id);
-        const negativeStock = stockItems.filter(item => (item.current_stock || 0) < 0);
+        const negativeStock = stockItems.filter((item) => Number(item.current_stock ?? 0) < 0);
         setItems(negativeStock);
       }
     } catch (error) {
@@ -77,27 +83,31 @@ export const NegativeReports: React.FC<NegativeReportsProps> = ({ type }) => {
     }
   };
 
-  const filteredItems = items.filter(item =>
-    (item.name || '').toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const filteredItems = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return items;
+    return items.filter(
+      (item) =>
+        String(item.name || '').toLowerCase().includes(q) ||
+        String(item.alias || '').toLowerCase().includes(q)
+    );
+  }, [items, searchQuery]);
 
-  const reportTitle = type === 'ledger' ? 'Negative Ledgers Report' : 'Negative Stock Report';
-  const reportSubtitle = type === 'ledger'
-    ? `Ledgers with abnormal balances (${filteredItems.length} exceptions)`
-    : `Stock items with negative physical balance (${filteredItems.length} exceptions)`;
+  const reportTitle = type === 'ledger' ? t('negWb.ledgerTitle') : t('negWb.stockTitle');
+  const reportSubtitle = `${type === 'ledger' ? t('negWb.ledgerSubtitle') : t('negWb.stockSubtitle')} (${filteredItems.length})`;
 
   const getGroupOrCategory = (item: any) =>
     type === 'ledger'
-      ? (item.group_name || item.ledger_groups?.name || 'Uncategorized')
-      : (item.category || 'Uncategorized');
+      ? item.group_name || item.ledger_groups?.name || t('negWb.uncategorized')
+      : item.category || t('negWb.uncategorized');
 
   const getFormattedBalanceOrQty = (item: any) => {
     if (type === 'ledger') {
-      const bal = item.current_balance || 0;
+      const bal = Number(item.current_balance ?? item.opening_balance ?? 0);
       return `${formatCurrency(Math.abs(bal))} ${bal < 0 ? 'Cr' : 'Dr'}`;
     }
     const unitLabel = item.unit || 'Pcs';
-    return `${formatQuantity(item.current_stock || 0, unitLabel)} ${unitLabel}`;
+    return `${formatQuantity(Number(item.current_stock ?? 0), unitLabel)} ${unitLabel}`;
   };
 
   const buildNegativePrintHtml = () => {
@@ -107,29 +117,34 @@ export const NegativeReports: React.FC<NegativeReportsProps> = ({ type }) => {
       settings,
       company,
       summaryCards: [
-        { label: 'Report Type', value: type === 'ledger' ? 'Negative Ledgers' : 'Negative Stock' },
-        { label: 'Exceptions Found', value: String(filteredItems.length) }
+        { label: t('negWb.reportType'), value: reportTitle },
+        { label: t('negWb.exceptionsFound'), value: String(filteredItems.length) },
       ],
       sections: [
         {
           columns: [
             { label: '#', align: 'center', width: '7%' },
-            { label: type === 'ledger' ? 'Ledger Name' : 'Item Name', width: '43%' },
-            { label: type === 'ledger' ? 'Group' : 'Category', width: '28%' },
-            { label: type === 'ledger' ? 'Balance' : 'Stock Qty', align: 'right', width: '22%' }
+            { label: type === 'ledger' ? t('ledger.name') : t('item.name'), width: '43%' },
+            { label: type === 'ledger' ? t('ledger.group') : t('item.category'), width: '28%' },
+            {
+              label: type === 'ledger' ? t('negWb.balanceCol') : t('negWb.stockQtyCol'),
+              align: 'right',
+              width: '22%',
+            },
           ],
           rows: filteredItems.map((item, idx) => ({
             cells: [
               String(idx + 1),
               item.name || '',
               getGroupOrCategory(item),
-              getFormattedBalanceOrQty(item)
+              getFormattedBalanceOrQty(item),
             ],
-            tone: 'negative'
+            tone: 'negative',
           })),
-          emptyMessage: `No negative ${type === 'ledger' ? 'balances' : 'stock'} found`
-        }
-      ]
+          emptyMessage:
+            type === 'ledger' ? t('negWb.noNegativeLedgers') : t('negWb.noNegativeStock'),
+        },
+      ],
     });
   };
 
@@ -144,29 +159,30 @@ export const NegativeReports: React.FC<NegativeReportsProps> = ({ type }) => {
       fileName: `${type === 'ledger' ? 'Negative_Ledgers' : 'Negative_Stock'}_${new Date().toISOString().split('T')[0]}`,
       htmlContent: buildNegativePrintHtml(),
       settings,
-      company
+      company,
     });
   };
 
   const handleDownloadExcel = () => {
-    const headers = type === 'ledger'
-      ? ['Ledger Name', 'Alias', 'Group', 'Abnormal Balance']
-      : ['Item Name', 'Alias', 'Category', 'Quantity', 'Unit'];
+    const headers =
+      type === 'ledger'
+        ? [t('ledger.name'), t('ledger.alias'), t('ledger.group'), t('negWb.balanceCol')]
+        : [t('item.name'), t('ledger.alias'), t('item.category'), t('common.quantity'), t('item.unit')];
 
-    const rows = filteredItems.map(item =>
+    const rows = filteredItems.map((item) =>
       type === 'ledger'
         ? {
             ledger_name: item.name || '',
             alias: item.alias || '',
             group: getGroupOrCategory(item),
-            abnormal_balance: getFormattedBalanceOrQty(item)
+            abnormal_balance: getFormattedBalanceOrQty(item),
           }
         : {
             item_name: item.name || '',
             alias: item.alias || '',
             category: getGroupOrCategory(item),
-            quantity: Number(formatQuantity(item.current_stock || 0, item.unit || 'Pcs')),
-            unit: item.unit || 'Pcs'
+            quantity: Number(formatQuantity(Number(item.current_stock ?? 0), item.unit || 'Pcs')),
+            unit: item.unit || 'Pcs',
           }
     );
 
@@ -178,7 +194,7 @@ export const NegativeReports: React.FC<NegativeReportsProps> = ({ type }) => {
       headers,
       rows,
       settings,
-      company
+      company,
     });
   };
 
@@ -189,20 +205,47 @@ export const NegativeReports: React.FC<NegativeReportsProps> = ({ type }) => {
       settings,
       company,
       summaryLines: [
-        `Total Exceptions: ${filteredItems.length}`,
-        ...filteredItems.slice(0, 10).map(item => `${item.name}: ${getFormattedBalanceOrQty(item)}`)
-      ]
+        `${t('negWb.exceptionsFound')}: ${filteredItems.length}`,
+        ...filteredItems.slice(0, 10).map((item) => `${item.name}: ${getFormattedBalanceOrQty(item)}`),
+      ],
     });
   };
+
+  const handleOpenItem = (item: any) => {
+    navigate(type === 'ledger' ? `/reports/ledger?ledgerId=${item.id}` : `/reports/stock-item?id=${item.id}`);
+  };
+
+  if (isWorkbenchMode) {
+    return (
+      <NegativeReportsWorkbench
+        type={type}
+        loading={loading}
+        items={filteredItems}
+        searchQuery={searchQuery}
+        onSearchQueryChange={setSearchQuery}
+        stripeView={stripeView}
+        onToggleStripeView={() => setStripeView((p) => !p)}
+        getGroupOrCategory={getGroupOrCategory}
+        getFormattedBalanceOrQty={getFormattedBalanceOrQty}
+        onOpenItem={handleOpenItem}
+        onRefresh={fetchData}
+        onResetFilters={() => setSearchQuery('')}
+        onPrint={handlePrint}
+        onDownloadPDF={handleDownloadPDF}
+        onDownloadExcel={handleDownloadExcel}
+        onEmailReport={handleEmailReport}
+      />
+    );
+  }
 
   return (
     <div className="h-full flex flex-col overflow-hidden bg-background">
       <div className="p-6 pb-4 shrink-0 border-b border-border bg-card/80 backdrop-blur-sm">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="flex items-center gap-3.5">
-            <button 
+            <button
               onClick={() => navigate(-1)}
-              className="p-2 bg-card border border-border text-muted-foreground hover:text-foreground hover:bg-muted rounded-lg transition-colors"
+              className="p-2 bg-card border border-border text-muted-foreground hover:text-foreground hover:bg-muted rounded-lg transition-colors cursor-pointer"
               title={t('common.back')}
             >
               <ArrowLeft className="w-5 h-5" />
@@ -212,9 +255,7 @@ export const NegativeReports: React.FC<NegativeReportsProps> = ({ type }) => {
                 {type === 'ledger' ? t('nav.negativeLedger') : t('nav.negativeStock')}
               </h1>
               <p className="text-xs text-muted-foreground mt-0.5">
-                {type === 'ledger' 
-                  ? 'List of ledgers with abnormal balances' 
-                  : 'List of items with negative physical stock'}
+                {type === 'ledger' ? t('negWb.ledgerSubtitle') : t('negWb.stockSubtitle')}
               </p>
             </div>
           </div>
@@ -222,27 +263,27 @@ export const NegativeReports: React.FC<NegativeReportsProps> = ({ type }) => {
           <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={handleDownloadExcel}
-              className="flex items-center gap-2 px-3.5 py-2 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 rounded-lg hover:bg-emerald-600 hover:text-white transition-colors text-xs font-semibold"
+              className="flex items-center gap-2 px-3.5 py-2 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 rounded-lg hover:bg-emerald-600 hover:text-white transition-colors text-xs font-semibold cursor-pointer"
             >
-              <FileSpreadsheet className="w-4 h-4" /> Excel
+              <FileSpreadsheet className="w-4 h-4" /> {t('negWb.excel')}
             </button>
             <button
               onClick={handleDownloadPDF}
-              className="flex items-center gap-2 px-3.5 py-2 bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition-colors text-xs font-semibold shadow-xs"
+              className="flex items-center gap-2 px-3.5 py-2 bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition-colors text-xs font-semibold shadow-xs cursor-pointer"
             >
-              <Download className="w-4 h-4" /> PDF
+              <Download className="w-4 h-4" /> {t('negWb.pdf')}
             </button>
             <button
               onClick={handlePrint}
-              className="flex items-center gap-2 px-3.5 py-2 bg-card border border-border text-foreground rounded-lg hover:bg-muted transition-colors text-xs font-semibold"
+              className="flex items-center gap-2 px-3.5 py-2 bg-card border border-border text-foreground rounded-lg hover:bg-muted transition-colors text-xs font-semibold cursor-pointer"
             >
-              <Printer className="w-4 h-4 text-muted-foreground" /> Print
+              <Printer className="w-4 h-4 text-muted-foreground" /> {t('negWb.print')}
             </button>
             <button
               onClick={handleEmailReport}
-              className="flex items-center gap-2 px-3.5 py-2 bg-card border border-border text-foreground rounded-lg hover:bg-muted transition-colors text-xs font-semibold"
+              className="flex items-center gap-2 px-3.5 py-2 bg-card border border-border text-foreground rounded-lg hover:bg-muted transition-colors text-xs font-semibold cursor-pointer"
             >
-              <Mail className="w-4 h-4 text-muted-foreground" /> Email
+              <Mail className="w-4 h-4 text-muted-foreground" /> {t('negWb.email')}
             </button>
           </div>
         </div>
@@ -263,7 +304,9 @@ export const NegativeReports: React.FC<NegativeReportsProps> = ({ type }) => {
             </div>
             <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
               <AlertCircle className="w-4 h-4 text-amber-500" />
-              <span className="tabular-nums">Found {filteredItems.length} exceptions</span>
+              <span className="tabular-nums">
+                {t('negWb.exceptionsFound')}: {filteredItems.length}
+              </span>
             </div>
           </div>
 
@@ -307,11 +350,11 @@ export const NegativeReports: React.FC<NegativeReportsProps> = ({ type }) => {
                           </span>
                         </td>
                         <td className="px-6 py-3.5 text-center align-middle">
-                          <button 
-                            onClick={() => navigate(type === 'ledger' ? `/reports/ledger?ledgerId=${item.id}` : `/reports/stock-item?id=${item.id}`)}
-                            className="text-primary hover:underline text-xs font-semibold"
+                          <button
+                            onClick={() => handleOpenItem(item)}
+                            className="text-primary hover:underline text-xs font-semibold cursor-pointer"
                           >
-                            View Details
+                            {t('negWb.viewDetails')}
                           </button>
                         </td>
                       </tr>
@@ -323,8 +366,10 @@ export const NegativeReports: React.FC<NegativeReportsProps> = ({ type }) => {
                           <div className="w-12 h-12 bg-emerald-500/10 rounded-full flex items-center justify-center mb-2">
                             <AlertCircle className="w-6 h-6 text-emerald-500" />
                           </div>
-                          <p className="font-semibold text-foreground">No Negative {type === 'ledger' ? 'Balances' : 'Stock'} Found</p>
-                          <p className="text-xs text-muted-foreground">Everything looks good!</p>
+                          <p className="font-semibold text-foreground">
+                            {type === 'ledger' ? t('negWb.noNegativeLedgers') : t('negWb.noNegativeStock')}
+                          </p>
+                          <p className="text-xs text-muted-foreground">{t('negWb.allGood')}</p>
                         </div>
                       </td>
                     </tr>
@@ -338,4 +383,3 @@ export const NegativeReports: React.FC<NegativeReportsProps> = ({ type }) => {
     </div>
   );
 };
-

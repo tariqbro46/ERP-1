@@ -42,7 +42,7 @@ import { FeatureCategory } from '../../constants/features';
 import { DEFAULT_APP_BRANDING } from '../../constants/appIdentity';
 import { erpService, deduplicateMenuConfig } from '../../services/erpService';
 import { soundService } from '../../services/soundService';
-import { useSettings, SIDEBAR_BG_OPTIONS, SIDEBAR_TEXT_OPTIONS } from '../../contexts/SettingsContext';
+import { useSettings, SIDEBAR_BG_OPTIONS, SIDEBAR_TEXT_OPTIONS, ColourSystemMode } from '../../contexts/SettingsContext';
 import { useLanguage } from '../../contexts/LanguageContext';
 import { MenuConfig, MenuGroupConfig, MenuItemConfig, UserProfile } from '../../types';
 import { LATEST_VERSION } from '../../data/releaseNotes';
@@ -91,6 +91,28 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
     groupPageUiStyle,
     reportsColumnsPerRow,
     searchPageUiStyle,
+    itemPageUiStyle,
+    accountsPageUiStyle,
+    daybookPageUiStyle,
+    balanceSheetPageUiStyle,
+    profitAndLossPageUiStyle,
+    stockSummaryPageUiStyle,
+    ratioAnalysisPageUiStyle,
+    productionOrdersPageUiStyle,
+    productionMachinesPageUiStyle,
+    productionReportsPageUiStyle,
+    taxManagementPageUiStyle,
+    crmPageUiStyle,
+    supplyChainPageUiStyle,
+    inventoryAdvancedPageUiStyle,
+    dataCenterPageUiStyle,
+    aiInsightsPageUiStyle,
+    payrollPageUiStyle,
+    settingsPageUiStyle,
+    notesPageUiStyle,
+    companiesPageUiStyle,
+    usersPageUiStyle,
+    subscriptionPageUiStyle,
     alterColumnsPerRow,
     enableUserSortViewPref,
     uiStyle,
@@ -197,11 +219,36 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
         developerContactText: sc.developerContactText || developerContactText || appIdentity.softwareFooterText || DEFAULT_APP_BRANDING.softwareFooterText,
         developerContactAlignment: (sc.developerContactAlignment || developerContactAlignment || appIdentity.softwareFooterAlignment || 'center') as 'left' | 'center' | 'right',
         uiStyle: sc.uiStyle || uiStyle || 'UI/UX 1',
+        colourSystemMode: (sc.colourSystemMode === 'tallyflow_enterprise' ? 'tallyflow_enterprise' : 'current') as ColourSystemMode,
+        englishFont: sc.englishFont || 'Inter',
+        banglaFont: sc.banglaFont || 'Hind Siliguri',
         menuBarStyle: sc.menuBarStyle || menuBarStyle || 'classic',
         alterPageUiStyle: sc.alterPageUiStyle || alterPageUiStyle || 'workbench',
         reportsPageUiStyle: sc.reportsPageUiStyle || reportsPageUiStyle || 'workbench',
         groupPageUiStyle: (sc.groupPageUiStyle || groupPageUiStyle || 'workbench') as 'classic' | 'workbench',
         searchPageUiStyle: sc.searchPageUiStyle || searchPageUiStyle || 'workbench',
+        itemPageUiStyle: (sc.itemPageUiStyle || itemPageUiStyle || 'classic') as 'classic' | 'workbench',
+        accountsPageUiStyle: (sc.accountsPageUiStyle || accountsPageUiStyle || 'classic') as 'classic' | 'workbench',
+        daybookPageUiStyle: (sc.daybookPageUiStyle || daybookPageUiStyle || 'classic') as 'classic' | 'workbench',
+        balanceSheetPageUiStyle: (sc.balanceSheetPageUiStyle || balanceSheetPageUiStyle || 'classic') as 'classic' | 'workbench',
+        profitAndLossPageUiStyle: (sc.profitAndLossPageUiStyle || profitAndLossPageUiStyle || 'classic') as 'classic' | 'workbench',
+        stockSummaryPageUiStyle: (sc.stockSummaryPageUiStyle || stockSummaryPageUiStyle || 'classic') as 'classic' | 'workbench',
+        ratioAnalysisPageUiStyle: (sc.ratioAnalysisPageUiStyle || ratioAnalysisPageUiStyle || 'classic') as 'classic' | 'workbench',
+        productionOrdersPageUiStyle: (sc.productionOrdersPageUiStyle || productionOrdersPageUiStyle || 'classic') as 'classic' | 'workbench',
+        productionMachinesPageUiStyle: (sc.productionMachinesPageUiStyle || productionMachinesPageUiStyle || 'classic') as 'classic' | 'workbench',
+        productionReportsPageUiStyle: (sc.productionReportsPageUiStyle || productionReportsPageUiStyle || 'classic') as 'classic' | 'workbench',
+        taxManagementPageUiStyle: (sc.taxManagementPageUiStyle || taxManagementPageUiStyle || 'classic') as 'classic' | 'workbench',
+        crmPageUiStyle: (sc.crmPageUiStyle || crmPageUiStyle || 'classic') as 'classic' | 'workbench',
+        supplyChainPageUiStyle: (sc.supplyChainPageUiStyle || supplyChainPageUiStyle || 'classic') as 'classic' | 'workbench',
+        inventoryAdvancedPageUiStyle: (sc.inventoryAdvancedPageUiStyle || inventoryAdvancedPageUiStyle || 'classic') as 'classic' | 'workbench',
+        dataCenterPageUiStyle: (sc.dataCenterPageUiStyle || dataCenterPageUiStyle || 'classic') as 'classic' | 'workbench',
+        aiInsightsPageUiStyle: (sc.aiInsightsPageUiStyle || aiInsightsPageUiStyle || 'classic') as 'classic' | 'workbench',
+        payrollPageUiStyle: (sc.payrollPageUiStyle || payrollPageUiStyle || 'classic') as 'classic' | 'workbench',
+        settingsPageUiStyle: (sc.settingsPageUiStyle || settingsPageUiStyle || 'classic') as 'classic' | 'workbench',
+        notesPageUiStyle: (sc.notesPageUiStyle || notesPageUiStyle || 'classic') as 'classic' | 'workbench',
+        companiesPageUiStyle: (sc.companiesPageUiStyle || companiesPageUiStyle || 'classic') as 'classic' | 'workbench',
+        usersPageUiStyle: (sc.usersPageUiStyle || usersPageUiStyle || 'classic') as 'classic' | 'workbench',
+        subscriptionPageUiStyle: (sc.subscriptionPageUiStyle || subscriptionPageUiStyle || 'classic') as 'classic' | 'workbench',
         reportsColumnsPerRow: Number(sc.reportsColumnsPerRow ?? reportsColumnsPerRow ?? 4),
         alterColumnsPerRow: Number(sc.alterColumnsPerRow ?? alterColumnsPerRow ?? 3),
         enableUserSortViewPref: sc.enableUserSortViewPref ?? enableUserSortViewPref ?? false,
@@ -295,6 +342,28 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
       reportsPageUiStyle,
       groupPageUiStyle,
       searchPageUiStyle,
+      itemPageUiStyle,
+      accountsPageUiStyle,
+      daybookPageUiStyle,
+      balanceSheetPageUiStyle,
+      profitAndLossPageUiStyle,
+      stockSummaryPageUiStyle,
+      ratioAnalysisPageUiStyle,
+      productionOrdersPageUiStyle,
+      productionMachinesPageUiStyle,
+      productionReportsPageUiStyle,
+      taxManagementPageUiStyle,
+      crmPageUiStyle,
+      supplyChainPageUiStyle,
+      inventoryAdvancedPageUiStyle,
+      dataCenterPageUiStyle,
+      aiInsightsPageUiStyle,
+      payrollPageUiStyle,
+      settingsPageUiStyle,
+      notesPageUiStyle,
+      companiesPageUiStyle,
+      usersPageUiStyle,
+      subscriptionPageUiStyle,
       reportsColumnsPerRow,
       alterColumnsPerRow,
       enableUserSortViewPref,
@@ -1081,6 +1150,126 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                       </select>
                     </div>
                   </div>
+
+                  {/* Selectable Colour System (Current vs TallyFlow Enterprise Primary/Secondary/Highlight) */}
+                  <div className="pt-3 border-t border-border/70 grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+                    <div className="space-y-1.5">
+                      <label className="text-[10px] uppercase font-bold text-muted-foreground">
+                        {t('founderTheme.colourSystemLabel')}
+                      </label>
+                      <select
+                        value={draft.colourSystemMode}
+                        onChange={(e) =>
+                          setDraft((p) => ({
+                            ...p,
+                            colourSystemMode: e.target.value as ColourSystemMode,
+                          }))
+                        }
+                        className="w-full bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
+                      >
+                        <option value="current">{t('founderTheme.colourSystemCurrent')}</option>
+                        <option value="tallyflow_enterprise">{t('founderTheme.colourSystemEnterprise')}</option>
+                      </select>
+                      <p className="text-[10px] text-muted-foreground leading-relaxed">
+                        {t('founderTheme.colourSystemDesc')}
+                      </p>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <span className="text-[10px] uppercase font-bold text-muted-foreground block">
+                        {draft.colourSystemMode === 'tallyflow_enterprise'
+                          ? t('founderTheme.colourSystemEnterprise')
+                          : t('founderTheme.colourSystemCurrent')}
+                      </span>
+                      <div className="grid grid-cols-3 gap-2">
+                        <div className="rounded-lg border border-border bg-background p-2 flex items-center gap-2">
+                          <span
+                            className="w-4 h-4 rounded shrink-0 border border-black/10"
+                            style={{
+                              backgroundColor:
+                                draft.colourSystemMode === 'tallyflow_enterprise' ? '#1d4ed8' : 'var(--primary)',
+                            }}
+                          />
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-foreground truncate">
+                            {t('founderTheme.tokenPrimary')}
+                          </span>
+                        </div>
+                        <div className="rounded-lg border border-border bg-background p-2 flex items-center gap-2">
+                          <span
+                            className="w-4 h-4 rounded shrink-0 border border-black/10"
+                            style={{
+                              backgroundColor:
+                                draft.colourSystemMode === 'tallyflow_enterprise' ? '#0f172a' : 'var(--secondary)',
+                            }}
+                          />
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-foreground truncate">
+                            {t('founderTheme.tokenSecondary')}
+                          </span>
+                        </div>
+                        <div className="rounded-lg border border-border bg-background p-2 flex items-center gap-2">
+                          <span
+                            className="w-4 h-4 rounded shrink-0 border border-black/10"
+                            style={{
+                              backgroundColor:
+                                draft.colourSystemMode === 'tallyflow_enterprise' ? '#059669' : 'var(--highlight)',
+                            }}
+                          />
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-foreground truncate">
+                            {t('founderTheme.tokenHighlight')}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Default System Typography & Fonts */}
+                  <div className="pt-3 border-t border-border/70 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[10px] uppercase font-bold tracking-wider text-muted-foreground">
+                        {t('founderTheme.defaultFontsTitle')}
+                      </span>
+                      <span className="text-[10px] text-muted-foreground">
+                        {t('founderTheme.defaultFontHint')}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div className="space-y-1.5">
+                        <label className="text-[10px] uppercase font-bold text-muted-foreground">
+                          {t('founderTheme.defaultEnglishFont')}
+                        </label>
+                        <select
+                          value={draft.englishFont}
+                          onChange={(e) => setDraft((p) => ({ ...p, englishFont: e.target.value }))}
+                          className="w-full bg-background border border-border rounded-lg px-3 py-2 text-xs"
+                        >
+                          <option value="Inter">Inter (Modern)</option>
+                          <option value="DM Sans">DM Sans (Editorial)</option>
+                          <option value="Plus Jakarta Sans">Plus Jakarta Sans (Geometric)</option>
+                          <option value="Roboto">Roboto (Clean)</option>
+                          <option value="Open Sans">Open Sans (Friendly)</option>
+                          <option value="Montserrat">Montserrat (Geometric)</option>
+                          <option value="Lato">Lato (Professional)</option>
+                          <option value="system-ui">System Default</option>
+                        </select>
+                      </div>
+                      <div className="space-y-1.5">
+                        <label className="text-[10px] uppercase font-bold text-muted-foreground">
+                          {t('founderTheme.defaultBanglaFont')}
+                        </label>
+                        <select
+                          value={draft.banglaFont}
+                          onChange={(e) => setDraft((p) => ({ ...p, banglaFont: e.target.value }))}
+                          className="w-full bg-background border border-border rounded-lg px-3 py-2 text-xs"
+                        >
+                          <option value="Hind Siliguri">Hind Siliguri (Standard)</option>
+                          <option value="Noto Sans Bengali">Noto Sans Bengali (Universal)</option>
+                          <option value="Tiro Bangla">Tiro Bangla (Elegant)</option>
+                          <option value="Mina">Mina (Modern)</option>
+                          <option value="Anek Bangla">Anek Bangla (Stylish)</option>
+                        </select>
+                      </div>
+                    </div>
+                  </div>
                 </div>
 
                 <div className="bg-card border border-border rounded-xl p-5 space-y-4 shadow-xs">
@@ -1180,6 +1369,204 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                     >
                       <option value="workbench">{t('founderUi.group.workbench')}</option>
                       <option value="classic">{t('founderUi.group.classic')}</option>
+                    </select>
+                    <select
+                      value={draft.itemPageUiStyle}
+                      onChange={(e) => setDraft((p) => ({ ...p, itemPageUiStyle: e.target.value as 'classic' | 'workbench' }))}
+                      className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
+                      title={t('founderUi.item.label')}
+                    >
+                      <option value="classic">{t('founderUi.item.classic')}</option>
+                      <option value="workbench">{t('founderUi.item.workbench')}</option>
+                    </select>
+                    <select
+                      value={draft.accountsPageUiStyle}
+                      onChange={(e) => setDraft((p) => ({ ...p, accountsPageUiStyle: e.target.value as 'classic' | 'workbench' }))}
+                      className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
+                      title={t('founderUi.accounts.label')}
+                    >
+                      <option value="classic">{t('founderUi.accounts.classic')}</option>
+                      <option value="workbench">{t('founderUi.accounts.workbench')}</option>
+                    </select>
+                    <select
+                      value={draft.daybookPageUiStyle}
+                      onChange={(e) => setDraft((p) => ({ ...p, daybookPageUiStyle: e.target.value as 'classic' | 'workbench' }))}
+                      className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
+                      title={t('founderUi.daybook.label')}
+                    >
+                      <option value="classic">{t('founderUi.daybook.classic')}</option>
+                      <option value="workbench">{t('founderUi.daybook.workbench')}</option>
+                    </select>
+                    <select
+                      value={draft.balanceSheetPageUiStyle}
+                      onChange={(e) => setDraft((p) => ({ ...p, balanceSheetPageUiStyle: e.target.value as 'classic' | 'workbench' }))}
+                      className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
+                      title={t('founderUi.balanceSheet.label')}
+                    >
+                      <option value="classic">{t('founderUi.balanceSheet.classic')}</option>
+                      <option value="workbench">{t('founderUi.balanceSheet.workbench')}</option>
+                    </select>
+                    <select
+                      value={draft.profitAndLossPageUiStyle}
+                      onChange={(e) => setDraft((p) => ({ ...p, profitAndLossPageUiStyle: e.target.value as 'classic' | 'workbench' }))}
+                      className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
+                      title={t('founderUi.profitLoss.label')}
+                    >
+                      <option value="classic">{t('founderUi.profitLoss.classic')}</option>
+                      <option value="workbench">{t('founderUi.profitLoss.workbench')}</option>
+                    </select>
+                    <select
+                      value={draft.stockSummaryPageUiStyle}
+                      onChange={(e) => setDraft((p) => ({ ...p, stockSummaryPageUiStyle: e.target.value as 'classic' | 'workbench' }))}
+                      className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
+                      title={t('founderUi.stockSummary.label')}
+                    >
+                      <option value="classic">{t('founderUi.stockSummary.classic')}</option>
+                      <option value="workbench">{t('founderUi.stockSummary.workbench')}</option>
+                    </select>
+                    <select
+                      value={draft.ratioAnalysisPageUiStyle}
+                      onChange={(e) => setDraft((p) => ({ ...p, ratioAnalysisPageUiStyle: e.target.value as 'classic' | 'workbench' }))}
+                      className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
+                      title={t('founderUi.ratioAnalysis.label')}
+                    >
+                      <option value="classic">{t('founderUi.ratioAnalysis.classic')}</option>
+                      <option value="workbench">{t('founderUi.ratioAnalysis.workbench')}</option>
+                    </select>
+                    <select
+                      value={draft.productionOrdersPageUiStyle}
+                      onChange={(e) => setDraft((p) => ({ ...p, productionOrdersPageUiStyle: e.target.value as 'classic' | 'workbench' }))}
+                      className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
+                      title={t('founderUi.productionOrders.label')}
+                    >
+                      <option value="classic">{t('founderUi.productionOrders.classic')}</option>
+                      <option value="workbench">{t('founderUi.productionOrders.workbench')}</option>
+                    </select>
+                    <select
+                      value={draft.productionMachinesPageUiStyle}
+                      onChange={(e) => setDraft((p) => ({ ...p, productionMachinesPageUiStyle: e.target.value as 'classic' | 'workbench' }))}
+                      className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
+                      title={t('founderUi.productionMachines.label')}
+                    >
+                      <option value="classic">{t('founderUi.productionMachines.classic')}</option>
+                      <option value="workbench">{t('founderUi.productionMachines.workbench')}</option>
+                    </select>
+                    <select
+                      value={draft.productionReportsPageUiStyle}
+                      onChange={(e) => setDraft((p) => ({ ...p, productionReportsPageUiStyle: e.target.value as 'classic' | 'workbench' }))}
+                      className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
+                      title={t('founderUi.productionReports.label')}
+                    >
+                      <option value="classic">{t('founderUi.productionReports.classic')}</option>
+                      <option value="workbench">{t('founderUi.productionReports.workbench')}</option>
+                    </select>
+                    <select
+                      value={draft.taxManagementPageUiStyle}
+                      onChange={(e) => setDraft((p) => ({ ...p, taxManagementPageUiStyle: e.target.value as 'classic' | 'workbench' }))}
+                      className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
+                      title={t('founderUi.taxManagement.label')}
+                    >
+                      <option value="classic">{t('founderUi.taxManagement.classic')}</option>
+                      <option value="workbench">{t('founderUi.taxManagement.workbench')}</option>
+                    </select>
+                    <select
+                      value={draft.crmPageUiStyle}
+                      onChange={(e) => setDraft((p) => ({ ...p, crmPageUiStyle: e.target.value as 'classic' | 'workbench' }))}
+                      className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
+                      title={t('founderUi.crm.label')}
+                    >
+                      <option value="classic">{t('founderUi.crm.classic')}</option>
+                      <option value="workbench">{t('founderUi.crm.workbench')}</option>
+                    </select>
+                    <select
+                      value={draft.supplyChainPageUiStyle}
+                      onChange={(e) => setDraft((p) => ({ ...p, supplyChainPageUiStyle: e.target.value as 'classic' | 'workbench' }))}
+                      className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
+                      title={t('founderUi.supplyChain.label')}
+                    >
+                      <option value="classic">{t('founderUi.supplyChain.classic')}</option>
+                      <option value="workbench">{t('founderUi.supplyChain.workbench')}</option>
+                    </select>
+                    <select
+                      value={draft.inventoryAdvancedPageUiStyle}
+                      onChange={(e) => setDraft((p) => ({ ...p, inventoryAdvancedPageUiStyle: e.target.value as 'classic' | 'workbench' }))}
+                      className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
+                      title={t('founderUi.inventoryAdvanced.label')}
+                    >
+                      <option value="classic">{t('founderUi.inventoryAdvanced.classic')}</option>
+                      <option value="workbench">{t('founderUi.inventoryAdvanced.workbench')}</option>
+                    </select>
+                    <select
+                      value={draft.dataCenterPageUiStyle}
+                      onChange={(e) => setDraft((p) => ({ ...p, dataCenterPageUiStyle: e.target.value as 'classic' | 'workbench' }))}
+                      className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
+                      title={t('founderUi.dataCenter.label')}
+                    >
+                      <option value="classic">{t('founderUi.dataCenter.classic')}</option>
+                      <option value="workbench">{t('founderUi.dataCenter.workbench')}</option>
+                    </select>
+                    <select
+                      value={draft.aiInsightsPageUiStyle}
+                      onChange={(e) => setDraft((p) => ({ ...p, aiInsightsPageUiStyle: e.target.value as 'classic' | 'workbench' }))}
+                      className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
+                      title={t('founderUi.aiInsights.label')}
+                    >
+                      <option value="classic">{t('founderUi.aiInsights.classic')}</option>
+                      <option value="workbench">{t('founderUi.aiInsights.workbench')}</option>
+                    </select>
+                    <select
+                      value={draft.payrollPageUiStyle}
+                      onChange={(e) => setDraft((p) => ({ ...p, payrollPageUiStyle: e.target.value as 'classic' | 'workbench' }))}
+                      className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
+                      title={t('founderUi.payroll.label')}
+                    >
+                      <option value="classic">{t('founderUi.payroll.classic')}</option>
+                      <option value="workbench">{t('founderUi.payroll.workbench')}</option>
+                    </select>
+                    <select
+                      value={draft.settingsPageUiStyle}
+                      onChange={(e) => setDraft((p) => ({ ...p, settingsPageUiStyle: e.target.value as 'classic' | 'workbench' }))}
+                      className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
+                      title={t('founderUi.settings.label')}
+                    >
+                      <option value="classic">{t('founderUi.settings.classic')}</option>
+                      <option value="workbench">{t('founderUi.settings.workbench')}</option>
+                    </select>
+                    <select
+                      value={draft.notesPageUiStyle}
+                      onChange={(e) => setDraft((p) => ({ ...p, notesPageUiStyle: e.target.value as 'classic' | 'workbench' }))}
+                      className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
+                      title={t('founderUi.notes.label')}
+                    >
+                      <option value="classic">{t('founderUi.notes.classic')}</option>
+                      <option value="workbench">{t('founderUi.notes.workbench')}</option>
+                    </select>
+                    <select
+                      value={draft.companiesPageUiStyle}
+                      onChange={(e) => setDraft((p) => ({ ...p, companiesPageUiStyle: e.target.value as 'classic' | 'workbench' }))}
+                      className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
+                      title={t('founderUi.companies.label')}
+                    >
+                      <option value="classic">{t('founderUi.companies.classic')}</option>
+                      <option value="workbench">{t('founderUi.companies.workbench')}</option>
+                    </select>
+                    <select
+                      value={draft.usersPageUiStyle}
+                      onChange={(e) => setDraft((p) => ({ ...p, usersPageUiStyle: e.target.value as 'classic' | 'workbench' }))}
+                      className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
+                      title={t('founderUi.users.label')}
+                    >
+                      <option value="classic">{t('founderUi.users.classic')}</option>
+                      <option value="workbench">{t('founderUi.users.workbench')}</option>
+                    </select>
+                    <select
+                      value={draft.subscriptionPageUiStyle}
+                      onChange={(e) => setDraft((p) => ({ ...p, subscriptionPageUiStyle: e.target.value as 'classic' | 'workbench' }))}
+                      className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
+                      title={t('founderUi.subscription.label')}
+                    >
+                      <option value="classic">{t('founderUi.subscription.classic')}</option>
+                      <option value="workbench">{t('founderUi.subscription.workbench')}</option>
                     </select>
                     <select
                       value={draft.alterColumnsPerRow}

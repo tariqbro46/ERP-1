@@ -1,246 +1,319 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { createPortal } from 'react-dom';
-import { Search, X, Receipt, Users, Package, ChevronRight, Hash, Calendar, ArrowRight } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import {
+  Search,
+  X,
+  FileText,
+  BookOpen,
+  Package,
+  Users,
+  ArrowRight,
+  Loader2,
+} from 'lucide-react';
 import { erpService } from '../services/erpService';
 import { useAuth } from '../contexts/AuthContext';
-import { useSettings } from '../contexts/SettingsContext';
-import { useNavigate } from 'react-router-dom';
+import { useLanguage } from '../contexts/LanguageContext';
 import { cn } from '../lib/utils';
-import { motion, AnimatePresence } from 'motion/react';
+import { EnterpriseModal } from './ui/EnterpriseModal';
 
-interface SearchResult {
-  id: string;
-  title: string;
-  subtitle: string;
-  type: 'voucher' | 'ledger' | 'item' | 'employee';
-  category: string;
-  metadata: any;
+interface GlobalSearchProps {
+  isOpen: boolean;
+  onClose: () => void;
 }
 
-export const GlobalSearch: React.FC<{ isOpen: boolean; onClose: () => void }> = ({ isOpen, onClose }) => {
+export const GlobalSearch: React.FC<GlobalSearchProps> = ({ isOpen, onClose }) => {
+  const { user, company } = useAuth();
+  const { t } = useLanguage();
   const [query, setQuery] = useState('');
-  const [results, setResults] = useState<SearchResult[]>([]);
+  const [results, setResults] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(0);
-  const { company } = useAuth();
-  const settings = useSettings();
-  
-  // Prefer company-specific search config, fallback to system settings
-  const searchConfig = {
-    placeholder: company?.search_config?.placeholder || settings.searchPlaceholder,
-    helpText: company?.search_config?.helpText || settings.searchHelpText,
-    showShortcut: company?.search_config?.showShortcut !== undefined 
-      ? company.search_config.showShortcut 
-      : settings.showSearchShortcut
-  };
-
   const navigate = useNavigate();
   const inputRef = useRef<HTMLInputElement>(null);
-  const resultsRef = useRef<HTMLDivElement>(null);
+  const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   useEffect(() => {
     if (isOpen) {
+      setTimeout(() => inputRef.current?.focus(), 40);
+    } else {
       setQuery('');
       setResults([]);
       setSelectedIndex(0);
-      setTimeout(() => inputRef.current?.focus(), 100);
     }
   }, [isOpen]);
 
   useEffect(() => {
-    const handler = setTimeout(async () => {
-      const trimmed = query.trim();
-      if (!trimmed) {
-        setResults([]);
-        return;
-      }
-      
+    itemRefs.current[selectedIndex]?.scrollIntoView({ block: 'nearest' });
+  }, [selectedIndex]);
+
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (!isOpen || !trimmed) {
+      setResults([]);
+      setLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    const timer = setTimeout(async () => {
       setLoading(true);
       try {
-        const data = await erpService.searchCompanyData(company?.id || '', trimmed);
-        setResults(data as SearchResult[]);
+        const res = await erpService.searchCompanyData(company?.id || user?.companyId || '', trimmed);
+        if (cancelled) return;
+        setResults(res);
         setSelectedIndex(0);
       } catch (err) {
-        console.error('Search failed:', err);
+        if (!cancelled) {
+          console.error('Search error:', err);
+        }
       } finally {
-        setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
-    }, 300);
+    }, 250);
 
-    return () => clearTimeout(handler);
-  }, [query, company?.id]);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [isOpen, query, company?.id, user?.companyId]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'ArrowDown') {
+      if (results.length === 0) return;
       e.preventDefault();
-      setSelectedIndex(prev => (prev < results.length - 1 ? prev + 1 : prev));
+      setSelectedIndex((prev) => (prev + 1) % results.length);
     } else if (e.key === 'ArrowUp') {
+      if (results.length === 0) return;
       e.preventDefault();
-      setSelectedIndex(prev => (prev > 0 ? prev - 1 : prev));
+      setSelectedIndex((prev) => (prev - 1 + results.length) % results.length);
     } else if (e.key === 'Enter' && results[selectedIndex]) {
+      e.preventDefault();
       handleSelect(results[selectedIndex]);
-    } else if (e.key === 'Escape') {
-      onClose();
     }
   };
 
-  const handleSelect = (result: SearchResult) => {
+  const handleSelect = (result: any) => {
     onClose();
-    switch (result.type) {
-      case 'voucher':
-        navigate(`/vouchers/view/${result.id}`);
-        break;
-      case 'ledger':
-        navigate(`/reports/ledger?ledgerId=${result.id}`);
-        break;
-      case 'item':
-        navigate(`/inventory/items/edit/${result.id}`);
-        break;
-      case 'employee':
-        navigate(`/employees`);
-        break;
+    if (result.type === 'voucher') {
+      navigate(`/vouchers/view/${result.id}`);
+    } else if (result.type === 'ledger') {
+      navigate(`/reports/ledger?ledgerId=${result.id}`);
+    } else if (result.type === 'item') {
+      navigate(`/reports/stock-item?itemId=${result.id}`);
+    } else if (result.type === 'employee') {
+      navigate(`/employees`);
     }
   };
 
   const getIcon = (type: string) => {
     switch (type) {
-      case 'voucher': return Receipt;
-      case 'ledger': return Hash;
-      case 'item': return Package;
-      case 'employee': return Users;
-      default: return Search;
+      case 'voucher':
+        return <FileText className="w-4 h-4 text-sky-500" />;
+      case 'ledger':
+        return <BookOpen className="w-4 h-4 text-emerald-500" />;
+      case 'item':
+        return <Package className="w-4 h-4 text-amber-500" />;
+      case 'employee':
+        return <Users className="w-4 h-4 text-violet-500" />;
+      default:
+        return <Search className="w-4 h-4 text-muted-foreground" />;
     }
   };
 
-  if (typeof document === 'undefined') return null;
+  const getCategoryLabel = (category: string, type?: string) => {
+    const typeMap: Record<string, string> = {
+      voucher: t('globalSearch.category.Voucher'),
+      ledger: t('globalSearch.category.Ledger'),
+      item: t('globalSearch.category.Item'),
+      employee: t('globalSearch.category.Employee'),
+    };
+    const categoryMap: Record<string, string> = {
+      Voucher: t('globalSearch.category.Voucher'),
+      Ledger: t('globalSearch.category.Ledger'),
+      Item: t('globalSearch.category.Item'),
+      Employee: t('globalSearch.category.Employee'),
+      Masters: t('globalSearch.category.Masters'),
+      Transactions: t('globalSearch.category.Transactions'),
+    };
+    return (type && typeMap[type]) || categoryMap[category] || category;
+  };
 
-  return createPortal(
-    <AnimatePresence>
-      {isOpen && (
-        <div
-          data-enterprise-modal="true"
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-[99990] flex items-start justify-center pt-[12vh] px-4"
-        >
-          <motion.div
-            data-modal-ignore="true"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="absolute inset-0 z-0 bg-slate-950/60 backdrop-blur-md"
-            onClick={onClose}
-          />
-          
-          <motion.div
-            initial={{ opacity: 0, scale: 0.96, y: -12 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.96, y: -12 }}
-            className="relative z-10 w-full max-w-3xl bg-card border border-border shadow-[var(--shadow-modal)] rounded-2xl overflow-hidden"
-            onKeyDown={handleKeyDown}
-          >
-            <div className="flex items-center px-4 py-4 border-b border-border bg-card/50">
-              <Search className="w-5 h-5 text-muted-foreground mr-3" />
-              <input
-                ref={inputRef}
-                type="text"
-                placeholder={searchConfig?.placeholder || "Search everything... (Voucher No, Ledger Name, Item Name)"}
-                className="flex-1 bg-transparent border-none outline-none text-lg placeholder:text-muted-foreground"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
-              <div className="flex items-center gap-2">
-                {loading && (
-                  <div className="w-4 h-4 border-2 border-primary border-t-transparent rounded-full animate-spin" />
-                )}
-                {searchConfig?.showShortcut !== false && (
-                  <kbd className="hidden sm:inline-flex h-5 select-none items-center gap-1 rounded border border-border bg-muted px-1.5 font-mono text-[10px] font-medium text-muted-foreground">
-                    ESC
-                  </kbd>
-                )}
-                <button onClick={onClose} className="p-1 hover:bg-muted rounded-md shrink-0">
-                  <X className="w-4 h-4 text-muted-foreground" />
-                </button>
-              </div>
-            </div>
-
-            <div ref={resultsRef} className="max-h-[60vh] overflow-y-auto custom-scrollbar p-2">
-              {results.length > 0 ? (
-                <div className="space-y-1">
-                  {results.map((result, index) => {
-                    const Icon = getIcon(result.type);
-                    return (
-                      <button
-                        key={`${result.type}-${result.id}`}
-                        className={cn(
-                          "w-full flex items-center gap-3 p-3 rounded-lg text-left transition-all",
-                          selectedIndex === index 
-                            ? "bg-primary/10 text-primary ring-1 ring-primary/20" 
-                            : "hover:bg-muted"
-                        )}
-                        onClick={() => handleSelect(result)}
-                        onMouseEnter={() => setSelectedIndex(index)}
-                      >
-                        <div className={cn(
-                          "p-2 rounded-md",
-                          selectedIndex === index ? "bg-primary/20" : "bg-muted"
-                        )}>
-                          <Icon className="w-5 h-5" />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center justify-between">
-                            <span className="font-medium truncate">{result.title}</span>
-                            <span className="text-[10px] uppercase tracking-wider text-muted-foreground ml-2 shrink-0">
-                              {result.category}
-                            </span>
-                          </div>
-                          <div className="text-sm text-muted-foreground flex items-center gap-2 overflow-hidden truncate">
-                               {result.subtitle}
-                          </div>
-                        </div>
-                        <ChevronRight className={cn(
-                          "w-4 h-4 transition-transform",
-                          selectedIndex === index ? "translate-x-1 text-primary" : "text-muted-foreground/30"
-                        )} />
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : query.length >= 2 ? (
-                <div className="p-8 text-center text-muted-foreground">
-                  <p>No results found for "{query}"</p>
-                  <p className="text-xs mt-1">Try searching with a different term</p>
-                </div>
-              ) : (
-                <div className="p-8 text-center text-muted-foreground space-y-4">
-                  <div className="flex justify-center flex-wrap gap-4 text-xs font-mono">
-                    <div className="flex items-center gap-1"><Receipt className="w-3 h-3" /> Vouchers</div>
-                    <div className="flex items-center gap-1"><Hash className="w-3 h-3" /> Ledgers</div>
-                    <div className="flex items-center gap-1"><Package className="w-3 h-3" /> Items</div>
-                    <div className="flex items-center gap-1"><Users className="w-3 h-3" /> Employees</div>
-                  </div>
-                  <p className="text-sm">{searchConfig?.helpText || "Type to start searching your company data"}</p>
-                </div>
-              )}
-            </div>
-
-            <div className="p-3 bg-muted/50 border-t border-border flex items-center justify-between text-[11px] text-muted-foreground">
-              <div className="flex items-center gap-3">
-                <span className="flex items-center gap-1">
-                  <kbd className="rounded border bg-card px-1">↑↓</kbd> Navigate
-                </span>
-                <span className="flex items-center gap-1">
-                  <kbd className="rounded border bg-card px-1">Enter</kbd> Select
-                </span>
-              </div>
-              <div className="flex items-center gap-1">
-                 <ArrowRight className="w-3 h-3" /> Search recent records
-              </div>
-            </div>
-          </motion.div>
+  return (
+    <EnterpriseModal
+      isOpen={isOpen}
+      onClose={onClose}
+      size="lg"
+      hideCloseButton
+      className="max-w-2xl"
+      bodyClassName="p-0 flex flex-col min-h-0 overflow-hidden"
+      footerClassName="px-4 py-2.5 bg-muted/40 border-t border-border"
+      footer={
+        <div className="w-full flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-muted-foreground uppercase tracking-wider">
+          <div className="flex flex-wrap items-center gap-4">
+            <span className="flex items-center gap-1.5">
+              <kbd className="px-1.5 py-0.5 bg-background border border-border rounded text-foreground font-bold">↑↓</kbd>
+              {t('globalSearch.navigate')}
+            </span>
+            <span className="flex items-center gap-1.5">
+              <kbd className="px-1.5 py-0.5 bg-background border border-border rounded text-foreground font-bold">↵</kbd>
+              {t('globalSearch.select')}
+            </span>
+            <span className="flex items-center gap-1.5">
+              <kbd className="px-1.5 py-0.5 bg-background border border-border rounded text-foreground font-bold">ESC</kbd>
+              {t('globalSearch.toClose')}
+            </span>
+          </div>
+          <span className="font-semibold text-foreground/70">{t('globalSearch.recentRecords')}</span>
         </div>
-      )}
-    </AnimatePresence>,
-    document.body
+      }
+    >
+      {/* Sticky Search Header */}
+      <div className="sticky top-0 z-10 flex items-center px-4 sm:px-5 py-3.5 border-b border-border bg-card shrink-0">
+        <Search className="w-4 h-4 text-primary mr-3 shrink-0" />
+        <input
+          ref={inputRef}
+          type="text"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={handleKeyDown}
+          placeholder={t('globalSearch.placeholder')}
+          className="flex-1 bg-transparent border-none outline-none text-foreground font-mono text-xs sm:text-sm placeholder:text-muted-foreground"
+        />
+        {query && (
+          <button
+            type="button"
+            onClick={() => setQuery('')}
+            aria-label={t('common.clear')}
+            className="p-1 hover:bg-muted text-muted-foreground hover:text-foreground rounded transition-colors cursor-pointer mr-1"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label={t('common.close')}
+          className="px-2 py-1 text-[10px] font-mono font-bold text-muted-foreground bg-muted/60 hover:bg-muted border border-border rounded cursor-pointer transition-colors"
+        >
+          ESC
+        </button>
+      </div>
+
+      {/* Results List */}
+      <div className="flex-1 max-h-[60vh] overflow-y-auto p-2 sm:p-3 no-scrollbar">
+        {loading ? (
+          <div className="flex items-center justify-center py-12 text-muted-foreground font-mono text-xs gap-2">
+            <Loader2 className="w-4 h-4 animate-spin text-primary" />
+            <span>{t('globalSearch.searching')}</span>
+          </div>
+        ) : query.trim() && results.length === 0 ? (
+          <div className="py-12 text-center font-mono text-xs text-muted-foreground uppercase tracking-widest">
+            {t('globalSearch.noResults', { query })}
+          </div>
+        ) : !query.trim() ? (
+          <div className="py-10 text-center space-y-3">
+            <p className="font-mono text-[10px] text-muted-foreground uppercase tracking-widest">
+              {t('globalSearch.enterQuery')}
+            </p>
+            <div className="flex flex-wrap justify-center gap-2 px-4">
+              {[
+                { key: 'Voucher', label: t('globalSearch.category.Voucher') },
+                { key: 'Ledger', label: t('globalSearch.category.Ledger') },
+                { key: 'Item', label: t('globalSearch.category.Item') },
+                { key: 'Employee', label: t('globalSearch.category.Employee') },
+              ].map((cat) => (
+                <span
+                  key={cat.key}
+                  className="text-[10px] font-mono px-2.5 py-1 bg-muted/40 border border-border rounded text-muted-foreground uppercase tracking-wider"
+                >
+                  {cat.label}
+                </span>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-1">
+            {results.map((result, index) => (
+              <button
+                key={`${result.type}-${result.id}`}
+                ref={(el) => {
+                  itemRefs.current[index] = el;
+                }}
+                type="button"
+                onClick={() => handleSelect(result)}
+                onMouseEnter={() => setSelectedIndex(index)}
+                className={cn(
+                  'w-full flex items-center justify-between px-3 py-2.5 text-left transition-colors rounded-xl border border-transparent cursor-pointer',
+                  selectedIndex === index
+                    ? 'bg-primary text-primary-foreground border-primary/40 shadow-xs'
+                    : 'hover:bg-muted/60 text-foreground'
+                )}
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div
+                    className={cn(
+                      'p-2 rounded-lg shrink-0',
+                      selectedIndex === index ? 'bg-background/15' : 'bg-muted/60 border border-border/60'
+                    )}
+                  >
+                    {getIcon(result.type)}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-mono font-bold truncate">{result.title}</span>
+                      <span
+                        className={cn(
+                          'text-[9px] font-mono uppercase px-1.5 py-0.5 rounded shrink-0',
+                          selectedIndex === index
+                            ? 'bg-background/20 text-primary-foreground'
+                            : 'bg-muted text-muted-foreground'
+                        )}
+                      >
+                        {getCategoryLabel(result.category, result.type)}
+                      </span>
+                    </div>
+                    <p
+                      className={cn(
+                        'text-[10px] font-mono truncate mt-0.5',
+                        selectedIndex === index ? 'text-primary-foreground/80' : 'text-muted-foreground'
+                      )}
+                    >
+                      {(() => {
+                        const m = result.metadata;
+                        if (!m) return result.subtitle;
+                        if (result.type === 'ledger') {
+                          return `${t('globalSearch.category.Ledger')} • ${m.ledger_groups?.name || m.group_name || t('common.group')}`;
+                        }
+                        if (result.type === 'item') {
+                          return `${t('globalSearch.category.Item')} • ${m.part_no || t('globalSearch.noPartNo')} • ${t('invWb.stockLabel')} ${m.current_stock ?? 0} ${m.unit || ''}`.trim();
+                        }
+                        if (result.type === 'employee') {
+                          return `${t('globalSearch.category.Employee')} • ${m.employee_id || t('globalSearch.noId')} • ${m.designation || t('common.staff')}`;
+                        }
+                        if (result.type === 'voucher') {
+                          const party = m.party_name || m.party_ledger_name || m.particulars || t('globalSearch.noParty');
+                          return `${m.v_date || m.date || '—'} • ${t('common.partyName')}: ${party} • ${t('common.amount')}: ৳${m.total_amount ?? 0}${m.narration ? ` • ${String(m.narration).substring(0, 50)}` : ''}`;
+                        }
+                        return result.subtitle;
+                      })()}
+                    </p>
+                  </div>
+                </div>
+                <ArrowRight
+                  className={cn(
+                    'w-3.5 h-3.5 shrink-0 transition-transform',
+                    selectedIndex === index
+                      ? 'translate-x-0.5 text-primary-foreground'
+                      : 'text-muted-foreground/50'
+                  )}
+                />
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </EnterpriseModal>
   );
 };

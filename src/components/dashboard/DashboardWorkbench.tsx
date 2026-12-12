@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertCircle,
@@ -38,6 +38,8 @@ import { cn, ensureDate, formatNumber } from '../../lib/utils';
 import { useLanguage } from '../../contexts/LanguageContext';
 import { useTheme } from '../../contexts/ThemeContext';
 import { differenceInDays } from 'date-fns';
+import { DateInput } from '../DateInput';
+import { advanceToolbarFocus, containVoucherTab } from '../voucher/types';
 
 export interface DashboardWorkbenchCardItem {
   key: string;
@@ -129,6 +131,8 @@ export const DashboardWorkbench: React.FC<DashboardWorkbenchProps> = ({
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [hasNavigated, setHasNavigated] = useState(false);
 
+  const workbenchRef = useRef<HTMLDivElement>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const desktopModuleRefs = useRef<(HTMLTableRowElement | null)[]>([]);
   const mobileModuleRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -283,19 +287,39 @@ export const DashboardWorkbench: React.FC<DashboardWorkbenchProps> = ({
     onNavigate(v?.id ? `/vouchers/edit/${v.id}` : '/reports/daybook');
   };
 
+  const handleToolbarEnter = useCallback(
+    (e: React.KeyboardEvent<HTMLElement>, allowRowOpenWhenNavigated = false) => {
+      if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (typeof document !== 'undefined' && document.body.classList.contains('erp-modal-open')) {
+        return;
+      }
+      if (allowRowOpenWhenNavigated && hasNavigated && totalNavigable > 0) {
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      advanceToolbarFocus(toolbarRef.current || workbenchRef.current, e.currentTarget as HTMLElement);
+    },
+    [hasNavigated, totalNavigable]
+  );
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (typeof document !== 'undefined' && document.body.classList.contains('erp-modal-open')) {
         return;
       }
       const target = e.target as HTMLElement | null;
-      if (target?.closest('[role="dialog"], [data-enterprise-modal="true"]')) {
+      if (
+        target?.closest('[role="dialog"], [data-enterprise-modal="true"], [data-segmented-date="true"]')
+      ) {
         return;
       }
 
       const tag = target?.tagName?.toUpperCase() || '';
       const inputType = (target as HTMLInputElement | null)?.type?.toLowerCase() || '';
-      const isDateInput = tag === 'INPUT' && inputType === 'date';
+      const isDateInput =
+        tag === 'INPUT' &&
+        (inputType === 'date' || target?.getAttribute('data-segmented-date') === 'true');
       const isEditable =
         tag === 'INPUT' ||
         tag === 'TEXTAREA' ||
@@ -304,6 +328,7 @@ export const DashboardWorkbench: React.FC<DashboardWorkbenchProps> = ({
 
       if (e.key === '/' && !isEditable && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
+        setHasNavigated(false);
         searchInputRef.current?.focus();
         searchInputRef.current?.select();
         return;
@@ -351,6 +376,7 @@ export const DashboardWorkbench: React.FC<DashboardWorkbenchProps> = ({
         tag !== 'TEXTAREA' &&
         !isDateInput
       ) {
+        if (tag === 'INPUT' && !hasNavigated) return;
         if (selectedIndex < filteredModules.length) {
           const mod = filteredModules[selectedIndex];
           if (mod) {
@@ -420,9 +446,16 @@ export const DashboardWorkbench: React.FC<DashboardWorkbenchProps> = ({
   };
 
   return (
-    <div className="h-full bg-background text-foreground flex flex-col overflow-hidden">
+    <div
+      ref={workbenchRef}
+      onKeyDown={(e) => containVoucherTab(e, workbenchRef.current)}
+      className="h-full bg-background text-foreground flex flex-col overflow-hidden"
+    >
       {/* Compact Sticky/Fixed Header */}
-      <div className="shrink-0 z-20 bg-card/95 backdrop-blur-md border-b border-border px-3 py-2.5 sm:px-5 sm:py-3">
+      <div
+        ref={toolbarRef}
+        className="shrink-0 z-20 bg-card/95 backdrop-blur-md border-b border-border px-3 py-2.5 sm:px-5 sm:py-3"
+      >
         <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2.5">
           <div className="min-w-0 shrink-0">
             <div className="flex items-center gap-2 text-[11px] text-muted-foreground flex-wrap">
@@ -468,20 +501,24 @@ export const DashboardWorkbench: React.FC<DashboardWorkbenchProps> = ({
               <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground hidden sm:inline">
                 {t('dash.period')}:
               </span>
-              <input
-                type="date"
+              <DateInput
                 value={periodStart || ''}
-                onChange={(e) => onPeriodStartChange(e.target.value)}
-                aria-label={t('dash.from')}
-                className="bg-transparent text-[11px] font-mono text-foreground outline-none w-[108px]"
+                onChange={onPeriodStartChange}
+                ariaLabel={t('dash.from')}
+                compact
+                onKeyDown={(e) => handleToolbarEnter(e)}
+                className="w-[112px] shrink-0"
+                inputClassName="bg-transparent border-0 px-1 py-0.5 text-[11px] font-mono text-foreground h-6 rounded focus:ring-0"
               />
               <span className="text-muted-foreground text-xs">–</span>
-              <input
-                type="date"
+              <DateInput
                 value={periodEnd || ''}
-                onChange={(e) => onPeriodEndChange(e.target.value)}
-                aria-label={t('dash.to')}
-                className="bg-transparent text-[11px] font-mono text-foreground outline-none w-[108px]"
+                onChange={onPeriodEndChange}
+                ariaLabel={t('dash.to')}
+                compact
+                onKeyDown={(e) => handleToolbarEnter(e)}
+                className="w-[112px] shrink-0"
+                inputClassName="bg-transparent border-0 px-1 py-0.5 text-[11px] font-mono text-foreground h-6 rounded focus:ring-0"
               />
             </div>
 
@@ -491,10 +528,12 @@ export const DashboardWorkbench: React.FC<DashboardWorkbenchProps> = ({
                 ref={searchInputRef}
                 type="text"
                 value={searchQuery}
+                onFocus={() => setHasNavigated(false)}
                 onChange={(e) => {
                   setSearchQuery(e.target.value);
                   setHasNavigated(false);
                 }}
+                onKeyDown={(e) => handleToolbarEnter(e, true)}
                 placeholder={t('dashWb.searchPlaceholder')}
                 className="w-full h-9 bg-background border border-border rounded-lg pl-8 pr-10 text-xs sm:text-sm text-foreground placeholder:text-muted-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/15 transition-colors"
               />
@@ -502,6 +541,7 @@ export const DashboardWorkbench: React.FC<DashboardWorkbenchProps> = ({
                 {searchQuery ? (
                   <button
                     type="button"
+                    tabIndex={-1}
                     onClick={() => {
                       setSearchQuery('');
                       searchInputRef.current?.focus();

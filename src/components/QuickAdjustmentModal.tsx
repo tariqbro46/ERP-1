@@ -4,6 +4,7 @@ import { erpService } from '../services/erpService';
 import { useAuth } from '../contexts/AuthContext';
 import { useNotification } from '../contexts/NotificationContext';
 import { EnterpriseModal } from './ui/EnterpriseModal';
+import { DateInput } from './DateInput';
 
 interface QuickAdjustmentModalProps {
   isOpen: boolean;
@@ -156,12 +157,12 @@ export function QuickAdjustmentModal({ isOpen, onClose, onSuccess, partyLedgerId
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="space-y-1.5">
             <label className="text-xs font-medium text-muted-foreground block">Adjustment Date</label>
-            <input
-              type="date"
+            <DateInput
               required
               value={formData.date}
-              onChange={e => setFormData({ ...formData, date: e.target.value })}
-              className="w-full rounded-lg bg-background border border-border text-foreground px-3 py-2.5 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/15 transition-all"
+              onChange={(val) => setFormData({ ...formData, date: val })}
+              ariaLabel="Adjustment Date"
+              inputClassName="w-full rounded-lg bg-background border border-border text-foreground px-3 py-2.5 h-[42px] text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/15 transition-all"
             />
           </div>
           <div className="space-y-1.5">

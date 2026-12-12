@@ -12,26 +12,45 @@ export const ReportPlaceholder: React.FC<ReportPlaceholderProps> = ({ title }) =
   const navigate = useNavigate();
 
   return (
-    <div className="p-6">
-      <div className="flex items-center gap-4 mb-8">
-        <h1 className="text-3xl font-bold text-gray-900">{title}</h1>
+    <div className="min-h-[calc(100vh-4rem)] bg-background text-foreground flex flex-col">
+      {/* Compact Fixed Workbench Header */}
+      <div className="shrink-0 px-4 sm:px-6 py-3 border-b border-border bg-card flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={() => navigate(-1)}
+            className="p-1.5 rounded-lg border border-border bg-background hover:bg-muted text-muted-foreground hover:text-foreground transition-colors cursor-pointer shrink-0"
+            title={t('reportPlaceholder.goBack')}
+          >
+            <ArrowLeft className="w-4 h-4" />
+          </button>
+          <h1 className="text-sm sm:text-base font-bold text-foreground truncate">{title}</h1>
+        </div>
       </div>
 
-      <div className="bg-white rounded-2xl border border-gray-200 p-12 text-center shadow-sm">
-        <div className="w-20 h-20 bg-blue-50 rounded-full flex items-center justify-center mx-auto mb-6">
-          <AlertCircle className="w-10 h-10 text-blue-500" />
+      {/* Centered Enterprise Empty/Development Card */}
+      <div className="flex-1 flex items-center justify-center p-6">
+        <div className="max-w-lg w-full bg-card rounded-xl border border-border p-8 sm:p-10 text-center shadow-sm space-y-5">
+          <div className="w-14 h-14 bg-primary/10 border border-primary/20 rounded-xl flex items-center justify-center mx-auto">
+            <AlertCircle className="w-7 h-7 text-primary" />
+          </div>
+          <div className="space-y-2">
+            <h2 className="text-lg sm:text-xl font-bold text-foreground">
+              {t('reportPlaceholder.heading')}
+            </h2>
+            <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
+              {t('reportPlaceholder.desc', { title })}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => navigate(-1)}
+            className="inline-flex items-center gap-2 px-5 py-2.5 bg-primary text-primary-foreground rounded-lg text-xs font-semibold hover:bg-primary/90 transition-colors cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>{t('reportPlaceholder.goBack')}</span>
+          </button>
         </div>
-        <h2 className="text-2xl font-bold text-gray-900 mb-4">Report Under Development</h2>
-        <p className="text-gray-500 max-w-md mx-auto mb-8">
-          The {title} report is currently being optimized to handle large datasets. 
-          Please check back shortly for the full functional version.
-        </p>
-        <button 
-          onClick={() => navigate(-1)}
-          className="px-6 py-2 bg-blue-600 text-white rounded-lg font-semibold hover:bg-blue-700 transition-colors"
-        >
-          Go Back
-        </button>
       </div>
     </div>
   );

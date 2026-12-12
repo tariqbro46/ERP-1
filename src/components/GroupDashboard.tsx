@@ -426,79 +426,59 @@ export const GroupDashboard: React.FC = () => {
 
   // Enterprise Ledger & Workbench View (Default)
   return (
-    <div className="min-h-full bg-background text-foreground flex flex-col">
-      {/* Compact Sticky Header with Visible Breadcrumb, Title, Count & Search */}
-      <div className="sticky top-0 z-20 bg-card/95 backdrop-blur-md border-b border-border px-3 py-2.5 sm:px-5 sm:py-3 shrink-0">
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2.5">
-          <div className="min-w-0 shrink-0">
-            <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-              <Link to="/reports" className="hover:text-foreground hover:underline transition-colors">
-                {t('nav.reports')}
-              </Link>
-              <span aria-hidden="true">/</span>
-              <span className="truncate">{groupTitle}</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-sm sm:text-base font-bold text-foreground truncate">
-                {groupTitle}
-              </h1>
-              <span className="text-[11px] text-muted-foreground tabular-nums shrink-0">
-                · {t('groupWb.sectionsCount', { count: filteredItems.length })}
-              </span>
+    <div className="flex flex-col h-full flex-1 min-h-0 bg-background text-foreground overflow-hidden">
+      {/* Compact Sticky Toolbar */}
+      <div className="flex-none z-20 bg-card/95 backdrop-blur-md border-b border-border px-4 lg:px-5 py-2.5 shadow-xs">
+        <div className="flex items-center justify-between gap-3">
+          <div className="relative flex-1 max-w-xl min-w-0">
+            <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              ref={searchInputRef}
+              type="text"
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setHasNavigated(false);
+              }}
+              placeholder={t('groupWb.searchPlaceholder', { group: groupTitle })}
+              className="w-full h-8 bg-background border border-border rounded-lg pl-8 pr-10 text-xs text-foreground placeholder:text-muted-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/15 transition-colors"
+            />
+            <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
+              {searchQuery ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    searchInputRef.current?.focus();
+                  }}
+                  title={t('groupWb.clearSearch')}
+                  className="p-0.5 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              ) : (
+                <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono font-semibold text-muted-foreground bg-muted border border-border rounded">
+                  /
+                </kbd>
+              )}
             </div>
           </div>
 
-          <div className="flex items-center gap-3 flex-1 md:max-w-xl md:justify-end min-w-0">
-            <div className="relative flex-1 min-w-0">
-              <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                ref={searchInputRef}
-                type="text"
-                value={searchQuery}
-                onChange={(e) => {
-                  setSearchQuery(e.target.value);
-                  setHasNavigated(false);
-                }}
-                placeholder={t('groupWb.searchPlaceholder', { group: groupTitle })}
-                className="w-full h-9 bg-background border border-border rounded-lg pl-8 pr-10 text-xs sm:text-sm text-foreground placeholder:text-muted-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/15 transition-colors"
-              />
-              <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
-                {searchQuery ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSearchQuery('');
-                      searchInputRef.current?.focus();
-                    }}
-                    title={t('groupWb.clearSearch')}
-                    className="p-0.5 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                ) : (
-                  <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono font-semibold text-muted-foreground bg-muted border border-border rounded">
-                    /
-                  </kbd>
-                )}
-              </div>
-            </div>
-
-            <div className="hidden lg:flex items-center gap-1.5 text-[11px] text-muted-foreground shrink-0">
-              <kbd className="px-1.5 py-0.5 rounded bg-muted border border-border font-mono text-[10px] text-foreground">↑↓</kbd>
-              <kbd className="px-1.5 py-0.5 rounded bg-muted border border-border font-mono text-[10px] text-foreground">Enter</kbd>
-            </div>
+          <div className="hidden lg:flex items-center gap-1.5 text-[11px] text-muted-foreground shrink-0">
+            <kbd className="px-1.5 py-0.5 rounded bg-muted border border-border font-mono text-[10px] text-foreground">↑↓</kbd>
+            <kbd className="px-1.5 py-0.5 rounded bg-muted border border-border font-mono text-[10px] text-foreground">Enter</kbd>
           </div>
         </div>
       </div>
 
       {/* Main Workbench Table / Mobile List */}
-      <div className="flex-1 p-3 sm:p-5">
+      <div className="flex-1 min-h-0 p-3 sm:p-4 lg:p-5 flex flex-col overflow-hidden">
         {filteredItems.length > 0 ? (
           <>
-            <div className="hidden md:block bg-card border border-border rounded-xl overflow-hidden">
-              <div className="overflow-x-auto">
+            <div className="hidden md:flex flex-1 min-h-0 flex-col bg-card border border-border rounded-xl overflow-hidden shadow-xs">
+              <div className="flex-1 min-h-0 overflow-auto">
                 <table className="w-full text-left border-collapse">
-                  <thead className="bg-muted/50 border-b border-border sticky top-0 z-10">
+                  <thead className="bg-muted border-b border-border sticky top-0 z-10">
                     <tr>
                       <th className="px-3 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground text-center w-12 align-middle">
                         #
@@ -578,7 +558,7 @@ export const GroupDashboard: React.FC = () => {
               </div>
             </div>
 
-            <div className="md:hidden bg-card border border-border rounded-xl divide-y divide-border overflow-hidden">
+            <div className="md:hidden flex-1 min-h-0 overflow-y-auto bg-card border border-border rounded-xl divide-y divide-border">
               {filteredItems.map((item, idx) => {
                 const Icon = resolveIcon(item);
                 const accent = getGroupAccent(item.id, group.group);

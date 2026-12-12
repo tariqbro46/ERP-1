@@ -1,17 +1,16 @@
 import React, { useEffect, useRef, useState, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { 
-  Eye, 
-  Pencil, 
-  Printer, 
-  Download, 
-  Copy, 
-  Hash, 
-  MessageCircle, 
-  Mail, 
-  Trash2, 
-  Check, 
-  Loader2 
+import {
+  Eye,
+  Pencil,
+  Printer,
+  Download,
+  Copy,
+  Hash,
+  MessageCircle,
+  Mail,
+  Trash2,
+  Loader2,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useSettings } from '../contexts/SettingsContext';
@@ -24,6 +23,7 @@ import { pdfService } from '../services/pdfService';
 import { erpService } from '../services/erpService';
 import { formatNumber, formatVoucherNo, cn } from '../lib/utils';
 import { formatDate as formatReportDate } from '../utils/dateUtils';
+import { EnterpriseModal } from './ui/EnterpriseModal';
 
 export interface ContextMenuItem {
   id: string;
@@ -56,7 +56,7 @@ export function TableContextMenu({
   subtitle,
   badge,
   badgeColor = 'bg-primary/10 text-primary border-primary/20',
-  items
+  items,
 }: TableContextMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
   const [coords, setCoords] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -66,7 +66,7 @@ export function TableContextMenu({
 
     const computePosition = () => {
       const menu = menuRef.current;
-      const width = menu?.offsetWidth || 230;
+      const width = menu?.offsetWidth || 236;
       const height = menu?.offsetHeight || 300;
 
       const pad = 12;
@@ -80,7 +80,6 @@ export function TableContextMenu({
     };
 
     computePosition();
-    // Re-check after mount to ensure accurate dimensions
     const timer = setTimeout(computePosition, 10);
     return () => clearTimeout(timer);
   }, [isOpen, position]);
@@ -96,12 +95,12 @@ export function TableContextMenu({
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.stopPropagation();
         onClose();
       }
     };
 
     const handleScroll = (e: Event) => {
-      // If scrolling outside the context menu itself, dismiss
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         onClose();
       }
@@ -125,32 +124,33 @@ export function TableContextMenu({
   return createPortal(
     <div
       ref={menuRef}
+      role="menu"
       style={{
         position: 'fixed',
         left: `${coords.x}px`,
         top: `${coords.y}px`,
-        zIndex: 9999
+        zIndex: 9999,
       }}
-      className="bg-card/95 dark:bg-card/95 backdrop-blur-md border border-border shadow-2xl rounded-xl py-1 min-w-[220px] max-w-[280px] text-xs font-sans text-card-foreground animate-in fade-in zoom-in-95 duration-100 select-none ring-1 ring-black/5"
+      className="bg-card border border-border shadow-[var(--shadow-modal)] rounded-xl py-1 min-w-[232px] max-w-[290px] text-xs font-sans text-card-foreground animate-in fade-in zoom-in-95 duration-100 select-none ring-1 ring-black/5 dark:ring-white/5"
       onClick={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.preventDefault()}
     >
       {(title || badge) && (
-        <div className="px-3 py-2 border-b border-border/70 flex flex-col gap-0.5 bg-muted/40 rounded-t-xl">
+        <div className="px-3 py-2 border-b border-border flex flex-col gap-0.5 bg-muted/40 rounded-t-xl">
           <div className="flex items-center justify-between gap-2">
             {badge && (
-              <span className={cn("text-[9px] font-mono font-bold uppercase px-1.5 py-0.5 rounded border", badgeColor)}>
+              <span className={cn('text-[9px] font-mono font-bold uppercase px-1.5 py-0.5 rounded border shrink-0', badgeColor)}>
                 {badge}
               </span>
             )}
             {title && (
-              <span className="font-semibold text-foreground truncate flex-1 text-right text-[11px]">
+              <span className="font-semibold text-foreground truncate flex-1 text-right text-[11px] font-mono tabular-nums">
                 {title}
               </span>
             )}
           </div>
           {subtitle && (
-            <p className="text-[10px] text-muted-foreground truncate font-mono">
+            <p className="text-[10px] text-muted-foreground truncate font-mono tabular-nums">
               {subtitle}
             </p>
           )}
@@ -170,32 +170,39 @@ export function TableContextMenu({
             <button
               key={item.id || idx}
               type="button"
+              role="menuitem"
               disabled={item.disabled}
               onClick={() => {
                 onClose();
                 item.onClick();
               }}
               className={cn(
-                "w-full px-3 py-1.5 text-left flex items-center justify-between gap-3 text-xs transition-colors rounded-md mx-auto max-w-[calc(100%-8px)] cursor-pointer group",
+                'w-full px-2.5 py-1.5 text-left flex items-center justify-between gap-3 text-xs transition-colors rounded-lg mx-auto max-w-[calc(100%-8px)] cursor-pointer group',
                 isDanger
-                  ? "text-rose-600 hover:bg-rose-500/10 hover:text-rose-700 dark:text-rose-400 dark:hover:text-rose-300"
+                  ? 'text-rose-600 hover:bg-rose-500/10 hover:text-rose-700 dark:text-rose-400 dark:hover:text-rose-300'
                   : isPrimary
-                  ? "text-primary font-medium hover:bg-primary/10"
-                  : "text-foreground hover:bg-muted/80 hover:text-foreground",
-                item.disabled && "opacity-50 cursor-not-allowed pointer-events-none"
+                  ? 'text-primary font-medium hover:bg-primary/10'
+                  : 'text-foreground hover:bg-muted/80 hover:text-foreground',
+                item.disabled && 'opacity-50 cursor-not-allowed pointer-events-none'
               )}
             >
               <div className="flex items-center gap-2.5 truncate">
-                <span className={cn(
-                  "w-4 h-4 flex items-center justify-center shrink-0",
-                  isDanger ? "text-rose-500" : isPrimary ? "text-primary" : "text-muted-foreground group-hover:text-foreground"
-                )}>
+                <span
+                  className={cn(
+                    'w-4 h-4 flex items-center justify-center shrink-0',
+                    isDanger
+                      ? 'text-rose-500'
+                      : isPrimary
+                      ? 'text-primary'
+                      : 'text-muted-foreground group-hover:text-foreground'
+                  )}
+                >
                   {item.icon}
                 </span>
-                <span className="truncate">{item.label}</span>
+                <span className="truncate font-medium">{item.label}</span>
               </div>
               {item.shortcut && (
-                <span className="text-[9px] font-mono text-muted-foreground/80 shrink-0 uppercase px-1 py-0.5 bg-muted/60 rounded">
+                <span className="text-[9px] font-mono text-muted-foreground/80 shrink-0 uppercase px-1.5 py-0.5 bg-muted/60 rounded border border-border/60">
                   {item.shortcut}
                 </span>
               )}
@@ -220,6 +227,15 @@ export interface VoucherContextMenuProps {
   onRefresh?: () => void;
 }
 
+interface PendingDeleteVoucher {
+  id: string;
+  vType: string;
+  vNo: string;
+  particulars: string;
+  amount: number;
+  date: string;
+}
+
 export function VoucherContextMenu({
   isOpen,
   position,
@@ -229,34 +245,40 @@ export function VoucherContextMenu({
   amount,
   date,
   onDeleted,
-  onRefresh
+  onRefresh,
 }: VoucherContextMenuProps) {
   const navigate = useNavigate();
   const settings = useSettings();
   const { hasPermission } = useAuth();
-  const { language } = useLanguage();
+  const { t } = useLanguage();
   const { showNotification } = useNotification();
   const [isProcessing, setIsProcessing] = useState(false);
+  const [pendingDeleteVoucher, setPendingDeleteVoucher] = useState<PendingDeleteVoucher | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
-  if (!voucher) return null;
+  if (!voucher && !pendingDeleteVoucher) return null;
 
-  const voucherId = voucher.id || voucher.v_id;
-  const vType = voucher.v_type || voucher.vouchers?.v_type || 'Voucher';
-  const vNo = formatVoucherNo(voucher.v_no || voucher.vouchers?.v_no || voucher.reference_no || voucher.vouchers?.reference_no || voucher.ref_no);
-  const serialNo = voucher.serial_no || voucher.auto_serial_no || voucher.vouchers?.serial_no || voucher.vouchers?.auto_serial_no || '';
-  const resolvedDate = date || voucher.v_date || voucher.vouchers?.v_date || voucher.date || '';
-  const resolvedParticulars = particulars || voucher.party_name || voucher.party_ledger_name || voucher.particulars || 'Transaction';
-  const resolvedAmount = amount !== undefined ? amount : (voucher.total_amount ?? (voucher.debit || voucher.credit || 0));
+  const voucherId = voucher?.id || voucher?.v_id;
+  const vType = voucher?.v_type || voucher?.vouchers?.v_type || 'Voucher';
+  const vNo = formatVoucherNo(
+    voucher?.v_no || voucher?.vouchers?.v_no || voucher?.reference_no || voucher?.vouchers?.reference_no || voucher?.ref_no
+  );
+  const serialNo =
+    voucher?.serial_no || voucher?.auto_serial_no || voucher?.vouchers?.serial_no || voucher?.vouchers?.auto_serial_no || '';
+  const resolvedDate = date || voucher?.v_date || voucher?.vouchers?.v_date || voucher?.date || '';
+  const resolvedParticulars =
+    particulars || voucher?.party_name || voucher?.party_ledger_name || voucher?.particulars || t('ctxMenu.defaultParticulars');
+  const resolvedAmount =
+    amount !== undefined ? amount : voucher?.total_amount ?? (voucher?.debit || voucher?.credit || 0);
 
   const canEdit = hasPermission('acc_vouchers_alter');
   const canDelete = hasPermission('acc_vouchers_delete');
 
   const getFullVoucher = async () => {
-    // If voucher already has voucher_entries / inventory, use it
+    if (!voucher) return null;
     if (voucher.voucher_entries && (voucher.v_type !== 'Sales' || voucher.inventory)) {
       return voucher;
     }
-    // Otherwise fetch fresh from erpService to get clean printable format
     try {
       if (voucherId) {
         const full = await erpService.getVoucherById(voucherId);
@@ -272,11 +294,13 @@ export function VoucherContextMenu({
     setIsProcessing(true);
     try {
       const full = await getFullVoucher();
-      printUtils.printVoucher(full, settings);
-      showNotification(language === 'bn' ? 'প্রিন্ট প্রিভিউ প্রস্তুত করা হচ্ছে...' : 'Opening print preview...', 'success');
+      if (full) {
+        printUtils.printVoucher(full, settings);
+        showNotification(t('ctxMenu.printOpening'), 'success');
+      }
     } catch (e) {
       console.error('Failed to print voucher:', e);
-      showNotification(language === 'bn' ? 'প্রিন্ট করতে ব্যর্থ হয়েছে' : 'Failed to print voucher', 'error');
+      showNotification(t('ctxMenu.printFailed'), 'error');
     } finally {
       setIsProcessing(false);
     }
@@ -286,11 +310,13 @@ export function VoucherContextMenu({
     setIsProcessing(true);
     try {
       const full = await getFullVoucher();
-      exportUtils.exportVoucherToPDF(full, settings);
-      showNotification(language === 'bn' ? 'পিডিএফ ডাউনলোড শুরু হয়েছে' : 'Downloading PDF...', 'success');
+      if (full) {
+        exportUtils.exportVoucherToPDF(full, settings);
+        showNotification(t('ctxMenu.pdfDownloading'), 'success');
+      }
     } catch (e) {
       console.error('Failed to download PDF:', e);
-      showNotification(language === 'bn' ? 'পিডিএফ ডাউনলোড করতে ব্যর্থ হয়েছে' : 'Failed to download PDF', 'error');
+      showNotification(t('ctxMenu.pdfFailed'), 'error');
     } finally {
       setIsProcessing(false);
     }
@@ -299,16 +325,18 @@ export function VoucherContextMenu({
   const handleCopyDetails = () => {
     const formatted = [
       `[${vType}] ${vNo !== '-' ? vNo : ''}`,
-      resolvedDate ? `Date: ${formatReportDate(resolvedDate, settings.dateFormat)}` : '',
-      `Particulars: ${resolvedParticulars}`,
-      `Amount: ৳ ${formatNumber(resolvedAmount)}`,
-      serialNo ? `Serial No: ${serialNo}` : '',
-      voucher.narration ? `Narration: ${voucher.narration}` : ''
-    ].filter(Boolean).join('\n');
+      resolvedDate ? `${t('ctxMenu.copyFieldDate')}: ${formatReportDate(resolvedDate, settings.dateFormat)}` : '',
+      `${t('ctxMenu.particularsLabel')}: ${resolvedParticulars}`,
+      `${t('ctxMenu.amountLabel')}: ৳ ${formatNumber(resolvedAmount)}`,
+      serialNo ? `${t('ctxMenu.copyFieldSerial')}: ${serialNo}` : '',
+      voucher?.narration ? `${t('ctxMenu.copyFieldNarration')}: ${voucher.narration}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
 
     if (navigator.clipboard) {
       navigator.clipboard.writeText(formatted);
-      showNotification(language === 'bn' ? 'বাউচারের বিবরণ কপি করা হয়েছে' : 'Voucher details copied to clipboard!', 'success');
+      showNotification(t('ctxMenu.detailsCopied'), 'success');
     }
   };
 
@@ -316,121 +344,132 @@ export function VoucherContextMenu({
     const textToCopy = vNo !== '-' ? vNo : serialNo;
     if (textToCopy && navigator.clipboard) {
       navigator.clipboard.writeText(textToCopy);
-      showNotification(
-        language === 'bn' ? `কপি হয়েছে: ${textToCopy}` : `Copied: ${textToCopy}`,
-        'success'
-      );
+      showNotification(t('ctxMenu.copiedValue').replace('{value}', textToCopy), 'success');
     }
   };
 
   const handleShareWhatsApp = async () => {
     try {
       const full = await getFullVoucher();
-      pdfService.shareViaWhatsApp(full, settings);
-      showNotification('Opening WhatsApp...', 'success');
+      if (full) {
+        pdfService.shareViaWhatsApp(full, settings);
+        showNotification(t('ctxMenu.whatsappOpening'), 'success');
+      }
     } catch (e) {
-      showNotification('Failed to share via WhatsApp', 'error');
+      showNotification(t('ctxMenu.whatsappFailed'), 'error');
     }
   };
 
   const handleShareEmail = async () => {
     try {
       const full = await getFullVoucher();
-      pdfService.shareViaEmail(full, settings);
-      showNotification('Opening Email Client...', 'success');
+      if (full) {
+        pdfService.shareViaEmail(full, settings);
+        showNotification(t('ctxMenu.emailOpening'), 'success');
+      }
     } catch (e) {
-      showNotification('Failed to share via Email', 'error');
+      showNotification(t('ctxMenu.emailFailed'), 'error');
     }
   };
 
-  const handleDelete = async () => {
+  const requestDelete = () => {
     if (!voucherId) return;
-    const confirmMsg = language === 'bn'
-      ? `আপনি কি নিশ্চিত যে আপনি ${vType} #${vNo} বাউচারটি মুছে ফেলতে চান? এটি পুনরুদ্ধার করা যাবে না।`
-      : `Are you sure you want to delete ${vType} #${vNo}? This action cannot be undone.`;
+    setPendingDeleteVoucher({
+      id: voucherId,
+      vType,
+      vNo,
+      particulars: resolvedParticulars,
+      amount: resolvedAmount,
+      date: resolvedDate,
+    });
+  };
 
-    if (!window.confirm(confirmMsg)) return;
-
+  const confirmDeleteVoucher = async () => {
+    if (!pendingDeleteVoucher) return;
+    setIsDeleting(true);
     try {
-      await erpService.deleteVoucher(voucherId);
-      showNotification(language === 'bn' ? 'বাউচার মুছে ফেলা হয়েছে' : 'Voucher deleted successfully', 'success');
+      await erpService.deleteVoucher(pendingDeleteVoucher.id);
+      showNotification(t('ctxMenu.deleteSuccess'), 'success');
+      setPendingDeleteVoucher(null);
       if (onDeleted) onDeleted();
       if (onRefresh) onRefresh();
     } catch (err) {
       console.error('Error deleting voucher:', err);
-      showNotification(language === 'bn' ? 'বাউচার মুছতে সমস্যা হয়েছে' : 'Failed to delete voucher', 'error');
+      showNotification(t('ctxMenu.deleteFailed'), 'error');
+    } finally {
+      setIsDeleting(false);
     }
   };
 
   const items: ContextMenuItem[] = [
     {
       id: 'view',
-      label: language === 'bn' ? 'বিস্তারিত দেখুন' : 'View Details',
+      label: t('ctxMenu.viewDetails'),
       icon: <Eye className="w-4 h-4" />,
       onClick: () => {
         if (voucherId) navigate(`/vouchers/view/${voucherId}`);
-      }
+      },
     },
     {
       id: 'edit',
-      label: language === 'bn' ? 'বাউচার এডিট' : 'Edit Voucher',
+      label: t('ctxMenu.editVoucher'),
       icon: <Pencil className="w-4 h-4" />,
       disabled: !canEdit,
       onClick: () => {
         if (voucherId) navigate(`/vouchers/edit/${voucherId}`);
-      }
+      },
     },
     {
       id: 'print',
-      label: language === 'bn' ? 'প্রিন্ট করুন' : 'Print Voucher',
+      label: t('ctxMenu.printVoucher'),
       icon: isProcessing ? <Loader2 className="w-4 h-4 animate-spin text-primary" /> : <Printer className="w-4 h-4" />,
-      onClick: handlePrint
+      onClick: handlePrint,
     },
     {
       id: 'pdf',
-      label: language === 'bn' ? 'পিডিএফ ডাউনলোড' : 'Download PDF',
+      label: t('ctxMenu.downloadPdf'),
       icon: <Download className="w-4 h-4" />,
-      onClick: handleDownloadPDF
+      onClick: handleDownloadPDF,
     },
     {
       id: 'div-1',
       label: '',
       icon: null,
       onClick: () => {},
-      divider: true
+      divider: true,
     },
     {
       id: 'copy-details',
-      label: language === 'bn' ? 'বিবরণ কপি করুন' : 'Copy Details',
+      label: t('ctxMenu.copyDetails'),
       icon: <Copy className="w-4 h-4" />,
-      onClick: handleCopyDetails
+      onClick: handleCopyDetails,
     },
     {
       id: 'copy-vno',
-      label: language === 'bn' ? 'বাউচার নং কপি' : 'Copy Voucher No',
+      label: t('ctxMenu.copyVoucherNo'),
       icon: <Hash className="w-4 h-4" />,
       disabled: vNo === '-' && !serialNo,
-      onClick: handleCopyVoucherNo
+      onClick: handleCopyVoucherNo,
     },
     {
       id: 'div-2',
       label: '',
       icon: null,
       onClick: () => {},
-      divider: true
+      divider: true,
     },
     {
       id: 'share-whatsapp',
-      label: language === 'bn' ? 'হোয়াটসঅ্যাপে শেয়ার' : 'Share on WhatsApp',
+      label: t('ctxMenu.shareWhatsapp'),
       icon: <MessageCircle className="w-4 h-4 text-emerald-500" />,
-      onClick: handleShareWhatsApp
+      onClick: handleShareWhatsApp,
     },
     {
       id: 'share-email',
-      label: language === 'bn' ? 'ইমেইল করুন' : 'Share via Email',
+      label: t('ctxMenu.shareEmail'),
       icon: <Mail className="w-4 h-4 text-blue-500" />,
-      onClick: handleShareEmail
-    }
+      onClick: handleShareEmail,
+    },
   ];
 
   if (canDelete) {
@@ -440,19 +479,18 @@ export function VoucherContextMenu({
         label: '',
         icon: null,
         onClick: () => {},
-        divider: true
+        divider: true,
       },
       {
         id: 'delete',
-        label: language === 'bn' ? 'বাউচার মুছুন' : 'Delete Voucher',
+        label: t('ctxMenu.deleteVoucher'),
         icon: <Trash2 className="w-4 h-4 text-rose-500" />,
         variant: 'danger',
-        onClick: handleDelete
+        onClick: requestDelete,
       }
     );
   }
 
-  // Type badge styling
   let badgeColor = 'bg-primary/10 text-primary border-primary/20';
   if (vType === 'Sales') badgeColor = 'bg-emerald-500/10 text-emerald-600 border-emerald-500/20';
   else if (vType === 'Purchase') badgeColor = 'bg-blue-500/10 text-blue-600 border-blue-500/20';
@@ -462,19 +500,89 @@ export function VoucherContextMenu({
 
   const subtitle = [
     resolvedDate ? formatReportDate(resolvedDate, settings.dateFormat) : '',
-    `৳ ${formatNumber(resolvedAmount)}`
-  ].filter(Boolean).join(' • ');
+    `৳ ${formatNumber(resolvedAmount)}`,
+  ]
+    .filter(Boolean)
+    .join(' • ');
 
   return (
-    <TableContextMenu
-      isOpen={isOpen}
-      position={position}
-      onClose={onClose}
-      title={vNo !== '-' ? vNo : (serialNo || vType)}
-      subtitle={subtitle}
-      badge={vType}
-      badgeColor={badgeColor}
-      items={items}
-    />
+    <>
+      {voucher && (
+        <TableContextMenu
+          isOpen={isOpen}
+          position={position}
+          onClose={onClose}
+          title={vNo !== '-' ? vNo : serialNo || vType}
+          subtitle={subtitle}
+          badge={vType}
+          badgeColor={badgeColor}
+          items={items}
+        />
+      )}
+
+      <EnterpriseModal
+        isOpen={Boolean(pendingDeleteVoucher)}
+        onClose={() => {
+          if (!isDeleting) setPendingDeleteVoucher(null);
+        }}
+        title={t('ctxMenu.deleteConfirmTitle')}
+        subtitle={
+          pendingDeleteVoucher
+            ? `${pendingDeleteVoucher.vType}${pendingDeleteVoucher.vNo !== '-' ? ` #${pendingDeleteVoucher.vNo}` : ''}`
+            : undefined
+        }
+        icon={<Trash2 className="w-5 h-5 text-rose-500" />}
+        size="md"
+        className="max-w-md"
+        closeOnEsc={!isDeleting}
+        closeOnBackdropClick={!isDeleting}
+        footer={
+          <div className="flex items-center justify-end gap-2.5 w-full">
+            <button
+              type="button"
+              disabled={isDeleting}
+              onClick={() => setPendingDeleteVoucher(null)}
+              className="px-4 py-2 text-xs font-semibold border border-border rounded-lg text-foreground hover:bg-muted transition-colors disabled:opacity-50 cursor-pointer"
+            >
+              {t('common.cancel')}
+            </button>
+            <button
+              type="button"
+              disabled={isDeleting}
+              onClick={confirmDeleteVoucher}
+              className="px-4 py-2 text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white rounded-lg transition-colors flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
+            >
+              {isDeleting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              <span>{t('ctxMenu.confirmDeleteBtn')}</span>
+            </button>
+          </div>
+        }
+      >
+        {pendingDeleteVoucher && (
+          <div className="space-y-3 text-sm">
+            <p className="text-foreground leading-relaxed">
+              {t('ctxMenu.deleteConfirmBody')
+                .replace('{vType}', pendingDeleteVoucher.vType)
+                .replace('{vNo}', pendingDeleteVoucher.vNo !== '-' ? `#${pendingDeleteVoucher.vNo}` : '')}
+            </p>
+            <div className="p-3 rounded-lg bg-muted/40 border border-border text-xs space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted-foreground">{t('ctxMenu.particularsLabel')}</span>
+                <span className="font-semibold text-foreground truncate max-w-[230px]">
+                  {pendingDeleteVoucher.particulars}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted-foreground">{t('ctxMenu.amountLabel')}</span>
+                <span className="font-mono font-bold text-foreground tabular-nums">
+                  ৳ {formatNumber(pendingDeleteVoucher.amount)}
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
+      </EnterpriseModal>
+    </>
   );
 }
+

@@ -1,16 +1,25 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertCircle,
   BarChart3,
   BookOpen,
+  Check,
+  ChevronDown,
   ChevronRight,
   ClipboardList,
   DollarSign,
+  Download,
+  FileSpreadsheet,
   FileText,
+  Filter,
+  Mail,
   Package,
+  Printer,
+  RotateCcw,
   Scale,
   Search,
+  Shield,
   SlidersHorizontal,
   TrendingUp,
   User,
@@ -19,6 +28,7 @@ import {
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { useLanguage } from '../../contexts/LanguageContext';
+import { advanceToolbarFocus, containVoucherTab } from '../voucher/types';
 
 const ReportIcons: Record<string, any> = {
   BookOpen,
@@ -33,6 +43,7 @@ const ReportIcons: Record<string, any> = {
   FileText,
   Users,
   User,
+  Shield,
 };
 
 export type ReportCategoryId = 'accounting' | 'inventory' | 'payroll' | 'exception';
@@ -51,6 +62,13 @@ export interface ReportsWorkbenchItem {
   hidden?: boolean;
 }
 
+export interface ReportsWorkbenchExportEntry {
+  title: string;
+  categoryTitle: string;
+  code: string;
+  summary: string;
+}
+
 interface ReportsWorkbenchProps {
   categories: ReportsWorkbenchCategory[];
   groupedReports: Record<string, ReportsWorkbenchItem[]>;
@@ -59,6 +77,11 @@ interface ReportsWorkbenchProps {
   searchQuery: string;
   onSearchChange: (q: string) => void;
   onOpenReport: (to: string) => void;
+  onExportExcel: (entries: ReportsWorkbenchExportEntry[]) => void;
+  onPrint: (entries: ReportsWorkbenchExportEntry[]) => void;
+  onDownloadPDF: (entries: ReportsWorkbenchExportEntry[]) => void;
+  onEmailReport: (entries: ReportsWorkbenchExportEntry[]) => void;
+  onOpenLayoutStatus?: () => void;
   isSuperAdmin: boolean;
   enableUserSortViewPref: boolean;
   sortBy: string;
@@ -73,17 +96,45 @@ export const ReportsWorkbench: React.FC<ReportsWorkbenchProps> = ({
   searchQuery,
   onSearchChange,
   onOpenReport,
+  onExportExcel,
+  onPrint,
+  onDownloadPDF,
+  onEmailReport,
+  onOpenLayoutStatus,
   isSuperAdmin,
   enableUserSortViewPref,
   sortBy,
   onSortChange,
 }) => {
   const { t } = useLanguage();
+  const workbenchRef = useRef<HTMLDivElement>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const menuContainerRef = useRef<HTMLDivElement>(null);
   const desktopRowRefs = useRef<(HTMLTableRowElement | null)[]>([]);
   const mobileRowRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [hasNavigated, setHasNavigated] = useState(false);
+  const [openMenu, setOpenMenu] = useState<'export' | 'configure' | 'actions' | null>(null);
+  const [stripeView, setStripeView] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('wb_stripe_reports') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const toggleStripeView = () => {
+    setStripeView((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('wb_stripe_reports', String(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
 
   const getLocalizedTitle = (item: ReportsWorkbenchItem) =>
     item.labelKey && t(item.labelKey) !== item.labelKey ? t(item.labelKey) : item.label;
@@ -126,20 +177,6 @@ export const ReportsWorkbench: React.FC<ReportsWorkbenchProps> = ({
     return list;
   }, [categories, groupedReports]);
 
-  const categoryCounts = useMemo(() => {
-    const counts: Record<'all' | ReportCategoryId, number> = {
-      all: allEntries.length,
-      accounting: 0,
-      inventory: 0,
-      payroll: 0,
-      exception: 0,
-    };
-    allEntries.forEach((entry) => {
-      counts[entry.catId] += 1;
-    });
-    return counts;
-  }, [allEntries]);
-
   const filteredReports = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return allEntries.filter(({ item, catId, catTitleKey }) => {
@@ -159,6 +196,33 @@ export const ReportsWorkbench: React.FC<ReportsWorkbenchProps> = ({
       );
     });
   }, [allEntries, activeCategoryTab, searchQuery, t]);
+
+  const exportEntries = useMemo<ReportsWorkbenchExportEntry[]>(
+    () =>
+      filteredReports.map(({ item, catTitleKey }) => ({
+        title: getLocalizedTitle(item),
+        categoryTitle: t(catTitleKey),
+        code: item.id.replace('rep-', ''),
+        summary: getLocalizedDesc(item),
+      })),
+    [filteredReports, t]
+  );
+
+  const handleToolbarEnter = useCallback(
+    (e: React.KeyboardEvent<HTMLElement>, allowRowOpenWhenNavigated = false) => {
+      if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (typeof document !== 'undefined' && document.body.classList.contains('erp-modal-open')) {
+        return;
+      }
+      if (allowRowOpenWhenNavigated && hasNavigated && filteredReports.length > 0) {
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      advanceToolbarFocus(toolbarRef.current || workbenchRef.current, e.currentTarget as HTMLElement);
+    },
+    [filteredReports.length, hasNavigated]
+  );
 
   useEffect(() => {
     setSelectedIndex(0);
@@ -181,12 +245,25 @@ export const ReportsWorkbench: React.FC<ReportsWorkbenchProps> = ({
   }, [selectedIndex, hasNavigated]);
 
   useEffect(() => {
+    if (!openMenu) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (menuContainerRef.current && !menuContainerRef.current.contains(e.target as Node)) {
+        setOpenMenu(null);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [openMenu]);
+
+  useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (typeof document !== 'undefined' && document.body.classList.contains('erp-modal-open')) {
         return;
       }
       const target = e.target as HTMLElement | null;
-      if (target?.closest('[role="dialog"], [data-enterprise-modal="true"]')) {
+      if (
+        target?.closest('[role="dialog"], [data-enterprise-modal="true"], [data-segmented-date="true"]')
+      ) {
         return;
       }
       const tag = target?.tagName?.toUpperCase() || '';
@@ -198,12 +275,18 @@ export const ReportsWorkbench: React.FC<ReportsWorkbenchProps> = ({
 
       if (e.key === '/' && !isEditable && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
+        setHasNavigated(false);
         searchInputRef.current?.focus();
         searchInputRef.current?.select();
         return;
       }
 
       if (e.key === 'Escape') {
+        if (openMenu) {
+          e.preventDefault();
+          setOpenMenu(null);
+          return;
+        }
         if (searchQuery) {
           e.preventDefault();
           onSearchChange('');
@@ -215,7 +298,8 @@ export const ReportsWorkbench: React.FC<ReportsWorkbenchProps> = ({
           onTabChange('all');
           setSelectedIndex(0);
           setHasNavigated(false);
-        } else if (document.activeElement === searchInputRef.current) {
+        } else if (hasNavigated || document.activeElement === searchInputRef.current) {
+          setHasNavigated(false);
           searchInputRef.current?.blur();
         }
         return;
@@ -239,11 +323,13 @@ export const ReportsWorkbench: React.FC<ReportsWorkbenchProps> = ({
 
       if (
         e.key === 'Enter' &&
+        !openMenu &&
         tag !== 'BUTTON' &&
         tag !== 'A' &&
         tag !== 'SELECT' &&
         tag !== 'TEXTAREA'
       ) {
+        if (tag === 'INPUT' && !hasNavigated) return;
         const entry = filteredReports[selectedIndex];
         if (entry) {
           e.preventDefault();
@@ -257,64 +343,49 @@ export const ReportsWorkbench: React.FC<ReportsWorkbenchProps> = ({
   }, [
     activeCategoryTab,
     filteredReports,
+    hasNavigated,
     onOpenReport,
     onSearchChange,
     onTabChange,
+    openMenu,
     searchQuery,
     selectedIndex,
   ]);
 
   return (
-    <div className="min-h-full bg-background text-foreground flex flex-col">
-      {/* Compact Sticky Header */}
-      <div className="sticky top-0 z-20 bg-card/95 backdrop-blur-md border-b border-border px-3 py-2.5 sm:px-5 sm:py-3 space-y-2.5 shrink-0">
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2.5">
-          <div className="min-w-0 shrink-0">
-            <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-              {activeCategoryTab !== 'all' ? (
-                <button
-                  type="button"
-                  onClick={() => onTabChange('all')}
-                  className="hover:text-foreground hover:underline transition-colors cursor-pointer"
-                >
-                  {t('nav.reports')}
-                </button>
-              ) : (
-                <span>{t('nav.reports')}</span>
-              )}
-              <span aria-hidden="true">/</span>
-              <span className="truncate">
-                {activeCategoryTab === 'all' ? t('reportsWb.tab.all') : t(`nav.${activeCategoryTab}`)}
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-sm sm:text-base font-bold text-foreground truncate">
-                {activeCategoryTab === 'all' ? t('nav.reports') : t(`nav.${activeCategoryTab}`)}
-              </h1>
-              <span className="text-[11px] text-muted-foreground tabular-nums shrink-0">
-                · {t('reportsWb.count', { count: filteredReports.length })}
-              </span>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 flex-1 md:max-w-xl md:justify-end min-w-0">
-            <div className="relative flex-1 min-w-0">
-              <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+    <div
+      ref={workbenchRef}
+      onKeyDown={(e) => containVoucherTab(e, workbenchRef.current)}
+      className="min-h-full bg-background text-foreground flex flex-col"
+    >
+      {/* Permanent Single-Line Sticky Workbench Header */}
+      <div
+        ref={toolbarRef}
+        className="sticky top-0 z-30 bg-card/95 backdrop-blur-md border-b border-border px-4 lg:px-5 py-2.5 shrink-0 shadow-xs"
+      >
+        <div className="flex flex-col lg:flex-row lg:items-center lg:flex-nowrap justify-between gap-2.5">
+          {/* Search & Category Select */}
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 flex-1 min-w-0">
+            <div className="relative flex-1 min-w-[150px]">
+              <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 ref={searchInputRef}
                 type="text"
                 value={searchQuery}
+                onFocus={() => setHasNavigated(false)}
                 onChange={(e) => {
                   onSearchChange(e.target.value);
                   setHasNavigated(false);
                 }}
+                onKeyDown={(e) => handleToolbarEnter(e, true)}
                 placeholder={t('reportsWb.searchPlaceholder')}
-                className="w-full h-9 bg-background border border-border rounded-lg pl-8 pr-10 text-xs sm:text-sm text-foreground placeholder:text-muted-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/15 transition-colors"
+                className="w-full h-8 bg-background border border-border rounded-lg pl-8 pr-8 text-xs text-foreground placeholder:text-muted-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/15 transition-all"
               />
-              <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
+              <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center">
                 {searchQuery ? (
                   <button
                     type="button"
+                    tabIndex={-1}
                     onClick={() => {
                       onSearchChange('');
                       searchInputRef.current?.focus();
@@ -332,80 +403,212 @@ export const ReportsWorkbench: React.FC<ReportsWorkbenchProps> = ({
               </div>
             </div>
 
-            {enableUserSortViewPref && (
-              <div className="flex items-center gap-1.5 shrink-0">
-                <SlidersHorizontal className="w-3.5 h-3.5 text-muted-foreground hidden sm:block" />
-                <select
-                  value={sortBy}
-                  onChange={(e) => onSortChange(e.target.value)}
-                  className="h-9 bg-background border border-border rounded-lg px-2 text-xs font-medium text-foreground outline-none focus:border-primary cursor-pointer"
-                  aria-label={t('alterWb.sortBy')}
-                >
-                  <option value="default">{t('alterWb.sort.default')}</option>
-                  <option value="az">{t('alterWb.sort.az')}</option>
-                  <option value="za">{t('alterWb.sort.za')}</option>
-                  <option value="code_az">{t('alterWb.sort.codeAz')}</option>
-                </select>
-              </div>
-            )}
+            <div className="relative w-36 xl:w-44 shrink-0">
+              <Filter className="w-3.5 h-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <select
+                value={activeCategoryTab}
+                onChange={(e) => onTabChange(e.target.value as 'all' | ReportCategoryId)}
+                onKeyDown={(e) => handleToolbarEnter(e)}
+                className="w-full h-8 bg-background border border-border rounded-lg pl-8 pr-5 text-xs text-foreground outline-none focus:border-primary appearance-none cursor-pointer truncate"
+                aria-label={t('reportsWb.col.category')}
+              >
+                <option value="all">{t('reportsWb.tab.all')}</option>
+                <option value="accounting">{t('nav.accounting')}</option>
+                <option value="inventory">{t('nav.inventory')}</option>
+                <option value="payroll">{t('nav.payroll')}</option>
+                <option value="exception">{t('nav.exceptionReports')}</option>
+              </select>
+            </div>
           </div>
-        </div>
 
-        <div className="flex items-center justify-between gap-3 pt-2 border-t border-border/60">
-          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar shrink-0 max-w-full">
-            {(['all', 'accounting', 'inventory', 'payroll', 'exception'] as const).map((tab) => {
-              const isActive = activeCategoryTab === tab;
-              return (
-                <button
-                  key={tab}
-                  type="button"
-                  onClick={() => onTabChange(tab)}
-                  className={cn(
-                    'h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 border transition-colors whitespace-nowrap shrink-0 cursor-pointer',
-                    isActive
-                      ? 'bg-primary text-primary-foreground border-primary'
-                      : 'bg-background text-muted-foreground hover:text-foreground hover:bg-muted border-border'
-                  )}
-                >
-                  <span>{tab === 'all' ? t('reportsWb.tab.all') : t(`nav.${tab}`)}</span>
-                  <span
-                    className={cn(
-                      'text-[10px] font-mono tabular-nums',
-                      isActive ? 'text-primary-foreground/85' : 'text-muted-foreground'
-                    )}
+          {/* Grouped Controls: Export, Configure, Actions */}
+          <div
+            className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 shrink-0"
+            ref={menuContainerRef}
+          >
+            {/* Export Dropdown */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setOpenMenu((prev) => (prev === 'export' ? null : 'export'))}
+                disabled={exportEntries.length === 0}
+                className="h-8 px-2.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-600 hover:text-white hover:border-emerald-600 transition-colors text-[11px] font-semibold flex items-center gap-1 disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                aria-expanded={openMenu === 'export'}
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>{t('wb.exportMenu')}</span>
+                <ChevronDown className="w-3 h-3 opacity-75" />
+              </button>
+
+              {openMenu === 'export' && (
+                <div className="absolute right-0 mt-1.5 w-60 bg-card border border-border rounded-xl shadow-lg py-1.5 z-50">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      onPrint(exportEntries);
+                    }}
+                    className="w-full px-3 py-2 text-left text-xs text-foreground hover:bg-muted flex items-center gap-2.5 cursor-pointer transition-colors"
                   >
-                    {categoryCounts[tab]}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+                    <Printer className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                    <span>{t('wb.print')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      onEmailReport(exportEntries);
+                    }}
+                    className="w-full px-3 py-2 text-left text-xs text-foreground hover:bg-muted flex items-center gap-2.5 cursor-pointer transition-colors"
+                  >
+                    <Mail className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                    <span>{t('wb.emailReport')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      onDownloadPDF(exportEntries);
+                    }}
+                    className="w-full px-3 py-2 text-left text-xs text-foreground hover:bg-muted flex items-center gap-2.5 cursor-pointer transition-colors"
+                  >
+                    <Download className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                    <span>{t('wb.printPdf')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      onExportExcel(exportEntries);
+                    }}
+                    className="w-full px-3 py-2 text-left text-xs text-foreground hover:bg-muted flex items-center gap-2.5 cursor-pointer transition-colors"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <span>{t('wb.exportExcel')}</span>
+                  </button>
+                </div>
+              )}
+            </div>
 
-          <div className="hidden lg:flex items-center gap-2 text-[11px] text-muted-foreground shrink-0">
-            <span className="inline-flex items-center gap-1">
-              <kbd className="px-1.5 py-0.5 rounded bg-muted border border-border font-mono text-[10px] text-foreground">/</kbd>
-              {t('alterWb.hint.focus')}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span className="inline-flex items-center gap-1">
-              <kbd className="px-1.5 py-0.5 rounded bg-muted border border-border font-mono text-[10px] text-foreground">↑↓</kbd>
-              {t('alterWb.hint.navigate')}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span className="inline-flex items-center gap-1">
-              <kbd className="px-1.5 py-0.5 rounded bg-muted border border-border font-mono text-[10px] text-foreground">Enter</kbd>
-              {t('alterWb.hint.open')}
-            </span>
+            {/* Configure Dropdown */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setOpenMenu((prev) => (prev === 'configure' ? null : 'configure'))}
+                className="h-8 px-2.5 rounded-lg border border-border bg-card text-foreground hover:bg-muted transition-colors text-[11px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                aria-expanded={openMenu === 'configure'}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5 text-muted-foreground" />
+                <span>{t('wb.configureMenu')}</span>
+                <ChevronDown className="w-3 h-3 text-muted-foreground" />
+              </button>
+
+              {openMenu === 'configure' && (
+                <div className="absolute right-0 mt-1.5 w-56 bg-card border border-border rounded-xl shadow-lg py-1.5 z-50">
+                  <button
+                    type="button"
+                    onClick={toggleStripeView}
+                    className="w-full px-3 py-2 text-left text-xs text-foreground hover:bg-muted flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                  >
+                    <span>{t('wb.stripeView')}</span>
+                    <span
+                      className={cn(
+                        'text-[10px] tracking-wide',
+                        stripeView
+                          ? 'px-1.5 py-0.5 rounded font-bold bg-emerald-600 text-white'
+                          : 'font-normal text-muted-foreground'
+                      )}
+                    >
+                      {stripeView ? t('wb.on') : t('wb.off')}
+                    </span>
+                  </button>
+
+                  {enableUserSortViewPref && (
+                    <>
+                      <div className="my-1 border-t border-border/70" />
+                      <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                        {t('alterWb.sortBy')}
+                      </div>
+                      {(
+                        [
+                          { id: 'default', labelKey: 'alterWb.sort.default' },
+                          { id: 'az', labelKey: 'alterWb.sort.az' },
+                          { id: 'za', labelKey: 'alterWb.sort.za' },
+                          { id: 'code_az', labelKey: 'alterWb.sort.codeAz' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            onSortChange(opt.id);
+                            setOpenMenu(null);
+                          }}
+                          className="w-full px-3 py-1.5 text-left text-xs text-foreground hover:bg-muted flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                        >
+                          <span>{t(opt.labelKey)}</span>
+                          {sortBy === opt.id && <Check className="w-3.5 h-3.5 text-primary" />}
+                        </button>
+                      ))}
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Actions Dropdown */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setOpenMenu((prev) => (prev === 'actions' ? null : 'actions'))}
+                className="h-8 px-2.5 rounded-lg border border-border bg-card text-foreground hover:bg-muted transition-colors text-[11px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                aria-expanded={openMenu === 'actions'}
+                aria-label={t('wb.actionsMenu')}
+              >
+                <span>{t('wb.actionsMenu')}</span>
+                <ChevronDown className="w-3 h-3 text-muted-foreground" />
+              </button>
+
+              {openMenu === 'actions' && (
+                <div className="absolute right-0 mt-1.5 w-56 bg-card border border-border rounded-xl shadow-lg py-1.5 z-50">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      onTabChange('all');
+                      onSearchChange('');
+                    }}
+                    className="w-full px-3 py-2 text-left text-xs text-foreground hover:bg-muted flex items-center gap-2.5 cursor-pointer transition-colors"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 text-muted-foreground" />
+                    <span>{t('wb.resetFilters')}</span>
+                  </button>
+                  {onOpenLayoutStatus && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpenMenu(null);
+                        onOpenLayoutStatus();
+                      }}
+                      className="w-full px-3 py-2 text-left text-xs text-foreground hover:bg-muted flex items-center gap-2.5 cursor-pointer transition-colors"
+                    >
+                      <FileText className="w-3.5 h-3.5 text-muted-foreground" />
+                      <span>{t('wb.layoutStatus')}</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </div>
 
       {/* Main Content */}
-      <div className="flex-1 p-3 sm:p-5">
+      <div className="flex-1 p-4 lg:p-5">
         {filteredReports.length > 0 ? (
           <>
             {/* Desktop High-Density Table */}
-            <div className="hidden md:block bg-card border border-border rounded-xl overflow-hidden">
+            <div className="hidden md:block bg-card border border-border rounded-xl overflow-hidden shadow-xs">
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead className="bg-muted/50 border-b border-border sticky top-0 z-10">
@@ -433,7 +636,7 @@ export const ReportsWorkbench: React.FC<ReportsWorkbenchProps> = ({
                   <tbody className="divide-y divide-border/70">
                     {filteredReports.map(({ item, catId, catTitleKey }, idx) => {
                       const Icon = ReportIcons[item.icon] || FileText;
-                      const isSelected = selectedIndex === idx;
+                      const isSelected = hasNavigated && selectedIndex === idx;
                       const code = item.id.replace('rep-', '');
                       const desc = getLocalizedDesc(item);
 
@@ -450,7 +653,11 @@ export const ReportsWorkbench: React.FC<ReportsWorkbenchProps> = ({
                           onMouseEnter={() => setSelectedIndex(idx)}
                           className={cn(
                             'cursor-pointer transition-colors',
-                            isSelected ? 'bg-primary/10 hover:bg-primary/15' : 'hover:bg-muted/40'
+                            isSelected
+                              ? 'bg-primary/10 hover:bg-primary/15'
+                              : stripeView && idx % 2 !== 0
+                              ? 'bg-foreground/[0.06] hover:bg-foreground/[0.10]'
+                              : 'hover:bg-muted/40'
                           )}
                         >
                           <td className="px-3 py-2 text-center text-xs font-medium text-muted-foreground tabular-nums align-middle">
@@ -500,7 +707,7 @@ export const ReportsWorkbench: React.FC<ReportsWorkbenchProps> = ({
             <div className="md:hidden bg-card border border-border rounded-xl divide-y divide-border overflow-hidden">
               {filteredReports.map(({ item, catId, catTitleKey }, idx) => {
                 const Icon = ReportIcons[item.icon] || FileText;
-                const isSelected = selectedIndex === idx;
+                const isSelected = hasNavigated && selectedIndex === idx;
                 const code = item.id.replace('rep-', '');
 
                 return (
@@ -516,7 +723,11 @@ export const ReportsWorkbench: React.FC<ReportsWorkbenchProps> = ({
                     }}
                     className={cn(
                       'w-full flex items-center justify-between gap-3 px-3.5 py-3 text-left transition-colors cursor-pointer',
-                      isSelected ? 'bg-primary/10' : 'hover:bg-muted/40'
+                      isSelected
+                        ? 'bg-primary/10'
+                        : stripeView && idx % 2 !== 0
+                        ? 'bg-foreground/[0.06] hover:bg-foreground/[0.10]'
+                        : 'hover:bg-muted/40'
                     )}
                   >
                     <div className="flex items-start gap-3 min-w-0">

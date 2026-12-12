@@ -253,9 +253,9 @@ export const Pricing = () => {
   const [selectedPlanDetails, setSelectedPlanDetails] = useState<SubscriptionPlan | null>(null);
 
   const appName = appIdentity?.appName || 'TallyFlow ERP';
-  const resolvedVersion = (appVersion || LATEST_VERSION || 'v1.9.9.33').startsWith('v')
-    ? appVersion || LATEST_VERSION || 'v1.9.9.33'
-    : `v${appVersion || LATEST_VERSION || '1.9.9.33'}`;
+  const resolvedVersion = (appVersion || LATEST_VERSION || 'v1.9.9.50').startsWith('v')
+    ? appVersion || LATEST_VERSION || 'v1.9.9.50'
+    : `v${appVersion || LATEST_VERSION || '1.9.9.50'}`;
 
   // Use already-loaded SettingsContext subscriptionPlans cleanly with static fallback — zero extra Firestore reads
   const sortedPlans = useMemo(() => {

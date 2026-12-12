@@ -1,121 +1,287 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { 
-  ArrowLeft, 
-  Loader2, 
-  MapPin, 
-  Search, 
-  Printer, 
-  Download,
-  ChevronRight,
-  Package,
-  TrendingUp
-} from 'lucide-react';
+import { ArrowLeft, Download, MapPin, Printer, Search } from 'lucide-react';
 import { SkeletonLoader } from './SkeletonLoader';
 import { erpService } from '../services/erpService';
 import { useAuth } from '../contexts/AuthContext';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useSettings } from '../contexts/SettingsContext';
-import { formatCurrency, cn } from '../lib/utils';
-import { ReportPrintHeader, ReportPrintFooter } from './ReportPrintHeader';
-import { printUtils } from '../utils/printUtils';
-import { exportUtils } from '../utils/exportUtils';
+import { compareInventorySequence, formatCurrency, formatNumber, getMovementType } from '../lib/utils';
+import { ReportPrintFooter, ReportPrintHeader } from './ReportPrintHeader';
+import { buildReportPrintHtml, executePrint } from '../utils/printUtils';
+import { exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
+import { printToPDF } from '../utils/pdfExportService';
+import { LocationStockWorkbench } from './reports/LocationStockWorkbench';
 
 export function LocationStockReport() {
   const { user } = useAuth();
   const { t } = useLanguage();
   const settings = useSettings();
   const navigate = useNavigate();
-  
+
+  const isWorkbenchMode =
+    settings.reportsPageUiStyle !== 'classic' &&
+    settings.reportsPageUiStyle !== 'modern' &&
+    settings.reportsPageUiStyle !== 'grid';
+
   const [loading, setLoading] = useState(true);
   const [godowns, setGodowns] = useState<any[]>([]);
   const [inventory, setInventory] = useState<any[]>([]);
   const [items, setItems] = useState<any[]>([]);
   const [search, setSearch] = useState('');
+  const [stripeView, setStripeView] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('wb_stripe_location_stock') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const toggleStripeView = () => {
+    setStripeView((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('wb_stripe_location_stock', String(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const fetchData = async (forceRefresh = false) => {
+    if (!user?.companyId) return;
+    setLoading(true);
+    try {
+      const [godownsRes, allInv, allItems] = await Promise.all([
+        erpService.getGodowns(user.companyId, forceRefresh),
+        erpService.getCollection('inventory_entries', user.companyId, 5000, forceRefresh),
+        erpService.getItems(user.companyId, forceRefresh),
+      ]);
+
+      // Enrich with cached vouchers snapshot only (zero extra Firestore reads)
+      const cachedVouchers = erpService.getCachedCollectionSnapshot('vouchers', user.companyId) || [];
+      const vMap: Record<string, any> = {};
+      cachedVouchers.forEach((v: any) => {
+        vMap[v.id] = v;
+      });
+
+      const enrichedInv: any[] = (allInv || []).map((e: any) => {
+        const v = vMap[e.voucher_id] || {};
+        const vType = (e.v_type || v.v_type || '').toString();
+        const movementData = {
+          ...e,
+          v_type: vType,
+          m_type: e.m_type || e.movement_type || e.entry_type || v.m_type || v.movement_type || '',
+        };
+        return {
+          ...e,
+          v_type: vType,
+          date: e.date || v.v_date || '',
+          v_createdAt: v.createdAt || v.created_at || e.created_at || null,
+          m_type: getMovementType(movementData),
+        };
+      });
+
+      const existingIds = new Set(enrichedInv.map((e) => e.id).filter(Boolean));
+      const existingPairs = new Set(enrichedInv.map((e) => `${e.voucher_id}_${e.item_id}`));
+      cachedVouchers.forEach((v: any) => {
+        const embedded = v.inventory || v.inventory_entries;
+        if (Array.isArray(embedded)) {
+          embedded.forEach((e: any, idx: number) => {
+            if (!e.item_id) return;
+            const pairKey = `${v.id}_${e.item_id}`;
+            const pseudoId = e.id || `${v.id}_inv_${idx}`;
+            if (!existingIds.has(pseudoId) && !existingPairs.has(pairKey)) {
+              const vType = (e.v_type || v.v_type || '').toString();
+              const movementData = {
+                ...e,
+                v_type: vType,
+                m_type: e.m_type || e.movement_type || e.entry_type || v.m_type || v.movement_type || '',
+              };
+              enrichedInv.push({
+                ...e,
+                id: pseudoId,
+                voucher_id: v.id,
+                v_type: vType,
+                date: e.date || v.v_date || '',
+                v_createdAt: v.createdAt || v.created_at || e.created_at || null,
+                m_type: getMovementType(movementData),
+              });
+              existingIds.add(pseudoId);
+              existingPairs.add(pairKey);
+            }
+          });
+        }
+      });
+
+      setGodowns(godownsRes || []);
+      setInventory(enrichedInv);
+      setItems(allItems || []);
+    } catch (err) {
+      console.error('Error fetching location data:', err);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    async function fetchData() {
-      if (!user?.companyId) return;
-      try {
-        const [godownsRes, allInv, allItems] = await Promise.all([
-          erpService.getGodowns(user.companyId),
-          erpService.getCollection('inventory_entries', user.companyId),
-          erpService.getItems(user.companyId)
-        ]);
-        setGodowns(godownsRes || []);
-        setInventory(allInv || []);
-        setItems(allItems || []);
-      } catch (err) {
-        console.error('Error fetching location data:', err);
-      } finally {
-        setLoading(false);
-      }
-    }
-    fetchData();
+    fetchData(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.companyId]);
 
-  const calculateGodownValue = (godownId: string) => {
-    const godownInv = inventory.filter(inv => inv.godown_id === godownId);
-    let totalValue = 0;
+  // Simulate chronological godown balances per item so Physical Stock & normalized movement types match StockSummary
+  const godownAggregates = useMemo(() => {
+    const qtyByGodown: Record<string, number> = {};
+    const valByGodown: Record<string, number> = {};
 
-    // Group by item first to get net qty from transactions
-    const itemTotals: Record<string, number> = {};
-    godownInv.forEach(inv => {
-      const qty = (Number(inv.qty) || 0) + (Number(inv.free_qty) || 0);
-      const change = inv.movement_type === 'Inward' ? qty : -qty;
-      itemTotals[inv.item_id] = (itemTotals[inv.item_id] || 0) + change;
+    const entriesByItem: Record<string, any[]> = {};
+    inventory.forEach((inv) => {
+      const key = String(inv.item_id);
+      if (!entriesByItem[key]) entriesByItem[key] = [];
+      entriesByItem[key].push(inv);
     });
+    Object.values(entriesByItem).forEach((list) => list.sort(compareInventorySequence));
 
-    // Add opening godown allocations
-    items.forEach(item => {
-      const allocation = (item.opening_godowns || []).find((a: any) => a.godown_id === godownId);
-      if (allocation) {
-        const qty = Number(allocation.qty) || 0;
-        itemTotals[item.id] = (itemTotals[item.id] || 0) + qty;
-      }
-    });
+    items.forEach((item) => {
+      const godownBalances: Record<string, number> = {};
+      (item.opening_godowns || []).forEach((ag: any) => {
+        if (ag.godown_id) godownBalances[ag.godown_id] = Number(ag.qty) || 0;
+      });
 
-    // Multiply by item rate (avg cost)
-    Object.entries(itemTotals).forEach(([itemId, qty]) => {
-      if (qty <= 0) return;
-      const item = items.find(i => i.id === itemId);
-      const rate = item?.avg_cost || item?.opening_rate || 0;
-      totalValue += qty * rate;
-    });
-
-    return totalValue;
-  };
-
-  const calculateGodownQty = (godownId: string) => {
-    // Transactional qty
-    const transactionQty = inventory
-      .filter(inv => inv.godown_id === godownId)
-      .reduce((sum, inv) => {
+      const relevant = entriesByItem[String(item.id)] || [];
+      relevant.forEach((inv) => {
         const qty = (Number(inv.qty) || 0) + (Number(inv.free_qty) || 0);
-        return inv.movement_type === 'Inward' ? sum + qty : sum - qty;
-      }, 0);
+        const mType = inv.m_type || getMovementType(inv);
+        const isPhysical = (inv.v_type || '').toLowerCase() === 'physical stock' || !!inv.is_physical_snapshot;
+        const gId = inv.godown_id;
 
-    // Opening allocations
-    const openingQty = items.reduce((sum, item) => {
-      const allocation = (item.opening_godowns || []).find((a: any) => a.godown_id === godownId);
-      return sum + (allocation ? Number(allocation.qty) || 0 : 0);
-    }, 0);
+        if (isPhysical) {
+          if (gId) {
+            godownBalances[gId] = qty;
+          } else {
+            Object.keys(godownBalances).forEach((k) => {
+              godownBalances[k] = 0;
+            });
+          }
+        } else if (gId) {
+          const adj = mType === 'inward' ? qty : -qty;
+          godownBalances[gId] = (Number(godownBalances[gId]) || 0) + adj;
+        }
+      });
 
-    return transactionQty + openingQty;
-  };
+      const rate = Number(item.avg_cost) || Number(item.opening_rate) || 0;
+      Object.entries(godownBalances).forEach(([gId, gQty]) => {
+        qtyByGodown[gId] = (qtyByGodown[gId] || 0) + gQty;
+        if (gQty > 0) {
+          valByGodown[gId] = (valByGodown[gId] || 0) + gQty * rate;
+        }
+      });
+    });
 
-  const processedGodowns = godowns.map(g => ({
-    ...g,
-    totalValue: calculateGodownValue(g.id),
-    totalQty: calculateGodownQty(g.id)
-  })).filter(g => g.name.toLowerCase().includes(search.toLowerCase()))
-     .sort((a, b) => a.name.localeCompare(b.name));
+    return { qtyByGodown, valByGodown };
+  }, [items, inventory]);
+
+  const processedGodowns = useMemo(
+    () =>
+      godowns
+        .map((g) => ({
+          ...g,
+          totalQty: godownAggregates.qtyByGodown[g.id] || 0,
+          totalValue: godownAggregates.valByGodown[g.id] || 0,
+        }))
+        .filter((g) => (g.name || '').toLowerCase().includes(search.toLowerCase()))
+        .sort((a, b) => (a.name || '').localeCompare(b.name || '')),
+    [godowns, godownAggregates, search]
+  );
 
   const totalValue = processedGodowns.reduce((sum, g) => sum + g.totalValue, 0);
+  const totalQty = processedGodowns.reduce((sum, g) => sum + g.totalQty, 0);
 
-  const handlePrint = () => {
-    printUtils.printElement('location-report', 'Location Summary Report');
+  const buildPrintDoc = () =>
+    buildReportPrintHtml({
+      title: t('location.title'),
+      subtitle: t('location.subtitle'),
+      settings,
+      sections: [
+        {
+          columns: [
+            { label: t('invWb.locationCol'), align: 'left' },
+            { label: t('location.netQty'), align: 'right' },
+            { label: t('location.closingValue'), align: 'right' },
+          ],
+          rows: [
+            ...processedGodowns.map((g) => ({
+              cells: [g.name, formatNumber(g.totalQty), formatCurrency(g.totalValue)],
+            })),
+            {
+              isTotal: true,
+              cells: [t('location.grandTotal'), formatNumber(totalQty), formatCurrency(totalValue)],
+            },
+          ],
+        },
+      ],
+    });
+
+  const handlePrint = () => executePrint(buildPrintDoc());
+
+  const handleDownloadPDF = () => {
+    printToPDF({
+      title: t('location.title'),
+      subtitle: t('location.subtitle'),
+      fileName: 'Location_Stock_Report',
+      htmlContent: buildPrintDoc(),
+      settings,
+    });
   };
+
+  const handleDownloadExcel = () => {
+    exportStructuredExcel({
+      fileName: 'Location_Stock_Report',
+      sheetName: 'Locations',
+      title: t('location.title'),
+      subtitle: t('location.subtitle'),
+      headers: [t('invWb.locationCol'), t('location.netQty'), t('location.closingValue')],
+      rows: processedGodowns.map((g) => [g.name, Number(g.totalQty.toFixed(2)), Number(g.totalValue.toFixed(2))]),
+      footerRow: [t('location.grandTotal'), Number(totalQty.toFixed(2)), Number(totalValue.toFixed(2))],
+      settings,
+    });
+  };
+
+  const handleEmailReport = () => {
+    shareReportViaEmail({
+      title: t('location.title'),
+      subtitle: t('location.subtitle'),
+      summaryLines: [
+        `${t('invWb.locationsCount', { count: processedGodowns.length })}`,
+        `${t('location.netQty')}: ${formatNumber(totalQty)}`,
+        `${t('location.totalAcross')}: ${formatCurrency(totalValue)}`,
+      ],
+      settings,
+    });
+  };
+
+  if (isWorkbenchMode) {
+    return (
+      <LocationStockWorkbench
+        loading={loading}
+        locations={processedGodowns}
+        search={search}
+        onSearchChange={setSearch}
+        totalValue={totalValue}
+        totalQty={totalQty}
+        stripeView={stripeView}
+        onToggleStripeView={toggleStripeView}
+        onRefresh={() => fetchData(true)}
+        onResetFilters={() => setSearch('')}
+        onPrint={handlePrint}
+        onDownloadPDF={handleDownloadPDF}
+        onDownloadExcel={handleDownloadExcel}
+        onEmailReport={handleEmailReport}
+        onOpenLocation={(godownId) => navigate('/reports/stock', { state: { godownId } })}
+      />
+    );
+  }
 
   if (loading) {
     return <SkeletonLoader type="table" />;
@@ -127,29 +293,33 @@ export function LocationStockReport() {
       <div className="flex-none bg-background border-b border-border shadow-sm px-4 lg:px-6 py-4 space-y-6 z-30">
         <div className="flex flex-col sm:flex-row justify-between items-start md:items-end border-b border-border pb-4 gap-4">
           <div className="flex items-center gap-4">
-            <button 
-              onClick={() => navigate(-1)}
-              className="p-2 hover:bg-foreground/5 rounded-full transition-colors"
-            >
+            <button onClick={() => navigate(-1)} className="p-2 hover:bg-foreground/5 rounded-full transition-colors cursor-pointer">
               <ArrowLeft className="w-6 h-6 text-foreground" />
             </button>
             <div className="flex flex-col">
               <h1 className="text-xl lg:text-2xl text-foreground uppercase tracking-tighter">{t('location.title')}</h1>
-              <p className="text-[10px] text-gray-500 uppercase tracking-widest">{t('location.subtitle')}</p>
+              <p className="text-[10px] text-muted-foreground uppercase tracking-widest">{t('location.subtitle')}</p>
             </div>
           </div>
           <div className="flex flex-col sm:flex-row items-start sm:items-end gap-6 w-full sm:w-auto">
             <div className="text-left sm:text-right">
-              <p className="text-[9px] text-gray-500 uppercase tracking-widest">{t('location.totalAcross')}</p>
+              <p className="text-[9px] text-muted-foreground uppercase tracking-widest">{t('location.totalAcross')}</p>
               <p className="text-lg lg:text-xl text-foreground font-bold">{formatCurrency(totalValue)}</p>
             </div>
             <div className="flex gap-2 w-full sm:w-auto justify-end">
-              <button 
+              <button
                 onClick={handlePrint}
-                className="px-3 py-2 bg-card border border-border text-gray-500 hover:text-foreground transition-colors flex items-center gap-2 text-[10px] font-bold uppercase"
+                className="px-3 py-2 bg-card border border-border text-muted-foreground hover:text-foreground transition-colors flex items-center gap-2 text-[10px] font-bold uppercase cursor-pointer"
               >
                 <Printer className="w-4 h-4" />
                 {t('common.print')}
+              </button>
+              <button
+                onClick={handleDownloadPDF}
+                className="px-3 py-2 bg-card border border-border text-muted-foreground hover:text-foreground transition-colors flex items-center gap-2 text-[10px] font-bold uppercase cursor-pointer"
+              >
+                <Download className="w-4 h-4" />
+                {t('common.pdf')}
               </button>
             </div>
           </div>
@@ -158,10 +328,10 @@ export function LocationStockReport() {
         {/* Toolbar */}
         <div className="flex bg-card border border-border px-4 py-2 gap-4">
           <div className="relative flex-1 max-w-md">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500 z-10" />
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground z-10" />
             <input
               type="text"
-              placeholder="Search locations..."
+              placeholder={t('invWb.searchLocations')}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="w-full bg-background border border-border text-foreground pl-10 pr-4 py-2 text-xs outline-none focus:border-foreground transition-colors uppercase tracking-widest"
@@ -173,56 +343,55 @@ export function LocationStockReport() {
       {/* Scrollable Content Section */}
       <div className="flex-1 overflow-y-auto no-scrollbar p-0">
         <div className="p-4 lg:p-6">
-          {/* Report Content */}
-          <div id="location-report" className="bg-card border border-border overflow-hidden p-0 print:p-8 print:border-none print:shadow-none bg-white">
+          <div id="location-report" className="bg-card border border-border overflow-hidden p-0 print:p-8 print:border-none print:shadow-none">
             <ReportPrintHeader title={t('location.title')} subtitle={t('location.subtitle')} />
-            
+
             <table className="w-full text-left text-xs border-separate border-spacing-0">
-              <thead className="sticky top-0 z-10 bg-white">
-                <tr className="border-b border-border text-gray-500 uppercase bg-foreground/5 text-[10px] tracking-widest">
-                  <th className="px-6 py-4 font-bold border-b border-border">{t('common.particulars')}</th>
-                  <th className="px-6 py-4 font-bold text-right border-b border-border">{t('location.netQty')}</th>
-                  <th className="px-6 py-4 font-bold text-right border-b border-border">{t('location.closingValue')} (৳)</th>
+              <thead className="sticky top-0 z-10 bg-muted">
+                <tr className="border-b border-border text-muted-foreground uppercase bg-muted text-[10px] tracking-widest">
+                  <th className="px-6 py-4 font-bold border-b border-border align-middle">{t('common.particulars')}</th>
+                  <th className="px-6 py-4 font-bold text-right border-b border-border align-middle">{t('location.netQty')}</th>
+                  <th className="px-6 py-4 font-bold text-right border-b border-border align-middle">{t('location.closingValue')} (৳)</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/50">
                 {processedGodowns.map((godown) => (
-                  <tr 
+                  <tr
                     key={godown.id}
                     onClick={() => navigate('/reports/stock', { state: { godownId: godown.id } })}
                     className="hover:bg-foreground/5 transition-colors cursor-pointer group"
                   >
-                    <td className="px-6 py-4">
+                    <td className="px-6 py-4 align-middle">
                       <div className="flex items-center gap-3">
-                        <div className="p-2 bg-foreground/5 rounded-lg text-gray-400 group-hover:text-primary transition-colors">
+                        <div className="p-2 bg-foreground/5 rounded-lg text-muted-foreground group-hover:text-primary transition-colors">
                           <MapPin className="w-4 h-4" />
                         </div>
                         <span className="text-foreground font-bold uppercase tracking-tight">{godown.name}</span>
                       </div>
                     </td>
-                    <td className="px-6 py-4 text-right text-foreground font-mono">
-                      {godown.totalQty.toLocaleString()}
+                    <td className="px-6 py-4 text-right text-foreground font-mono align-middle">
+                      {formatNumber(godown.totalQty)}
                     </td>
-                    <td className="px-6 py-4 text-right text-foreground font-mono font-bold">
+                    <td className="px-6 py-4 text-right text-foreground font-mono font-bold align-middle">
                       {formatCurrency(godown.totalValue)}
                     </td>
                   </tr>
                 ))}
                 {processedGodowns.length === 0 && (
                   <tr>
-                    <td colSpan={3} className="px-6 py-12 text-center text-gray-500 uppercase tracking-widest italic">
+                    <td colSpan={3} className="px-6 py-12 text-center text-muted-foreground uppercase tracking-widest italic align-middle">
                       {t('location.noLocations')}
                     </td>
                   </tr>
                 )}
               </tbody>
-              <tfoot className="bg-foreground/5 border-t-2 border-border font-bold text-foreground">
+              <tfoot className="bg-muted border-t-2 border-border font-bold text-foreground">
                 <tr>
-                  <td className="px-6 py-4 uppercase text-[10px] text-gray-500 tracking-widest">{t('location.grandTotal')}</td>
-                  <td className="px-6 py-4 text-right font-mono border-l border-border">
-                    {processedGodowns.reduce((sum, g) => sum + g.totalQty, 0).toLocaleString()}
+                  <td className="px-6 py-4 uppercase text-[10px] text-muted-foreground tracking-widest align-middle">{t('location.grandTotal')}</td>
+                  <td className="px-6 py-4 text-right font-mono border-l border-border align-middle">
+                    {formatNumber(totalQty)}
                   </td>
-                  <td className="px-6 py-4 text-right font-mono border-l border-border text-lg">
+                  <td className="px-6 py-4 text-right font-mono border-l border-border text-lg align-middle">
                     {formatCurrency(totalValue)}
                   </td>
                 </tr>

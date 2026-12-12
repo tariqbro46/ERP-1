@@ -26,6 +26,8 @@ import {
   GlassAuthLayout,
   EnterpriseAuthLayout
 } from './auth/AuthLayouts';
+import { DateInput } from './DateInput';
+import { cn } from '../lib/utils';
 
 const resolveAuthCopy = (cmsVal: string | undefined, fallbackVal: string): string => {
   if (!cmsVal || !cmsVal.trim()) return fallbackVal;
@@ -118,7 +120,7 @@ export const REGISTER_DEFAULT = {
 
 export const Login: React.FC<{ onToggle: () => void; overrideTemplate?: AuthTemplate }> = ({ onToggle, overrideTemplate }) => {
   const navigate = useNavigate();
-  const { t, language } = useLanguage();
+  const { t } = useLanguage();
   const { appIdentity } = useSettings();
   const { content } = useSiteContent('login', LOGIN_DEFAULT);
   const { content: globalSettings } = useSiteContent('global', { registrationEnabled: true, systemLogo: '', authTemplate: 'softr' });
@@ -136,6 +138,18 @@ export const Login: React.FC<{ onToggle: () => void; overrideTemplate?: AuthTemp
   const [resetSent, setResetSent] = useState(false);
 
   const activeTemplate: AuthTemplate = overrideTemplate || content.template || globalSettings.authTemplate || 'softr';
+  const isLightShowcase = activeTemplate === 'softr' || activeTemplate === 'softr-split';
+  const isDarkGlass = activeTemplate === 'glass';
+  const labelCls = isLightShowcase
+    ? 'text-[12px] font-medium text-slate-700'
+    : isDarkGlass
+    ? 'text-[12px] font-medium text-slate-200'
+    : 'text-[12px] font-medium text-foreground';
+  const inputCls = isLightShowcase
+    ? 'w-full px-3.5 py-2.5 rounded-lg border border-slate-200 bg-slate-50 text-[13px] text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-blue-600 focus:ring-1 focus:ring-blue-600 outline-none transition-all'
+    : isDarkGlass
+    ? 'w-full px-3.5 py-2.5 rounded-lg border border-white/15 bg-white/10 text-[13px] text-white placeholder:text-slate-400 focus:bg-white/15 focus:border-blue-400 focus:ring-1 focus:ring-blue-400 outline-none transition-all'
+    : 'w-full px-3.5 py-2.5 rounded-lg border border-border bg-background text-[13px] text-foreground placeholder:text-muted-foreground focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all';
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -358,19 +372,19 @@ export const Login: React.FC<{ onToggle: () => void; overrideTemplate?: AuthTemp
         ) : (
           <form onSubmit={handleReset} className="space-y-3.5">
             <div className="space-y-1">
-              <label className="text-[12px] font-medium text-slate-700">{content.emailLabel || "Email"}</label>
+              <label className={labelCls}>{content.emailLabel || "Email"}</label>
               <input
                 type="email"
                 value={resetEmail}
                 onChange={(e) => setResetEmail(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 bg-slate-50 text-[13px] text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-blue-600 focus:ring-1 focus:ring-blue-600 outline-none transition-all"
+                className={inputCls}
                 placeholder={content.emailPlaceholder || "your@email.com"}
                 required
               />
             </div>
 
             {error && (
-              <p className="text-xs text-rose-600 bg-rose-50 border border-rose-200 p-2.5 rounded-lg flex items-center gap-1.5 font-medium">
+              <p className="text-xs text-rose-600 bg-rose-500/10 border border-rose-500/25 p-2.5 rounded-lg flex items-center gap-1.5 font-medium">
                 <AlertCircle className="w-4 h-4 shrink-0" /> {error}
               </p>
             )}
@@ -379,14 +393,26 @@ export const Login: React.FC<{ onToggle: () => void; overrideTemplate?: AuthTemp
               <button
                 type="button"
                 onClick={() => setShowReset(false)}
-                className="flex-1 py-2.5 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
+                className={cn(
+                  'flex-1 py-2.5 border rounded-lg text-xs font-semibold transition-colors cursor-pointer',
+                  isLightShowcase
+                    ? 'border-slate-200 text-slate-700 hover:bg-slate-50'
+                    : isDarkGlass
+                    ? 'border-white/15 text-slate-200 hover:bg-white/10'
+                    : 'border-border text-foreground hover:bg-muted'
+                )}
               >
                 {content.cancelButtonText || "Cancel"}
               </button>
               <button
                 type="submit"
                 disabled={loading}
-                className="flex-[2] py-2.5 bg-[#1e293b] hover:bg-[#0f172a] text-white rounded-lg text-xs font-semibold transition-all disabled:opacity-50 flex items-center justify-center gap-1.5 shadow-sm"
+                className={cn(
+                  'flex-[2] py-2.5 rounded-lg text-xs font-semibold transition-all disabled:opacity-50 flex items-center justify-center gap-1.5 shadow-sm cursor-pointer',
+                  isLightShowcase || isDarkGlass
+                    ? 'bg-[#1e293b] hover:bg-[#0f172a] text-white'
+                    : 'bg-primary hover:bg-primary/90 text-primary-foreground'
+                )}
               >
                 {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : (content.sendResetButtonText || "Send reset link")}
               </button>
@@ -416,13 +442,13 @@ export const Login: React.FC<{ onToggle: () => void; overrideTemplate?: AuthTemp
     <form onSubmit={handleSubmit} className="space-y-3.5">
       {/* Email Input */}
       <div className="space-y-1">
-        <label className="text-[12px] font-medium text-slate-700 block">{content.emailLabel || "Email"}</label>
+        <label className={`${labelCls} block`}>{content.emailLabel || "Email"}</label>
         <input
           type="email"
           id="login-email"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
-          className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 bg-slate-50 text-[13px] text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-blue-600 focus:ring-1 focus:ring-blue-600 outline-none transition-all"
+          className={inputCls}
           placeholder={content.emailPlaceholder || "your@email.com"}
           required
           autoComplete="email"
@@ -432,11 +458,11 @@ export const Login: React.FC<{ onToggle: () => void; overrideTemplate?: AuthTemp
       {/* Password Input with show/hide toggle */}
       <div className="space-y-1">
         <div className="flex justify-between items-center">
-          <label className="text-[12px] font-medium text-slate-700">{content.passwordLabel || "Password"}</label>
+          <label className={labelCls}>{content.passwordLabel || "Password"}</label>
           <button 
             type="button"
             onClick={() => setShowReset(true)}
-            className="text-[12px] font-medium text-blue-600 hover:text-blue-700 hover:underline transition-colors"
+            className="text-[12px] font-medium text-blue-600 dark:text-blue-400 hover:underline transition-colors cursor-pointer"
           >
             {content.forgotPasswordLinkText || "Forgot password?"}
           </button>
@@ -447,7 +473,7 @@ export const Login: React.FC<{ onToggle: () => void; overrideTemplate?: AuthTemp
             id="login-password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            className="w-full pl-3.5 pr-10 py-2.5 rounded-lg border border-slate-200 bg-slate-50 text-[13px] text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-blue-600 focus:ring-1 focus:ring-blue-600 outline-none transition-all"
+            className={`${inputCls} pr-10`}
             placeholder={content.passwordPlaceholder || "Password"}
             required
             autoComplete="current-password"
@@ -455,7 +481,7 @@ export const Login: React.FC<{ onToggle: () => void; overrideTemplate?: AuthTemp
           <button
             type="button"
             onClick={() => setShowPassword(!showPassword)}
-            className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 transition-colors p-1"
+            className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 transition-colors p-1 cursor-pointer"
             title={showPassword ? "Hide password" : "Show password"}
           >
             {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -505,28 +531,32 @@ export const Login: React.FC<{ onToggle: () => void; overrideTemplate?: AuthTemp
         type="submit"
         disabled={loading}
         id="login-submit-btn"
-        className="w-full py-2.5 px-4 rounded-lg bg-[#1e293b] hover:bg-[#0f172a] text-white text-[13px] font-semibold transition-all shadow-[0_1px_2px_rgba(0,0,0,0.05)] active:scale-[0.99] disabled:opacity-50 flex items-center justify-center gap-2 mt-2 cursor-pointer"
+        className={`w-full py-2.5 px-4 rounded-lg text-[13px] font-semibold transition-all shadow-[0_1px_2px_rgba(0,0,0,0.05)] active:scale-[0.99] disabled:opacity-50 flex items-center justify-center gap-2 mt-2 cursor-pointer ${
+          isLightShowcase || isDarkGlass
+            ? 'bg-[#1e293b] hover:bg-[#0f172a] text-white'
+            : 'bg-primary hover:bg-primary/90 text-primary-foreground'
+        }`}
       >
         {loading ? (
           <>
             <Loader2 className="w-4 h-4 animate-spin" />
-            <span>Signing in...</span>
+            <span>{t('auth.loggingIn')}</span>
           </>
         ) : (
-          <span>{content.signInButtonText || "Sign in"}</span>
+          <span>{content.signInButtonText || t('auth.signInButton')}</span>
         )}
       </button>
 
-      <p className="text-[11px] leading-relaxed text-slate-500 text-center pt-1.5">
-        {language === 'bn' ? 'সাইন ইন করার মাধ্যমে আপনি আমাদের ' : 'By signing in, you agree to our '}
-        <Link to="/terms" className="text-blue-600 hover:underline font-medium">
-          {language === 'bn' ? 'পরিষেবার শর্তাবলী' : 'Terms of Service'}
+      <p className={`text-[11px] leading-relaxed text-center pt-1.5 ${isLightShowcase ? 'text-slate-500' : isDarkGlass ? 'text-slate-400' : 'text-muted-foreground'}`}>
+        {t('auth.legalLoginPrefix')}
+        <Link to="/terms" className="text-blue-600 dark:text-blue-400 hover:underline font-medium">
+          {t('auth.termsOfService')}
         </Link>
-        {language === 'bn' ? ' এবং ' : ' and '}
-        <Link to="/privacy" className="text-blue-600 hover:underline font-medium">
-          {language === 'bn' ? 'গোপনীয়তা নীতি' : 'Privacy Policy'}
+        {t('auth.legalAnd')}
+        <Link to="/privacy" className="text-blue-600 dark:text-blue-400 hover:underline font-medium">
+          {t('auth.privacyPolicy')}
         </Link>
-        {language === 'bn' ? '-তে সম্মতি দিচ্ছেন।' : '.'}
+        {t('auth.legalLoginSuffix')}
       </p>
     </form>
   );
@@ -582,7 +612,7 @@ export const Login: React.FC<{ onToggle: () => void; overrideTemplate?: AuthTemp
 
 export const Register: React.FC<{ onToggle: () => void; overrideTemplate?: AuthTemplate }> = ({ onToggle, overrideTemplate }) => {
   const navigate = useNavigate();
-  const { t, language } = useLanguage();
+  const { t } = useLanguage();
   const { appIdentity } = useSettings();
   const { content } = useSiteContent('register', REGISTER_DEFAULT);
   const { content: globalSettings } = useSiteContent('global', { registrationEnabled: true, systemLogo: '', authTemplate: 'softr' });
@@ -616,6 +646,18 @@ export const Register: React.FC<{ onToggle: () => void; overrideTemplate?: AuthT
   const [step, setStep] = useState(1);
 
   const activeTemplate: AuthTemplate = overrideTemplate || content.template || globalSettings.authTemplate || 'softr';
+  const isLightShowcase = activeTemplate === 'softr' || activeTemplate === 'softr-split';
+  const isDarkGlass = activeTemplate === 'glass';
+  const labelCls = isLightShowcase
+    ? 'text-[12px] font-medium text-slate-700'
+    : isDarkGlass
+    ? 'text-[12px] font-medium text-slate-200'
+    : 'text-[12px] font-medium text-foreground';
+  const inputCls = isLightShowcase
+    ? 'w-full px-3.5 py-2.5 rounded-lg border border-slate-200 bg-slate-50 text-[13px] text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-blue-600 focus:ring-1 focus:ring-blue-600 outline-none transition-all'
+    : isDarkGlass
+    ? 'w-full px-3.5 py-2.5 rounded-lg border border-white/15 bg-white/10 text-[13px] text-white placeholder:text-slate-400 focus:bg-white/15 focus:border-blue-400 focus:ring-1 focus:ring-blue-400 outline-none transition-all'
+    : 'w-full px-3.5 py-2.5 rounded-lg border border-border bg-background text-[13px] text-foreground placeholder:text-muted-foreground focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all';
 
   const handleGoogleSignUp = async () => {
     setError('');
@@ -840,44 +882,44 @@ export const Register: React.FC<{ onToggle: () => void; overrideTemplate?: AuthT
       {step === 1 && (
         <div className="space-y-3">
           <div className="space-y-1">
-            <label className="text-[12px] font-medium text-slate-700 block">{content.fullNameLabel || "Full Name"}</label>
+            <label className={`${labelCls} block`}>{content.fullNameLabel || "Full Name"}</label>
             <input
               type="text"
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 bg-slate-50 text-[13px] text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-blue-600 focus:ring-1 focus:ring-blue-600 outline-none transition-all"
+              className={inputCls}
               placeholder={content.fullNamePlaceholder || "Your full name"}
               required
             />
           </div>
 
           <div className="space-y-1">
-            <label className="text-[12px] font-medium text-slate-700 block">{content.emailLabel || "Email"}</label>
+            <label className={`${labelCls} block`}>{content.emailLabel || "Email"}</label>
             <input
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 bg-slate-50 text-[13px] text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-blue-600 focus:ring-1 focus:ring-blue-600 outline-none transition-all"
+              className={inputCls}
               placeholder={content.emailPlaceholder || "your@email.com"}
               required
             />
           </div>
 
           <div className="space-y-1">
-            <label className="text-[12px] font-medium text-slate-700 block">{content.passwordLabel || "Password"}</label>
+            <label className={`${labelCls} block`}>{content.passwordLabel || "Password"}</label>
             <div className="relative">
               <input
                 type={showPassword ? 'text' : 'password'}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="w-full pl-3.5 pr-10 py-2.5 rounded-lg border border-slate-200 bg-slate-50 text-[13px] text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-blue-600 focus:ring-1 focus:ring-blue-600 outline-none transition-all"
+                className={`${inputCls} pr-10`}
                 placeholder={content.passwordPlaceholder || "Password (min 6 characters)"}
                 required
               />
               <button
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 transition-colors p-1"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 transition-colors p-1 cursor-pointer"
               >
                 {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
@@ -890,35 +932,35 @@ export const Register: React.FC<{ onToggle: () => void; overrideTemplate?: AuthT
       {step === 2 && (
         <div className="space-y-3">
           <div className="space-y-1">
-            <label className="text-[12px] font-medium text-slate-700 block">{content.companyNameLabel || "Company Name"}</label>
+            <label className={`${labelCls} block`}>{content.companyNameLabel || "Company Name"}</label>
             <input
               type="text"
               value={companyName}
               onChange={(e) => setCompanyName(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 bg-slate-50 text-[13px] text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-blue-600 focus:ring-1 focus:ring-blue-600 outline-none transition-all"
+              className={inputCls}
               placeholder={content.companyNamePlaceholder || "Acme Corp"}
               required
             />
           </div>
 
           <div className="space-y-1">
-            <label className="text-[12px] font-medium text-slate-700 block">{content.sloganLabel || "Slogan"}</label>
+            <label className={`${labelCls} block`}>{content.sloganLabel || "Slogan"}</label>
             <input
               type="text"
               value={slogan}
               onChange={(e) => setSlogan(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 bg-slate-50 text-[13px] text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-blue-600 focus:ring-1 focus:ring-blue-600 outline-none transition-all"
+              className={inputCls}
               placeholder={content.sloganPlaceholder || "Innovating the future"}
             />
           </div>
 
           <div className="space-y-1">
-            <label className="text-[12px] font-medium text-slate-700 block">{content.addressLabel || "Address"}</label>
+            <label className={`${labelCls} block`}>{content.addressLabel || "Address"}</label>
             <textarea
               value={address}
               onChange={(e) => setAddress(e.target.value)}
-              className="w-full px-3.5 py-2 rounded-lg border border-slate-200 bg-slate-50 text-[13px] text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-blue-600 focus:ring-1 focus:ring-blue-600 outline-none transition-all resize-none"
-              placeholder="123 Business St, City"
+              className={`${inputCls} resize-none`}
+              placeholder={t('auth.addressPlaceholder')}
               rows={2}
               required
             />
@@ -926,23 +968,24 @@ export const Register: React.FC<{ onToggle: () => void; overrideTemplate?: AuthT
 
           <div className="grid grid-cols-2 gap-2.5">
             <div className="space-y-1">
-              <label className="text-[11px] font-medium text-slate-700 block">FY Start</label>
-              <input
-                type="date"
-                value={financialYearStart}
-                onChange={(e) => setFinancialYearStart(e.target.value)}
-                className="w-full px-2.5 py-2 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-900 outline-none"
+              <label className={`${labelCls} block text-[11px]`}>{t('auth.fyStart')}</label>
+              <DateInput
                 required
+                value={financialYearStart}
+                onChange={setFinancialYearStart}
+                ariaLabel={t('auth.fyStart')}
+                fieldSize="semi-compact"
+                inputClassName={`${inputCls} px-2.5 py-2 text-xs h-9`}
               />
             </div>
             <div className="space-y-1">
-              <label className="text-[11px] font-medium text-slate-700 block">Currency</label>
+              <label className={`${labelCls} block text-[11px]`}>{t('auth.currency')}</label>
               <input
                 type="text"
                 value={currencySymbol}
                 onChange={(e) => setCurrencySymbol(e.target.value)}
-                className="w-full px-2.5 py-2 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-900 outline-none"
-                placeholder="৳ or $"
+                className={`${inputCls} px-2.5 py-2 text-xs`}
+                placeholder={t('auth.currencyPlaceholder')}
                 required
               />
             </div>
@@ -954,45 +997,45 @@ export const Register: React.FC<{ onToggle: () => void; overrideTemplate?: AuthT
       {step === 3 && (
         <div className="space-y-3">
           <div className="space-y-1">
-            <label className="text-[12px] font-medium text-slate-700 block">Timezone</label>
+            <label className={`${labelCls} block`}>{t('auth.timezone')}</label>
             <select
               value={timezone}
               onChange={(e) => setTimezone(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 bg-slate-50 text-[13px] text-slate-900 outline-none"
+              className={inputCls}
             >
-              <option value="Asia/Dhaka">Asia/Dhaka (GMT+6)</option>
-              <option value="UTC">UTC (Universal)</option>
-              <option value="Asia/Kolkata">Asia/Kolkata (GMT+5:30)</option>
-              <option value="Asia/Dubai">Asia/Dubai (GMT+4)</option>
+              <option value="Asia/Dhaka">{t('auth.timezoneAsiaDhaka')}</option>
+              <option value="UTC">{t('auth.timezoneUtc')}</option>
+              <option value="Asia/Kolkata">{t('auth.timezoneAsiaKolkata')}</option>
+              <option value="Asia/Dubai">{t('auth.timezoneAsiaDubai')}</option>
             </select>
           </div>
 
           <div className="space-y-1">
-            <label className="text-[12px] font-medium text-slate-700 block">Phone</label>
+            <label className={`${labelCls} block`}>{t('auth.phone')}</label>
             <input
               type="text"
               value={contactPhone}
               onChange={(e) => setContactPhone(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 bg-slate-50 text-[13px] text-slate-900 placeholder:text-slate-400 outline-none"
-              placeholder="+880..."
+              className={inputCls}
+              placeholder={t('auth.phonePlaceholder')}
             />
           </div>
 
           <div className="space-y-1">
-            <label className="text-[12px] font-medium text-slate-700 block">Website</label>
+            <label className={`${labelCls} block`}>{t('auth.website')}</label>
             <input
               type="text"
               value={websiteUrl}
               onChange={(e) => setWebsiteUrl(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-lg border border-slate-200 bg-slate-50 text-[13px] text-slate-900 placeholder:text-slate-400 outline-none"
-              placeholder="https://..."
+              className={inputCls}
+              placeholder={t('auth.websitePlaceholder')}
             />
           </div>
         </div>
       )}
 
       {error && (
-        <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-600 flex items-start gap-2 font-medium">
+        <div className="p-2.5 bg-rose-500/10 border border-rose-500/25 rounded-lg text-xs text-rose-600 dark:text-rose-400 flex items-start gap-2 font-medium">
           <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
           <span>{error}</span>
         </div>
@@ -1004,41 +1047,51 @@ export const Register: React.FC<{ onToggle: () => void; overrideTemplate?: AuthT
           <button
             type="button"
             onClick={() => setStep(step - 1)}
-            className="flex-1 py-2.5 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+            className={`flex-1 py-2.5 border rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              isLightShowcase
+                ? 'border-slate-200 text-slate-700 hover:bg-slate-50'
+                : isDarkGlass
+                ? 'border-white/15 text-slate-200 hover:bg-white/10'
+                : 'border-border text-foreground hover:bg-muted'
+            }`}
           >
-            Back
+            {t('common.back')}
           </button>
         )}
         <button
           type="submit"
           disabled={loading}
-          className="flex-[2] py-2.5 px-4 rounded-lg bg-[#1e293b] hover:bg-[#0f172a] text-white text-[13px] font-semibold transition-all shadow-sm active:scale-[0.99] disabled:opacity-50 flex items-center justify-center gap-1.5 cursor-pointer"
+          className={`flex-[2] py-2.5 px-4 rounded-lg text-[13px] font-semibold transition-all shadow-sm active:scale-[0.99] disabled:opacity-50 flex items-center justify-center gap-1.5 cursor-pointer ${
+            isLightShowcase || isDarkGlass
+              ? 'bg-[#1e293b] hover:bg-[#0f172a] text-white'
+              : 'bg-primary hover:bg-primary/90 text-primary-foreground'
+          }`}
         >
           {loading ? (
             <>
               <Loader2 className="w-4 h-4 animate-spin" />
-              <span>Registering...</span>
+              <span>{t('auth.registering')}</span>
             </>
           ) : (
-            <span>{step === 3 ? (content.registerButtonText || "Create Account") : `Next (Step ${step} of 3)`}</span>
+            <span>{step === 3 ? (content.registerButtonText || t('auth.registerButton')) : `Next (Step ${step} of 3)`}</span>
           )}
         </button>
       </div>
 
-      <p className="text-[11px] leading-relaxed text-slate-500 text-center pt-1.5">
-        {language === 'bn' ? 'অ্যাকাউন্ট তৈরি করার মাধ্যমে আপনি আমাদের ' : 'By creating an account, you agree to our '}
-        <Link to="/terms" className="text-blue-600 hover:underline font-medium">
-          {language === 'bn' ? 'পরিষেবার শর্তাবলী' : 'Terms of Service'}
+      <p className={`text-[11px] leading-relaxed text-center pt-1.5 ${isLightShowcase ? 'text-slate-500' : isDarkGlass ? 'text-slate-400' : 'text-muted-foreground'}`}>
+        {t('auth.legalRegisterPrefix')}
+        <Link to="/terms" className="text-blue-600 dark:text-blue-400 hover:underline font-medium">
+          {t('auth.termsOfService')}
         </Link>
-        {language === 'bn' ? ', ' : ', '}
-        <Link to="/privacy" className="text-blue-600 hover:underline font-medium">
-          {language === 'bn' ? 'গোপনীয়তা নীতি' : 'Privacy Policy'}
+        {', '}
+        <Link to="/privacy" className="text-blue-600 dark:text-blue-400 hover:underline font-medium">
+          {t('auth.privacyPolicy')}
         </Link>
-        {language === 'bn' ? ' এবং ' : ' & '}
-        <Link to="/security" className="text-blue-600 hover:underline font-medium">
-          {language === 'bn' ? 'ডেটা নিরাপত্তা নীতি' : 'Data Security'}
+        {t('auth.legalAnd')}
+        <Link to="/security" className="text-blue-600 dark:text-blue-400 hover:underline font-medium">
+          {t('auth.dataSecurity')}
         </Link>
-        {language === 'bn' ? ' মেনে নিচ্ছেন।' : '.'}
+        {t('auth.legalRegisterSuffix')}
       </p>
     </form>
   );

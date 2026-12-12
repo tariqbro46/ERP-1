@@ -38,17 +38,19 @@
 
           var uiStyle = sysCfg.uiStyle || userCfg.uiStyle || compCfg.uiStyle || 'UI/UX 1';
           var glassBg = sysCfg.glassBackground || userCfg.glassBackground || compCfg.glassBackground || 'default';
+          var colourSystemMode = sysCfg.colourSystemMode === 'tallyflow_enterprise' ? 'tallyflow_enterprise' : 'current';
           root.setAttribute('data-ui-style', uiStyle);
           root.setAttribute('data-glass-bg', glassBg);
+          root.setAttribute('data-colour-system', colourSystemMode);
 
           var font = lang === 'bn'
             ? (userCfg.banglaFont || compCfg.banglaFont || sysCfg.banglaFont || 'Hind Siliguri')
             : (userCfg.englishFont || compCfg.englishFont || sysCfg.englishFont || 'Inter');
-          root.style.setProperty('--app-font', '"' + font + '", sans-serif');
+          root.style.setProperty('--app-font', font === 'system-ui' ? 'system-ui, sans-serif' : '"' + font + '", sans-serif');
 
           var bgMap = {
-            dark: '#0a0a0a',
-            classic: '#f1f5f9',
+            dark: colourSystemMode === 'tallyflow_enterprise' ? '#080d17' : '#0a0a0a',
+            classic: colourSystemMode === 'tallyflow_enterprise' ? '#f8fafc' : '#f1f5f9',
             light: '#ffffff',
             slate: '#f8fafc',
             emerald: '#f0fdf4',

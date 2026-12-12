@@ -1,500 +1,374 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { createPortal } from 'react-dom';
-import { 
-  Sparkles, 
-  X, 
-  CheckCircle2, 
-  ArrowRight, 
-  Wrench, 
-  Zap, 
-  PlusCircle, 
-  Calendar, 
-  History,
+import React, { useState } from 'react';
+import {
+  Sparkles,
+  Rocket,
+  ShieldCheck,
+  Palette,
+  Bug,
+  Calendar,
   ExternalLink,
-  ChevronRight
+  Check,
+  ChevronRight,
+  GitBranch,
+  History,
+  ArrowUpCircle,
 } from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
-import { useNavigate } from 'react-router-dom';
-import { 
-  LATEST_VERSION, 
-  getLatestRelease, 
-  markReleaseAsSeen, 
-  hasUnseenRelease,
-  RELEASE_NOTES 
-} from '../data/releaseNotes';
+import { RELEASE_NOTES, LATEST_VERSION, markReleaseAsSeen } from '../data/releaseNotes';
 import { useLanguage } from '../contexts/LanguageContext';
+import { Link } from 'react-router-dom';
 import { cn } from '../lib/utils';
+import { EnterpriseModal } from './ui/EnterpriseModal';
 
 interface WhatsNewModalProps {
   isOpen?: boolean;
   onClose?: () => void;
-  forceOpen?: boolean;
+  defaultTab?: 'whats-new' | 'changelog';
 }
 
-export function WhatsNewModal({ isOpen: controlledIsOpen, onClose, forceOpen = false }: WhatsNewModalProps) {
-  const { language } = useLanguage();
-  const isBn = language === 'bn';
-  const navigate = useNavigate();
+const getReleaseChanges = (rel: (typeof RELEASE_NOTES)[number]) => [
+  ...(rel.newFeatures || []).map((item) => ({ ...item, type: 'feature' as const })),
+  ...(rel.improvements || []).map((item) => ({ ...item, type: 'ui' as const })),
+  ...(rel.bugFixes || []).map((item) => ({ ...item, type: 'fix' as const })),
+];
 
-  const [isOpen, setIsOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState<'all' | 'new' | 'improvements' | 'fixes'>('all');
+export const WhatsNewModal: React.FC<WhatsNewModalProps> = ({
+  isOpen: isOpenProp,
+  onClose: onCloseProp,
+  defaultTab = 'whats-new',
+}) => {
+  const { language, t } = useLanguage();
+  const [internalOpen, setInternalOpen] = useState(false);
   const [dontShowAgain, setDontShowAgain] = useState(true);
   const [selectedVersion, setSelectedVersion] = useState<string>(LATEST_VERSION);
+  const [activeTab, setActiveTab] = useState<'whats-new' | 'changelog'>(defaultTab);
 
-  // Auto-check on mount & sync open state
-  useEffect(() => {
-    if (controlledIsOpen !== undefined) {
-      setIsOpen(controlledIsOpen);
-      if (controlledIsOpen) {
-        setSelectedVersion(LATEST_VERSION);
-      }
-    } else if (forceOpen || hasUnseenRelease()) {
-      setIsOpen(true);
-      setSelectedVersion(LATEST_VERSION);
-    }
-  }, [controlledIsOpen, forceOpen]);
+  const isOpen = isOpenProp !== undefined ? isOpenProp : internalOpen;
 
-  // Support opening via custom event across the app
-  useEffect(() => {
-    const handleOpen = () => {
-      setIsOpen(true);
-      setSelectedVersion(LATEST_VERSION);
-    };
-    window.addEventListener('open_whats_new', handleOpen);
-    window.addEventListener('open_version_release_notes', handleOpen);
-    return () => {
-      window.removeEventListener('open_whats_new', handleOpen);
-      window.removeEventListener('open_version_release_notes', handleOpen);
-    };
+  React.useEffect(() => {
+    const handleOpenEvent = () => setInternalOpen(true);
+    window.addEventListener('open_whats_new', handleOpenEvent);
+    return () => window.removeEventListener('open_whats_new', handleOpenEvent);
   }, []);
 
-  // Support ESC key to close modal
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        handleDismiss();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, dontShowAgain, selectedVersion]);
-
-  const activeRelease = useMemo(() => {
-    return RELEASE_NOTES.find(r => r.version === selectedVersion) || getLatestRelease();
-  }, [selectedVersion]);
-
-  const activeReleaseIndex = useMemo(() => {
-    return RELEASE_NOTES.findIndex(r => r.version === selectedVersion);
-  }, [selectedVersion]);
-
-  const previousRelease = useMemo(() => {
-    return activeReleaseIndex >= 0 && activeReleaseIndex < RELEASE_NOTES.length - 1
-      ? RELEASE_NOTES[activeReleaseIndex + 1]
-      : null;
-  }, [activeReleaseIndex]);
+  const activeRelease =
+    RELEASE_NOTES.find((r) => r.version === selectedVersion) || RELEASE_NOTES[0];
+  const activeChanges = getReleaseChanges(activeRelease);
 
   const handleDismiss = () => {
-    if (dontShowAgain && selectedVersion === LATEST_VERSION) {
+    if (dontShowAgain) {
       markReleaseAsSeen(LATEST_VERSION);
     }
-    setIsOpen(false);
-    onClose?.();
+    if (onCloseProp) {
+      onCloseProp();
+    } else {
+      setInternalOpen(false);
+    }
   };
 
-  const handleViewAllHistory = () => {
-    handleDismiss();
-    navigate('/release-notes');
+  const getTypeIcon = (type: string) => {
+    switch (type) {
+      case 'feature':
+        return <Rocket className="w-4 h-4 text-emerald-500 shrink-0" />;
+      case 'ui':
+        return <Palette className="w-4 h-4 text-violet-500 shrink-0" />;
+      case 'security':
+        return <ShieldCheck className="w-4 h-4 text-sky-500 shrink-0" />;
+      case 'fix':
+        return <Bug className="w-4 h-4 text-amber-500 shrink-0" />;
+      default:
+        return <Sparkles className="w-4 h-4 text-primary shrink-0" />;
+    }
   };
 
-  if (!isOpen) return null;
+  const getTypeBadgeClass = (type: string) => {
+    switch (type) {
+      case 'feature':
+        return 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20';
+      case 'ui':
+        return 'bg-violet-500/10 text-violet-600 dark:text-violet-400 border-violet-500/20';
+      case 'security':
+        return 'bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/20';
+      case 'fix':
+        return 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20';
+      default:
+        return 'bg-primary/10 text-primary border-primary/20';
+    }
+  };
 
-  const totalNew = activeRelease.newFeatures.length;
-  const totalImp = activeRelease.improvements.length;
-  const totalFix = activeRelease.bugFixes.length;
+  const getTypeLabel = (type: string) => {
+    switch (type) {
+      case 'feature':
+        return t('whatsNew.type.feature');
+      case 'ui':
+        return t('whatsNew.type.ui');
+      case 'security':
+        return t('whatsNew.type.security');
+      case 'fix':
+        return t('whatsNew.type.fix');
+      default:
+        return t('whatsNew.type.other');
+    }
+  };
 
-  return createPortal(
-    <AnimatePresence>
-      <div 
-        id="whats-new-modal-overlay"
-        data-enterprise-modal="true"
-        onClick={(e) => {
-          if (e.target === e.currentTarget) handleDismiss();
-        }}
-        className="fixed inset-0 z-[99999] flex items-center justify-center p-3 sm:p-5 bg-slate-950/60 backdrop-blur-md animate-in fade-in"
-      >
-        <motion.div
-          initial={{ opacity: 0, scale: 0.96, y: 10 }}
-          animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 0, scale: 0.97, y: 8 }}
-          transition={{ duration: 0.16, ease: "easeOut" }}
-          onClick={(e) => e.stopPropagation()}
-          className="relative w-full max-w-4xl bg-card border border-border shadow-[var(--shadow-modal)] rounded-2xl overflow-hidden flex flex-col max-h-[92vh] text-card-foreground"
-        >
-          {/* Top Banner */}
-          <div className="modal-header relative p-5 sm:p-6 pb-4 bg-slate-900 dark:bg-slate-950 text-white border-b border-slate-800 overflow-hidden select-none">
+  return (
+    <EnterpriseModal
+      isOpen={isOpen}
+      onClose={handleDismiss}
+      size="2xl"
+      className="max-w-3xl"
+      title={t('whatsNew.title')}
+      subtitle={t('whatsNew.subtitle', { version: LATEST_VERSION })}
+      icon={<Sparkles className="w-4 h-4 text-primary" />}
+      bodyClassName="p-0 flex flex-col min-h-0 overflow-hidden"
+      headerExtra={
+        <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 bg-primary/10 text-primary border border-primary/20 rounded-lg text-[10px] font-mono font-bold uppercase tracking-wider">
+          <GitBranch className="w-3 h-3" />
+          <span>{t('whatsNew.releaseTag', { version: LATEST_VERSION })}</span>
+        </div>
+      }
+      footer={
+        <div className="w-full flex flex-wrap items-center justify-between gap-3">
+          <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={dontShowAgain}
+              onChange={(e) => setDontShowAgain(e.target.checked)}
+              className="rounded border-border text-primary focus:ring-primary/20 w-3.5 h-3.5 cursor-pointer"
+            />
+            <span>{t('whatsNew.dontShowAgain')}</span>
+          </label>
 
-            <div className="relative z-10 flex items-start justify-between gap-3">
-              <div className="space-y-1.5 flex-1 min-w-0">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-white/20 backdrop-blur-md text-white border border-white/30 shadow-xs">
-                    <Sparkles className="w-3.5 h-3.5 text-amber-300 animate-pulse" />
-                    {isBn ? "নতুন কি? সংস্করণ পরিবর্তন বিবরণী" : "What's New? Version Updates"}
+          <div className="flex items-center gap-2.5">
+            <Link
+              to="/release-notes"
+              onClick={handleDismiss}
+              className="px-3 py-2 text-xs font-semibold text-muted-foreground hover:text-foreground transition-colors flex items-center gap-1.5"
+            >
+              <span>{t('whatsNew.fullPageView')}</span>
+              <ExternalLink className="w-3 h-3" />
+            </Link>
+            <button
+              type="button"
+              onClick={handleDismiss}
+              className="px-5 py-2 bg-primary text-primary-foreground text-xs font-bold rounded-lg hover:bg-primary/90 transition-colors shadow-xs flex items-center gap-1.5 cursor-pointer"
+            >
+              <Check className="w-3.5 h-3.5" />
+              <span>{t('whatsNew.gotIt')}</span>
+            </button>
+          </div>
+        </div>
+      }
+    >
+      {/* Sticky Tabs + Version Switcher */}
+      <div className="sticky top-0 z-10 border-b border-border bg-card shrink-0">
+        <div className="px-5 sm:px-6 pt-2 flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setActiveTab('whats-new')}
+            className={cn(
+              'px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 border-b-2 transition-colors cursor-pointer',
+              activeTab === 'whats-new'
+                ? 'border-primary text-primary'
+                : 'border-transparent text-muted-foreground hover:text-foreground'
+            )}
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>{t('whatsNew.tabWhatsNew')}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('changelog')}
+            className={cn(
+              'px-3.5 py-2 text-xs font-semibold flex items-center gap-1.5 border-b-2 transition-colors cursor-pointer',
+              activeTab === 'changelog'
+                ? 'border-primary text-primary'
+                : 'border-transparent text-muted-foreground hover:text-foreground'
+            )}
+          >
+            <History className="w-3.5 h-3.5" />
+            <span>{t('whatsNew.tabChangelog')}</span>
+          </button>
+        </div>
+
+        {activeTab === 'whats-new' && (
+          <div className="px-5 sm:px-6 py-2 bg-muted/30 border-t border-border/60 flex items-center gap-2 overflow-x-auto no-scrollbar">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground shrink-0 mr-1">
+              {t('whatsNew.selectVersion')}
+            </span>
+            {RELEASE_NOTES.map((rel) => (
+              <button
+                key={rel.version}
+                type="button"
+                onClick={() => setSelectedVersion(rel.version)}
+                className={cn(
+                  'px-2.5 py-1 rounded-lg text-[11px] font-mono transition-colors shrink-0 border flex items-center gap-1.5 cursor-pointer',
+                  selectedVersion === rel.version
+                    ? 'bg-primary text-primary-foreground border-primary font-bold shadow-xs'
+                    : 'bg-card text-muted-foreground border-border hover:bg-muted'
+                )}
+              >
+                <span>v{rel.version}</span>
+                {rel.version === LATEST_VERSION && (
+                  <span
+                    className={cn(
+                      'text-[9px] px-1 rounded font-bold uppercase',
+                      selectedVersion === rel.version
+                        ? 'bg-primary-foreground/20 text-primary-foreground'
+                        : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                    )}
+                  >
+                    {t('whatsNew.latestBadge')}
                   </span>
-                  
-                  <span className="px-2 py-0.5 rounded-md text-[11px] font-mono font-black bg-white text-indigo-950 shadow-xs">
-                    {activeRelease.version}
+                )}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Scrollable Release Content */}
+      <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-5 no-scrollbar">
+        {activeTab === 'whats-new' ? (
+          <>
+            <div className="pb-4 border-b border-border/60">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                <div className="flex items-center gap-2">
+                  <span className="px-2 py-0.5 bg-primary/10 text-primary border border-primary/20 rounded text-[11px] font-mono font-bold">
+                    v{activeRelease.version}
                   </span>
-
-                  {activeRelease.version === LATEST_VERSION && (
-                    <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-400 text-emerald-950 uppercase tracking-wide">
-                      {isBn ? 'বর্তমান সংস্করণ' : 'Current App Version'}
-                    </span>
-                  )}
-
-                  <span className="flex items-center gap-1 text-[11px] text-white/85 font-medium">
-                    <Calendar className="w-3 h-3 text-white/70" />
-                    {isBn ? activeRelease.bnReleaseDate : activeRelease.releaseDate}
+                  <span className="text-[11px] text-muted-foreground flex items-center gap-1 font-mono">
+                    <Calendar className="w-3 h-3" />
+                    {language === 'bn' && activeRelease.bnReleaseDate
+                      ? activeRelease.bnReleaseDate
+                      : activeRelease.releaseDate}
                   </span>
                 </div>
+                {activeRelease.version === LATEST_VERSION && (
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
+                    {t('whatsNew.currentRelease')}
+                  </span>
+                )}
+              </div>
+              <h3 className="text-base sm:text-lg font-bold text-foreground">
+                {language === 'bn' && activeRelease.bnTitle
+                  ? activeRelease.bnTitle
+                  : activeRelease.title}
+              </h3>
+              <p className="text-xs sm:text-sm text-muted-foreground mt-1 leading-relaxed">
+                {language === 'bn' && activeRelease.bnSummary
+                  ? activeRelease.bnSummary
+                  : activeRelease.summary}
+              </p>
+            </div>
 
-                <h2 className="text-base sm:text-lg font-black tracking-tight text-white pt-1 leading-snug">
-                  {isBn ? activeRelease.bnTitle : activeRelease.title}
-                </h2>
-                <p className="text-xs text-white/90 leading-relaxed max-w-xl line-clamp-2">
-                  {isBn ? activeRelease.bnSummary : activeRelease.summary}
-                </p>
-
-                {/* Direct Version Comparison Callout */}
-                <div className="mt-2.5 p-2 rounded-xl bg-black/25 border border-white/20 backdrop-blur-xs flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <div className="flex items-center gap-1.5 font-bold text-amber-300">
-                      <span className="text-[10px] uppercase tracking-wider text-white/70 font-semibold">{isBn ? 'টার্গেট ভার্সন:' : 'Version:'}</span>
-                      <span className="font-mono bg-amber-400/20 px-1.5 py-0.5 rounded border border-amber-400/30 text-white font-black">{activeRelease.version}</span>
+            <div className="space-y-3">
+              {activeChanges.map((item, idx) => (
+                <div
+                  key={item.id || idx}
+                  className="p-3.5 rounded-xl bg-muted/25 border border-border/70 hover:border-border transition-colors flex gap-3 items-start"
+                >
+                  <div className="p-2 rounded-lg bg-card border border-border shrink-0">
+                    {getTypeIcon(item.type)}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap mb-1">
+                      <span className="text-xs sm:text-sm font-bold text-foreground">
+                        {language === 'bn' && item.bnTitle ? item.bnTitle : item.title}
+                      </span>
+                      <span
+                        className={cn(
+                          'text-[9px] font-bold uppercase px-1.5 py-0.5 rounded border tracking-wider',
+                          getTypeBadgeClass(item.type)
+                        )}
+                      >
+                        {getTypeLabel(item.type)}
+                      </span>
                     </div>
-                    {previousRelease && (
-                      <>
-                        <ArrowRight className="w-3 h-3 text-white/60 shrink-0" />
-                        <div className="flex items-center gap-1 text-white/90">
-                          <span className="text-[10px] uppercase tracking-wider text-white/70 font-semibold">{isBn ? 'তুলনা (পূর্বের):' : 'vs Previous:'}</span>
-                          <span className="font-mono bg-white/10 px-1.5 py-0.5 rounded border border-white/20">{previousRelease.version}</span>
-                        </div>
-                      </>
+                    <p className="text-xs text-muted-foreground leading-relaxed">
+                      {language === 'bn' && item.bnDescription
+                        ? item.bnDescription
+                        : item.description}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </>
+        ) : (
+          <div className="space-y-5">
+            {RELEASE_NOTES.map((rel) => (
+              <div
+                key={rel.version}
+                className="relative pl-6 border-l-2 border-border pb-4 last:pb-0"
+              >
+                <div
+                  className={cn(
+                    'absolute -left-[9px] top-0.5 w-4 h-4 rounded-full border-2 bg-card flex items-center justify-center',
+                    rel.version === LATEST_VERSION ? 'border-primary' : 'border-muted-foreground'
+                  )}
+                >
+                  <div
+                    className={cn(
+                      'w-1.5 h-1.5 rounded-full',
+                      rel.version === LATEST_VERSION ? 'bg-primary' : 'bg-muted-foreground'
+                    )}
+                  />
+                </div>
+
+                <div className="flex items-center justify-between flex-wrap gap-2 mb-1.5">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-mono font-bold text-foreground">v{rel.version}</span>
+                    <span className="text-[11px] font-mono text-muted-foreground">
+                      {language === 'bn' && rel.bnReleaseDate ? rel.bnReleaseDate : rel.releaseDate}
+                    </span>
+                    {rel.version === LATEST_VERSION && (
+                      <span className="px-1.5 py-0.5 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[9px] font-bold uppercase rounded border border-emerald-500/20">
+                        {t('whatsNew.latestBadge')}
+                      </span>
                     )}
                   </div>
-                  <div className="flex items-center gap-2 text-[11px] text-white/90 font-medium">
-                    <span className="inline-flex items-center gap-1 text-emerald-300 font-bold">
-                      <PlusCircle className="w-3 h-3" /> {totalNew} {isBn ? 'নতুন ফিচার' : 'New'}
-                    </span>
-                    <span>•</span>
-                    <span className="inline-flex items-center gap-1 text-amber-300 font-bold">
-                      <Zap className="w-3 h-3" /> {totalImp} {isBn ? 'উন্নতি' : 'Imp'}
-                    </span>
-                    <span>•</span>
-                    <span className="inline-flex items-center gap-1 text-blue-300 font-bold">
-                      <Wrench className="w-3 h-3" /> {totalFix} {isBn ? 'ফিক্স' : 'Fixes'}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={handleDismiss}
-                className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 active:bg-white/30 text-white transition-colors border border-white/20 shrink-0"
-                title={isBn ? 'বন্ধ করুন' : 'Dismiss'}
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Version Switcher Bar (History Timeline) */}
-            <div className="mt-3 pt-2.5 border-t border-white/15 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
-              <div className="flex items-center gap-1.5 shrink-0">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-white/75 flex items-center gap-1 mr-1">
-                  <History className="w-3 h-3 text-amber-300" />
-                  {isBn ? 'রিসেন্ট ভার্সন হিস্ট্রি:' : 'Recent Releases:'}
-                </span>
-                {RELEASE_NOTES.slice(0, 4).map((rel) => {
-                  const isSel = rel.version === selectedVersion;
-                  return (
-                    <button
-                      key={rel.version}
-                      type="button"
-                      onClick={() => {
-                        setSelectedVersion(rel.version);
-                        setActiveTab('all');
-                      }}
-                      className={cn(
-                        "px-2 py-0.5 rounded-md text-[10px] font-mono font-bold transition-all shrink-0 flex items-center gap-1",
-                        isSel
-                          ? "bg-white text-indigo-950 shadow-xs ring-2 ring-white/60 font-black"
-                          : "bg-white/15 text-white hover:bg-white/25 border border-white/20"
-                      )}
-                    >
-                      <span>{rel.version}</span>
-                      {rel.version === LATEST_VERSION && (
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <button
-                type="button"
-                onClick={handleViewAllHistory}
-                className="text-[10px] font-bold text-white/85 hover:text-white underline underline-offset-2 shrink-0 flex items-center gap-0.5 ml-2"
-              >
-                <span>{isBn ? 'সব রিলিজ দেখুন' : 'Full Release Notes'}</span>
-                <ChevronRight className="w-3 h-3" />
-              </button>
-            </div>
-
-            {/* Filter Tabs */}
-            <div className="flex items-center gap-1.5 mt-3 overflow-x-auto no-scrollbar pt-1">
-              <button
-                type="button"
-                onClick={() => setActiveTab('all')}
-                className={cn(
-                  "px-3 py-1 rounded-lg text-xs font-bold transition-all whitespace-nowrap flex items-center gap-1.5",
-                  activeTab === 'all'
-                    ? "bg-white text-indigo-900 shadow-md"
-                    : "bg-white/15 text-white hover:bg-white/25"
-                )}
-              >
-                <span>{isBn ? 'সব পরিবর্তন' : 'All Changes'}</span>
-                <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-black/15 font-mono">
-                  {totalNew + totalImp + totalFix}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveTab('new')}
-                className={cn(
-                  "px-3 py-1 rounded-lg text-xs font-bold transition-all whitespace-nowrap flex items-center gap-1.5",
-                  activeTab === 'new'
-                    ? "bg-white text-indigo-900 shadow-md"
-                    : "bg-white/15 text-white hover:bg-white/25"
-                )}
-              >
-                <PlusCircle className="w-3.5 h-3.5 text-emerald-400" />
-                <span>{isBn ? 'নতুন ফিচার' : 'New Features'}</span>
-                <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-emerald-700/50 font-mono">
-                  {totalNew}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveTab('improvements')}
-                className={cn(
-                  "px-3 py-1 rounded-lg text-xs font-bold transition-all whitespace-nowrap flex items-center gap-1.5",
-                  activeTab === 'improvements'
-                    ? "bg-white text-indigo-900 shadow-md"
-                    : "bg-white/15 text-white hover:bg-white/25"
-                )}
-              >
-                <Zap className="w-3.5 h-3.5 text-amber-300" />
-                <span>{isBn ? 'উন্নতি ও পরিমার্জন' : 'Improvements'}</span>
-                <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-amber-700/50 font-mono">
-                  {totalImp}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveTab('fixes')}
-                className={cn(
-                  "px-3 py-1 rounded-lg text-xs font-bold transition-all whitespace-nowrap flex items-center gap-1.5",
-                  activeTab === 'fixes'
-                    ? "bg-white text-indigo-900 shadow-md"
-                    : "bg-white/15 text-white hover:bg-white/25"
-                )}
-              >
-                <Wrench className="w-3.5 h-3.5 text-blue-300" />
-                <span>{isBn ? 'বাগ ফিক্স' : 'Bug Fixes'}</span>
-                <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-blue-700/50 font-mono">
-                  {totalFix}
-                </span>
-              </button>
-            </div>
-          </div>
-
-          {/* Scrollable Content Items */}
-          <div className="p-5 sm:p-6 overflow-y-auto max-h-[46vh] space-y-4 no-scrollbar">
-            {/* New Features Section */}
-            {(activeTab === 'all' || activeTab === 'new') && activeRelease.newFeatures.length > 0 && (
-              <div className="space-y-2.5">
-                <div className="flex items-center gap-2">
-                  <div className="w-6 h-6 rounded-md bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center font-bold">
-                    <PlusCircle className="w-4 h-4" />
-                  </div>
-                  <h4 className="text-xs uppercase font-black tracking-wider text-emerald-700 dark:text-emerald-400">
-                    {isBn ? 'নতুন সংযোজিত ফিচারসমূহ (New Features)' : 'New Features Added'}
-                  </h4>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedVersion(rel.version);
+                      setActiveTab('whats-new');
+                    }}
+                    className="text-[11px] text-primary hover:underline flex items-center gap-1 font-semibold cursor-pointer"
+                  >
+                    <span>{t('whatsNew.viewDetails')}</span>
+                    <ChevronRight className="w-3 h-3" />
+                  </button>
                 </div>
 
-                <div className="grid gap-2.5">
-                  {activeRelease.newFeatures.map((item) => (
-                    <div
-                      key={item.id}
-                      className="p-3.5 bg-muted/40 border border-border/80 rounded-xl hover:border-emerald-500/40 transition-colors space-y-1.5 group"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span className="px-1.5 py-0.5 rounded text-[9px] font-black uppercase tracking-wider bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20">
-                            {item.badge || 'NEW'}
-                          </span>
-                          <h5 className="text-xs font-bold text-foreground">
-                            {isBn ? item.bnTitle : item.title}
-                          </h5>
-                        </div>
-                        {item.module && (
-                          <span className="text-[10px] text-muted-foreground font-mono shrink-0">
-                            {item.module}
-                          </span>
-                        )}
+                <h4 className="text-xs sm:text-sm font-bold text-foreground mb-1">
+                  {language === 'bn' && rel.bnTitle ? rel.bnTitle : rel.title}
+                </h4>
+                <p className="text-xs text-muted-foreground mb-3">
+                  {language === 'bn' && rel.bnSummary ? rel.bnSummary : rel.summary}
+                </p>
+
+                <div className="space-y-1.5 bg-muted/30 p-3 rounded-xl border border-border/60">
+                  {getReleaseChanges(rel).map((c, cIdx) => (
+                    <div key={c.id || cIdx} className="flex items-start gap-2 text-xs">
+                      <ArrowUpCircle className="w-3.5 h-3.5 text-primary/70 shrink-0 mt-0.5" />
+                      <div className="flex-1 min-w-0">
+                        <span className="font-semibold text-foreground">
+                          {language === 'bn' && c.bnTitle ? c.bnTitle : c.title}:
+                        </span>{' '}
+                        <span className="text-muted-foreground">
+                          {language === 'bn' && c.bnDescription ? c.bnDescription : c.description}
+                        </span>
                       </div>
-                      <p className="text-[11px] leading-relaxed text-muted-foreground">
-                        {isBn ? item.bnDescription : item.description}
-                      </p>
                     </div>
                   ))}
                 </div>
               </div>
-            )}
-
-            {/* Improvements Section */}
-            {(activeTab === 'all' || activeTab === 'improvements') && activeRelease.improvements.length > 0 && (
-              <div className="space-y-2.5 pt-2">
-                <div className="flex items-center gap-2">
-                  <div className="w-6 h-6 rounded-md bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center font-bold">
-                    <Zap className="w-4 h-4" />
-                  </div>
-                  <h4 className="text-xs uppercase font-black tracking-wider text-amber-700 dark:text-amber-400">
-                    {isBn ? 'সিস্টেম পরিমার্জন ও কার্যক্ষমতা বৃদ্ধি (Improvements)' : 'System Improvements'}
-                  </h4>
-                </div>
-
-                <div className="grid gap-2.5">
-                  {activeRelease.improvements.map((item) => (
-                    <div
-                      key={item.id}
-                      className="p-3.5 bg-muted/40 border border-border/80 rounded-xl hover:border-amber-500/40 transition-colors space-y-1.5 group"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <h5 className="text-xs font-bold text-foreground">
-                          {isBn ? item.bnTitle : item.title}
-                        </h5>
-                        {item.module && (
-                          <span className="text-[10px] text-muted-foreground font-mono shrink-0">
-                            {item.module}
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-[11px] leading-relaxed text-muted-foreground">
-                        {isBn ? item.bnDescription : item.description}
-                      </p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Bug Fixes Section */}
-            {(activeTab === 'all' || activeTab === 'fixes') && activeRelease.bugFixes.length > 0 && (
-              <div className="space-y-2.5 pt-2">
-                <div className="flex items-center gap-2">
-                  <div className="w-6 h-6 rounded-md bg-blue-500/15 text-blue-600 dark:text-blue-400 flex items-center justify-center font-bold">
-                    <Wrench className="w-4 h-4" />
-                  </div>
-                  <h4 className="text-xs uppercase font-black tracking-wider text-blue-700 dark:text-blue-400">
-                    {isBn ? 'বাগ ও ত্রুটি সমাধান (Bug Fixes)' : 'Bug Fixes & Patches'}
-                  </h4>
-                </div>
-
-                <div className="grid gap-2.5">
-                  {activeRelease.bugFixes.map((item) => (
-                    <div
-                      key={item.id}
-                      className="p-3.5 bg-muted/40 border border-border/80 rounded-xl hover:border-blue-500/40 transition-colors space-y-1.5 group"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <CheckCircle2 className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
-                          <h5 className="text-xs font-bold text-foreground">
-                            {isBn ? item.bnTitle : item.title}
-                          </h5>
-                        </div>
-                        {item.module && (
-                          <span className="text-[10px] text-muted-foreground font-mono shrink-0">
-                            {item.module}
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-[11px] leading-relaxed text-muted-foreground">
-                        {isBn ? item.bnDescription : item.description}
-                      </p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
+            ))}
           </div>
-
-          {/* Footer Controls */}
-          <div className="p-4 bg-muted/50 border-t border-border flex flex-col sm:flex-row items-center justify-between gap-3">
-            <label className="flex items-center gap-2 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={dontShowAgain}
-                onChange={(e) => setDontShowAgain(e.target.checked)}
-                className="w-4 h-4 rounded border-border text-blue-600 focus:ring-blue-500 focus:ring-offset-0 bg-background cursor-pointer"
-              />
-              <span className="text-xs text-muted-foreground">
-                {isBn ? 'এই সংস্করণের জন্য আর স্বয়ংক্রিয় দেখাবেন না' : "Don't show automatically for this version"}
-              </span>
-            </label>
-
-            <div className="flex items-center gap-2.5 w-full sm:w-auto justify-end flex-wrap">
-              <button
-                type="button"
-                onClick={handleViewAllHistory}
-                className="inline-flex items-center gap-1 px-3 py-2 text-xs font-bold text-muted-foreground hover:text-foreground hover:bg-muted rounded-xl transition-colors border border-border/60"
-              >
-                <History className="w-3.5 h-3.5 text-blue-600" />
-                <span>{isBn ? 'সম্পূর্ণ রিলিজ নোটস' : 'All Releases Page'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  handleDismiss();
-                  navigate('/business-intelligence');
-                }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg shadow-xs transition-colors cursor-pointer"
-                title={isBn ? 'নতুন ফিচার ঘুরে দেখুন' : 'Take a feature tour'}
-              >
-                <Sparkles className="w-3.5 h-3.5 text-amber-200" />
-                <span>{isBn ? 'নতুন ফিচার ট্যুর (Take a Tour)' : 'Take a Tour'}</span>
-                <ChevronRight className="w-3.5 h-3.5" />
-              </button>
-
-              <button
-                type="button"
-                onClick={handleDismiss}
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-primary hover:opacity-90 text-primary-foreground text-xs font-bold rounded-lg shadow-xs transition-all cursor-pointer"
-              >
-                <span>{isBn ? 'ঠিক আছে, বুঝেছি' : 'Got it, Close'}</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-        </motion.div>
+        )}
       </div>
-    </AnimatePresence>,
-    document.body
+    </EnterpriseModal>
   );
-}
+};
+
+export default WhatsNewModal;

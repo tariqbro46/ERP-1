@@ -19,7 +19,7 @@ import {
 import { SkeletonLoader } from './SkeletonLoader';
 import { erpService } from '../services/erpService';
 import { useAuth } from '../contexts/AuthContext';
-import { cn, formatNumber } from '../lib/utils';
+import { cn, formatNumber, parseEntryDate, getMovementType } from '../lib/utils';
 import { useSettings } from '../contexts/SettingsContext';
 import { useLanguage } from '../contexts/LanguageContext';
 import { buildReportPrintHtml, executePrint, formatPrintedAmount } from '../utils/printUtils';
@@ -31,6 +31,7 @@ import { useNavigate } from 'react-router-dom';
 import { EditableHeader } from './EditableHeader';
 import { DateInput } from './DateInput';
 import { soundService } from '../services/soundService';
+import { TrialBalanceWorkbench } from './reports/TrialBalanceWorkbench';
 
 interface LedgerItem {
   id: string;
@@ -86,9 +87,12 @@ const PRIMARY_GROUP_ORDER = [
 export function TrialBalance() {
   const navigate = useNavigate();
   const { user, company } = useAuth();
-  const { language, t } = useLanguage();
-  const isBn = language === 'bn';
+  const { t } = useLanguage();
   const settings = useSettings();
+  const isWorkbenchMode =
+    settings.reportsPageUiStyle !== 'classic' &&
+    settings.reportsPageUiStyle !== 'modern' &&
+    settings.reportsPageUiStyle !== 'grid';
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -96,10 +100,27 @@ export function TrialBalance() {
   const [rawGroups, setRawGroups] = useState<any[]>([]);
   const [vouchers, setVouchers] = useState<any[]>([]);
   const [stockItems, setStockItems] = useState<any[]>([]);
+  const [stripeView, setStripeView] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('wb_stripe_trial_balance') === 'true';
+    } catch {
+      return false;
+    }
+  });
 
-  // Format mode: 'condensed' (Screenshot 1) vs 'detailed' (Screenshot 2)
+  const toggleStripeView = () => {
+    setStripeView((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('wb_stripe_trial_balance', String(next));
+      } catch {}
+      return next;
+    });
+  };
+
+  // Format mode: 'condensed' vs 'detailed'
   const [viewFormat, setViewFormat] = useState<'condensed' | 'detailed'>('condensed');
-  
+
   // Collapse state for primary groups and subgroups
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [expandedSubgroups, setExpandedSubgroups] = useState<Record<string, boolean>>({});
@@ -353,17 +374,99 @@ export function TrialBalance() {
       const hasStockLedger = currentAssetsGroup.subgroups.some(s => s.name.toLowerCase().includes('stock')) ||
                              currentAssetsGroup.directLedgers.some(l => l.name.toLowerCase().includes('stock'));
       
-      if (!hasStockLedger) {
-        const totalStockValue = stockItems.reduce((sum, item) => {
-          const qty = Number(item.opening_stock ?? item.current_stock ?? 0);
-          const rate = Number(item.avg_cost ?? item.purchase_price ?? item.rate ?? 0);
-          return sum + (qty * rate);
-        }, 0);
+      if (!hasStockLedger && user?.companyId) {
+        const cachedInvEntries = erpService.getCachedCollectionSnapshot('inventory_entries', user.companyId);
+        const cachedVouchers = erpService.getCachedCollectionSnapshot('vouchers', user.companyId);
+        const voucherTypeMap = new Map<string, string>();
+        (cachedVouchers || []).forEach((v: any) => {
+          if (v?.id) voucherTypeMap.set(v.id, v.v_type || '');
+        });
+
+        let totalStockValue = 0;
+        const periodStartDate = parseEntryDate(startDate, null);
+
+        if (cachedInvEntries && cachedInvEntries.length > 0) {
+          const itemStates: Record<string, { total: number; godowns: Record<string, number> }> = {};
+          stockItems.forEach((item: any) => {
+            const godowns: Record<string, number> = {};
+            (item.opening_godowns || []).forEach((ag: any) => {
+              if (ag.godown_id) godowns[ag.godown_id] = Number(ag.qty) || 0;
+            });
+            const baseQty =
+              item.opening_qty !== undefined
+                ? Number(item.opening_qty) || 0
+                : Object.values(godowns).reduce((s, q) => s + q, 0);
+            itemStates[item.id] = { total: baseQty, godowns };
+          });
+
+          const preStartEntries = cachedInvEntries
+            .filter((entry: any) => parseEntryDate(entry.date, entry.created_at) < periodStartDate)
+            .sort((a: any, b: any) => {
+              const dA = parseEntryDate(a.date, a.created_at);
+              const dB = parseEntryDate(b.date, b.created_at);
+              if (dA.getTime() !== dB.getTime()) return dA.getTime() - dB.getTime();
+              return (a.created_at?.seconds || 0) - (b.created_at?.seconds || 0);
+            });
+
+          preStartEntries.forEach((entry: any) => {
+            const state = itemStates[entry.item_id];
+            if (!state) return;
+            const enrichedEntry = {
+              ...entry,
+              v_type: entry.v_type || voucherTypeMap.get(entry.voucher_id) || '',
+              m_type: entry.m_type || entry.movement_type || entry.entry_type || '',
+            };
+            const qty = (Number(enrichedEntry.qty) || 0) + (Number(enrichedEntry.free_qty) || 0);
+            const mType = getMovementType(enrichedEntry);
+            const isPhysical =
+              enrichedEntry.v_type?.toLowerCase() === 'physical stock' ||
+              !!enrichedEntry.is_physical_snapshot;
+            const gId = enrichedEntry.godown_id;
+
+            let adjustment = 0;
+            if (isPhysical) {
+              if (gId) {
+                const oldVal = state.godowns[gId] || 0;
+                adjustment = qty - oldVal;
+                state.godowns[gId] = qty;
+              } else {
+                adjustment = qty - state.total;
+                state.total = qty;
+                Object.keys(state.godowns).forEach((k) => {
+                  state.godowns[k] = 0;
+                });
+              }
+            } else {
+              adjustment = mType === 'inward' ? qty : -qty;
+              if (gId) state.godowns[gId] = (state.godowns[gId] || 0) + adjustment;
+            }
+
+            if (!isPhysical || gId) {
+              state.total += adjustment;
+            }
+          });
+
+          totalStockValue = stockItems.reduce((sum: number, item: any) => {
+            const qty = itemStates[item.id]?.total ?? 0;
+            const rate = Number(item.avg_cost || item.opening_rate || item.purchase_price || item.rate || 0);
+            return sum + Math.max(0, qty * rate);
+          }, 0);
+        } else {
+          totalStockValue = stockItems.reduce((sum: number, item: any) => {
+            const godownSum = Array.isArray(item.opening_godowns)
+              ? item.opening_godowns.reduce((s: number, g: any) => s + (Number(g.qty) || 0), 0)
+              : 0;
+            const qty = Number(item.opening_qty ?? godownSum);
+            const rate = Number(item.opening_rate || item.avg_cost || item.purchase_price || item.rate || 0);
+            const explicitVal = Number(item.opening_value || 0);
+            return sum + (explicitVal > 0 ? explicitVal : qty * rate);
+          }, 0);
+        }
 
         if (totalStockValue > 0) {
           currentAssetsGroup.directLedgers.unshift({
             id: 'virtual_opening_stock',
-            name: 'Opening Stock',
+            name: t('tbWb.openingStock'),
             group_name: 'Current Assets',
             openingBalance: totalStockValue,
             periodDebit: 0,
@@ -397,7 +500,7 @@ export function TrialBalance() {
     });
 
     return activeGroups;
-  }, [computedLedgers, rawGroups, stockItems, search]);
+  }, [computedLedgers, rawGroups, stockItems, search, startDate, user?.companyId, t]);
 
   // Profit & Loss calculation for Trial Balance
   const profitAndLossRow = useMemo(() => {
@@ -430,14 +533,14 @@ export function TrialBalance() {
     const netProfit = totalIncome - totalExpense;
     if (Math.abs(netProfit) > 0.01) {
       return {
-        name: isBn ? 'লাভ ও ক্ষতি হিসাব (Profit & Loss A/c)' : 'Profit & Loss A/c',
+        name: t('tbWb.plAccount'),
         debit: netProfit < 0 ? Math.abs(netProfit) : 0,
         credit: netProfit > 0 ? netProfit : 0
       };
     }
 
     return null;
-  }, [computedLedgers, trialBalanceTree, isBn]);
+  }, [computedLedgers, trialBalanceTree, t]);
 
   // Difference in opening balances calculation to ensure 100% Grand Total balancing
   const totalsAndDiff = useMemo(() => {
@@ -752,6 +855,52 @@ export function TrialBalance() {
     });
   };
 
+  const handleOpenLedger = (ledgerId: string) => {
+    if (ledgerId === 'virtual_opening_stock') {
+      navigate(`/reports/stock?from=${startDate}&to=${endDate}`);
+      return;
+    }
+    navigate(`/reports/ledger?ledgerId=${ledgerId}&from=${startDate}&to=${endDate}`);
+  };
+
+  if (isWorkbenchMode) {
+    return (
+      <TrialBalanceWorkbench
+        loading={loading}
+        refreshing={refreshing}
+        startDate={startDate}
+        endDate={endDate}
+        onStartDateChange={setStartDate}
+        onEndDateChange={setEndDate}
+        search={search}
+        onSearchChange={setSearch}
+        viewFormat={viewFormat}
+        onViewFormatChange={(fmt) => {
+          setViewFormat(fmt);
+          soundService.play('click');
+        }}
+        collapsedGroups={collapsedGroups}
+        expandedSubgroups={expandedSubgroups}
+        onToggleGroupCollapse={toggleGroupCollapse}
+        onToggleSubgroupExpand={toggleSubgroupExpand}
+        onExpandAll={expandAll}
+        onCollapseAll={collapseAll}
+        trialBalanceTree={trialBalanceTree}
+        profitAndLossRow={profitAndLossRow}
+        totalsAndDiff={totalsAndDiff}
+        stripeView={stripeView}
+        onToggleStripeView={toggleStripeView}
+        onRefresh={() => fetchData(true)}
+        onPrint={handlePrint}
+        onDownloadPDF={handleDownloadPDF}
+        onDownloadExcel={handleDownloadExcel}
+        onDownloadCSV={handleDownloadCSV}
+        onEmailReport={handleEmailReport}
+        onOpenLedger={handleOpenLedger}
+      />
+    );
+  }
+
   if (loading) {
     return <SkeletonLoader type="table" pageKey="reports" />;
   }
@@ -780,8 +929,8 @@ export function TrialBalance() {
             </button>
             <EditableHeader 
               pageId="trial_balance"
-              defaultTitle={isBn ? 'রেওয়ামিল (Trial Balance)' : 'Trial Balance'}
-              defaultSubtitle={resolveCompanyLegalIdentity(settings, company).companyName || 'Closing Balance Statement'}
+              defaultTitle={t('tbWb.title')}
+              defaultSubtitle={resolveCompanyLegalIdentity(settings, company).companyName || t('tbWb.subtitle')}
             />
           </div>
 
@@ -791,25 +940,25 @@ export function TrialBalance() {
               onClick={() => fetchData(true)}
               disabled={refreshing}
               className="px-2.5 py-1.5 border border-border text-foreground hover:bg-muted text-[11px] font-semibold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer"
-              title={isBn ? 'রিফ্রেশ করুন' : 'Refresh Data'}
+              title={t('wb.refresh')}
             >
               <RefreshCw className={cn("w-3.5 h-3.5", refreshing && "animate-spin text-primary")} />
-              <span className="hidden md:inline">{isBn ? 'রিফ্রেশ' : 'Refresh'}</span>
+              <span className="hidden md:inline">{t('wb.refresh')}</span>
             </button>
 
             <button 
               onClick={handlePrint}
               className="px-2.5 py-1.5 bg-card border border-border text-foreground hover:bg-muted text-[11px] font-semibold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer"
-              title="Print Trial Balance"
+              title={t('wb.print')}
             >
               <Printer className="w-3.5 h-3.5 text-muted-foreground" />
-              <span className="hidden sm:inline">{isBn ? 'প্রিন্ট' : 'Print'}</span>
+              <span className="hidden sm:inline">{t('common.print')}</span>
             </button>
 
             <button 
               onClick={handleDownloadExcel}
               className="px-2.5 py-1.5 bg-emerald-600 text-white hover:bg-emerald-700 text-[11px] font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer"
-              title="Export Genuine Excel (.xlsx)"
+              title={t('wb.exportExcel')}
             >
               <FileSpreadsheet className="w-3.5 h-3.5" />
               <span>EXCEL</span>
@@ -818,7 +967,7 @@ export function TrialBalance() {
             <button 
               onClick={handleDownloadCSV}
               className="px-2.5 py-1.5 bg-card border border-border text-foreground hover:bg-muted text-[11px] font-semibold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer"
-              title="Download CSV"
+              title={t('ledgerWb.exportCsv')}
             >
               <Download className="w-3.5 h-3.5 text-muted-foreground" />
               <span>CSV</span>
@@ -827,7 +976,7 @@ export function TrialBalance() {
             <button 
               onClick={handleDownloadPDF}
               className="px-3 py-1.5 bg-primary text-primary-foreground hover:opacity-90 text-[11px] font-bold rounded-lg flex items-center gap-1.5 shadow-xs transition-all cursor-pointer"
-              title="Print to PDF"
+              title={t('wb.printPdf')}
             >
               <Download className="w-3.5 h-3.5" />
               <span>PDF</span>
@@ -836,10 +985,10 @@ export function TrialBalance() {
             <button 
               onClick={handleEmailReport}
               className="px-2.5 py-1.5 bg-card border border-border text-foreground hover:bg-muted text-[11px] font-semibold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer"
-              title="Share via Email"
+              title={t('wb.emailReport')}
             >
               <Mail className="w-3.5 h-3.5 text-muted-foreground" />
-              <span className="hidden sm:inline">{isBn ? 'ইমেইল' : 'Email'}</span>
+              <span className="hidden sm:inline">{t('common.email')}</span>
             </button>
           </div>
         </div>
@@ -861,9 +1010,8 @@ export function TrialBalance() {
                     ? "bg-primary text-primary-foreground shadow-xs"
                     : "text-muted-foreground hover:text-foreground"
                 )}
-                title="Condensed View (Primary Groups only)"
               >
-                <span>{isBn ? 'সংক্ষিপ্ত ফরম্যাট' : 'Condensed Format'}</span>
+                <span>{t('tbWb.condensed')}</span>
               </button>
 
               <button
@@ -878,26 +1026,23 @@ export function TrialBalance() {
                     ? "bg-primary text-primary-foreground shadow-xs"
                     : "text-muted-foreground hover:text-foreground"
                 )}
-                title="Detailed View (Subgroups & Ledgers expanded)"
               >
-                <span>{isBn ? 'বিস্তারিত ফরম্যাট' : 'Detailed Format'}</span>
+                <span>{t('tbWb.detailed')}</span>
               </button>
             </div>
 
             <button
               onClick={expandAll}
               className="px-2 py-1 border border-border text-muted-foreground hover:text-foreground text-[10px] font-bold uppercase rounded transition-colors cursor-pointer"
-              title={isBn ? 'সব প্রসারিত করুন' : 'Expand All'}
             >
-              {isBn ? 'সব প্রসারিত' : 'Expand All'}
+              {t('tbWb.expandAll')}
             </button>
 
             <button
               onClick={collapseAll}
               className="px-2 py-1 border border-border text-muted-foreground hover:text-foreground text-[10px] font-bold uppercase rounded transition-colors cursor-pointer"
-              title={isBn ? 'সব সংকুচিত করুন' : 'Collapse All'}
             >
-              {isBn ? 'সব সংকুচিত' : 'Collapse All'}
+              {t('tbWb.collapseAll')}
             </button>
           </div>
 
@@ -922,7 +1067,7 @@ export function TrialBalance() {
               <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
               <input
                 type="text"
-                placeholder={isBn ? 'হিসাব বা গ্রুপ খুঁজুন...' : 'Search accounts or groups...'}
+                placeholder={t('tbWb.searchPlaceholder')}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 className="w-full bg-card border border-border text-foreground pl-8 pr-6 py-1 text-[11px] outline-none focus:border-primary focus:ring-2 focus:ring-primary/15 transition-colors rounded-lg placeholder:text-muted-foreground"
@@ -949,31 +1094,27 @@ export function TrialBalance() {
               <tr className="border-b border-border text-[10px] uppercase tracking-widest text-muted-foreground">
                 <th 
                   rowSpan={2} 
-                  className="px-4 py-2.5 font-bold border-r border-border text-foreground"
-                  style={{ verticalAlign: 'middle' }}
+                  className="px-4 py-2.5 font-bold border-r border-border text-foreground align-middle"
                 >
-                  {isBn ? 'হিসাবের বিবরণ (Particulars)' : 'Particulars'}
+                  {t('tbWb.particulars')}
                 </th>
                 <th 
                   colSpan={2} 
-                  className="px-4 py-1.5 font-bold text-center border-b border-border text-foreground"
-                  style={{ verticalAlign: 'middle' }}
+                  className="px-4 py-1.5 font-bold text-center border-b border-border text-foreground align-middle"
                 >
-                  {isBn ? 'ক্লোজিং ব্যালেন্স (Closing Balance)' : 'Closing Balance'}
+                  {t('tbWb.closingBalance')}
                 </th>
               </tr>
               <tr className="border-b border-border text-[10px] uppercase tracking-wider text-muted-foreground">
                 <th 
-                  className="px-4 py-2 font-bold text-right w-44 md:w-56 border-r border-border text-foreground"
-                  style={{ verticalAlign: 'middle' }}
+                  className="px-4 py-2 font-bold text-right w-44 md:w-56 border-r border-border text-foreground align-middle"
                 >
-                  {isBn ? 'ডেবিট (Debit)' : 'Debit'}
+                  {t('tbWb.debit')}
                 </th>
                 <th 
-                  className="px-4 py-2 font-bold text-right w-44 md:w-56 text-foreground"
-                  style={{ verticalAlign: 'middle' }}
+                  className="px-4 py-2 font-bold text-right w-44 md:w-56 text-foreground align-middle"
                 >
-                  {isBn ? 'ক্রেডিট (Credit)' : 'Credit'}
+                  {t('tbWb.credit')}
                 </th>
               </tr>
             </thead>
@@ -982,19 +1123,19 @@ export function TrialBalance() {
             <tbody className="divide-y divide-border/40">
               {trialBalanceTree.length === 0 ? (
                 <tr>
-                  <td colSpan={3} className="px-6 py-16 text-center text-muted-foreground uppercase tracking-widest text-[11px]" style={{ verticalAlign: 'middle' }}>
-                    {isBn ? 'কোনো লেনদেন বা ব্যালেন্স পাওয়া যায়নি' : 'No records or balances found for selected period'}
+                  <td colSpan={3} className="px-6 py-16 text-center text-muted-foreground uppercase tracking-widest text-[11px] align-middle">
+                    {t('tbWb.noRecords')}
                   </td>
                 </tr>
               ) : (
                 trialBalanceTree.map(group => {
                   const isGroupCollapsed = viewFormat === 'condensed' 
-                    ? !collapsedGroups[group.name] // in condensed, collapsed by default unless user opened
-                    : collapsedGroups[group.name] === true; // in detailed, open by default unless user closed
+                    ? !collapsedGroups[group.name]
+                    : collapsedGroups[group.name] === true;
 
                   return (
                     <React.Fragment key={group.id}>
-                      {/* 1. Primary Group Header Row (Screenshot 1 & 2 bold row with subtle grey bg) */}
+                      {/* 1. Primary Group Header Row */}
                       <tr 
                         onClick={() => toggleGroupCollapse(group.name)}
                         className={cn(
@@ -1002,8 +1143,7 @@ export function TrialBalance() {
                           "bg-muted/40 dark:bg-card hover:bg-muted/70 dark:hover:bg-muted/30 font-bold border-t border-b border-border/80"
                         )}
                       >
-                        {/* Particulars (Primary Group Name) */}
-                        <td className="px-4 py-2.5 text-foreground border-r border-border" style={{ verticalAlign: 'middle' }}>
+                        <td className="px-4 py-2.5 text-foreground border-r border-border align-middle">
                           <div className="flex items-center gap-2">
                             <span className="text-muted-foreground group-hover:text-foreground transition-transform">
                               {isGroupCollapsed ? (
@@ -1018,21 +1158,18 @@ export function TrialBalance() {
                           </div>
                         </td>
 
-                        {/* Debit Total */}
-                        <td className="px-4 py-2.5 text-right font-bold text-foreground tabular-nums border-r border-border" style={{ verticalAlign: 'middle' }}>
+                        <td className="px-4 py-2.5 text-right font-bold text-foreground tabular-nums border-r border-border align-middle">
                           {group.debit > 0 ? formatNumber(group.debit) : ''}
                         </td>
 
-                        {/* Credit Total */}
-                        <td className="px-4 py-2.5 text-right font-bold text-foreground tabular-nums" style={{ verticalAlign: 'middle' }}>
+                        <td className="px-4 py-2.5 text-right font-bold text-foreground tabular-nums align-middle">
                           {group.credit > 0 ? formatNumber(group.credit) : ''}
                         </td>
                       </tr>
 
-                      {/* 2. Subgroups & Direct Ledgers (Expanded in Detailed mode, or when clicked in Condensed mode) */}
+                      {/* 2. Subgroups & Direct Ledgers */}
                       {!isGroupCollapsed && (
                         <>
-                          {/* A. Subgroups (e.g. Sundry Creditors, Sundry Debtors, Bank Accounts, Cash-in-Hand) */}
                           {group.subgroups.map(sub => {
                             const isSubExpanded = !!expandedSubgroups[sub.id];
 
@@ -1042,8 +1179,7 @@ export function TrialBalance() {
                                   onClick={() => toggleSubgroupExpand(sub.id)}
                                   className="hover:bg-muted/30 dark:hover:bg-muted/20 transition-colors group cursor-pointer"
                                 >
-                                  {/* Indented Subgroup Name */}
-                                  <td className="py-2 pr-4 pl-8 text-foreground border-r border-border" style={{ verticalAlign: 'middle' }}>
+                                  <td className="py-2 pr-4 pl-8 text-foreground border-r border-border align-middle">
                                     <div className="flex items-center gap-2">
                                       <span className="text-muted-foreground/70 group-hover:text-foreground">
                                         {isSubExpanded ? (
@@ -1062,25 +1198,22 @@ export function TrialBalance() {
                                     </div>
                                   </td>
 
-                                  {/* Subgroup Debit */}
-                                  <td className="px-4 py-2 text-right font-semibold text-foreground tabular-nums border-r border-border" style={{ verticalAlign: 'middle' }}>
+                                  <td className="px-4 py-2 text-right font-semibold text-foreground tabular-nums border-r border-border align-middle">
                                     {sub.debit > 0 ? formatNumber(sub.debit) : ''}
                                   </td>
 
-                                  {/* Subgroup Credit */}
-                                  <td className="px-4 py-2 text-right font-semibold text-foreground tabular-nums" style={{ verticalAlign: 'middle' }}>
+                                  <td className="px-4 py-2 text-right font-semibold text-foreground tabular-nums align-middle">
                                     {sub.credit > 0 ? formatNumber(sub.credit) : ''}
                                   </td>
                                 </tr>
 
-                                {/* Individual Ledgers under Subgroup (when subgroup expanded) */}
                                 {isSubExpanded && sub.ledgers.map(ledger => (
                                   <tr 
                                     key={ledger.id}
-                                    onClick={() => navigate(`/reports/ledger-statement?ledgerId=${ledger.id}`)}
+                                    onClick={() => handleOpenLedger(ledger.id)}
                                     className="hover:bg-foreground/5 transition-colors group cursor-pointer text-[10.5px]"
                                   >
-                                    <td className="py-1.5 pr-4 pl-14 text-muted-foreground hover:text-primary border-r border-border italic" style={{ verticalAlign: 'middle' }}>
+                                    <td className="py-1.5 pr-4 pl-14 text-muted-foreground hover:text-primary border-r border-border italic align-middle">
                                       <div className="flex items-center justify-between">
                                         <div className="flex items-center gap-2">
                                           <FileText className="w-3 h-3 text-muted-foreground/60 shrink-0" />
@@ -1093,11 +1226,11 @@ export function TrialBalance() {
                                       </div>
                                     </td>
 
-                                    <td className="px-4 py-1.5 text-right font-normal text-muted-foreground group-hover:text-foreground tabular-nums border-r border-border" style={{ verticalAlign: 'middle' }}>
+                                    <td className="px-4 py-1.5 text-right font-normal text-muted-foreground group-hover:text-foreground tabular-nums border-r border-border align-middle">
                                       {ledger.debit > 0 ? formatNumber(ledger.debit) : ''}
                                     </td>
 
-                                    <td className="px-4 py-1.5 text-right font-normal text-muted-foreground group-hover:text-foreground tabular-nums" style={{ verticalAlign: 'middle' }}>
+                                    <td className="px-4 py-1.5 text-right font-normal text-muted-foreground group-hover:text-foreground tabular-nums align-middle">
                                       {ledger.credit > 0 ? formatNumber(ledger.credit) : ''}
                                     </td>
                                   </tr>
@@ -1106,14 +1239,13 @@ export function TrialBalance() {
                             );
                           })}
 
-                          {/* B. Direct Ledgers under Primary Group (e.g. Mess Bills, Sales A/C, Purchase A/C, Expense Heads) */}
                           {group.directLedgers.map(ledger => (
                             <tr 
                               key={ledger.id}
-                              onClick={() => navigate(`/reports/ledger-statement?ledgerId=${ledger.id}`)}
+                              onClick={() => handleOpenLedger(ledger.id)}
                               className="hover:bg-foreground/5 transition-colors group cursor-pointer text-[11px]"
                             >
-                              <td className="py-2 pr-4 pl-8 text-foreground group-hover:text-primary border-r border-border italic font-normal" style={{ verticalAlign: 'middle' }}>
+                              <td className="py-2 pr-4 pl-8 text-foreground group-hover:text-primary border-r border-border italic font-normal align-middle">
                                 <div className="flex items-center justify-between">
                                   <div className="flex items-center gap-2">
                                     <FileText className="w-3 h-3 text-muted-foreground/60 shrink-0" />
@@ -1126,11 +1258,11 @@ export function TrialBalance() {
                                 </div>
                               </td>
 
-                              <td className="px-4 py-2 text-right font-normal text-foreground tabular-nums border-r border-border" style={{ verticalAlign: 'middle' }}>
+                              <td className="px-4 py-2 text-right font-normal text-foreground tabular-nums border-r border-border align-middle">
                                 {ledger.debit > 0 ? formatNumber(ledger.debit) : ''}
                               </td>
 
-                              <td className="px-4 py-2 text-right font-normal text-foreground tabular-nums" style={{ verticalAlign: 'middle' }}>
+                              <td className="px-4 py-2 text-right font-normal text-foreground tabular-nums align-middle">
                                 {ledger.credit > 0 ? formatNumber(ledger.credit) : ''}
                               </td>
                             </tr>
@@ -1142,57 +1274,53 @@ export function TrialBalance() {
                 })
               )}
 
-              {/* 3. Profit & Loss A/c Row (Exact as in 1.jpg & 2.jpg) */}
+              {/* 3. Profit & Loss A/c Row */}
               {profitAndLossRow && (
                 <tr className="border-t border-border font-normal italic text-foreground hover:bg-muted/20">
-                  <td className="px-4 py-2.5 border-r border-border" style={{ verticalAlign: 'middle' }}>
+                  <td className="px-4 py-2.5 border-r border-border align-middle">
                     <div className="flex items-center gap-2">
                       <span className="w-3.5 h-3.5 shrink-0" />
                       <span>{profitAndLossRow.name}</span>
                     </div>
                   </td>
-                  <td className="px-4 py-2.5 text-right tabular-nums border-r border-border" style={{ verticalAlign: 'middle' }}>
+                  <td className="px-4 py-2.5 text-right tabular-nums border-r border-border align-middle">
                     {profitAndLossRow.debit > 0 ? formatNumber(profitAndLossRow.debit) : ''}
                   </td>
-                  <td className="px-4 py-2.5 text-right font-semibold text-foreground tabular-nums" style={{ verticalAlign: 'middle' }}>
+                  <td className="px-4 py-2.5 text-right font-semibold text-foreground tabular-nums align-middle">
                     {profitAndLossRow.credit > 0 ? formatNumber(profitAndLossRow.credit) : ''}
                   </td>
                 </tr>
               )}
 
-              {/* 4. Difference in opening balances Row (Exact as in 1.jpg & 2.jpg) */}
+              {/* 4. Difference in opening balances Row */}
               {totalsAndDiff.hasDiff && (
                 <tr className="border-t border-border font-normal italic text-foreground hover:bg-rose-500/5">
-                  <td className="px-4 py-2.5 border-r border-border text-muted-foreground" style={{ verticalAlign: 'middle' }}>
+                  <td className="px-4 py-2.5 border-r border-border text-muted-foreground align-middle">
                     <div className="flex items-center gap-2">
                       <span className="w-3.5 h-3.5 shrink-0" />
-                      <span>
-                        {isBn ? 'ওপেনিং ব্যালেন্সে পার্থক্য (Difference in opening balances)' : 'Difference in opening balances'}
-                      </span>
+                      <span>{t('tbWb.openingDiff')}</span>
                     </div>
                   </td>
-                  <td className="px-4 py-2.5 text-right text-foreground font-semibold tabular-nums border-r border-border" style={{ verticalAlign: 'middle' }}>
+                  <td className="px-4 py-2.5 text-right text-foreground font-semibold tabular-nums border-r border-border align-middle">
                     {totalsAndDiff.diffDebit > 0 ? formatNumber(totalsAndDiff.diffDebit) : ''}
                   </td>
-                  <td className="px-4 py-2.5 text-right text-foreground font-semibold tabular-nums" style={{ verticalAlign: 'middle' }}>
+                  <td className="px-4 py-2.5 text-right text-foreground font-semibold tabular-nums align-middle">
                     {totalsAndDiff.diffCredit > 0 ? formatNumber(totalsAndDiff.diffCredit) : ''}
                   </td>
                 </tr>
               )}
             </tbody>
 
-            {/* 5. Grand Total Row (Double underline below, matching Screenshot 1 & 2) */}
+            {/* 5. Grand Total Row */}
             <tfoot className="bg-muted/60 dark:bg-card border-t-2 border-b-4 border-double border-foreground/80 font-bold text-foreground">
               <tr>
-                <td className="px-4 py-3 border-r border-border uppercase tracking-widest text-xs" style={{ verticalAlign: 'middle' }}>
-                  <span className="tracking-[0.25em] font-extrabold">
-                    {isBn ? 'সর্বমোট (Grand Total)' : 'G r a n d   T o t a l'}
-                  </span>
+                <td className="px-4 py-3 border-r border-border uppercase tracking-widest text-xs align-middle">
+                  <span className="tracking-widest font-extrabold">{t('tbWb.grandTotal')}</span>
                 </td>
-                <td className="px-4 py-3 text-right text-foreground font-extrabold text-xs tabular-nums border-r border-border" style={{ verticalAlign: 'middle' }}>
+                <td className="px-4 py-3 text-right text-foreground font-extrabold text-xs tabular-nums border-r border-border align-middle">
                   {formatNumber(totalsAndDiff.grandTotalDebit)}
                 </td>
-                <td className="px-4 py-3 text-right text-foreground font-extrabold text-xs tabular-nums" style={{ verticalAlign: 'middle' }}>
+                <td className="px-4 py-3 text-right text-foreground font-extrabold text-xs tabular-nums align-middle">
                   {formatNumber(totalsAndDiff.grandTotalCredit)}
                 </td>
               </tr>

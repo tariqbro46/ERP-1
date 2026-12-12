@@ -1,7 +1,7 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Plus, Trash2, Save, Printer, Loader2, RefreshCw, PlusCircle, Trash, Share2, MessageSquare, Mail, X, Download, Scan, Calendar as CalendarIcon, AlertCircle, AlertTriangle, Settings2, TrendingUp } from 'lucide-react';
-import { cn, formatNumber, formatQuantity } from '../lib/utils';
-import { erpService } from '../services/erpService';
+import { cn, formatNumber, formatQuantity, formatToYMD } from '../lib/utils';
+import { erpService, deduplicateByName } from '../services/erpService';
 import { useAuth } from '../contexts/AuthContext';
 import { useNavigate, useParams, useLocation } from 'react-router-dom';
 import { SearchableSelect } from './SearchableSelect';
@@ -11,6 +11,7 @@ import { QuickItemModal } from './QuickItemModal';
 import { useNotification } from '../contexts/NotificationContext';
 import { useSettings } from '../contexts/SettingsContext';
 import { useLanguage } from '../contexts/LanguageContext';
+import { useCacheSync } from '../hooks/useCacheSync';
 import { printVoucher } from '../utils/printUtils';
 import { pdfService } from '../services/pdfService';
 import { errorService } from '../services/errorService';
@@ -308,10 +309,18 @@ export function VoucherEntry() {
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, [isInventoryEnabled, showNotification]);
-  const [ledgers, setLedgers] = useState<any[]>([]);
-  const [items, setItems] = useState<any[]>([]);
-  const [godowns, setGodowns] = useState<any[]>([]);
-  const [units, setUnits] = useState<any[]>([]);
+  const [ledgers, setLedgers] = useState<any[]>(() =>
+    user?.companyId ? (erpService.getCachedCollectionSnapshot('ledgers', user.companyId) || []) : []
+  );
+  const [items, setItems] = useState<any[]>(() =>
+    user?.companyId ? erpService.getCachedItemsSnapshot(user.companyId) : []
+  );
+  const [godowns, setGodowns] = useState<any[]>(() =>
+    user?.companyId ? deduplicateByName(erpService.getCachedCollectionSnapshot('godowns', user.companyId) || []) : []
+  );
+  const [units, setUnits] = useState<any[]>(() =>
+    user?.companyId ? deduplicateByName(erpService.getCachedCollectionSnapshot('units', user.companyId) || []) : []
+  );
   const [users, setUsers] = useState<any[]>([]);
   const [salespersonId, setSalespersonId] = useState('');
   const [focusedItemId, setFocusedItemId] = useState<string | null>(null);
@@ -438,8 +447,23 @@ export function VoucherEntry() {
   };
 
   // Inventory Entries (Sales/Purchase)
-  const [invEntries, setInvEntries] = useState([
-    { item_id: '', godown_id: '', qty: 0, free_qty: 0, rate: 0, disc_percent: 0, tax_percent: 0, amount: 0, unit: 'pcs', batch_no: '', expiry_date: '', entry_type: 'Inward' }
+  const [invEntries, setInvEntries] = useState<Array<{
+    item_id: string;
+    item_name?: string;
+    isLegacyRow?: boolean;
+    godown_id: string;
+    qty: number;
+    free_qty: number;
+    rate: number;
+    disc_percent: number;
+    tax_percent: number;
+    amount: number;
+    unit: string;
+    batch_no: string;
+    expiry_date: string;
+    entry_type: string;
+  }>>([
+    { item_id: '', item_name: '', isLegacyRow: false, godown_id: '', qty: 0, free_qty: 0, rate: 0, disc_percent: 0, tax_percent: 0, amount: 0, unit: 'pcs', batch_no: '', expiry_date: '', entry_type: 'Inward' }
   ]);
 
   // Stock Journal specific entries
@@ -454,6 +478,43 @@ export function VoucherEntry() {
   const [accEntries, setAccEntries] = useState([
     { ledger_id: '', debit: 0, credit: 0, amount: 0, type: 'Dr' }
   ]);
+
+  // Source production/sales order when converting an order to a Sales Voucher
+  const [sourceOrder, setSourceOrder] = useState<any>(null);
+  const [sourcePo, setSourcePo] = useState<any>(null);
+  const [editSourceVoucher, setEditSourceVoucher] = useState<any>(null);
+  const resolvedEditLedgersRef = useRef(false);
+  const resolvedEditItemsRef = useRef(false);
+  const resolvedEditGodownsRef = useRef(false);
+
+  const resolveOrderItemForVoucher = (item: any, order: any, availableItems: Item[]) => {
+    const rawItemId = item.itemId || '';
+    const rawItemName = item.itemName || '';
+    let resolvedItemId = rawItemId;
+
+    if (order?.isConvertedToFinishGoods) {
+      if (item.finishedItemId) {
+        resolvedItemId = item.finishedItemId;
+      } else {
+        const expectedFinishName = (
+          item.finishedItemName ||
+          (item.printDesign ? `${rawItemName} - ${item.printDesign}` : rawItemName)
+        ).trim().toLowerCase();
+        const finishMatch = availableItems.find(
+          (i) => (i.name || '').trim().toLowerCase() === expectedFinishName
+        );
+        if (finishMatch) {
+          resolvedItemId = finishMatch.id;
+        }
+      }
+    }
+
+    const matchedItem = availableItems.find((i) => i.id === resolvedItemId);
+    return {
+      resolvedItemId,
+      unit: matchedItem?.unit_name || 'pcs'
+    };
+  };
 
   useEffect(() => {
     invEntries.forEach(e => {
@@ -474,51 +535,195 @@ export function VoucherEntry() {
       fetchVoucher();
     } else if (location.state?.orderData) {
       handleOrderConversion(location.state.orderData);
+    } else if (location.state?.purchaseOrderData) {
+      handlePurchaseOrderConversion(location.state.purchaseOrderData);
     }
   }, [id, location.state]);
+
+  const handlePurchaseOrderConversion = (po: any) => {
+    if (!isInventoryEnabled) {
+      showNotification('Inventory features are disabled. Cannot convert PO to Purchase Voucher.', 'error');
+      return;
+    }
+    setSourcePo(po);
+    setVType('Purchase');
+
+    const rawSupplierId = po.supplierId && po.supplierId !== 'custom' ? String(po.supplierId) : '';
+    const matchedLedger = ledgers.find(
+      (l) =>
+        (rawSupplierId && l.id === rawSupplierId) ||
+        (po.supplierName &&
+          (l.name || '').trim().toLowerCase() === String(po.supplierName).trim().toLowerCase())
+    );
+    const resolvedLedgerId = matchedLedger?.id || rawSupplierId || '';
+    setPartyLedgerId(resolvedLedgerId);
+
+    if (po.poNumber) {
+      const customSupplierNote =
+        !resolvedLedgerId && po.supplierName ? ` · Supplier: ${po.supplierName}` : '';
+      setNarration(`Against PO: ${po.poNumber}${customSupplierNote}${po.notes ? ` — ${po.notes}` : ''}`);
+    }
+    const sourceItems = Array.isArray(po.items) ? po.items : [];
+    if (sourceItems.length > 0) {
+      setInvEntries(
+        sourceItems.map((it: any) => {
+          const matchedItem = items.find(
+            (i) =>
+              (it.itemId && i.id === it.itemId) ||
+              (it.itemName &&
+                (i.name || '').trim().toLowerCase() === String(it.itemName).trim().toLowerCase())
+          );
+          const qty = Number(it.qty) || 0;
+          const rate = Number(it.rate) || 0;
+          return {
+            item_id: matchedItem?.id || it.itemId || '',
+            godown_id: '',
+            qty,
+            free_qty: 0,
+            rate,
+            disc_percent: 0,
+            tax_percent: 0,
+            amount: qty * rate,
+            unit: matchedItem?.unit_name || it.unit || 'pcs',
+            batch_no: '',
+            expiry_date: '',
+            entry_type: 'Inward',
+          };
+        })
+      );
+    }
+  };
 
   const handleOrderConversion = (order: any) => {
     if (!isInventoryEnabled) {
       showNotification('Inventory features are disabled. Cannot convert order to Sales Voucher.', 'error');
       return;
     }
+    setSourceOrder(order);
     setVType('Sales');
     setPartyLedgerId(order.clientId || '');
-    
-    if (order.items && order.items.length > 0) {
-      const newInvEntries = order.items.map((item: any) => ({
-        item_id: item.itemId || '',
+
+    const sourceItems =
+      order.items && order.items.length > 0
+        ? order.items
+        : [
+            {
+              itemId: order.itemId || '',
+              itemName: order.itemName || '',
+              quantity: order.quantity || 0,
+              price: order.price || 0,
+              printDesign: order.printDesign,
+              finishedItemId: order.finishedItemId,
+              finishedItemName: order.finishedItemName
+            }
+          ];
+
+    const newInvEntries = sourceItems.map((item: any) => {
+      const { resolvedItemId, unit } = resolveOrderItemForVoucher(item, order, items);
+      const qty = Number(item.quantity) || 0;
+      const rate = Number(item.price) || 0;
+      return {
+        item_id: resolvedItemId,
         godown_id: '',
-        qty: item.quantity || 0,
+        qty,
         free_qty: 0,
-        rate: item.price || 0,
+        rate,
         disc_percent: 0,
         tax_percent: 0,
-        amount: (item.quantity || 0) * (item.price || 0),
-        unit: 'pcs',
+        amount: qty * rate,
+        unit,
         batch_no: '',
         expiry_date: '',
-        entry_type: vType === 'Sales' ? 'Outward' : 'Inward'
-      }));
-      setInvEntries(newInvEntries);
-    } else {
-      // Legacy order support
-      setInvEntries([{
-        item_id: order.itemId || '',
-        godown_id: '',
-        qty: order.quantity || 0,
-        free_qty: 0,
-        rate: order.price || 0,
-        disc_percent: 0,
-        tax_percent: 0,
-        amount: (order.quantity || 0) * (order.price || 0),
-        unit: 'pcs',
-        batch_no: '',
-        expiry_date: '',
-        entry_type: vType === 'Sales' ? 'Outward' : 'Inward'
-      }]);
-    }
+        entry_type: 'Outward'
+      };
+    });
+    setInvEntries(newInvEntries);
   };
+
+  // Once items master list finishes loading, resolve finished-good item IDs/units for converted orders if needed
+  useEffect(() => {
+    if (!sourceOrder || items.length === 0) return;
+    const sourceItems =
+      sourceOrder.items && sourceOrder.items.length > 0
+        ? sourceOrder.items
+        : [
+            {
+              itemId: sourceOrder.itemId || '',
+              itemName: sourceOrder.itemName || '',
+              printDesign: sourceOrder.printDesign,
+              finishedItemId: sourceOrder.finishedItemId,
+              finishedItemName: sourceOrder.finishedItemName
+            }
+          ];
+
+    setInvEntries((prev) => {
+      let changed = false;
+      const next = prev.map((entry, idx) => {
+        const src = sourceItems[idx];
+        if (!src) return entry;
+        const { resolvedItemId, unit } = resolveOrderItemForVoucher(src, sourceOrder, items);
+        if (
+          resolvedItemId &&
+          (entry.item_id === (src.itemId || '') || !entry.item_id) &&
+          (resolvedItemId !== entry.item_id || (unit && entry.unit !== unit))
+        ) {
+          changed = true;
+          return { ...entry, item_id: resolvedItemId, unit };
+        }
+        return entry;
+      });
+      return changed ? next : prev;
+    });
+  }, [items, sourceOrder]);
+
+  // Once items master list finishes loading, resolve item IDs and units for converted Purchase Orders
+  useEffect(() => {
+    if (!sourcePo || items.length === 0) return;
+    const sourceItems = Array.isArray(sourcePo.items) ? sourcePo.items : [];
+    if (sourceItems.length === 0) return;
+
+    setInvEntries((prev) => {
+      let changed = false;
+      const next = prev.map((entry, idx) => {
+        const src = sourceItems[idx];
+        if (!src) return entry;
+        const matchedItem = items.find(
+          (i) =>
+            (src.itemId && i.id === src.itemId) ||
+            (entry.item_id && i.id === entry.item_id) ||
+            (src.itemName &&
+              (i.name || '').trim().toLowerCase() === String(src.itemName).trim().toLowerCase())
+        );
+        if (!matchedItem) return entry;
+        const nextId = matchedItem.id;
+        const nextUnit = matchedItem.unit_name || entry.unit || 'pcs';
+        if (entry.item_id !== nextId || entry.unit !== nextUnit) {
+          changed = true;
+          return { ...entry, item_id: nextId, unit: nextUnit };
+        }
+        return entry;
+      });
+      return changed ? next : prev;
+    });
+  }, [items, sourcePo]);
+
+  // Resolve Purchase Order supplier ledger once ledgers finish loading (never leaving 'custom')
+  useEffect(() => {
+    if (!sourcePo || ledgers.length === 0) return;
+    if (partyLedgerId === 'custom') {
+      setPartyLedgerId('');
+    }
+    const rawId = sourcePo.supplierId && sourcePo.supplierId !== 'custom' ? String(sourcePo.supplierId) : '';
+    const matched = ledgers.find(
+      (l) =>
+        (rawId && l.id === rawId) ||
+        (sourcePo.supplierName &&
+          (l.name || '').trim().toLowerCase() === String(sourcePo.supplierName).trim().toLowerCase())
+    );
+    if (matched && partyLedgerId !== matched.id) {
+      setPartyLedgerId(matched.id);
+    }
+  }, [ledgers, partyLedgerId, sourcePo]);
 
   const handleClearVoucher = () => {
     setVDate(new Date().toISOString().split('T')[0]);
@@ -532,6 +737,8 @@ export function VoucherEntry() {
     setCurrency(baseCurrencySymbol);
     setExchangeRate(1);
     setSalespersonId('');
+    setSourceOrder(null);
+    setSourcePo(null);
     setAccEntries([{ ledger_id: '', debit: 0, credit: 0, amount: 0, type: 'Dr' }]);
     setInvEntries([{ item_id: '', godown_id: '', qty: 0, free_qty: 0, rate: 0, disc_percent: 0, tax_percent: 0, amount: 0, unit: 'pcs', batch_no: '', expiry_date: '', entry_type: vType === 'Sales' ? 'Outward' : 'Inward' }]);
     setIsClearModalOpen(false);
@@ -574,23 +781,104 @@ export function VoucherEntry() {
     }
   }, [vType, isEdit, user?.companyId]);
 
+  const canonicalizeVoucherType = (rawType?: string): string => {
+    const trimmed = String(rawType || 'Sales').trim();
+    const known = [
+      'Sales',
+      'Purchase',
+      'Payment',
+      'Receipt',
+      'Contra',
+      'Journal',
+      'Physical Stock',
+      'Stock Journal',
+      'Delivery Note',
+      'Receipt Note',
+      'Rejection Out',
+      'Rejection In',
+      'Sales Return',
+      'Purchase Return',
+      'Material In',
+      'Material Out',
+      'Credit Note',
+      'Debit Note'
+    ];
+    const matched = known.find((k) => k.toLowerCase() === trimmed.toLowerCase());
+    return matched || trimmed || 'Sales';
+  };
+
+  const getVoucherFallbackItemName = (voucherObj: any, totalRows: number, rowIdx: number): string => {
+    const rawNames = typeof voucherObj?.item_names === 'string' ? voucherObj.item_names.trim() : '';
+    if (!rawNames) return '';
+    if (totalRows <= 1) return rawNames;
+    const parts = rawNames.split(',').map((s: string) => s.trim()).filter(Boolean);
+    if (parts.length === totalRows) {
+      return parts[rowIdx] || '';
+    }
+    return '';
+  };
+
+  const resolveMasterItem = (
+    raw: any,
+    itemList: any[],
+    fallbackVoucherItemName = '',
+    voucherObj: any = null,
+    rowIdx = 0,
+    totalRows = 1
+  ) => {
+    const augmentedRaw = fallbackVoucherItemName && !raw?.item_name && !raw?.itemName
+      ? { ...raw, item_name: fallbackVoucherItemName }
+      : raw;
+    const effectiveItems = itemList.length > 0
+      ? itemList
+      : erpService.getCachedItemsSnapshot(user?.companyId || voucherObj?.companyId);
+    return erpService.resolveInventoryRowWithCache(
+      augmentedRaw,
+      voucherObj,
+      effectiveItems,
+      rowIdx,
+      totalRows,
+      user?.companyId || voucherObj?.companyId
+    );
+  };
+
   async function fetchVoucher() {
+    if (!id) return;
     setLoading(true);
+    resolvedEditLedgersRef.current = false;
+    resolvedEditItemsRef.current = false;
+    resolvedEditGodownsRef.current = false;
     try {
-      const v = await erpService.getVoucherById(id!);
+      const v = await erpService.getVoucherById(id);
       if (!v) {
         showNotification('Voucher not found', 'error');
         navigate('/vouchers');
         return;
       }
-      setVType(v.v_type || 'Sales');
-      setVDate(v.v_date || new Date().toISOString().split('T')[0]);
-      setRefNo(v.v_no || '');
+
+      const resolvedVType = canonicalizeVoucherType(v.v_type || v.type);
+      const resolvedVTypeLower = resolvedVType.toLowerCase();
+      const vInventory: any[] = Array.isArray(v.inventory)
+        ? v.inventory
+        : Array.isArray(v.inventory_entries)
+          ? v.inventory_entries
+          : Array.isArray(v.items)
+            ? v.items
+            : [];
+      const vEntries: any[] = Array.isArray(v.entries)
+        ? v.entries
+        : Array.isArray(v.voucher_entries)
+          ? v.voucher_entries
+          : [];
+
+      setVType(resolvedVType);
+      setVDate(formatToYMD(v.v_date || new Date()));
+      setRefNo(v.v_no || v.reference_no || '');
       setNarration(v.narration || '');
-      setGlobalDiscount(v.discount_amount || 0);
+      setGlobalDiscount(Number(v.discount_amount) || 0);
       setGlobalDiscountType(v.discount_type || 'fixed');
       setCurrency(v.currency || baseCurrencySymbol);
-      setExchangeRate(v.exchange_rate || 1);
+      setExchangeRate(Number(v.exchange_rate) || 1);
       setSalespersonId(v.salesperson_id || '');
       setAutoSerialNo(v.serial_no || v.auto_serial_no || null);
       if (v.bank_details) {
@@ -602,77 +890,433 @@ export function VoucherEntry() {
         });
       }
 
-      const vInventory: any[] = Array.isArray(v.inventory) ? v.inventory : [];
-      const vEntries: any[] = Array.isArray(v.entries) ? v.entries : [];
+      const isInventoryVoucherType = [
+        'sales', 'purchase', 'delivery note', 'receipt note',
+        'rejection out', 'rejection in', 'sales return', 'purchase return',
+        'physical stock', 'material in', 'material out'
+      ].includes(resolvedVTypeLower);
 
-      if (v.v_type === 'Sales' || v.v_type === 'Purchase' || v.v_type === 'Physical Stock') {
-        setPartyLedgerId(v.party_ledger_id || (vEntries.length > 0 ? vEntries[0].ledger_id : ''));
-        setSalesPurchaseLedgerId(v.sales_purchase_ledger_id || (vEntries.length > 1 ? vEntries[1].ledger_id : ''));
-        const inv = vInventory.map((i: any) => ({
-          item_id: i.item_id || '',
-          godown_id: i.godown_id || '',
-          qty: i.physical_qty !== undefined ? i.physical_qty : (i.qty || 0),
-          free_qty: i.free_qty || 0,
-          rate: i.rate || 0,
-          disc_percent: i.discount_percent || 0,
-          tax_percent: i.tax_percent || 0,
-          batch_no: i.batch_no || '',
-          expiry_date: i.expiry_date || '',
-          amount: i.amount || 0,
-          unit: i.unit_name || 'pcs',
-          entry_type: i.entry_type || (v.v_type === 'Sales' || v.v_type === 'Physical Stock' ? 'Outward' : 'Inward')
-        }));
-        setInvEntries(inv.length > 0 ? inv : [{ item_id: '', godown_id: '', qty: 0, free_qty: 0, rate: 0, disc_percent: 0, tax_percent: 0, amount: 0, unit: 'pcs', batch_no: '', expiry_date: '', entry_type: v.v_type === 'Sales' ? 'Outward' : 'Inward' }]);
-      } else if (v.v_type === 'Stock Journal') {
-        const consumption = vInventory.filter((i: any) => i.entry_type === 'Consumption').map((i: any) => ({
-          ...i,
-          unit: i.unit_name || 'pcs'
-        }));
-        const production = vInventory.filter((i: any) => i.entry_type === 'Production').map((i: any) => ({
-          ...i,
-          unit: i.unit_name || 'pcs'
-        }));
-        setConsumptionEntries(consumption.length > 0 ? consumption : [{ item_id: '', godown_id: '', qty: 0, rate: 0, amount: 0, unit: 'pcs', entry_type: 'Consumption' }]);
-        setProductionEntries(production.length > 0 ? production : [{ item_id: '', godown_id: '', qty: 0, rate: 0, amount: 0, unit: 'pcs', entry_type: 'Production' }]);
-      } else if (v.v_type === 'Journal') {
-        // For Journal, we might have a party tagged in the first entry if it's a specific type
-        setPartyLedgerId(vEntries[0]?.ledger_id || '');
-        setAccEntries(vEntries.length > 0 ? vEntries.map((e: any) => ({
-          ledger_id: e.ledger_id || '',
-          debit: e.debit || 0,
-          credit: e.credit || 0,
-          type: e.debit > 0 ? 'Dr' : 'Cr',
-          amount: Math.max(e.debit || 0, e.credit || 0)
-        })) : [{ ledger_id: '', debit: 0, credit: 0, type: 'Dr', amount: 0 }]);
-      } else if (v.v_type === 'Payment' || v.v_type === 'Receipt') {
-        // In our save logic: last entry is bank/cash
-        const mainEntry = vEntries.length > 0 ? vEntries[vEntries.length - 1] : null;
-        setBankCashLedgerId(mainEntry?.ledger_id || '');
-        const otherEntries = vEntries.length > 1 ? vEntries.slice(0, -1) : [];
-        setAccEntries(otherEntries.length > 0 ? otherEntries.map((e: any) => ({
-          ledger_id: e.ledger_id || '',
-          amount: Math.max(e.debit || 0, e.credit || 0),
-          debit: e.debit || 0,
-          credit: e.credit || 0,
-          type: e.debit > 0 ? 'Dr' : 'Cr'
-        })) : [{ ledger_id: '', debit: 0, credit: 0, type: v.v_type === 'Payment' ? 'Dr' : 'Cr', amount: 0 }]);
+      const isOutwardDefault = ['sales', 'delivery note', 'rejection out', 'purchase return', 'physical stock', 'material out'].includes(resolvedVTypeLower);
+
+      if (isInventoryVoucherType) {
+        const resolvedPartyId =
+          v.party_ledger_id ||
+          v.partyId ||
+          v.party_id ||
+          vEntries[0]?.ledger_id ||
+          vEntries[0]?.ledgerId ||
+          '';
+        const resolvedSalesPurchaseId =
+          v.sales_purchase_ledger_id ||
+          v.salesPurchaseLedgerId ||
+          v.account_ledger_id ||
+          vEntries.find((e: any) => (e?.ledger_id || e?.ledgerId) && (e.ledger_id || e.ledgerId) !== resolvedPartyId)?.ledger_id ||
+          vEntries[1]?.ledger_id ||
+          vEntries[1]?.ledgerId ||
+          '';
+
+        setPartyLedgerId(resolvedPartyId);
+        setSalesPurchaseLedgerId(resolvedSalesPurchaseId);
+
+        const effectiveItems = items.length > 0 ? items : erpService.getCachedItemsSnapshot(user?.companyId || v.companyId);
+        const inv = vInventory.map((i: any, idx: number) => {
+          const fallbackVoucherItemName = getVoucherFallbackItemName(v, vInventory.length, idx);
+          const { resolvedItemId, resolvedItemName, hasRowData, matchedItem } = resolveMasterItem(
+            i,
+            effectiveItems,
+            fallbackVoucherItemName,
+            v,
+            idx,
+            vInventory.length
+          );
+          const rawGodownId = String(i.godown_id || i.godownId || '').trim();
+          const rawGodownName = String(i.godown_name || i.godownName || '').trim();
+          const matchedGodown =
+            (rawGodownId ? godowns.find((g) => g.id === rawGodownId) : undefined) ||
+            (rawGodownName ? godowns.find((g) => String(g.name || '').trim().toLowerCase() === rawGodownName.toLowerCase()) : undefined);
+          const qtyVal = Number(i.physical_qty !== undefined ? i.physical_qty : (i.qty ?? i.quantity ?? 0));
+          const rateVal = Number(i.rate ?? i.price ?? i.unit_price ?? 0);
+          const discVal = Number(i.discount_percent ?? i.disc_percent ?? 0);
+          const taxVal = Number(i.tax_percent ?? i.taxPercent ?? 0);
+          const rawAmount = Number(i.amount ?? 0);
+          const computedAmount = rawAmount || calculateRowAmount(qtyVal, rateVal, discVal, taxVal);
+          return {
+            item_id: resolvedItemId,
+            item_name: resolvedItemName,
+            isLegacyRow: !matchedItem && hasRowData,
+            godown_id: matchedGodown?.id || rawGodownId,
+            qty: qtyVal,
+            free_qty: Number(i.free_qty ?? i.freeQty ?? 0),
+            rate: rateVal,
+            disc_percent: discVal,
+            tax_percent: taxVal,
+            batch_no: i.batch_no || '',
+            expiry_date: i.expiry_date || '',
+            amount: computedAmount,
+            unit: i.unit_name || i.unit || matchedItem?.unit_name || 'pcs',
+            entry_type: i.entry_type || i.movement_type || i.m_type || (isOutwardDefault ? 'Outward' : 'Inward')
+          };
+        });
+        setInvEntries(
+          inv.length > 0
+            ? inv
+            : [{ item_id: '', item_name: '', isLegacyRow: false, godown_id: '', qty: 0, free_qty: 0, rate: 0, disc_percent: 0, tax_percent: 0, amount: 0, unit: 'pcs', batch_no: '', expiry_date: '', entry_type: isOutwardDefault ? 'Outward' : 'Inward' }]
+        );
+      } else if (resolvedVTypeLower === 'stock journal') {
+        const effectiveItems = items.length > 0 ? items : erpService.getCachedItemsSnapshot(user?.companyId || v.companyId);
+        const consumptionRaw = vInventory.filter((i: any) => {
+          const et = String(i.entry_type || '').toLowerCase();
+          const mt = String(i.movement_type || i.m_type || '').toLowerCase();
+          return et === 'consumption' || (et !== 'production' && mt === 'outward');
+        });
+        const productionRaw = vInventory.filter((i: any) => {
+          const et = String(i.entry_type || '').toLowerCase();
+          const mt = String(i.movement_type || i.m_type || '').toLowerCase();
+          return et === 'production' || (et !== 'consumption' && mt === 'inward');
+        });
+        const consumption = consumptionRaw.map((i: any, idx: number) => {
+            const { resolvedItemId, resolvedItemName, hasRowData, matchedItem } = resolveMasterItem(
+              i,
+              effectiveItems,
+              '',
+              v,
+              idx,
+              consumptionRaw.length
+            );
+            const rawGodownId = String(i.godown_id || i.godownId || '').trim();
+            const rawGodownName = String(i.godown_name || i.godownName || '').trim();
+            const matchedGodown =
+              (rawGodownId ? godowns.find((g) => g.id === rawGodownId) : undefined) ||
+              (rawGodownName ? godowns.find((g) => String(g.name || '').trim().toLowerCase() === rawGodownName.toLowerCase()) : undefined);
+            const qtyVal = Number(i.qty ?? i.quantity ?? 0);
+            const rateVal = Number(i.rate ?? i.price ?? i.unit_price ?? 0);
+            return {
+              ...i,
+              item_id: resolvedItemId,
+              item_name: resolvedItemName,
+              isLegacyRow: !matchedItem && hasRowData,
+              godown_id: matchedGodown?.id || rawGodownId,
+              qty: qtyVal,
+              rate: rateVal,
+              amount: Number(i.amount ?? (qtyVal * rateVal)),
+              unit: i.unit_name || i.unit || matchedItem?.unit_name || 'pcs',
+              entry_type: 'Consumption'
+            };
+          });
+        const production = productionRaw.map((i: any, idx: number) => {
+            const { resolvedItemId, resolvedItemName, hasRowData, matchedItem } = resolveMasterItem(
+              i,
+              effectiveItems,
+              '',
+              v,
+              idx,
+              productionRaw.length
+            );
+            const rawGodownId = String(i.godown_id || i.godownId || '').trim();
+            const rawGodownName = String(i.godown_name || i.godownName || '').trim();
+            const matchedGodown =
+              (rawGodownId ? godowns.find((g) => g.id === rawGodownId) : undefined) ||
+              (rawGodownName ? godowns.find((g) => String(g.name || '').trim().toLowerCase() === rawGodownName.toLowerCase()) : undefined);
+            const qtyVal = Number(i.qty ?? i.quantity ?? 0);
+            const rateVal = Number(i.rate ?? i.price ?? i.unit_price ?? 0);
+            return {
+              ...i,
+              item_id: resolvedItemId,
+              item_name: resolvedItemName,
+              isLegacyRow: !matchedItem && hasRowData,
+              godown_id: matchedGodown?.id || rawGodownId,
+              qty: qtyVal,
+              rate: rateVal,
+              amount: Number(i.amount ?? (qtyVal * rateVal)),
+              unit: i.unit_name || i.unit || matchedItem?.unit_name || 'pcs',
+              entry_type: 'Production'
+            };
+          });
+        setConsumptionEntries(consumption.length > 0 ? consumption : [{ item_id: '', item_name: '', isLegacyRow: false, godown_id: '', qty: 0, rate: 0, amount: 0, unit: 'pcs', entry_type: 'Consumption' }]);
+        setProductionEntries(production.length > 0 ? production : [{ item_id: '', item_name: '', isLegacyRow: false, godown_id: '', qty: 0, rate: 0, amount: 0, unit: 'pcs', entry_type: 'Production' }]);
+      } else if (resolvedVTypeLower === 'journal' || resolvedVTypeLower === 'contra') {
+        setPartyLedgerId(v.party_ledger_id || vEntries[0]?.ledger_id || vEntries[0]?.ledgerId || '');
+        setAccEntries(
+          vEntries.length > 0
+            ? vEntries.map((e: any) => {
+                const debit = Number(e.debit || 0);
+                const credit = Number(e.credit || 0);
+                return {
+                  ledger_id: e.ledger_id || e.ledgerId || '',
+                  debit,
+                  credit,
+                  type: debit > 0 ? 'Dr' : 'Cr',
+                  amount: Math.max(debit, credit)
+                };
+              })
+            : [{ ledger_id: '', debit: 0, credit: 0, type: 'Dr', amount: 0 }]
+        );
+      } else if (resolvedVTypeLower === 'payment' || resolvedVTypeLower === 'receipt') {
+        let mainIdx = -1;
+        if (v.bank_cash_ledger_id) {
+          mainIdx = vEntries.findIndex((e: any) => (e?.ledger_id || e?.ledgerId) === v.bank_cash_ledger_id);
+        }
+        if (mainIdx === -1 && ledgers.length > 0) {
+          mainIdx = vEntries.findIndex((e: any) => {
+            const lid = e?.ledger_id || e?.ledgerId;
+            const foundL = ledgers.find((l) => l.id === lid);
+            return foundL && isCashOrBankLedger(foundL);
+          });
+        }
+        if (mainIdx === -1 && vEntries.length > 0) {
+          mainIdx = vEntries.length - 1;
+        }
+        const mainEntry = mainIdx >= 0 ? vEntries[mainIdx] : null;
+        setBankCashLedgerId(v.bank_cash_ledger_id || mainEntry?.ledger_id || mainEntry?.ledgerId || '');
+        const otherEntries = mainIdx >= 0 ? vEntries.filter((_, idx) => idx !== mainIdx) : vEntries;
+        setAccEntries(
+          otherEntries.length > 0
+            ? otherEntries.map((e: any) => {
+                const debit = Number(e.debit || 0);
+                const credit = Number(e.credit || 0);
+                return {
+                  ledger_id: e.ledger_id || e.ledgerId || '',
+                  amount: Math.max(debit, credit),
+                  debit,
+                  credit,
+                  type: debit > 0 ? 'Dr' : 'Cr'
+                };
+              })
+            : [{ ledger_id: '', debit: 0, credit: 0, type: resolvedVTypeLower === 'payment' ? 'Dr' : 'Cr', amount: 0 }]
+        );
       } else {
-        setAccEntries(vEntries.length > 0 ? vEntries.map((e: any) => ({
-          ledger_id: e.ledger_id || '',
-          debit: e.debit || 0,
-          credit: e.credit || 0,
-          type: e.debit > 0 ? 'Dr' : 'Cr',
-          amount: Math.max(e.debit || 0, e.credit || 0)
-        })) : [{ ledger_id: '', debit: 0, credit: 0, type: 'Dr', amount: 0 }]);
+        setAccEntries(
+          vEntries.length > 0
+            ? vEntries.map((e: any) => {
+                const debit = Number(e.debit || 0);
+                const credit = Number(e.credit || 0);
+                return {
+                  ledger_id: e.ledger_id || e.ledgerId || '',
+                  debit,
+                  credit,
+                  type: debit > 0 ? 'Dr' : 'Cr',
+                  amount: Math.max(debit, credit)
+                };
+              })
+            : [{ ledger_id: '', debit: 0, credit: 0, type: 'Dr', amount: 0 }]
+        );
       }
+
+      setEditSourceVoucher({
+        ...v,
+        v_type: resolvedVType,
+        entries: vEntries,
+        inventory: vInventory
+      });
     } catch (err) {
       console.error('Error fetching voucher:', err);
-      showNotification('Failed to load voucher data');
+      showNotification('Failed to load voucher data', 'error');
     } finally {
       setLoading(false);
       setInitialLoading(false);
     }
   }
+
+  // Late-resolution effect when master collections finish loading after fetchVoucher() in edit mode
+  useEffect(() => {
+    if (!isEdit || !editSourceVoucher) return;
+    const vEntries: any[] = Array.isArray(editSourceVoucher.entries) ? editSourceVoucher.entries : [];
+    const vInventory: any[] = Array.isArray(editSourceVoucher.inventory) ? editSourceVoucher.inventory : [];
+    const resolvedTypeLower = String(editSourceVoucher.v_type || vType || '').toLowerCase();
+    const isInvType = [
+      'sales', 'purchase', 'delivery note', 'receipt note',
+      'rejection out', 'rejection in', 'sales return', 'purchase return',
+      'physical stock', 'material in', 'material out'
+    ].includes(resolvedTypeLower);
+
+    if (ledgers.length > 0 && !resolvedEditLedgersRef.current) {
+      resolvedEditLedgersRef.current = true;
+      if (isInvType && resolvedTypeLower !== 'physical stock') {
+        if (!partyLedgerId) {
+          const partyNameHint = String(
+            editSourceVoucher.party_ledger_name ||
+            editSourceVoucher.ledger_name ||
+            editSourceVoucher.party_name ||
+            vEntries[0]?.ledger_name ||
+            ''
+          ).trim().toLowerCase();
+          if (partyNameHint) {
+            const matched = ledgers.find((l) => String(l.name || '').trim().toLowerCase() === partyNameHint);
+            if (matched) setPartyLedgerId(matched.id);
+          }
+        }
+        if (!salesPurchaseLedgerId) {
+          const spEntry = vEntries.find((e: any) => e?.ledger_id && e.ledger_id !== partyLedgerId);
+          if (spEntry?.ledger_id) {
+            setSalesPurchaseLedgerId(spEntry.ledger_id);
+          } else {
+            const spNameHint = String(vEntries[1]?.ledger_name || '').trim().toLowerCase();
+            const matchedSp = spNameHint
+              ? ledgers.find((l) => String(l.name || '').trim().toLowerCase() === spNameHint)
+              : null;
+            if (matchedSp) {
+              setSalesPurchaseLedgerId(matchedSp.id);
+            } else {
+              const targetDefault = ['sales', 'delivery note', 'sales return', 'credit note'].includes(resolvedTypeLower)
+                ? 'sales a/c'
+                : 'purchase a/c';
+              const defLedger = ledgers.find((l) => String(l.name || '').trim().toLowerCase() === targetDefault);
+              if (defLedger) setSalesPurchaseLedgerId(defLedger.id);
+            }
+          }
+        }
+      } else if ((resolvedTypeLower === 'payment' || resolvedTypeLower === 'receipt') && !bankCashLedgerId && vEntries.length > 0) {
+        const cashBankIdx = vEntries.findIndex((e: any) => {
+          const lid = e?.ledger_id || e?.ledgerId;
+          const foundL = ledgers.find((l) => l.id === lid);
+          return foundL && isCashOrBankLedger(foundL);
+        });
+        if (cashBankIdx >= 0) {
+          const mainEntry = vEntries[cashBankIdx];
+          setBankCashLedgerId(mainEntry?.ledger_id || mainEntry?.ledgerId || '');
+          const otherEntries = vEntries.filter((_, idx) => idx !== cashBankIdx);
+          if (otherEntries.length > 0) {
+            setAccEntries(otherEntries.map((e: any) => ({
+              ledger_id: e.ledger_id || e.ledgerId || '',
+              amount: Math.max(Number(e.debit || 0), Number(e.credit || 0)),
+              debit: Number(e.debit || 0),
+              credit: Number(e.credit || 0),
+              type: Number(e.debit || 0) > 0 ? 'Dr' : 'Cr'
+            })));
+          }
+        }
+      }
+    }
+
+    if (items.length > 0 && vInventory.length > 0) {
+      if (isInvType) {
+        setInvEntries((prev) => {
+          let changed = false;
+          const next = prev.map((row, idx) => {
+            const normalizedId = String(row.item_id || '').trim();
+            const matchedExisting = normalizedId
+              ? items.find((it) => String(it.id || '').trim() === normalizedId)
+              : undefined;
+            if (matchedExisting) {
+              if (row.isLegacyRow || row.item_id !== matchedExisting.id || row.item_name !== matchedExisting.name) {
+                changed = true;
+                return { ...row, item_id: matchedExisting.id, item_name: matchedExisting.name, isLegacyRow: false };
+              }
+              return row;
+            }
+            const src = vInventory[idx] || {};
+            const fallbackVoucherItemName = getVoucherFallbackItemName(editSourceVoucher, vInventory.length, idx);
+            const { matchedItem, resolvedItemId, resolvedItemName, hasRowData } = resolveMasterItem(
+              { ...src, ...row, item_name: row.item_name || src.item_name || src.itemName || src.name },
+              items,
+              fallbackVoucherItemName,
+              editSourceVoucher,
+              idx,
+              vInventory.length
+            );
+            if (!matchedItem) {
+              const nextLegacyFlag = Boolean(row.isLegacyRow || hasRowData);
+              const nextItemId = row.item_id || resolvedItemId;
+              const nextItemName = row.item_name || resolvedItemName;
+              if (nextItemId !== row.item_id || nextItemName !== row.item_name || nextLegacyFlag !== Boolean(row.isLegacyRow)) {
+                changed = true;
+                return { ...row, item_id: nextItemId, item_name: nextItemName, isLegacyRow: nextLegacyFlag };
+              }
+              return row;
+            }
+            const nextUnit = src.unit_name || src.unit || matchedItem.unit_name || row.unit || 'pcs';
+            changed = true;
+            return {
+              ...row,
+              item_id: matchedItem.id,
+              item_name: matchedItem.name,
+              isLegacyRow: false,
+              unit: nextUnit
+            };
+          });
+          return changed ? next : prev;
+        });
+      } else if (resolvedTypeLower === 'stock journal') {
+        const consSrc = vInventory.filter((i: any) => {
+          const et = String(i.entry_type || '').toLowerCase();
+          const mt = String(i.movement_type || i.m_type || '').toLowerCase();
+          return et === 'consumption' || (et !== 'production' && mt === 'outward');
+        });
+        const prodSrc = vInventory.filter((i: any) => {
+          const et = String(i.entry_type || '').toLowerCase();
+          const mt = String(i.movement_type || i.m_type || '').toLowerCase();
+          return et === 'production' || (et !== 'consumption' && mt === 'inward');
+        });
+        const resolveJournalList = (prev: any[], srcList: any[]) => {
+          let changed = false;
+          const next = prev.map((row, idx) => {
+            const normalizedId = String(row.item_id || '').trim();
+            const matchedExisting = normalizedId
+              ? items.find((it) => String(it.id || '').trim() === normalizedId)
+              : undefined;
+            if (matchedExisting) {
+              if (row.isLegacyRow || row.item_id !== matchedExisting.id || row.item_name !== matchedExisting.name) {
+                changed = true;
+                return { ...row, item_id: matchedExisting.id, item_name: matchedExisting.name, isLegacyRow: false };
+              }
+              return row;
+            }
+            const src = srcList[idx] || {};
+            const { matchedItem, resolvedItemId, resolvedItemName, hasRowData } = resolveMasterItem(
+              { ...src, ...row, item_name: row.item_name || src.item_name || src.itemName || src.name },
+              items,
+              '',
+              editSourceVoucher,
+              idx,
+              srcList.length
+            );
+            if (!matchedItem) {
+              const nextLegacyFlag = Boolean(row.isLegacyRow || hasRowData);
+              const nextItemId = row.item_id || resolvedItemId;
+              const nextItemName = row.item_name || resolvedItemName;
+              if (nextItemId !== row.item_id || nextItemName !== row.item_name || nextLegacyFlag !== Boolean(row.isLegacyRow)) {
+                changed = true;
+                return { ...row, item_id: nextItemId, item_name: nextItemName, isLegacyRow: nextLegacyFlag };
+              }
+              return row;
+            }
+            changed = true;
+            return {
+              ...row,
+              item_id: matchedItem.id,
+              item_name: matchedItem.name,
+              isLegacyRow: false,
+              unit: src.unit_name || src.unit || matchedItem.unit_name || row.unit || 'pcs'
+            };
+          });
+          return changed ? next : prev;
+        };
+        setConsumptionEntries((prev) => resolveJournalList(prev, consSrc));
+        setProductionEntries((prev) => resolveJournalList(prev, prodSrc));
+      }
+      resolvedEditItemsRef.current = true;
+    }
+
+    if (godowns.length > 0 && !resolvedEditGodownsRef.current && vInventory.length > 0 && isInvType) {
+      resolvedEditGodownsRef.current = true;
+      setInvEntries((prev) => {
+        let changed = false;
+        const next = prev.map((row, idx) => {
+          const src = vInventory[idx];
+          if (!src || row.godown_id) return row;
+          const gName = src.godown_name || src.godownName || '';
+          if (!gName) return row;
+          const matchedG = godowns.find((g) => String(g.name || '').trim().toLowerCase() === String(gName).trim().toLowerCase());
+          if (matchedG) {
+            changed = true;
+            return { ...row, godown_id: matchedG.id };
+          }
+          return row;
+        });
+        return changed ? next : prev;
+      });
+    }
+  }, [isEdit, editSourceVoucher, ledgers, items, godowns, vType, partyLedgerId, salesPurchaseLedgerId, bankCashLedgerId]);
 
   useEffect(() => {
     if (ledgers.length > 0 && !isEdit) {
@@ -684,23 +1328,39 @@ export function VoucherEntry() {
         if (purchaseLedger) setSalesPurchaseLedgerId(purchaseLedger.id);
       }
     }
-  }, [vType, ledgers]);
+  }, [vType, ledgers, isEdit]);
 
   async function fetchData() {
     if (!user?.companyId) return;
-    const [lData, iData, gData, uData, unitData] = await Promise.all([
-      erpService.getLedgers(user.companyId),
-      erpService.getItems(user.companyId),
-      erpService.getGodowns(user.companyId),
-      erpService.getCompanyUsers(user.companyId),
-      erpService.getUnits(user.companyId)
-    ]);
-    setLedgers(lData);
-    setItems(iData);
-    setGodowns(gData);
-    setUsers(uData);
-    setUnits(unitData || []);
+    try {
+      const [lData, iData, gData, uData, unitData] = await Promise.all([
+        erpService.getLedgers(user.companyId),
+        erpService.getItems(user.companyId),
+        erpService.getGodowns(user.companyId),
+        erpService.getCompanyUsers(user.companyId),
+        erpService.getUnits(user.companyId)
+      ]);
+      setLedgers(lData || []);
+      setItems(iData || []);
+      setGodowns(gData || []);
+      setUsers(uData || []);
+      setUnits(unitData || []);
+    } catch (err) {
+      console.error('Error loading voucher master data:', err);
+    }
   }
+
+  const syncMasterFromCache = useCallback((colName: string) => {
+    if (!user?.companyId) return;
+    const snap = erpService.getCachedCollectionSnapshot(colName, user.companyId);
+    if (!snap) return;
+    if (colName === 'ledgers') setLedgers(snap);
+    else if (colName === 'items') setItems(snap);
+    else if (colName === 'godowns') setGodowns(deduplicateByName(snap));
+    else if (colName === 'units') setUnits(deduplicateByName(snap));
+  }, [user?.companyId]);
+
+  useCacheSync(user?.companyId, ['ledgers', 'items', 'godowns', 'units'], syncMasterFromCache);
 
   const handleQuickLedgerSuccess = (newLedger: any) => {
     setLedgers(prev => [...prev, newLedger].sort((a, b) => a.name.localeCompare(b.name)));
@@ -811,7 +1471,7 @@ export function VoucherEntry() {
   const isBalanced = () => {
     if (isInventory) {
       if (isPhysicalStock) {
-        const activeEntries = invEntries.filter(i => i.item_id);
+        const activeEntries = invEntries.filter(i => i.item_id || i.isLegacyRow);
         if (activeEntries.length === 0) return false;
         return activeEntries.every(i => {
           const q = Number(i.qty);
@@ -819,11 +1479,11 @@ export function VoucherEntry() {
           return !isNaN(q) && q >= 0;
         });
       }
-      return partyLedgerId && salesPurchaseLedgerId && invEntries.length > 0 && invEntries.every(i => i.item_id && Number(i.qty) > 0);
+      return partyLedgerId && salesPurchaseLedgerId && invEntries.length > 0 && invEntries.every(i => (i.item_id || i.isLegacyRow) && Number(i.qty) > 0);
     }
     if (isStockJournal) {
-      return consumptionEntries.every(e => e.item_id && e.qty > 0) && 
-             productionEntries.every(e => e.item_id && e.qty > 0);
+      return consumptionEntries.every(e => (e.item_id || e.isLegacyRow) && e.qty > 0) && 
+             productionEntries.every(e => (e.item_id || e.isLegacyRow) && e.qty > 0);
     }
     if (isSingleEntry) return bankCashLedgerId && accEntries.some(e => e.ledger_id && e.amount > 0);
     if (isJournal) return Math.abs(totalDebit - totalCredit) < 0.01 && totalDebit > 0;
@@ -833,11 +1493,11 @@ export function VoucherEntry() {
   const getValidationError = () => {
     if (isInventory) {
       if (isPhysicalStock) {
-        const activeEntries = invEntries.filter(i => i.item_id);
+        const activeEntries = invEntries.filter(i => i.item_id || i.isLegacyRow);
         if (invEntries.length === 0 || activeEntries.length === 0) {
           return warningSelectItemsInPhysicalStock;
         }
-        const missingQty = activeEntries.some(i => i.item_id && (isNaN(Number(i.qty)) || Number(i.qty) < 0));
+        const missingQty = activeEntries.some(i => (i.item_id || i.isLegacyRow) && (isNaN(Number(i.qty)) || Number(i.qty) < 0));
         if (missingQty) {
           return warningInvalidQtyInPhysicalStock;
         }
@@ -854,9 +1514,9 @@ export function VoucherEntry() {
 
       // Check items list
       const hasEntries = invEntries.length > 0;
-      const hasUnselectedItem = invEntries.some(i => !i.item_id);
-      const hasZeroQty = invEntries.some(i => i.item_id && (!i.qty || Number(i.qty) <= 0));
-      const hasZeroRate = invEntries.some(i => i.item_id && (!i.rate || Number(i.rate) <= 0));
+      const hasUnselectedItem = invEntries.some(i => !i.item_id && !i.isLegacyRow);
+      const hasZeroQty = invEntries.some(i => (i.item_id || i.isLegacyRow) && (!i.qty || Number(i.qty) <= 0));
+      const hasZeroRate = invEntries.some(i => (i.item_id || i.isLegacyRow) && (!i.rate || Number(i.rate) <= 0));
 
       if (!hasEntries) {
         missing.push(warningItemsListEmpty);
@@ -876,12 +1536,12 @@ export function VoucherEntry() {
     if (isStockJournal) {
       const missing: string[] = [];
       const hasCons = consumptionEntries.length > 0;
-      const consMissingItem = consumptionEntries.some(e => !e.item_id);
-      const consMissingQty = consumptionEntries.some(e => e.item_id && (!e.qty || Number(e.qty) <= 0));
+      const consMissingItem = consumptionEntries.some(e => !e.item_id && !e.isLegacyRow);
+      const consMissingQty = consumptionEntries.some(e => (e.item_id || e.isLegacyRow) && (!e.qty || Number(e.qty) <= 0));
 
       const hasProd = productionEntries.length > 0;
-      const prodMissingItem = productionEntries.some(e => !e.item_id);
-      const prodMissingQty = productionEntries.some(e => e.item_id && (!e.qty || Number(e.qty) <= 0));
+      const prodMissingItem = productionEntries.some(e => !e.item_id && !e.isLegacyRow);
+      const prodMissingQty = productionEntries.some(e => (e.item_id || e.isLegacyRow) && (!e.qty || Number(e.qty) <= 0));
 
       if (!hasCons) {
         missing.push(warningConsumptionItems);
@@ -1077,7 +1737,7 @@ export function VoucherEntry() {
       // Determine the primary "Party" or "Particulars" ledger name for reports
       let partyLedgerName = '';
       
-      if (vType === 'Sales' || vType === 'Purchase') {
+      if (isInventory && !isPhysicalStock) {
         partyLedgerName = ledgers.find(l => l.id === partyLedgerId)?.name || '';
       } else if (vType === 'Payment' || vType === 'Receipt' || vType === 'Contra') {
         // For Receipt/Payment/Contra, we ALWAYS prioritize the ledgers selected in the rows 
@@ -1118,7 +1778,7 @@ export function VoucherEntry() {
         partyLedgerName = partyLedger?.name || '';
       }
 
-      const itemNames = isInventory ? invEntries.map(i => items.find(item => item.id === i.item_id)?.name).filter(Boolean).join(', ') : (isStockJournal ? [...consumptionEntries, ...productionEntries].map(i => items.find(item => item.id === i.item_id)?.name).filter(Boolean).join(', ') : '');
+      const itemNames = isInventory ? invEntries.map(i => items.find(item => item.id === i.item_id)?.name || i.item_name).filter(Boolean).join(', ') : (isStockJournal ? [...consumptionEntries, ...productionEntries].map(i => items.find(item => item.id === i.item_id)?.name || i.item_name).filter(Boolean).join(', ') : '');
 
       const partyAddress = ledgers.find(l => l.id === partyLedgerId || l.id === bankCashLedgerId)?.address || '';
 
@@ -1157,17 +1817,19 @@ export function VoucherEntry() {
       
       let finalAccEntries = [];
       if (isInventory && !isPhysicalStock) {
+        const vTypeLower = vType.toLowerCase();
+        const isOutwardAcc = ['sales', 'delivery note', 'purchase return', 'debit note', 'material out'].includes(vTypeLower);
         finalAccEntries = [
           {
             ledger_id: partyLedgerId,
-            debit: vType === 'Sales' ? finalTotal : 0,
-            credit: vType === 'Purchase' ? finalTotal : 0,
+            debit: isOutwardAcc ? finalTotal : 0,
+            credit: !isOutwardAcc ? finalTotal : 0,
             entry_index: 0
           },
           {
             ledger_id: salesPurchaseLedgerId,
-            debit: vType === 'Purchase' ? finalTotal : 0,
-            credit: vType === 'Sales' ? finalTotal : 0,
+            debit: !isOutwardAcc ? finalTotal : 0,
+            credit: isOutwardAcc ? finalTotal : 0,
             entry_index: 1
           }
         ];
@@ -1195,20 +1857,23 @@ export function VoucherEntry() {
         }));
       }
 
-      const inventoryData = isInventory ? invEntries.filter(i => i.item_id).map(i => {
+      const inventoryData = isInventory ? invEntries.filter(i => i.item_id || i.isLegacyRow || i.item_name).map(i => {
         const vTypeLower = vType.toLowerCase();
         const isOutward = ['sales', 'delivery note', 'rejection out', 'purchase return', 'material out', 'debit note'].includes(vTypeLower);
         const direction = isOutward ? 'Outward' : 'Inward';
+        const { isLegacyRow: _ignoredLegacy, ...cleanRow } = i;
         return { 
-          ...i, 
+          ...cleanRow, 
           entry_type: direction,
           m_type: direction,
           movement_type: direction,
-          item_name: items.find(item => item.id === i.item_id)?.name
+          ...( !isPhysicalStock && partyLedgerId ? { party_ledger_id: partyLedgerId } : {} ),
+          ...( !isPhysicalStock && partyLedgerName ? { party_ledger_name: partyLedgerName } : {} ),
+          item_name: items.find(item => item.id === i.item_id)?.name || i.item_name || ''
         };
-      }) : (isStockJournal ? [...consumptionEntries.filter(i => i.item_id).map(e => ({ ...e, entry_type: 'Consumption' as const, m_type: 'Outward', movement_type: 'Outward' })), ...productionEntries.filter(i => i.item_id).map(e => ({ ...e, entry_type: 'Production' as const, m_type: 'Inward', movement_type: 'Inward' }))].map(i => ({
+      }) : (isStockJournal ? [...consumptionEntries.filter(i => i.item_id || i.isLegacyRow || i.item_name).map(e => ({ ...e, entry_type: 'Consumption' as const, m_type: 'Outward', movement_type: 'Outward' })), ...productionEntries.filter(i => i.item_id || i.isLegacyRow || i.item_name).map(e => ({ ...e, entry_type: 'Production' as const, m_type: 'Inward', movement_type: 'Inward' }))].map(({ isLegacyRow: _ignoredLegacy, ...i }) => ({
         ...i,
-        item_name: items.find(item => item.id === i.item_id)?.name
+        item_name: items.find(item => item.id === i.item_id)?.name || i.item_name || ''
       })) : []);
 
       if (isEdit) {
@@ -1227,6 +1892,14 @@ export function VoucherEntry() {
           finalAccEntries, 
           inventoryData
         );
+        if (sourceOrder?.id && vType === 'Sales') {
+          await erpService.updateOrder(
+            sourceOrder.id,
+            { isConvertedToSalesVoucher: true },
+            user.companyId
+          );
+          setSourceOrder(null);
+        }
         showNotification(notifications.voucherSaved);
         if (!isEdit) {
           // Reset all fields for new entry
@@ -1711,7 +2384,7 @@ export function VoucherEntry() {
                       </button>
                     </div>
                     <SearchableSelect
-                      options={ledgers.filter(isCashOrBankLedger)}
+                      options={ledgers.filter(l => isCashOrBankLedger(l) || l.id === bankCashLedgerId)}
                       value={bankCashLedgerId}
                       onChange={setBankCashLedgerId}
                       placeholder={t('voucher.selectAccount')}
@@ -1747,11 +2420,14 @@ export function VoucherEntry() {
                     </div>
                     <SearchableSelect
                       options={ledgers.filter(l => {
+                        if (salesPurchaseLedgerId && l.id === salesPurchaseLedgerId) return true;
                         const gName = String(l.group_name || l.ledger_groups?.name || '').toLowerCase().trim();
                         const vTypeLower = vType.toLowerCase();
+                        const isSalesFamily = ['sales', 'delivery note', 'sales return', 'credit note'].includes(vTypeLower);
+                        const isPurchaseFamily = ['purchase', 'receipt note', 'purchase return', 'debit note'].includes(vTypeLower);
                         return gName.includes(vTypeLower) || 
-                               (vTypeLower === 'sales' && (l.group_id === 'g_sales' || l.name?.toLowerCase().includes('sales'))) ||
-                               (vTypeLower === 'purchase' && (l.group_id === 'g_purchase' || l.name?.toLowerCase().includes('purchase')));
+                               (isSalesFamily && (gName.includes('sales') || l.group_id === 'g_sales' || l.name?.toLowerCase().includes('sales'))) ||
+                               (isPurchaseFamily && (gName.includes('purchase') || l.group_id === 'g_purchase' || l.name?.toLowerCase().includes('purchase')));
                       })}
                       value={salesPurchaseLedgerId}
                       onChange={setSalesPurchaseLedgerId}
@@ -1828,18 +2504,37 @@ export function VoucherEntry() {
                     {consumptionEntries.map((e, idx) => (
                       <tr key={idx} className="group hover:bg-muted/80 transition-colors">
                         <td className={tablePaddingClass}>
-                          <SearchableSelect 
-                            options={items} 
-                            value={e.item_id} 
-                            onChange={(val) => {
-                              const next = [...consumptionEntries];
-                              next[idx].item_id = val;
-                              setConsumptionEntries(next);
-                            }} 
-                            tabIndex={100 + idx * 10}
-                            compact={isFieldCompact || voucherTableCompact}
-                            fieldSize={fieldSize}
-                          />
+                          {(() => {
+                            const normalizedId = String(e.item_id || '').trim();
+                            const matchedMaster = normalizedId
+                              ? items.find((it) => String(it.id || '').trim() === normalizedId)
+                              : undefined;
+                            const isMatched = Boolean(matchedMaster);
+                            const cleanName = e.item_name && String(e.item_name).trim().toLowerCase() !== 'unknown item'
+                              ? String(e.item_name).trim()
+                              : '';
+                            const hasLegacyContent = Boolean(e.isLegacyRow || normalizedId || cleanName);
+                            const rowFallback = !isMatched && hasLegacyContent ? (cleanName || t('voucher.unmatchedItemFallback')) : undefined;
+                            const rowOptions = rowFallback && normalizedId ? [{ id: normalizedId, name: rowFallback }, ...items] : items;
+                            return (
+                              <SearchableSelect 
+                                options={rowOptions} 
+                                value={matchedMaster?.id || e.item_id} 
+                                fallbackLabel={rowFallback}
+                                onChange={(val) => {
+                                  const next = [...consumptionEntries];
+                                  const item = items.find((i) => i.id === val);
+                                  next[idx].item_id = val;
+                                  next[idx].item_name = item?.name || '';
+                                  next[idx].isLegacyRow = false;
+                                  setConsumptionEntries(next);
+                                }} 
+                                tabIndex={100 + idx * 10}
+                                compact={isFieldCompact || voucherTableCompact}
+                                fieldSize={fieldSize}
+                              />
+                            );
+                          })()}
                         </td>
                         <td className={tablePaddingClass}>
                           <SearchableSelect 
@@ -1919,18 +2614,37 @@ export function VoucherEntry() {
                     {productionEntries.map((e, idx) => (
                       <tr key={idx} className="group hover:bg-muted/80 transition-colors">
                         <td className={tablePaddingClass}>
-                          <SearchableSelect 
-                            options={items} 
-                            value={e.item_id} 
-                            onChange={(val) => {
-                              const next = [...productionEntries];
-                              next[idx].item_id = val;
-                              setProductionEntries(next);
-                            }} 
-                            tabIndex={500 + idx * 10}
-                            compact={isFieldCompact || voucherTableCompact}
-                            fieldSize={fieldSize}
-                          />
+                          {(() => {
+                            const normalizedId = String(e.item_id || '').trim();
+                            const matchedMaster = normalizedId
+                              ? items.find((it) => String(it.id || '').trim() === normalizedId)
+                              : undefined;
+                            const isMatched = Boolean(matchedMaster);
+                            const cleanName = e.item_name && String(e.item_name).trim().toLowerCase() !== 'unknown item'
+                              ? String(e.item_name).trim()
+                              : '';
+                            const hasLegacyContent = Boolean(e.isLegacyRow || normalizedId || cleanName);
+                            const rowFallback = !isMatched && hasLegacyContent ? (cleanName || t('voucher.unmatchedItemFallback')) : undefined;
+                            const rowOptions = rowFallback && normalizedId ? [{ id: normalizedId, name: rowFallback }, ...items] : items;
+                            return (
+                              <SearchableSelect 
+                                options={rowOptions} 
+                                value={matchedMaster?.id || e.item_id} 
+                                fallbackLabel={rowFallback}
+                                onChange={(val) => {
+                                  const next = [...productionEntries];
+                                  const item = items.find((i) => i.id === val);
+                                  next[idx].item_id = val;
+                                  next[idx].item_name = item?.name || '';
+                                  next[idx].isLegacyRow = false;
+                                  setProductionEntries(next);
+                                }} 
+                                tabIndex={500 + idx * 10}
+                                compact={isFieldCompact || voucherTableCompact}
+                                fieldSize={fieldSize}
+                              />
+                            );
+                          })()}
                         </td>
                         <td className={tablePaddingClass}>
                           <SearchableSelect 
@@ -2042,29 +2756,47 @@ export function VoucherEntry() {
                     <tr key={idx} data-valign="top" className="group hover:bg-muted/40 focus-within:bg-primary/[0.03] transition-colors align-top">
                       <td data-valign="top" className={cn("min-w-[16ch]", tableTopPaddingClass)}>
                         <div className="flex flex-col gap-1 items-start w-full">
-                          <SearchableSelect
-                            options={items}
-                            value={entry.item_id}
-                            onChange={(val) => {
-                              const next = [...invEntries];
-                              const item = items.find(i => i.id === val);
-                              const unitFromMaster = units.find(u => u.id === item?.unit_id)?.name;
-                              next[idx].item_id = val;
-                              next[idx].unit = item?.unit_name || unitFromMaster || 'pcs';
-                              setInvEntries(next);
-                              fetchItemStock(val, entry.godown_id);
-                              setFocusedItemId(val);
-                            }}
-                            onFocus={() => setFocusedItemId(entry.item_id)}
-                            placeholder={t('voucher.selectItem')}
-                            onQuickCreate={() => {
-                              setPendingRowIdx(idx);
-                              setIsQuickItemOpen(true);
-                            }}
-                            tabIndex={9 + idx * 10}
-                            compact={isFieldCompact || voucherTableCompact}
-                            fieldSize={fieldSize}
-                          />
+                          {(() => {
+                            const normalizedId = String(entry.item_id || '').trim();
+                            const matchedMaster = normalizedId
+                              ? items.find((it) => String(it.id || '').trim() === normalizedId)
+                              : undefined;
+                            const isMatched = Boolean(matchedMaster);
+                            const cleanName = entry.item_name && String(entry.item_name).trim().toLowerCase() !== 'unknown item'
+                              ? String(entry.item_name).trim()
+                              : '';
+                            const hasLegacyContent = Boolean(entry.isLegacyRow || normalizedId || cleanName);
+                            const rowFallback = !isMatched && hasLegacyContent ? (cleanName || t('voucher.unmatchedItemFallback')) : undefined;
+                            const rowOptions = rowFallback && normalizedId ? [{ id: normalizedId, name: rowFallback }, ...items] : items;
+                            return (
+                              <SearchableSelect
+                                options={rowOptions}
+                                value={matchedMaster?.id || entry.item_id}
+                                fallbackLabel={rowFallback}
+                                onChange={(val) => {
+                                  const next = [...invEntries];
+                                  const item = items.find(i => i.id === val);
+                                  const unitFromMaster = units.find(u => u.id === item?.unit_id)?.name;
+                                  next[idx].item_id = val;
+                                  next[idx].item_name = item?.name || '';
+                                  next[idx].isLegacyRow = false;
+                                  next[idx].unit = item?.unit_name || unitFromMaster || 'pcs';
+                                  setInvEntries(next);
+                                  fetchItemStock(val, entry.godown_id);
+                                  setFocusedItemId(val);
+                                }}
+                                onFocus={() => setFocusedItemId(entry.item_id)}
+                                placeholder={t('voucher.selectItem')}
+                                onQuickCreate={() => {
+                                  setPendingRowIdx(idx);
+                                  setIsQuickItemOpen(true);
+                                }}
+                                tabIndex={9 + idx * 10}
+                                compact={isFieldCompact || voucherTableCompact}
+                                fieldSize={fieldSize}
+                              />
+                            );
+                          })()}
                           {entry.item_id && itemStocks[`${entry.item_id}-${entry.godown_id}`] !== undefined && (
                             <div className="pt-0.5 space-y-0.5 w-full">
                               <p className={cn("text-muted-foreground uppercase leading-tight tabular-nums", tableSubTextClass)}>
@@ -2335,28 +3067,46 @@ export function VoucherEntry() {
 
                     <div className="space-y-1">
                       <label className="text-[9px] text-gray-500 uppercase font-bold tracking-widest">{t('common.nameOfItem')}</label>
-                      <SearchableSelect
-                        options={items}
-                        value={entry.item_id}
-                        onChange={(val) => {
-                          const next = [...invEntries];
-                          const item = items.find(i => i.id === val);
-                          const unitFromMaster = units.find(u => u.id === item?.unit_id)?.name;
-                          next[idx].item_id = val;
-                          next[idx].unit = item?.unit_name || unitFromMaster || 'pcs';
-                          setInvEntries(next);
-                          fetchItemStock(val, entry.godown_id);
-                          setFocusedItemId(val);
-                        }}
-                        onFocus={() => setFocusedItemId(entry.item_id)}
-                        placeholder={t('voucher.selectItem')}
-                        onQuickCreate={() => {
-                          setPendingRowIdx(idx);
-                          setIsQuickItemOpen(true);
-                        }}
-                        compact={isFieldCompact}
-                        fieldSize={fieldSize}
-                      />
+                      {(() => {
+                        const normalizedId = String(entry.item_id || '').trim();
+                        const matchedMaster = normalizedId
+                          ? items.find((it) => String(it.id || '').trim() === normalizedId)
+                          : undefined;
+                        const isMatched = Boolean(matchedMaster);
+                        const cleanName = entry.item_name && String(entry.item_name).trim().toLowerCase() !== 'unknown item'
+                          ? String(entry.item_name).trim()
+                          : '';
+                        const hasLegacyContent = Boolean(entry.isLegacyRow || normalizedId || cleanName);
+                        const rowFallback = !isMatched && hasLegacyContent ? (cleanName || t('voucher.unmatchedItemFallback')) : undefined;
+                        const rowOptions = rowFallback && normalizedId ? [{ id: normalizedId, name: rowFallback }, ...items] : items;
+                        return (
+                          <SearchableSelect
+                            options={rowOptions}
+                            value={matchedMaster?.id || entry.item_id}
+                            fallbackLabel={rowFallback}
+                            onChange={(val) => {
+                              const next = [...invEntries];
+                              const item = items.find(i => i.id === val);
+                              const unitFromMaster = units.find(u => u.id === item?.unit_id)?.name;
+                              next[idx].item_id = val;
+                              next[idx].item_name = item?.name || '';
+                              next[idx].isLegacyRow = false;
+                              next[idx].unit = item?.unit_name || unitFromMaster || 'pcs';
+                              setInvEntries(next);
+                              fetchItemStock(val, entry.godown_id);
+                              setFocusedItemId(val);
+                            }}
+                            onFocus={() => setFocusedItemId(entry.item_id)}
+                            placeholder={t('voucher.selectItem')}
+                            onQuickCreate={() => {
+                              setPendingRowIdx(idx);
+                              setIsQuickItemOpen(true);
+                            }}
+                            compact={isFieldCompact}
+                            fieldSize={fieldSize}
+                          />
+                        );
+                      })()}
                       {entry.item_id && itemStocks[`${entry.item_id}-${entry.godown_id}`] !== undefined && (
                         <div className="mt-1 space-y-0.5">
                           <p className="text-[8px] text-gray-500 uppercase">

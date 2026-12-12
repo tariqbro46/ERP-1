@@ -1,19 +1,35 @@
-import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { 
-  User, Mail, Phone, Briefcase, MapPin, AlignLeft, 
-  Camera, Loader2, Save, ArrowLeft, CheckCircle2, CloudLightning,
-  Globe, Info, Sparkles
+import React, { useState, useEffect, useCallback } from 'react';
+import {
+  User,
+  Mail,
+  Phone,
+  Briefcase,
+  MapPin,
+  AlignLeft,
+  Camera,
+  Loader2,
+  Save,
+  CheckCircle2,
+  CloudLightning,
+  Globe,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { useSettings } from '../contexts/SettingsContext';
+import { useLanguage } from '../contexts/LanguageContext';
+import { erpService } from '../services/erpService';
 import { doc, updateDoc, getDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 import { cn } from '../lib/utils';
 import { ResilientImage } from './ImageNotFoundFrame';
+import { UserProfileWorkbench } from './profile/UserProfileWorkbench';
+
+const PROFILE_EXT_TTL = 1800000; // 30 minutes
 
 export default function UserProfile() {
-  const { user } = useAuth();
-  const navigate = useNavigate();
+  const { user, company } = useAuth();
+  const settings = useSettings();
+  const { t } = useLanguage();
+  const isWorkbenchMode = settings.userProfilePageUiStyle !== 'classic';
 
   // Profile data states
   const [displayName, setDisplayName] = useState('');
@@ -30,43 +46,131 @@ export default function UserProfile() {
 
   // Status states
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [dragActive, setDragActive] = useState(false);
 
-  useEffect(() => {
-    if (!user) return;
+  const applyProfileFields = useCallback(
+    (data: Record<string, any> | null | undefined) => {
+      const merged = { ...(user || {}), ...(data || {}) } as Record<string, any>;
+      setDisplayName(merged.displayName || '');
+      setPhone(merged.phone || '');
+      setSecondaryPhone(merged.secondaryPhone || '');
+      setDesignation(merged.designation || '');
+      setDepartment(merged.department || '');
+      setCity(merged.city || '');
+      setStateName(merged.state || '');
+      setCountry(merged.country || '');
+      setAddress(merged.address || '');
+      setBio(merged.bio || '');
+      setProfilePic(merged.photoURL || '');
+    },
+    [user]
+  );
 
-    const loadProfileData = async () => {
+  const persistExtendedProfileCache = useCallback(
+    (uid: string, data: Record<string, any>) => {
       try {
+        localStorage.setItem(
+          `user_profile_ext_${uid}`,
+          JSON.stringify({ data, timestamp: Date.now() })
+        );
+      } catch {
+        // Ignore storage errors
+      }
+      try {
+        const rawAuth = localStorage.getItem('cached_auth_profile');
+        if (rawAuth) {
+          const parsedAuth = JSON.parse(rawAuth);
+          if (parsedAuth && parsedAuth.uid === uid) {
+            localStorage.setItem(
+              'cached_auth_profile',
+              JSON.stringify({
+                ...parsedAuth,
+                ...(data.displayName !== undefined ? { displayName: data.displayName } : {}),
+                ...(data.photoURL !== undefined ? { photoURL: data.photoURL } : {}),
+              })
+            );
+          }
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    },
+    []
+  );
+
+  const loadProfileData = useCallback(
+    async (forceRefresh = false) => {
+      if (!user) return;
+      if (forceRefresh) {
+        setRefreshing(true);
+      } else {
         setLoading(true);
+      }
+
+      try {
+        if (!forceRefresh) {
+          // 1. Check dedicated extended profile cache first (0 Firestore reads)
+          try {
+            const rawExt = localStorage.getItem(`user_profile_ext_${user.uid}`);
+            if (rawExt) {
+              const parsed = JSON.parse(rawExt);
+              if (parsed?.data && Date.now() - (parsed.timestamp || 0) < PROFILE_EXT_TTL) {
+                applyProfileFields(parsed.data);
+                setLoading(false);
+                return;
+              }
+            }
+          } catch {
+            // Ignore cache parse issues
+          }
+
+          // 2. Check cached users collection snapshot if available (0 Firestore reads)
+          if (user.companyId) {
+            const cachedUsers = erpService.getCachedCollectionSnapshot('users', user.companyId);
+            const matchedUser = Array.isArray(cachedUsers)
+              ? cachedUsers.find((u: any) => u.uid === user.uid || u.id === user.uid)
+              : null;
+            if (matchedUser) {
+              applyProfileFields(matchedUser);
+              persistExtendedProfileCache(user.uid, matchedUser);
+              setLoading(false);
+              return;
+            }
+          }
+
+          // 3. Hydrate immediately from AuthContext cached profile if offline/minimal,
+          //    and only fetch Firestore once if extended profile cache wasn't populated yet.
+          applyProfileFields(user);
+        }
+
         const userRef = doc(db, 'users', user.uid);
         const snap = await getDoc(userRef);
         if (snap.exists()) {
           const data = snap.data();
-          setDisplayName(data.displayName || '');
-          setPhone(data.phone || '');
-          setSecondaryPhone(data.secondaryPhone || '');
-          setDesignation(data.designation || '');
-          setDepartment(data.department || '');
-          setCity(data.city || '');
-          setStateName(data.state || '');
-          setCountry(data.country || '');
-          setAddress(data.address || '');
-          setBio(data.bio || '');
-          setProfilePic(data.photoURL || '');
+          applyProfileFields(data);
+          persistExtendedProfileCache(user.uid, data);
+        } else {
+          applyProfileFields(user);
         }
       } catch (err) {
         console.error('Failed loading extended profile:', err);
+        applyProfileFields(user);
       } finally {
         setLoading(false);
+        setRefreshing(false);
       }
-    };
+    },
+    [user, applyProfileFields, persistExtendedProfileCache]
+  );
 
-    loadProfileData();
-  }, [user]);
+  useEffect(() => {
+    loadProfileData(false);
+  }, [loadProfileData]);
 
   // Handle compression & upload of profile picture
   const handleProfilePicUpload = (file: File) => {
@@ -103,11 +207,28 @@ export default function UserProfile() {
           const userRef = doc(db, 'users', user.uid);
           await updateDoc(userRef, { photoURL: compressedBase64 });
           setProfilePic(compressedBase64);
-          setSuccessMsg('Profile picture updated successfully!');
+
+          const cachedPayload = {
+            displayName,
+            phone,
+            secondaryPhone,
+            designation,
+            department,
+            city,
+            state: stateName,
+            country,
+            address,
+            bio,
+            photoURL: compressedBase64,
+          };
+          persistExtendedProfileCache(user.uid, cachedPayload);
+          erpService._patchUserCache(user.uid, { photoURL: compressedBase64 }, user.companyId);
+
+          setSuccessMsg(t('profileWb.photoUpdated'));
           setTimeout(() => setSuccessMsg(''), 4000);
         } catch (err) {
           console.error('Failed uploading profile picture:', err);
-          setErrorMsg('Failed to update profile picture. Please try again.');
+          setErrorMsg(t('profileWb.photoError'));
         } finally {
           setIsUploading(false);
         }
@@ -125,9 +246,9 @@ export default function UserProfile() {
   const handleDrag = (e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    if (e.type === "dragenter" || e.type === "dragover") {
+    if (e.type === 'dragenter' || e.type === 'dragover') {
       setDragActive(true);
-    } else if (e.type === "dragleave") {
+    } else if (e.type === 'dragleave') {
       setDragActive(false);
     }
   };
@@ -151,8 +272,7 @@ export default function UserProfile() {
       setErrorMsg('');
       setSuccessMsg('');
 
-      const userRef = doc(db, 'users', user.uid);
-      await updateDoc(userRef, {
+      const updates = {
         displayName: displayName.trim(),
         phone: phone.trim(),
         secondaryPhone: secondaryPhone.trim(),
@@ -162,15 +282,21 @@ export default function UserProfile() {
         state: stateName.trim(),
         country: country.trim(),
         address: address.trim(),
-        bio: bio.trim()
-      });
+        bio: bio.trim(),
+      };
 
-      setSuccessMsg('Your profile has been saved successfully!');
+      const userRef = doc(db, 'users', user.uid);
+      await updateDoc(userRef, updates);
+
+      persistExtendedProfileCache(user.uid, { ...updates, photoURL: profilePic });
+      erpService._patchUserCache(user.uid, updates, user.companyId);
+
+      setSuccessMsg(t('profileWb.saveSuccess'));
       window.scrollTo({ top: 0, behavior: 'smooth' });
       setTimeout(() => setSuccessMsg(''), 5000);
     } catch (err) {
       console.error('Error saving profile changes:', err);
-      setErrorMsg('Failed to save profile changes. Please try again.');
+      setErrorMsg(t('profileWb.saveError'));
     } finally {
       setSaving(false);
     }
@@ -180,19 +306,60 @@ export default function UserProfile() {
     return (
       <div className="flex flex-col h-[calc(100vh-100px)] items-center justify-center space-y-4">
         <Loader2 className="w-8 h-8 animate-spin text-primary" />
-        <p className="text-xs font-mono uppercase tracking-widest text-muted-foreground animate-pulse">Loading Profile Credentials...</p>
+        <p className="text-xs font-mono uppercase tracking-widest text-muted-foreground animate-pulse">
+          {t('profileWb.loading')}
+        </p>
       </div>
+    );
+  }
+
+  if (isWorkbenchMode) {
+    return (
+      <UserProfileWorkbench
+        userEmail={user?.email || ''}
+        userRole={user?.role || 'Staff'}
+        companyName={company?.name}
+        displayName={displayName}
+        onDisplayNameChange={setDisplayName}
+        phone={phone}
+        onPhoneChange={setPhone}
+        secondaryPhone={secondaryPhone}
+        onSecondaryPhoneChange={setSecondaryPhone}
+        designation={designation}
+        onDesignationChange={setDesignation}
+        department={department}
+        onDepartmentChange={setDepartment}
+        city={city}
+        onCityChange={setCity}
+        stateName={stateName}
+        onStateNameChange={setStateName}
+        country={country}
+        onCountryChange={setCountry}
+        address={address}
+        onAddressChange={setAddress}
+        bio={bio}
+        onBioChange={setBio}
+        profilePic={profilePic}
+        saving={saving}
+        isUploading={isUploading}
+        refreshing={refreshing}
+        successMsg={successMsg}
+        errorMsg={errorMsg}
+        dragActive={dragActive}
+        onDrag={handleDrag}
+        onDrop={handleDrop}
+        onFileChange={handleFileChange}
+        onRefresh={() => loadProfileData(true)}
+        onSaveProfile={handleSaveProfile}
+      />
     );
   }
 
   return (
     <div className="flex flex-col h-[calc(100vh-70px)] bg-background">
-      
       {/* Main Form Area (Scrollable body below) */}
       <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-6">
         <div className="max-w-4xl mx-auto">
-          
-          {/* Notification Messages */}
           {successMsg && (
             <div className="p-3 bg-emerald-500/10 border border-emerald-500/20 text-emerald-500 text-xs rounded-xl flex items-center gap-2.5 animate-fadeIn">
               <CheckCircle2 className="w-4 h-4 shrink-0" />
@@ -208,32 +375,29 @@ export default function UserProfile() {
           )}
 
           <form onSubmit={handleSaveProfile} className="space-y-6">
-            
-            {/* Elegant Banner Header Card with Profile Picture upload */}
+            {/* Banner Header Card with Profile Picture upload */}
             <div className="bg-card border border-border rounded-2xl overflow-hidden shadow-sm relative">
               <div className="h-28 bg-linear-to-r from-primary/30 to-blue-500/10 relative" />
-              
+
               <div className="p-5 pt-0 flex flex-col sm:flex-row sm:items-end gap-5 relative -mt-10">
-                
-                {/* Photo Drag/Drop Box */}
-                <div 
+                <div
                   onDragEnter={handleDrag}
                   onDragOver={handleDrag}
                   onDragLeave={handleDrag}
                   onDrop={handleDrop}
                   className={cn(
-                    "relative w-24 h-24 rounded-full border-4 border-card overflow-hidden bg-muted flex items-center justify-center shrink-0 shadow-md group/avatar cursor-pointer",
-                    dragActive ? "border-primary" : "border-card"
+                    'relative w-24 h-24 rounded-full border-4 border-card overflow-hidden bg-muted flex items-center justify-center shrink-0 shadow-md group/avatar cursor-pointer',
+                    dragActive ? 'border-primary' : 'border-card'
                   )}
                   onClick={() => document.getElementById('profile-file-uploader')?.click()}
-                  title="Click to change or drag photo here"
+                  title={t('profileWb.uploadHint')}
                 >
-                  <input 
-                    type="file" 
-                    id="profile-file-uploader" 
-                    accept="image/*" 
-                    onChange={handleFileChange} 
-                    className="hidden" 
+                  <input
+                    type="file"
+                    id="profile-file-uploader"
+                    accept="image/*"
+                    onChange={handleFileChange}
+                    className="hidden"
                   />
                   {isUploading ? (
                     <div className="absolute inset-0 bg-background/50 flex items-center justify-center z-10">
@@ -241,16 +405,19 @@ export default function UserProfile() {
                     </div>
                   ) : (
                     <>
-                      <ResilientImage 
-                        src={profilePic || `https://api.dicebear.com/7.x/pixel-art/svg?seed=${user?.email || 'default'}`} 
-                        alt="Profile avatar" 
+                      <ResilientImage
+                        src={
+                          profilePic ||
+                          `https://api.dicebear.com/7.x/pixel-art/svg?seed=${user?.email || 'default'}`
+                        }
+                        alt={t('profileWb.avatarAlt')}
                         className="w-full h-full object-cover transition-transform group-hover/avatar:scale-105"
                         fallbackClassName="w-full h-full border-0 rounded-none"
                         compact
                       />
                       <div className="absolute inset-0 bg-black/40 opacity-0 group-hover/avatar:opacity-100 flex flex-col items-center justify-center text-white transition-opacity text-[9px] font-bold">
                         <Camera className="w-4 h-4 mb-1" />
-                        <span>UPLOAD</span>
+                        <span>{t('profileWb.uploadLabel')}</span>
                       </div>
                     </>
                   )}
@@ -258,7 +425,7 @@ export default function UserProfile() {
 
                 <div className="flex-1 min-w-0 pb-1">
                   <h3 className="text-md font-bold text-foreground flex items-center gap-2">
-                    <span>{user?.displayName || 'User profile'}</span>
+                    <span>{displayName || user?.displayName || t('profileWb.title')}</span>
                     <span className="text-[10px] uppercase tracking-wider font-extrabold px-2 py-0.5 rounded bg-blue-500 text-white font-mono">
                       {user?.role || 'Staff'}
                     </span>
@@ -268,7 +435,7 @@ export default function UserProfile() {
                     <span>{user?.email}</span>
                   </p>
                   <p className="text-[10px] text-muted-foreground/80 mt-1 font-mono uppercase tracking-widest">
-                    Authorized session linked to Workspace
+                    {t('profileWb.sessionAuthorized')}
                   </p>
                 </div>
               </div>
@@ -277,35 +444,35 @@ export default function UserProfile() {
                 <div className="absolute inset-0 bg-primary/10 backdrop-blur-xs border-2 border-dashed border-primary rounded-2xl flex items-center justify-center z-50">
                   <div className="text-center space-y-1">
                     <Camera className="w-8 h-8 animate-bounce text-primary mx-auto" />
-                    <p className="text-xs font-bold text-primary">Drop profile image here to upload</p>
+                    <p className="text-xs font-bold text-primary">{t('profileWb.dropImage')}</p>
                   </div>
                 </div>
               )}
             </div>
 
-            {/* Grid Layout of fields */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-              
               {/* Card Section: Personal Parameters */}
               <div className="bg-card border border-border rounded-xl p-4 md:p-5 space-y-4 shadow-sm">
                 <div className="flex items-center gap-2 border-b border-border pb-2.5">
                   <User className="w-4 h-4 text-primary" />
-                  <h4 className="text-xs font-black uppercase tracking-wider text-foreground">Personal details</h4>
+                  <h4 className="text-xs font-black uppercase tracking-wider text-foreground">
+                    {t('profileWb.personalSection')}
+                  </h4>
                 </div>
 
                 <div className="space-y-3.5">
                   <div>
                     <label className="block text-[10px] font-extrabold uppercase tracking-wide text-muted-foreground mb-1">
-                      Full Name
+                      {t('profileWb.fullName')}
                     </label>
                     <div className="relative">
-                      <input 
+                      <input
                         type="text"
                         value={displayName}
                         onChange={(e) => setDisplayName(e.target.value)}
                         required
                         className="w-full h-9 bg-background border border-border rounded-lg pl-3 pr-8 text-xs font-bold text-foreground focus:outline-hidden focus:border-primary transition-colors"
-                        placeholder="e.g. John Doe"
+                        placeholder={t('profileWb.fullNamePlaceholder')}
                       />
                       <User className="w-3.5 h-3.5 text-muted-foreground absolute right-3 top-3" />
                     </div>
@@ -313,15 +480,14 @@ export default function UserProfile() {
 
                   <div>
                     <label className="block text-[10px] font-extrabold uppercase tracking-wide text-muted-foreground mb-1">
-                      Email address (Static Credential)
+                      {t('profileWb.emailReadonly')}
                     </label>
                     <div className="relative">
-                      <input 
+                      <input
                         type="email"
                         value={user?.email || ''}
                         disabled
                         className="w-full h-9 bg-muted/65 border border-border rounded-lg pl-3 pr-8 text-xs font-bold text-muted-foreground cursor-not-allowed select-none"
-                        placeholder="email@example.com"
                       />
                       <Mail className="w-3.5 h-3.5 text-muted-foreground absolute right-3 top-3" />
                     </div>
@@ -330,15 +496,15 @@ export default function UserProfile() {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                     <div>
                       <label className="block text-[10px] font-extrabold uppercase tracking-wide text-muted-foreground mb-1">
-                        Primary Phone
+                        {t('profileWb.primaryPhone')}
                       </label>
                       <div className="relative">
-                        <input 
+                        <input
                           type="text"
                           value={phone}
                           onChange={(e) => setPhone(e.target.value)}
                           className="w-full h-9 bg-background border border-border rounded-lg pl-3 pr-8 text-xs font-bold text-foreground focus:outline-hidden focus:border-primary transition-colors"
-                          placeholder="e.g. +1 (555) 000-0000"
+                          placeholder={t('profileWb.phonePlaceholder')}
                         />
                         <Phone className="w-3.5 h-3.5 text-muted-foreground absolute right-3 top-3" />
                       </div>
@@ -346,15 +512,15 @@ export default function UserProfile() {
 
                     <div>
                       <label className="block text-[10px] font-extrabold uppercase tracking-wide text-muted-foreground mb-1">
-                        Secondary Phone
+                        {t('profileWb.secondaryPhone')}
                       </label>
                       <div className="relative">
-                        <input 
+                        <input
                           type="text"
                           value={secondaryPhone}
                           onChange={(e) => setSecondaryPhone(e.target.value)}
                           className="w-full h-9 bg-background border border-border rounded-lg pl-3 pr-8 text-xs font-bold text-foreground focus:outline-hidden focus:border-primary transition-colors"
-                          placeholder="e.g. +1 (555) 111-2222"
+                          placeholder={t('profileWb.phonePlaceholder')}
                         />
                         <Phone className="w-3.5 h-3.5 text-muted-foreground absolute right-3 top-3" />
                       </div>
@@ -363,15 +529,15 @@ export default function UserProfile() {
 
                   <div>
                     <label className="block text-[10px] font-extrabold uppercase tracking-wide text-muted-foreground mb-1">
-                      Designation / Job Title
+                      {t('profileWb.designation')}
                     </label>
                     <div className="relative">
-                      <input 
+                      <input
                         type="text"
                         value={designation}
                         onChange={(e) => setDesignation(e.target.value)}
                         className="w-full h-9 bg-background border border-border rounded-lg pl-3 pr-8 text-xs font-bold text-foreground focus:outline-hidden focus:border-primary transition-colors"
-                        placeholder="e.g. Senior Accountant"
+                        placeholder={t('profileWb.designationPlaceholder')}
                       />
                       <Briefcase className="w-3.5 h-3.5 text-muted-foreground absolute right-3 top-3" />
                     </div>
@@ -379,15 +545,15 @@ export default function UserProfile() {
 
                   <div>
                     <label className="block text-[10px] font-extrabold uppercase tracking-wide text-muted-foreground mb-1">
-                      Department
+                      {t('profileWb.department')}
                     </label>
                     <div className="relative">
-                      <input 
+                      <input
                         type="text"
                         value={department}
                         onChange={(e) => setDepartment(e.target.value)}
                         className="w-full h-9 bg-background border border-border rounded-lg pl-3 pr-8 text-xs font-bold text-foreground focus:outline-hidden focus:border-primary transition-colors"
-                        placeholder="e.g. Finance & Accounting"
+                        placeholder={t('profileWb.departmentPlaceholder')}
                       />
                       <Globe className="w-3.5 h-3.5 text-muted-foreground absolute right-3 top-3" />
                     </div>
@@ -399,90 +565,88 @@ export default function UserProfile() {
               <div className="bg-card border border-border rounded-xl p-4 md:p-5 space-y-4 shadow-sm">
                 <div className="flex items-center gap-2 border-b border-border pb-2.5">
                   <MapPin className="w-4 h-4 text-primary" />
-                  <h4 className="text-xs font-black uppercase tracking-wider text-foreground">Location & Address</h4>
+                  <h4 className="text-xs font-black uppercase tracking-wider text-foreground">
+                    {t('profileWb.locationSection')}
+                  </h4>
                 </div>
 
                 <div className="space-y-3.5">
                   <div className="grid grid-cols-2 gap-3.5">
                     <div>
                       <label className="block text-[10px] font-extrabold uppercase tracking-wide text-muted-foreground mb-1">
-                        City
+                        {t('profileWb.city')}
                       </label>
-                      <input 
+                      <input
                         type="text"
                         value={city}
                         onChange={(e) => setCity(e.target.value)}
                         className="w-full h-9 bg-background border border-border rounded-lg px-3 text-xs font-bold text-foreground focus:outline-hidden focus:border-primary transition-colors"
-                        placeholder="e.g. New York"
                       />
                     </div>
 
                     <div>
                       <label className="block text-[10px] font-extrabold uppercase tracking-wide text-muted-foreground mb-1">
-                        State / Province
+                        {t('profileWb.state')}
                       </label>
-                      <input 
+                      <input
                         type="text"
                         value={stateName}
                         onChange={(e) => setStateName(e.target.value)}
                         className="w-full h-9 bg-background border border-border rounded-lg px-3 text-xs font-bold text-foreground focus:outline-hidden focus:border-primary transition-colors"
-                        placeholder="e.g. NY"
                       />
                     </div>
                   </div>
 
                   <div>
                     <label className="block text-[10px] font-extrabold uppercase tracking-wide text-muted-foreground mb-1">
-                      Country
+                      {t('profileWb.country')}
                     </label>
-                    <input 
+                    <input
                       type="text"
                       value={country}
                       onChange={(e) => setCountry(e.target.value)}
                       className="w-full h-9 bg-background border border-border rounded-lg px-3 text-xs font-bold text-foreground focus:outline-hidden focus:border-primary transition-colors"
-                      placeholder="e.g. United States"
                     />
                   </div>
 
                   <div>
                     <label className="block text-[10px] font-extrabold uppercase tracking-wide text-muted-foreground mb-1">
-                      Street Address
+                      {t('profileWb.address')}
                     </label>
-                    <input 
+                    <input
                       type="text"
                       value={address}
                       onChange={(e) => setAddress(e.target.value)}
                       className="w-full h-9 bg-background border border-border rounded-lg px-3 text-xs font-bold text-foreground focus:outline-hidden focus:border-primary transition-colors"
-                      placeholder="e.g. 5th Avenue, Suite 100"
                     />
                   </div>
                 </div>
               </div>
-
             </div>
 
             {/* Area Section: Professional Bio */}
             <div className="bg-card border border-border rounded-xl p-4 md:p-5 space-y-4 shadow-sm">
               <div className="flex items-center gap-2 border-b border-border pb-2.5">
                 <AlignLeft className="w-4 h-4 text-primary" />
-                <h4 className="text-xs font-black uppercase tracking-wider text-foreground">Biography & Summary</h4>
+                <h4 className="text-xs font-black uppercase tracking-wider text-foreground">
+                  {t('profileWb.bioSection')}
+                </h4>
               </div>
 
               <div>
                 <label className="block text-[10px] font-extrabold uppercase tracking-wide text-muted-foreground mb-1">
-                  Tell us about yourself
+                  {t('profileWb.bioLabel')}
                 </label>
-                <textarea 
+                <textarea
                   value={bio}
                   onChange={(e) => setBio(e.target.value)}
                   rows={4}
                   className="w-full bg-background border border-border rounded-lg p-3 text-xs font-bold text-foreground focus:outline-hidden focus:border-primary transition-colors"
-                  placeholder="Summarize your professional specialties or credentials..."
+                  placeholder={t('profileWb.bioPlaceholder')}
                 />
               </div>
             </div>
 
-            {/* Bottom Actions Fixed-like trigger */}
             <div className="flex justify-end pt-2 border-t border-border">
               <button
                 type="submit"
@@ -492,22 +656,19 @@ export default function UserProfile() {
                 {saving ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Saving...</span>
+                    <span>{t('profileWb.saving')}</span>
                   </>
                 ) : (
                   <>
                     <Save className="w-4 h-4" />
-                    <span>Save profile credentials</span>
+                    <span>{t('profileWb.saveBtn')}</span>
                   </>
                 )}
               </button>
             </div>
-
           </form>
-
         </div>
       </div>
-
     </div>
   );
 }

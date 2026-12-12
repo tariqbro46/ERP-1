@@ -18,6 +18,7 @@ import { format, differenceInDays } from 'date-fns';
 import { EditableHeader } from './EditableHeader';
 import { EmptyState } from './EmptyState';
 import { DashboardWorkbench } from './dashboard/DashboardWorkbench';
+import { DateInput } from './DateInput';
 
 const StatCard = ({ title, value, change, icon: Icon, trend, loading, color, uiStyle, index = 0 }: any) => (
   <motion.div 
@@ -1774,9 +1775,25 @@ export function Dashboard() {
           <div className="mt-4 flex flex-wrap items-center gap-4 border-t border-gray-50 pt-3">
             <div className="flex items-center gap-2">
                <span className="text-[9px] font-bold text-gray-400 uppercase">{t('dash.period')}:</span>
-               <input type="date" value={periodStart} onChange={e => setPeriodStart(e.target.value)} className="text-[10px] bg-transparent border-none focus:ring-0 p-0 font-bold text-gray-600" />
+               <DateInput
+                 value={periodStart}
+                 onChange={setPeriodStart}
+                 ariaLabel={t('dash.from')}
+                 compact
+                 hideCalendarIcon
+                 className="w-[82px] shrink-0"
+                 inputClassName="text-[10px] bg-transparent border-0 focus:ring-0 p-0 h-5 font-bold text-gray-600"
+               />
                <span className="text-gray-300">-</span>
-               <input type="date" value={periodEnd} onChange={e => setPeriodEnd(e.target.value)} className="text-[10px] bg-transparent border-none focus:ring-0 p-0 font-bold text-gray-600" />
+               <DateInput
+                 value={periodEnd}
+                 onChange={setPeriodEnd}
+                 ariaLabel={t('dash.to')}
+                 compact
+                 hideCalendarIcon
+                 className="w-[82px] shrink-0"
+                 inputClassName="text-[10px] bg-transparent border-0 focus:ring-0 p-0 h-5 font-bold text-gray-600"
+               />
             </div>
             <div className="ml-auto text-[9px] text-gray-400 font-bold uppercase tracking-widest flex items-center gap-1">
               <Activity className={cn("w-2.5 h-2.5", isStale ? "text-amber-500" : "text-emerald-500")} />
@@ -2230,18 +2247,22 @@ export function Dashboard() {
             />
             <div className="flex flex-col sm:flex-row items-center gap-3">
               <div className="flex items-center gap-2">
-                <input 
-                  type="date" 
-                  value={periodStart || ''} 
-                  onChange={(e) => setPeriodStart(e.target.value)}
-                  className="bg-gray-50 border border-gray-200 text-[10px] p-1.5 rounded outline-none focus:border-blue-500 font-mono"
+                <DateInput
+                  value={periodStart || ''}
+                  onChange={setPeriodStart}
+                  ariaLabel={t('dash.from')}
+                  compact
+                  className="w-[116px] shrink-0"
+                  inputClassName="bg-gray-50 border border-gray-200 text-[10px] p-1.5 h-7 rounded outline-none focus:border-blue-500 font-mono text-gray-900"
                 />
                 <span className="text-gray-400">/</span>
-                <input 
-                  type="date" 
-                  value={periodEnd || ''} 
-                  onChange={(e) => setPeriodEnd(e.target.value)}
-                  className="bg-gray-50 border border-gray-200 text-[10px] p-1.5 rounded outline-none focus:border-blue-500 font-mono"
+                <DateInput
+                  value={periodEnd || ''}
+                  onChange={setPeriodEnd}
+                  ariaLabel={t('dash.to')}
+                  compact
+                  className="w-[116px] shrink-0"
+                  inputClassName="bg-gray-50 border border-gray-200 text-[10px] p-1.5 h-7 rounded outline-none focus:border-blue-500 font-mono text-gray-900"
                 />
               </div>
               <button 
@@ -2579,20 +2600,24 @@ export function Dashboard() {
             <div className="flex items-center gap-2 w-full sm:w-auto">
               <div className="flex-1">
                 <label className="text-[9px] text-gray-500 uppercase font-bold mb-1 block">{t('dash.from')}</label>
-                <input 
-                  type="date" 
-                  value={periodStart || ''} 
-                  onChange={(e) => setPeriodStart(e.target.value)}
-                  className="w-full bg-card border border-border text-foreground text-[10px] p-2 outline-none focus:border-foreground"
+                <DateInput
+                  value={periodStart || ''}
+                  onChange={setPeriodStart}
+                  ariaLabel={t('dash.from')}
+                  compact
+                  className="w-full min-w-[118px]"
+                  inputClassName="w-full bg-card border border-border text-foreground text-[10px] p-2 h-8 rounded-none outline-none focus:border-foreground"
                 />
               </div>
               <div className="flex-1">
                 <label className="text-[9px] text-gray-500 uppercase font-bold mb-1 block">{t('dash.to')}</label>
-                <input 
-                  type="date" 
-                  value={periodEnd || ''} 
-                  onChange={(e) => setPeriodEnd(e.target.value)}
-                  className="w-full bg-card border border-border text-foreground text-[10px] p-2 outline-none focus:border-foreground"
+                <DateInput
+                  value={periodEnd || ''}
+                  onChange={setPeriodEnd}
+                  ariaLabel={t('dash.to')}
+                  compact
+                  className="w-full min-w-[118px]"
+                  inputClassName="w-full bg-card border border-border text-foreground text-[10px] p-2 h-8 rounded-none outline-none focus:border-foreground"
                 />
               </div>
             </div>

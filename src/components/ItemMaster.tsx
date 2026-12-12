@@ -1,17 +1,24 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { erpService } from '../services/erpService';
 import { useAuth } from '../contexts/AuthContext';
 import { useLanguage } from '../contexts/LanguageContext';
+import { useSettings } from '../contexts/SettingsContext';
+import { useCacheSync } from '../hooks/useCacheSync';
 import { Package, Search, Edit2, Plus, Loader2, Filter, Activity, AlertTriangle, X } from 'lucide-react';
 import { SkeletonLoader } from './SkeletonLoader';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { cn, formatNumber } from '../lib/utils';
+import { cn, formatNumber, formatQuantity } from '../lib/utils';
+import { buildReportPrintHtml, executePrint } from '../utils/printUtils';
+import { printToPDF } from '../utils/pdfExportService';
+import { exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
+import { ItemWorkbench } from './inventory/ItemWorkbench';
 
 export function ItemMaster() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { user } = useAuth();
+  const { user, company } = useAuth();
   const { t } = useLanguage();
+  const settings = useSettings();
   const [items, setItems] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -72,6 +79,21 @@ export function ItemMaster() {
     fetchData();
   }, [user?.companyId]);
 
+  const syncItemsFromCache = useCallback(() => {
+    if (!user?.companyId) return;
+    const itemsSnap = erpService.getCachedCollectionSnapshot('items', user.companyId);
+    const unitsSnap = erpService.getCachedCollectionSnapshot('units', user.companyId);
+    if (!itemsSnap) return;
+    const unitsList = unitsSnap || [];
+    const itemsWithUnits = itemsSnap.map((item: any) => ({
+      ...item,
+      units: unitsList.find((u: any) => u.id === item.unit_id) || unitsList.find((u: any) => u.name?.toLowerCase() === item.unit_id?.toLowerCase()) || item.units
+    }));
+    setItems(itemsWithUnits);
+  }, [user?.companyId]);
+
+  useCacheSync(user?.companyId, ['items', 'units'], syncItemsFromCache);
+
   const categories = ['All', ...Array.from(new Set(items.map(i => i.category)))];
 
   const isItemLowStock = (item: any) => {
@@ -85,12 +107,205 @@ export function ItemMaster() {
   const filteredItems = items
     .filter(item => {
       const matchesSearch = item.name.toLowerCase().includes(search.toLowerCase()) || 
-                           item.part_no?.toLowerCase().includes(search.toLowerCase());
+                           item.part_no?.toLowerCase().includes(search.toLowerCase()) ||
+                           item.barcode?.toLowerCase().includes(search.toLowerCase());
       const matchesCategory = categoryFilter === 'All' || item.category === categoryFilter;
       const matchesLowStock = !lowStockOnly || isItemLowStock(item);
       return matchesSearch && matchesCategory && matchesLowStock;
     })
     .sort((a, b) => a.name.localeCompare(b.name));
+
+  const itemReportSubtitle = [
+    viewMode === 'pricelist' ? 'Price List' : 'Master Directory',
+    categoryFilter !== 'All' ? `Category: ${categoryFilter}` : 'All Categories',
+    lowStockOnly ? 'Low Stock Only' : null,
+  ].filter(Boolean).join(' | ');
+
+  const buildItemsPrintHtml = () => {
+    const isPriceList = viewMode === 'pricelist';
+    return buildReportPrintHtml({
+      title: isPriceList ? 'Item Price List' : 'Item Master Directory',
+      subtitle: itemReportSubtitle,
+      settings,
+      company,
+      summaryCards: [
+        { label: 'Total Items', value: String(filteredItems.length) },
+        { label: 'Low Stock Alerts', value: String(filteredItems.filter(isItemLowStock).length) },
+      ],
+      sections: [
+        {
+          columns: isPriceList
+            ? [
+                { label: '#', align: 'center', width: '6%' },
+                { label: 'Item Name', align: 'left', width: '30%' },
+                { label: 'Category', align: 'left', width: '16%' },
+                { label: 'Standard Price', align: 'right', width: '16%' },
+                { label: 'Wholesale Price', align: 'right', width: '16%' },
+                { label: 'Retail Price', align: 'right', width: '16%' },
+              ]
+            : [
+                { label: '#', align: 'center', width: '6%' },
+                { label: 'Item Name', align: 'left', width: '28%' },
+                { label: 'Category', align: 'left', width: '15%' },
+                { label: 'Part No', align: 'left', width: '13%' },
+                { label: 'Unit', align: 'center', width: '8%' },
+                { label: 'Current Stock', align: 'right', width: '15%' },
+                { label: 'Avg Cost', align: 'right', width: '15%' },
+              ],
+          rows: filteredItems.map((item, idx) => {
+            const unitName = item.units?.name || '';
+            if (isPriceList) {
+              const std = Number(item.standard_price || 0);
+              return {
+                cells: [
+                  String(idx + 1),
+                  item.name || '',
+                  item.category || '',
+                  formatNumber(std),
+                  formatNumber(std * 0.9),
+                  formatNumber(std * 1.1),
+                ],
+              };
+            }
+            return {
+              cells: [
+                String(idx + 1),
+                item.name || '',
+                item.category || '',
+                item.part_no || '—',
+                unitName || '—',
+                `${formatQuantity(item.current_stock || 0, unitName)} ${unitName}`.trim(),
+                formatNumber(item.avg_cost || 0),
+              ],
+            };
+          }),
+        },
+      ],
+    });
+  };
+
+  const handleExportExcel = () => {
+    const isPriceList = viewMode === 'pricelist';
+    const headers = isPriceList
+      ? ['#', 'Item Name', 'Category', 'Standard Price', 'Wholesale Price', 'Retail Price', 'Current Stock', 'Unit']
+      : ['#', 'Item Name', 'Barcode', 'Category', 'Part No', 'Unit', 'Opening Qty', 'Opening Rate', 'Current Stock', 'Avg Cost'];
+
+    const rows = filteredItems.map((item, idx) => {
+      const unitName = item.units?.name || '';
+      if (isPriceList) {
+        const std = Number(item.standard_price || 0);
+        return {
+          '#': idx + 1,
+          'Item Name': item.name || '',
+          'Category': item.category || '',
+          'Standard Price': Number(std.toFixed(2)),
+          'Wholesale Price': Number((std * 0.9).toFixed(2)),
+          'Retail Price': Number((std * 1.1).toFixed(2)),
+          'Current Stock': formatQuantity(item.current_stock || 0, unitName),
+          'Unit': unitName,
+        };
+      }
+      return {
+        '#': idx + 1,
+        'Item Name': item.name || '',
+        'Barcode': item.barcode || '',
+        'Category': item.category || '',
+        'Part No': item.part_no || '',
+        'Unit': unitName,
+        'Opening Qty': formatQuantity(item.opening_qty || 0, unitName),
+        'Opening Rate': Number(Number(item.opening_rate || 0).toFixed(2)),
+        'Current Stock': formatQuantity(item.current_stock || 0, unitName),
+        'Avg Cost': Number(Number(item.avg_cost || 0).toFixed(2)),
+      };
+    });
+
+    exportStructuredExcel({
+      fileName: isPriceList ? 'Item_Price_List' : 'Item_Master_Directory',
+      sheetName: isPriceList ? 'Price List' : 'Item Master',
+      title: isPriceList ? 'Item Price List' : 'Item Master Directory',
+      subtitle: itemReportSubtitle,
+      headers,
+      rows,
+      settings,
+      company,
+    });
+  };
+
+  const handlePrint = () => {
+    executePrint(buildItemsPrintHtml());
+  };
+
+  const handleDownloadPDF = () => {
+    const isPriceList = viewMode === 'pricelist';
+    printToPDF({
+      title: isPriceList ? 'Item Price List' : 'Item Master Directory',
+      subtitle: itemReportSubtitle,
+      fileName: isPriceList ? 'Item_Price_List' : 'Item_Master_Directory',
+      htmlContent: buildItemsPrintHtml(),
+      settings,
+      company,
+    });
+  };
+
+  const handleEmailReport = () => {
+    shareReportViaEmail({
+      title: viewMode === 'pricelist' ? 'Item Price List' : 'Item Master Directory',
+      subtitle: itemReportSubtitle,
+      settings,
+      company,
+      summaryLines: [
+        `Total Items: ${filteredItems.length}`,
+        `Low Stock Items: ${filteredItems.filter(isItemLowStock).length}`,
+        '',
+        ...filteredItems.slice(0, 15).map((item) => {
+          const unitName = item.units?.name || '';
+          return viewMode === 'pricelist'
+            ? `- ${item.name} (${item.category}): Std ৳ ${formatNumber(item.standard_price)}`
+            : `- ${item.name} (${item.category}): ${formatQuantity(item.current_stock || 0, unitName)} ${unitName} | Avg ৳ ${formatNumber(item.avg_cost)}`;
+        }),
+        ...(filteredItems.length > 15 ? [`... and ${filteredItems.length - 15} more items`] : []),
+      ],
+    });
+  };
+
+  const handleToggleLowStock = (nextState: boolean) => {
+    setLowStockOnly(nextState);
+    if (nextState) {
+      setSearchParams({ filter: 'lowStock' });
+    } else {
+      searchParams.delete('filter');
+      setSearchParams(searchParams);
+    }
+  };
+
+  if (settings.itemPageUiStyle === 'workbench') {
+    return (
+      <ItemWorkbench
+        items={items}
+        filteredItems={filteredItems}
+        categories={categories}
+        loading={loading}
+        recalculating={recalculating}
+        search={search}
+        onSearchChange={setSearch}
+        categoryFilter={categoryFilter}
+        onCategoryFilterChange={setCategoryFilter}
+        lowStockOnly={lowStockOnly}
+        onToggleLowStockOnly={handleToggleLowStock}
+        lowStockCount={lowStockCount}
+        isItemLowStock={isItemLowStock}
+        viewMode={viewMode}
+        onViewModeChange={setViewMode}
+        onRecalculateAll={handleRecalculateAll}
+        onCreateItem={() => navigate('/inventory/items/new')}
+        onEditItem={(id) => navigate(`/inventory/items/edit/${id}`)}
+        onExportExcel={handleExportExcel}
+        onPrint={handlePrint}
+        onDownloadPDF={handleDownloadPDF}
+        onEmailReport={handleEmailReport}
+      />
+    );
+  }
 
   return (
     <div className="flex flex-col h-full bg-background transition-colors overflow-hidden">

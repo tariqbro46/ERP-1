@@ -73,7 +73,7 @@ export const VoucherWorkbenchHeader: React.FC<VoucherWorkbenchProps> = ({
     Record<string, boolean>
   >({});
 
-  const availableTypes = ALL_VOUCHER_TYPES.filter(
+  const baseAvailableTypes = ALL_VOUCHER_TYPES.filter(
     (type) =>
       isInventoryEnabled ||
       (type !== 'Sales' &&
@@ -81,6 +81,9 @@ export const VoucherWorkbenchHeader: React.FC<VoucherWorkbenchProps> = ({
         type !== 'Physical Stock' &&
         type !== 'Stock Journal')
   );
+  const availableTypes = vType && !baseAvailableTypes.includes(vType)
+    ? [vType, ...baseAvailableTypes]
+    : baseAvailableTypes;
 
   const activeMeta = VOUCHER_TYPE_META[vType] || VOUCHER_TYPE_META.Sales;
   const showCurrencyField = isMultiCurrencyEnabled && showCurrency;
@@ -130,21 +133,23 @@ export const VoucherWorkbenchHeader: React.FC<VoucherWorkbenchProps> = ({
   );
 
   const salesPurchaseOptions = ledgers.filter((l) => {
+    if (salesPurchaseLedgerId && l.id === salesPurchaseLedgerId) return true;
     const gName = String(l.group_name || l.ledger_groups?.name || '')
       .toLowerCase()
       .trim();
     const vTypeLower = vType.toLowerCase();
+    const isSalesFamily = ['sales', 'delivery note', 'sales return', 'credit note'].includes(vTypeLower);
+    const isPurchaseFamily = ['purchase', 'receipt note', 'purchase return', 'debit note'].includes(vTypeLower);
     return (
       gName.includes(vTypeLower) ||
-      (vTypeLower === 'sales' &&
-        (l.group_id === 'g_sales' || l.name?.toLowerCase().includes('sales'))) ||
-      (vTypeLower === 'purchase' &&
-        (l.group_id === 'g_purchase' ||
-          l.name?.toLowerCase().includes('purchase')))
+      (isSalesFamily &&
+        (gName.includes('sales') || l.group_id === 'g_sales' || l.name?.toLowerCase().includes('sales'))) ||
+      (isPurchaseFamily &&
+        (gName.includes('purchase') || l.group_id === 'g_purchase' || l.name?.toLowerCase().includes('purchase')))
     );
   });
 
-  const bankCashOptions = ledgers.filter(isCashOrBankLedger);
+  const bankCashOptions = ledgers.filter((l) => isCashOrBankLedger(l) || (bankCashLedgerId && l.id === bankCashLedgerId));
 
   const resolveInMemoryBalance = (ledgerId: string): number => {
     if (balances[ledgerId] !== undefined) {

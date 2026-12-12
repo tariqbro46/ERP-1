@@ -1,6 +1,16 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, Printer, Download, FileSpreadsheet, Mail, TrendingUp, TrendingDown, DollarSign } from 'lucide-react';
+import {
+  ArrowLeft,
+  Printer,
+  Download,
+  FileSpreadsheet,
+  Mail,
+  TrendingUp,
+  TrendingDown,
+  DollarSign,
+  RotateCw,
+} from 'lucide-react';
 import { SkeletonLoader } from './SkeletonLoader';
 import { erpService } from '../services/erpService';
 import { useAuth } from '../contexts/AuthContext';
@@ -12,16 +22,41 @@ import { buildReportPrintHtml, executePrint } from '../utils/printUtils';
 import { printToPDF } from '../utils/pdfExportService';
 import { exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
 import { DateInput } from './DateInput';
+import { CashFlowWorkbench } from './reports/CashFlowWorkbench';
 
 export function CashFlow() {
   const { user, company } = useAuth();
   const settings = useSettings();
   const { t } = useLanguage();
   const navigate = useNavigate();
+
+  const isWorkbenchMode =
+    settings.reportsPageUiStyle !== 'classic' &&
+    settings.reportsPageUiStyle !== 'modern' &&
+    settings.reportsPageUiStyle !== 'grid';
+
+  const [stripeView, setStripeView] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('wb_stripe_cash_flow') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const toggleStripeView = useCallback(() => {
+    setStripeView((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('wb_stripe_cash_flow', String(next));
+      } catch {}
+      return next;
+    });
+  }, []);
+
   const [loading, setLoading] = useState(true);
   const [dateRange, setDateRange] = useState({
     from: new Date(new Date().getFullYear(), 0, 1).toLocaleDateString('en-CA'),
-    to: new Date().toLocaleDateString('en-CA')
+    to: new Date().toLocaleDateString('en-CA'),
   });
 
   const [operatingActivities, setOperatingActivities] = useState<any[]>([]);
@@ -30,241 +65,237 @@ export function CashFlow() {
   const [openingBalance, setOpeningBalance] = useState(0);
   const [closingBalance, setClosingBalance] = useState(0);
 
-  useEffect(() => {
-    async function fetchCashFlow() {
-      if (!user?.companyId) return;
-      setLoading(true);
-      try {
-        const effectiveFrom = dateRange.from <= dateRange.to ? dateRange.from : dateRange.to;
-        const effectiveTo = dateRange.from <= dateRange.to ? dateRange.to : dateRange.from;
+  const effectiveFrom = dateRange.from <= dateRange.to ? dateRange.from : dateRange.to;
+  const effectiveTo = dateRange.from <= dateRange.to ? dateRange.to : dateRange.from;
 
-        const [ledgers, vEntries] = await Promise.all([
-          erpService.getLedgers(user.companyId),
-          erpService.getVoucherEntriesByDate(user.companyId, effectiveTo)
-        ]);
+  const fetchCashFlow = useCallback(async () => {
+    if (!user?.companyId) return;
+    setLoading(true);
+    try {
+      const [ledgers, vEntries] = await Promise.all([
+        erpService.getLedgers(user.companyId),
+        erpService.getVoucherEntriesByDate(user.companyId, effectiveTo),
+      ]);
 
-        const isCashOrBankLedger = (l: any): boolean => {
-          const gName = (l.group_name || '').toLowerCase().trim();
-          if (gName.includes('bank od') || gName.includes('overdraft') || gName.includes('loan')) {
-            return false;
+      const isCashOrBankLedger = (l: any): boolean => {
+        const gName = (l.group_name || '').toLowerCase().trim();
+        if (gName.includes('bank od') || gName.includes('overdraft') || gName.includes('loan')) {
+          return false;
+        }
+        if (gName.includes('cash') || gName.includes('bank')) {
+          return true;
+        }
+        const lName = (l.name || '').toLowerCase();
+        return l.nature === 'Asset' && (lName.includes('cash') || lName.includes('bank'));
+      };
+
+      const classifyActivity = (ledger: any): 'operating' | 'investing' | 'financing' => {
+        const gName = (ledger?.group_name || '').toLowerCase().trim();
+        if (gName.includes('fixed asset') || gName.includes('investment')) {
+          return 'investing';
+        }
+        if (
+          gName.includes('capital') ||
+          gName.includes('reserve') ||
+          gName.includes('loans (liability)') ||
+          gName.includes('secured loan') ||
+          gName.includes('unsecured loan') ||
+          gName.includes('bank od') ||
+          gName.includes('overdraft')
+        ) {
+          return 'financing';
+        }
+        return 'operating';
+      };
+
+      const ledgerMap = new Map<string, any>();
+      ledgers.forEach((l) => ledgerMap.set(l.id, l));
+
+      const cashBankLedgers = ledgers.filter(isCashOrBankLedger);
+      const cashBankIds = new Set(cashBankLedgers.map((l) => l.id));
+
+      const fromDate = parseEntryDate(effectiveFrom, null);
+      const toDate = parseEntryDate(effectiveTo, null);
+      toDate.setHours(23, 59, 59, 999);
+
+      let prePeriodCashMovement = 0;
+      const periodVouchersMap = new Map<string, any[]>();
+
+      (vEntries || []).forEach((entry: any) => {
+        const entryDate = parseEntryDate(entry.v_date || entry.date, entry.createdAt);
+        if (entryDate < fromDate) {
+          if (cashBankIds.has(entry.ledger_id)) {
+            prePeriodCashMovement += (Number(entry.debit) || 0) - (Number(entry.credit) || 0);
           }
-          if (gName.includes('cash') || gName.includes('bank')) {
-            return true;
-          }
-          const lName = (l.name || '').toLowerCase();
-          return l.nature === 'Asset' && (lName.includes('cash') || lName.includes('bank'));
-        };
-
-        const classifyActivity = (ledger: any): 'operating' | 'investing' | 'financing' => {
-          const gName = (ledger?.group_name || '').toLowerCase().trim();
-          if (gName.includes('fixed asset') || gName.includes('investment')) {
-            return 'investing';
-          }
-          if (
-            gName.includes('capital') ||
-            gName.includes('reserve') ||
-            gName.includes('loans (liability)') ||
-            gName.includes('secured loan') ||
-            gName.includes('unsecured loan') ||
-            gName.includes('bank od') ||
-            gName.includes('overdraft')
-          ) {
-            return 'financing';
-          }
-          return 'operating';
-        };
-
-        const ledgerMap = new Map<string, any>();
-        ledgers.forEach(l => ledgerMap.set(l.id, l));
-
-        const cashBankLedgers = ledgers.filter(isCashOrBankLedger);
-        const cashBankIds = new Set(cashBankLedgers.map(l => l.id));
-
-        const fromDate = parseEntryDate(effectiveFrom, null);
-        const toDate = parseEntryDate(effectiveTo, null);
-        toDate.setHours(23, 59, 59, 999);
-
-        // 1. Opening Balance = Ledger opening_balance + all cash/bank movements strictly prior to dateRange.from
-        let prePeriodCashMovement = 0;
-        const periodVouchersMap = new Map<string, any[]>();
-
-        (vEntries || []).forEach((entry: any) => {
-          const entryDate = parseEntryDate(entry.v_date || entry.date, entry.createdAt);
-          if (entryDate < fromDate) {
-            if (cashBankIds.has(entry.ledger_id)) {
-              prePeriodCashMovement += (Number(entry.debit) || 0) - (Number(entry.credit) || 0);
-            }
-          } else if (entryDate <= toDate) {
-            const vId = entry.voucher_id || entry.id;
-            if (!vId) return;
-            const existing = periodVouchersMap.get(vId);
-            if (existing) {
-              existing.push(entry);
-            } else {
-              periodVouchersMap.set(vId, [entry]);
-            }
-          }
-        });
-
-        const baseOpening = cashBankLedgers.reduce((sum, l) => sum + (Number(l.opening_balance) || 0), 0);
-        const computedOpening = baseOpening + prePeriodCashMovement;
-        setOpeningBalance(computedOpening);
-
-        // 2. Analyze in-period vouchers grouped by voucher_id (O(N))
-        // Pure Cash <-> Bank Contra vouchers net to cashNet === 0 and are excluded from activity flows.
-        // Compound vouchers with multiple non-cash counterparts allocate cashNet proportionally without double counting.
-        const operating: Array<{ name: string; amount: number }> = [];
-        const investing: Array<{ name: string; amount: number }> = [];
-        const financing: Array<{ name: string; amount: number }> = [];
-
-        const pushToBucket = (bucket: 'operating' | 'investing' | 'financing', name: string, amount: number) => {
-          if (Math.abs(amount) < 0.0001) return;
-          if (bucket === 'investing') investing.push({ name, amount });
-          else if (bucket === 'financing') financing.push({ name, amount });
-          else operating.push({ name, amount });
-        };
-
-        periodVouchersMap.forEach((voucherLines) => {
-          let cashNet = 0;
-          const nonCashLines: Array<{ ledger: any; cashEffect: number }> = [];
-
-          voucherLines.forEach((line: any) => {
-            const delta = (Number(line.debit) || 0) - (Number(line.credit) || 0);
-            if (cashBankIds.has(line.ledger_id)) {
-              cashNet += delta;
-            } else {
-              // From cash's perspective, a credit on a non-cash ledger corresponds to cash inflow (+),
-              // and a debit on a non-cash ledger corresponds to cash outflow (-).
-              const cashEffect = -delta;
-              if (Math.abs(cashEffect) >= 0.0001) {
-                nonCashLines.push({
-                  ledger: ledgerMap.get(line.ledger_id) || null,
-                  cashEffect
-                });
-              }
-            }
-          });
-
-          // Skip non-cash vouchers and pure Cash <-> Bank Contra transfers
-          if (Math.abs(cashNet) < 0.001) return;
-
-          if (nonCashLines.length === 0) {
-            pushToBucket('operating', 'Unmapped Cash Adjustment', cashNet);
-            return;
-          }
-
-          // Prefer lines moving in the same cash direction (all lines in standard split payments/receipts)
-          const sameDirectionLines = nonCashLines.filter(item =>
-            cashNet > 0 ? item.cashEffect > 0 : item.cashEffect < 0
-          );
-          const sameDirectionTotal = sameDirectionLines.reduce((s, item) => s + Math.abs(item.cashEffect), 0);
-
-          if (sameDirectionLines.length > 0 && sameDirectionTotal > 0) {
-            sameDirectionLines.forEach(item => {
-              const allocatedAmount = cashNet * (Math.abs(item.cashEffect) / sameDirectionTotal);
-              const bucket = item.ledger ? classifyActivity(item.ledger) : 'operating';
-              pushToBucket(bucket, item.ledger?.name || 'Other Account', allocatedAmount);
-            });
+        } else if (entryDate <= toDate) {
+          const vId = entry.voucher_id || entry.id;
+          if (!vId) return;
+          const existing = periodVouchersMap.get(vId);
+          if (existing) {
+            existing.push(entry);
           } else {
-            nonCashLines.forEach(item => {
-              const bucket = item.ledger ? classifyActivity(item.ledger) : 'operating';
-              pushToBucket(bucket, item.ledger?.name || 'Other Account', item.cashEffect);
-            });
+            periodVouchersMap.set(vId, [entry]);
+          }
+        }
+      });
+
+      const baseOpening = cashBankLedgers.reduce((sum, l) => sum + (Number(l.opening_balance) || 0), 0);
+      const computedOpening = baseOpening + prePeriodCashMovement;
+      setOpeningBalance(computedOpening);
+
+      const operating: Array<{ name: string; amount: number }> = [];
+      const investing: Array<{ name: string; amount: number }> = [];
+      const financing: Array<{ name: string; amount: number }> = [];
+
+      const pushToBucket = (bucket: 'operating' | 'investing' | 'financing', name: string, amount: number) => {
+        if (Math.abs(amount) < 0.0001) return;
+        if (bucket === 'investing') investing.push({ name, amount });
+        else if (bucket === 'financing') financing.push({ name, amount });
+        else operating.push({ name, amount });
+      };
+
+      const unmappedLabel = t('cfWb.unmappedCash');
+      const otherLabel = t('cfWb.otherAccount');
+
+      periodVouchersMap.forEach((voucherLines) => {
+        let cashNet = 0;
+        const nonCashLines: Array<{ ledger: any; cashEffect: number }> = [];
+
+        voucherLines.forEach((line: any) => {
+          const delta = (Number(line.debit) || 0) - (Number(line.credit) || 0);
+          if (cashBankIds.has(line.ledger_id)) {
+            cashNet += delta;
+          } else {
+            const cashEffect = -delta;
+            if (Math.abs(cashEffect) >= 0.0001) {
+              nonCashLines.push({
+                ledger: ledgerMap.get(line.ledger_id) || null,
+                cashEffect,
+              });
+            }
           }
         });
 
-        const groupItems = (items: Array<{ name: string; amount: number }>) => {
-          const grouped: Record<string, number> = {};
-          items.forEach(item => {
-            grouped[item.name] = (grouped[item.name] || 0) + item.amount;
+        if (Math.abs(cashNet) < 0.001) return;
+
+        if (nonCashLines.length === 0) {
+          pushToBucket('operating', unmappedLabel, cashNet);
+          return;
+        }
+
+        const sameDirectionLines = nonCashLines.filter((item) =>
+          cashNet > 0 ? item.cashEffect > 0 : item.cashEffect < 0
+        );
+        const sameDirectionTotal = sameDirectionLines.reduce((s, item) => s + Math.abs(item.cashEffect), 0);
+
+        if (sameDirectionLines.length > 0 && sameDirectionTotal > 0) {
+          sameDirectionLines.forEach((item) => {
+            const allocatedAmount = cashNet * (Math.abs(item.cashEffect) / sameDirectionTotal);
+            const bucket = item.ledger ? classifyActivity(item.ledger) : 'operating';
+            pushToBucket(bucket, item.ledger?.name || otherLabel, allocatedAmount);
           });
-          return Object.entries(grouped)
-            .filter(([, amount]) => Math.abs(amount) >= 0.005)
-            .map(([name, amount]) => ({ name, amount }));
-        };
+        } else {
+          nonCashLines.forEach((item) => {
+            const bucket = item.ledger ? classifyActivity(item.ledger) : 'operating';
+            pushToBucket(bucket, item.ledger?.name || otherLabel, item.cashEffect);
+          });
+        }
+      });
 
-        const groupedOp = groupItems(operating);
-        const groupedInv = groupItems(investing);
-        const groupedFin = groupItems(financing);
+      const groupItems = (items: Array<{ name: string; amount: number }>) => {
+        const grouped: Record<string, number> = {};
+        items.forEach((item) => {
+          grouped[item.name] = (grouped[item.name] || 0) + item.amount;
+        });
+        return Object.entries(grouped)
+          .filter(([, amount]) => Math.abs(amount) >= 0.005)
+          .map(([name, amount]) => ({ name, amount }));
+      };
 
-        setOperatingActivities(groupedOp);
-        setInvestingActivities(groupedInv);
-        setFinancingActivities(groupedFin);
+      const groupedOp = groupItems(operating);
+      const groupedInv = groupItems(investing);
+      const groupedFin = groupItems(financing);
 
-        const totalChange = [...groupedOp, ...groupedInv, ...groupedFin].reduce((sum, item) => sum + item.amount, 0);
-        setClosingBalance(computedOpening + totalChange);
-      } catch (err) {
-        console.error('Error fetching cash flow:', err);
-      } finally {
-        setLoading(false);
-      }
+      setOperatingActivities(groupedOp);
+      setInvestingActivities(groupedInv);
+      setFinancingActivities(groupedFin);
+
+      const totalChange = [...groupedOp, ...groupedInv, ...groupedFin].reduce(
+        (sum, item) => sum + item.amount,
+        0
+      );
+      setClosingBalance(computedOpening + totalChange);
+    } catch (err) {
+      console.error('Error fetching cash flow:', err);
+    } finally {
+      setLoading(false);
     }
+  }, [user?.companyId, effectiveFrom, effectiveTo, t]);
 
+  useEffect(() => {
     fetchCashFlow();
-  }, [user?.companyId, dateRange.from, dateRange.to]);
+  }, [fetchCashFlow]);
 
   const totalOperating = operatingActivities.reduce((sum, item) => sum + item.amount, 0);
   const totalInvesting = investingActivities.reduce((sum, item) => sum + item.amount, 0);
   const totalFinancing = financingActivities.reduce((sum, item) => sum + item.amount, 0);
   const netCashFlow = totalOperating + totalInvesting + totalFinancing;
 
-  const effectiveFrom = dateRange.from <= dateRange.to ? dateRange.from : dateRange.to;
-  const effectiveTo = dateRange.from <= dateRange.to ? dateRange.to : dateRange.from;
-  const periodSubtitle = `Period: ${formatReportDate(effectiveFrom, settings.dateFormat)} to ${formatReportDate(effectiveTo, settings.dateFormat)}`;
+  const periodSubtitle = `${formatReportDate(effectiveFrom, settings.dateFormat)} ${t('common.to')} ${formatReportDate(effectiveTo, settings.dateFormat)}`;
 
   const buildCashFlowPrintHtml = () => {
     const mapSectionRows = (items: any[], totalLabel: string, totalVal: number) => {
-      const rows = items.map(item => ({
+      const rows = items.map((item) => ({
         cells: [item.name, formatCurrency(item.amount)],
-        tone: (item.amount >= 0 ? 'positive' : 'negative') as 'positive' | 'negative'
+        tone: (item.amount >= 0 ? 'positive' : 'negative') as 'positive' | 'negative',
       }));
       rows.push({
         cells: [totalLabel, formatCurrency(totalVal)],
         isTotal: true,
-        tone: (totalVal >= 0 ? 'positive' : 'negative') as 'positive' | 'negative'
+        tone: (totalVal >= 0 ? 'positive' : 'negative') as 'positive' | 'negative',
       } as any);
       return rows;
     };
 
     return buildReportPrintHtml({
-      title: 'Cash Flow Statement',
+      title: t('cfWb.title'),
       subtitle: periodSubtitle,
       settings,
       company,
       summaryCards: [
-        { label: 'Opening Balance', value: formatCurrency(openingBalance) },
-        { label: 'Net Cash Flow', value: formatCurrency(netCashFlow) },
-        { label: 'Closing Balance', value: formatCurrency(closingBalance) }
+        { label: t('cfWb.openingBalance'), value: formatCurrency(openingBalance) },
+        { label: t('cfWb.netCashFlow'), value: formatCurrency(netCashFlow) },
+        { label: t('cfWb.closingBalance'), value: formatCurrency(closingBalance) },
       ],
       sections: [
         {
-          heading: 'Cash Flow from Operating Activities',
+          heading: t('cfWb.operatingTitle'),
           columns: [
-            { label: 'Particulars', width: '72%' },
-            { label: 'Amount', align: 'right', width: '28%' }
+            { label: t('cfWb.particulars'), width: '72%' },
+            { label: t('cfWb.amount'), align: 'right', width: '28%' },
           ],
-          rows: mapSectionRows(operatingActivities, 'Net Cash from Operating Activities', totalOperating),
-          emptyMessage: 'No operating activities found'
+          rows: mapSectionRows(operatingActivities, t('cfWb.netOperating'), totalOperating),
+          emptyMessage: t('cfWb.noOperating'),
         },
         {
-          heading: 'Cash Flow from Investing Activities',
+          heading: t('cfWb.investingTitle'),
           columns: [
-            { label: 'Particulars', width: '72%' },
-            { label: 'Amount', align: 'right', width: '28%' }
+            { label: t('cfWb.particulars'), width: '72%' },
+            { label: t('cfWb.amount'), align: 'right', width: '28%' },
           ],
-          rows: mapSectionRows(investingActivities, 'Net Cash from Investing Activities', totalInvesting),
-          emptyMessage: 'No investing activities found'
+          rows: mapSectionRows(investingActivities, t('cfWb.netInvesting'), totalInvesting),
+          emptyMessage: t('cfWb.noInvesting'),
         },
         {
-          heading: 'Cash Flow from Financing Activities',
+          heading: t('cfWb.financingTitle'),
           columns: [
-            { label: 'Particulars', width: '72%' },
-            { label: 'Amount', align: 'right', width: '28%' }
+            { label: t('cfWb.particulars'), width: '72%' },
+            { label: t('cfWb.amount'), align: 'right', width: '28%' },
           ],
-          rows: mapSectionRows(financingActivities, 'Net Cash from Financing Activities', totalFinancing),
-          emptyMessage: 'No financing activities found'
-        }
-      ]
+          rows: mapSectionRows(financingActivities, t('cfWb.netFinancing'), totalFinancing),
+          emptyMessage: t('cfWb.noFinancing'),
+        },
+      ],
     });
   };
 
@@ -274,72 +305,118 @@ export function CashFlow() {
 
   const handleDownloadPDF = () => {
     printToPDF({
-      title: 'Cash Flow Statement',
+      title: t('cfWb.title'),
       subtitle: periodSubtitle,
       fileName: `Cash_Flow_${effectiveFrom}_to_${effectiveTo}`,
       htmlContent: buildCashFlowPrintHtml(),
       settings,
-      company
+      company,
     });
   };
 
   const handleDownloadExcel = () => {
     const rows: Record<string, any>[] = [
-      { section: 'Summary', particulars: 'Opening Cash & Bank Balance', amount: Number(openingBalance.toFixed(2)) },
-      ...operatingActivities.map(item => ({
-        section: 'Operating Activities',
+      {
+        section: t('cfWb.section'),
+        particulars: t('cfWb.openingBalance'),
+        amount: Number(openingBalance.toFixed(2)),
+      },
+      ...operatingActivities.map((item) => ({
+        section: t('cfWb.operatingShort'),
         particulars: item.name,
-        amount: Number(item.amount.toFixed(2))
+        amount: Number(item.amount.toFixed(2)),
       })),
-      { section: 'Operating Activities', particulars: 'Net Cash from Operating Activities', amount: Number(totalOperating.toFixed(2)) },
-      ...investingActivities.map(item => ({
-        section: 'Investing Activities',
+      {
+        section: t('cfWb.operatingShort'),
+        particulars: t('cfWb.netOperating'),
+        amount: Number(totalOperating.toFixed(2)),
+      },
+      ...investingActivities.map((item) => ({
+        section: t('cfWb.investingShort'),
         particulars: item.name,
-        amount: Number(item.amount.toFixed(2))
+        amount: Number(item.amount.toFixed(2)),
       })),
-      { section: 'Investing Activities', particulars: 'Net Cash from Investing Activities', amount: Number(totalInvesting.toFixed(2)) },
-      ...financingActivities.map(item => ({
-        section: 'Financing Activities',
+      {
+        section: t('cfWb.investingShort'),
+        particulars: t('cfWb.netInvesting'),
+        amount: Number(totalInvesting.toFixed(2)),
+      },
+      ...financingActivities.map((item) => ({
+        section: t('cfWb.financingShort'),
         particulars: item.name,
-        amount: Number(item.amount.toFixed(2))
+        amount: Number(item.amount.toFixed(2)),
       })),
-      { section: 'Financing Activities', particulars: 'Net Cash from Financing Activities', amount: Number(totalFinancing.toFixed(2)) },
-      { section: 'Summary', particulars: 'Net Cash Flow', amount: Number(netCashFlow.toFixed(2)) }
+      {
+        section: t('cfWb.financingShort'),
+        particulars: t('cfWb.netFinancing'),
+        amount: Number(totalFinancing.toFixed(2)),
+      },
+      {
+        section: t('cfWb.section'),
+        particulars: t('cfWb.netCashFlow'),
+        amount: Number(netCashFlow.toFixed(2)),
+      },
     ];
 
     exportStructuredExcel({
       fileName: `Cash_Flow_${effectiveFrom}_to_${effectiveTo}`,
-      sheetName: 'Cash Flow',
-      title: 'Cash Flow Statement',
+      sheetName: t('cfWb.title'),
+      title: t('cfWb.title'),
       subtitle: periodSubtitle,
-      headers: ['Section', 'Particulars', 'Amount'],
+      headers: [t('cfWb.section'), t('cfWb.particulars'), t('cfWb.amount')],
       rows,
       footerRow: {
-        section: 'Summary',
-        particulars: 'Closing Cash & Bank Balance',
-        amount: Number(closingBalance.toFixed(2))
+        section: t('cfWb.section'),
+        particulars: t('cfWb.closingBalance'),
+        amount: Number(closingBalance.toFixed(2)),
       },
       settings,
-      company
+      company,
     });
   };
 
   const handleEmailReport = () => {
     shareReportViaEmail({
-      title: 'Cash Flow Statement',
+      title: t('cfWb.title'),
       subtitle: periodSubtitle,
       settings,
       company,
       summaryLines: [
-        `Opening Balance: ${formatNumber(openingBalance)}`,
-        `Operating Activities Net: ${formatNumber(totalOperating)}`,
-        `Investing Activities Net: ${formatNumber(totalInvesting)}`,
-        `Financing Activities Net: ${formatNumber(totalFinancing)}`,
-        `Net Cash Flow: ${formatNumber(netCashFlow)}`,
-        `Closing Balance: ${formatNumber(closingBalance)}`
-      ]
+        `${t('cfWb.openingBalance')}: ${formatNumber(openingBalance)}`,
+        `${t('cfWb.netOperating')}: ${formatNumber(totalOperating)}`,
+        `${t('cfWb.netInvesting')}: ${formatNumber(totalInvesting)}`,
+        `${t('cfWb.netFinancing')}: ${formatNumber(totalFinancing)}`,
+        `${t('cfWb.netCashFlow')}: ${formatNumber(netCashFlow)}`,
+        `${t('cfWb.closingBalance')}: ${formatNumber(closingBalance)}`,
+      ],
     });
   };
+
+  if (isWorkbenchMode) {
+    return (
+      <CashFlowWorkbench
+        loading={loading}
+        dateRange={dateRange}
+        onDateRangeChange={setDateRange}
+        operatingActivities={operatingActivities}
+        investingActivities={investingActivities}
+        financingActivities={financingActivities}
+        openingBalance={openingBalance}
+        closingBalance={closingBalance}
+        totalOperating={totalOperating}
+        totalInvesting={totalInvesting}
+        totalFinancing={totalFinancing}
+        netCashFlow={netCashFlow}
+        stripeView={stripeView}
+        onToggleStripeView={toggleStripeView}
+        onRefresh={fetchCashFlow}
+        onPrint={handlePrint}
+        onDownloadPDF={handleDownloadPDF}
+        onDownloadExcel={handleDownloadExcel}
+        onEmailReport={handleEmailReport}
+      />
+    );
+  }
 
   if (loading) {
     return <SkeletonLoader type="table" pageKey="reports" />;
@@ -358,31 +435,38 @@ export function CashFlow() {
               <ArrowLeft className="w-5 h-5" />
             </button>
             <div>
-              <h1 className="text-2xl font-bold text-foreground tracking-tight">Cash Flow Statement</h1>
-              <p className="text-xs text-muted-foreground mt-0.5">Summary of cash inflows and outflows</p>
+              <h1 className="text-2xl font-bold text-foreground tracking-tight">{t('cfWb.title')}</h1>
+              <p className="text-xs text-muted-foreground mt-0.5">{t('cfWb.subtitle')}</p>
             </div>
           </div>
           <div className="flex flex-wrap items-end gap-2.5">
             <div className="w-40">
               <DateInput
-                label="From"
+                label={t('common.from')}
                 value={dateRange.from}
-                onChange={(val) => setDateRange(prev => ({ ...prev, from: val }))}
+                onChange={(val) => setDateRange((prev) => ({ ...prev, from: val }))}
                 compact
               />
             </div>
             <div className="w-40">
               <DateInput
-                label="To"
+                label={t('common.to')}
                 value={dateRange.to}
-                onChange={(val) => setDateRange(prev => ({ ...prev, to: val }))}
+                onChange={(val) => setDateRange((prev) => ({ ...prev, to: val }))}
                 compact
               />
             </div>
             <button
+              onClick={fetchCashFlow}
+              className="flex items-center gap-2 px-3 py-2 text-xs font-semibold text-foreground bg-card border border-border rounded-lg hover:bg-muted transition-colors"
+              title={t('wb.refresh')}
+            >
+              <RotateCw className="w-4 h-4 text-muted-foreground" />
+            </button>
+            <button
               onClick={handleDownloadExcel}
               className="flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 rounded-lg hover:bg-emerald-600 hover:text-white transition-colors"
-              title="Export Excel (.xlsx)"
+              title={t('wb.exportExcel')}
             >
               <FileSpreadsheet className="w-4 h-4" />
               Excel
@@ -404,7 +488,7 @@ export function CashFlow() {
             <button
               onClick={handleEmailReport}
               className="flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-foreground bg-card border border-border rounded-lg hover:bg-muted transition-colors"
-              title="Share via Email"
+              title={t('wb.emailReport')}
             >
               <Mail className="w-4 h-4 text-muted-foreground" />
               Email
@@ -415,23 +499,32 @@ export function CashFlow() {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div className="bg-card p-5 rounded-xl border border-border shadow-[var(--shadow-surface)]">
             <div className="flex items-center justify-between mb-1.5">
-              <span className="text-xs font-medium text-muted-foreground">Opening Balance</span>
+              <span className="text-xs font-medium text-muted-foreground">{t('cfWb.openingBalance')}</span>
               <DollarSign className="w-4 h-4 text-muted-foreground" />
             </div>
             <div className="text-2xl font-bold text-foreground tabular-nums">{formatCurrency(openingBalance)}</div>
           </div>
           <div className="bg-card p-5 rounded-xl border border-border shadow-[var(--shadow-surface)]">
             <div className="flex items-center justify-between mb-1.5">
-              <span className="text-xs font-medium text-muted-foreground">Net Cash Flow</span>
-              {netCashFlow >= 0 ? <TrendingUp className="w-4 h-4 text-emerald-500" /> : <TrendingDown className="w-4 h-4 text-rose-500" />}
+              <span className="text-xs font-medium text-muted-foreground">{t('cfWb.netCashFlow')}</span>
+              {netCashFlow >= 0 ? (
+                <TrendingUp className="w-4 h-4 text-emerald-500" />
+              ) : (
+                <TrendingDown className="w-4 h-4 text-rose-500" />
+              )}
             </div>
-            <div className={cn("text-2xl font-bold tabular-nums", netCashFlow >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400")}>
+            <div
+              className={cn(
+                'text-2xl font-bold tabular-nums',
+                netCashFlow >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
+              )}
+            >
               {formatCurrency(netCashFlow)}
             </div>
           </div>
           <div className="bg-card p-5 rounded-xl border border-border shadow-[var(--shadow-surface)]">
             <div className="flex items-center justify-between mb-1.5">
-              <span className="text-xs font-medium text-muted-foreground">Closing Balance</span>
+              <span className="text-xs font-medium text-muted-foreground">{t('cfWb.closingBalance')}</span>
               <DollarSign className="w-4 h-4 text-primary" />
             </div>
             <div className="text-2xl font-bold text-foreground tabular-nums">{formatCurrency(closingBalance)}</div>
@@ -444,22 +537,36 @@ export function CashFlow() {
           {/* Operating Activities */}
           <div className="bg-card rounded-xl border border-border overflow-hidden shadow-[var(--shadow-surface)]">
             <div className="px-6 py-3.5 border-b border-border bg-muted/40 sticky top-0 z-10">
-              <h3 className="font-semibold text-foreground uppercase tracking-wider text-xs">Cash Flow from Operating Activities</h3>
+              <h3 className="font-semibold text-foreground uppercase tracking-wider text-xs">
+                {t('cfWb.operatingTitle')}
+              </h3>
             </div>
             <div className="divide-y divide-border/60">
-              {operatingActivities.length > 0 ? operatingActivities.map((item, idx) => (
-                <div key={idx} className="px-6 py-3 flex justify-between items-center hover:bg-muted/40 transition-colors">
-                  <span className="text-sm text-foreground/85">{item.name}</span>
-                  <span className={cn("text-sm font-semibold tabular-nums", item.amount >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400")}>
-                    {formatCurrency(item.amount)}
-                  </span>
-                </div>
-              )) : (
-                <div className="px-6 py-8 text-center text-sm text-muted-foreground">No operating activities found</div>
+              {operatingActivities.length > 0 ? (
+                operatingActivities.map((item, idx) => (
+                  <div key={idx} className="px-6 py-3 flex justify-between items-center hover:bg-muted/40 transition-colors">
+                    <span className="text-sm text-foreground/85">{item.name}</span>
+                    <span
+                      className={cn(
+                        'text-sm font-semibold tabular-nums',
+                        item.amount >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
+                      )}
+                    >
+                      {formatCurrency(item.amount)}
+                    </span>
+                  </div>
+                ))
+              ) : (
+                <div className="px-6 py-8 text-center text-sm text-muted-foreground">{t('cfWb.noOperating')}</div>
               )}
               <div className="px-6 py-3.5 bg-muted/30 flex justify-between items-center text-sm font-bold sticky bottom-0 z-10 border-t border-border">
-                <span className="text-foreground">Net Cash from Operating Activities</span>
-                <span className={cn("tabular-nums", totalOperating >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400")}>
+                <span className="text-foreground">{t('cfWb.netOperating')}</span>
+                <span
+                  className={cn(
+                    'tabular-nums',
+                    totalOperating >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
+                  )}
+                >
                   {formatCurrency(totalOperating)}
                 </span>
               </div>
@@ -469,22 +576,36 @@ export function CashFlow() {
           {/* Investing Activities */}
           <div className="bg-card rounded-xl border border-border overflow-hidden shadow-[var(--shadow-surface)]">
             <div className="px-6 py-3.5 border-b border-border bg-muted/40 sticky top-0 z-10">
-              <h3 className="font-semibold text-foreground uppercase tracking-wider text-xs">Cash Flow from Investing Activities</h3>
+              <h3 className="font-semibold text-foreground uppercase tracking-wider text-xs">
+                {t('cfWb.investingTitle')}
+              </h3>
             </div>
             <div className="divide-y divide-border/60">
-              {investingActivities.length > 0 ? investingActivities.map((item, idx) => (
-                <div key={idx} className="px-6 py-3 flex justify-between items-center hover:bg-muted/40 transition-colors">
-                  <span className="text-sm text-foreground/85">{item.name}</span>
-                  <span className={cn("text-sm font-semibold tabular-nums", item.amount >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400")}>
-                    {formatCurrency(item.amount)}
-                  </span>
-                </div>
-              )) : (
-                <div className="px-6 py-8 text-center text-sm text-muted-foreground">No investing activities found</div>
+              {investingActivities.length > 0 ? (
+                investingActivities.map((item, idx) => (
+                  <div key={idx} className="px-6 py-3 flex justify-between items-center hover:bg-muted/40 transition-colors">
+                    <span className="text-sm text-foreground/85">{item.name}</span>
+                    <span
+                      className={cn(
+                        'text-sm font-semibold tabular-nums',
+                        item.amount >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
+                      )}
+                    >
+                      {formatCurrency(item.amount)}
+                    </span>
+                  </div>
+                ))
+              ) : (
+                <div className="px-6 py-8 text-center text-sm text-muted-foreground">{t('cfWb.noInvesting')}</div>
               )}
               <div className="px-6 py-3.5 bg-muted/30 flex justify-between items-center text-sm font-bold sticky bottom-0 z-10 border-t border-border">
-                <span className="text-foreground">Net Cash from Investing Activities</span>
-                <span className={cn("tabular-nums", totalInvesting >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400")}>
+                <span className="text-foreground">{t('cfWb.netInvesting')}</span>
+                <span
+                  className={cn(
+                    'tabular-nums',
+                    totalInvesting >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
+                  )}
+                >
                   {formatCurrency(totalInvesting)}
                 </span>
               </div>
@@ -494,22 +615,36 @@ export function CashFlow() {
           {/* Financing Activities */}
           <div className="bg-card rounded-xl border border-border overflow-hidden shadow-[var(--shadow-surface)]">
             <div className="px-6 py-3.5 border-b border-border bg-muted/40 sticky top-0 z-10">
-              <h3 className="font-semibold text-foreground uppercase tracking-wider text-xs">Cash Flow from Financing Activities</h3>
+              <h3 className="font-semibold text-foreground uppercase tracking-wider text-xs">
+                {t('cfWb.financingTitle')}
+              </h3>
             </div>
             <div className="divide-y divide-border/60">
-              {financingActivities.length > 0 ? financingActivities.map((item, idx) => (
-                <div key={idx} className="px-6 py-3 flex justify-between items-center hover:bg-muted/40 transition-colors">
-                  <span className="text-sm text-foreground/85">{item.name}</span>
-                  <span className={cn("text-sm font-semibold tabular-nums", item.amount >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400")}>
-                    {formatCurrency(item.amount)}
-                  </span>
-                </div>
-              )) : (
-                <div className="px-6 py-8 text-center text-sm text-muted-foreground">No financing activities found</div>
+              {financingActivities.length > 0 ? (
+                financingActivities.map((item, idx) => (
+                  <div key={idx} className="px-6 py-3 flex justify-between items-center hover:bg-muted/40 transition-colors">
+                    <span className="text-sm text-foreground/85">{item.name}</span>
+                    <span
+                      className={cn(
+                        'text-sm font-semibold tabular-nums',
+                        item.amount >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
+                      )}
+                    >
+                      {formatCurrency(item.amount)}
+                    </span>
+                  </div>
+                ))
+              ) : (
+                <div className="px-6 py-8 text-center text-sm text-muted-foreground">{t('cfWb.noFinancing')}</div>
               )}
               <div className="px-6 py-3.5 bg-muted/30 flex justify-between items-center text-sm font-bold sticky bottom-0 z-10 border-t border-border">
-                <span className="text-foreground">Net Cash from Financing Activities</span>
-                <span className={cn("tabular-nums", totalFinancing >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400")}>
+                <span className="text-foreground">{t('cfWb.netFinancing')}</span>
+                <span
+                  className={cn(
+                    'tabular-nums',
+                    totalFinancing >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
+                  )}
+                >
                   {formatCurrency(totalFinancing)}
                 </span>
               </div>

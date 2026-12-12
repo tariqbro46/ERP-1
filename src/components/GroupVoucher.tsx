@@ -1,30 +1,61 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Search, Printer, Download, ArrowLeft, Loader2, ChevronRight } from 'lucide-react';
 import { SkeletonLoader } from './SkeletonLoader';
 import { erpService } from '../services/erpService';
 import { useAuth } from '../contexts/AuthContext';
+import { useSettings } from '../contexts/SettingsContext';
 import { useLanguage } from '../contexts/LanguageContext';
-import { formatCurrency, formatVoucherNo, cn } from '../lib/utils';
+import { formatCurrency, formatNumber, formatVoucherNo, cn } from '../lib/utils';
+import { formatDate as formatReportDate } from '../utils/dateUtils';
 import { EditableHeader } from './EditableHeader';
 import { ReportPrintHeader, ReportPrintFooter } from './ReportPrintHeader';
 import { printUtils } from '../utils/printUtils';
-import { exportUtils } from '../utils/exportUtils';
+import { exportUtils, exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
+import { DateInput } from './DateInput';
+import { GroupVoucherWorkbench } from './reports/GroupVoucherWorkbench';
 
 export function GroupVoucher() {
-  const { user } = useAuth();
+  const { user, company } = useAuth();
+  const settings = useSettings();
   const { t } = useLanguage();
   const navigate = useNavigate();
+  const location = useLocation();
+  const [searchParams] = useSearchParams();
+  const isWorkbenchMode =
+    settings.reportsPageUiStyle !== 'classic' &&
+    settings.reportsPageUiStyle !== 'modern' &&
+    settings.reportsPageUiStyle !== 'grid';
+
   const [loading, setLoading] = useState(true);
   const [groups, setGroups] = useState<any[]>([]);
-  const [selectedGroup, setSelectedGroup] = useState<string>('');
+  const [selectedGroup, setSelectedGroup] = useState<string>(
+    searchParams.get('groupId') || (location.state as any)?.groupId || ''
+  );
   const [vouchers, setVouchers] = useState<any[]>([]);
   const [ledgers, setLedgers] = useState<any[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [dateRange, setDateRange] = useState({
-    from: new Date(new Date().getFullYear(), new Date().getMonth(), 1).toLocaleDateString('en-CA'),
-    to: new Date().toLocaleDateString('en-CA')
+    from: searchParams.get('from') || new Date(new Date().getFullYear(), new Date().getMonth(), 1).toLocaleDateString('en-CA'),
+    to: searchParams.get('to') || new Date().toLocaleDateString('en-CA')
   });
+  const [stripeView, setStripeView] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('wb_stripe_group_voucher') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const toggleStripeView = () => {
+    setStripeView((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('wb_stripe_group_voucher', String(next));
+      } catch {}
+      return next;
+    });
+  };
 
   useEffect(() => {
     async function fetchGroups() {
@@ -37,8 +68,14 @@ export function GroupVoucher() {
         const uniqueGroups = Array.from(new Map<string, any>(gData.map((g: any) => [g.name.trim().toLowerCase(), g])).values());
         setGroups(uniqueGroups);
         setLedgers(lData);
-        if (uniqueGroups.length > 0 && !selectedGroup) {
-          setSelectedGroup(uniqueGroups[0].id);
+
+        const paramGroupId = searchParams.get('groupId') || (location.state as any)?.groupId;
+        const paramGroupName = searchParams.get('groupName') || (location.state as any)?.groupName;
+        if (paramGroupId && uniqueGroups.some(g => g.id === paramGroupId)) {
+          setSelectedGroup(paramGroupId);
+        } else if (paramGroupName) {
+          const matched = uniqueGroups.find(g => g.name.toLowerCase() === String(paramGroupName).toLowerCase());
+          if (matched) setSelectedGroup(matched.id);
         }
       } catch (err) {
         console.error('Error fetching groups:', err);
@@ -49,26 +86,32 @@ export function GroupVoucher() {
     fetchGroups();
   }, [user?.companyId]);
 
-  useEffect(() => {
-    async function fetchVouchers() {
-      if (!user?.companyId || !selectedGroup) return;
-      setLoading(true);
-      try {
-        const data = await erpService.getVouchersByGroup(user.companyId, selectedGroup, dateRange.from, dateRange.to);
-        setVouchers(data);
-      } catch (err) {
-        console.error('Error fetching group vouchers:', err);
-      } finally {
-        setLoading(false);
-      }
+  const fetchVouchers = async () => {
+    if (!user?.companyId || !selectedGroup) {
+      setVouchers([]);
+      setLoading(false);
+      return;
     }
+    setLoading(true);
+    try {
+      const effectiveFrom = dateRange.from <= dateRange.to ? dateRange.from : dateRange.to;
+      const effectiveTo = dateRange.from <= dateRange.to ? dateRange.to : dateRange.from;
+      const data = await erpService.getVouchersByGroup(user.companyId, selectedGroup, effectiveFrom, effectiveTo);
+      setVouchers(data);
+    } catch (err) {
+      console.error('Error fetching group vouchers:', err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
     fetchVouchers();
   }, [user?.companyId, selectedGroup, dateRange]);
 
   const getCounterpartyName = (v: any) => {
-    if (!v.entries || v.entries.length === 0) return v.party_ledger_name || 'Multiple Ledgers';
+    if (!v.entries || v.entries.length === 0) return v.party_ledger_name || t('grpVch.multipleLedgers');
 
-    // In a group voucher report, the "counterparty" is usually the entries that do NOT belong to the selected group or its sub-groups.
     const getChildGroupIds = (parentId: string): string[] => {
       let ids = [parentId];
       const children = groups.filter(g => g.parent_id === parentId);
@@ -79,76 +122,145 @@ export function GroupVoucher() {
     };
     const targetGroupIds = getChildGroupIds(selectedGroup);
     const groupLedgerIds = ledgers.filter(l => targetGroupIds.includes(l.group_id)).map(l => l.id);
-    
-    // For a group report, users often want to see which specific ledger in that group was used.
+
     const inGroupEntries = (v.entries || []).filter((e: any) => groupLedgerIds.includes(e.ledger_id));
     if (inGroupEntries.length === 1) {
-      return ledgers.find(l => l.id === inGroupEntries[0].ledger_id)?.name || inGroupEntries[0].ledger_name || 'Group Ledger';
+      return ledgers.find(l => l.id === inGroupEntries[0].ledger_id)?.name || inGroupEntries[0].ledger_name || t('grpVch.generalLedger');
     } else if (inGroupEntries.length > 1) {
       const names = inGroupEntries.map((e: any) => ledgers.find(l => l.id === e.ledger_id)?.name || e.ledger_name).filter(Boolean);
-      return names.length > 0 ? names.join(', ') : 'Multiple Ledgers';
+      return names.length > 0 ? names.join(', ') : t('grpVch.multipleLedgers');
     }
 
-    // Fallback back to the other side if no entry is in the group (shouldn't happen with group vouchers)
     const otherEntries = (v.entries || []).filter((e: any) => !groupLedgerIds.includes(e.ledger_id));
     if (otherEntries.length === 1) {
-      return ledgers.find(l => l.id === otherEntries[0].ledger_id)?.name || otherEntries[0].ledger_name || v.party_ledger_name || 'General Ledger';
+      return ledgers.find(l => l.id === otherEntries[0].ledger_id)?.name || otherEntries[0].ledger_name || v.party_ledger_name || t('grpVch.generalLedger');
     } else if (otherEntries.length > 1) {
       const names = otherEntries.map((e: any) => ledgers.find(l => l.id === e.ledger_id)?.name || e.ledger_name).filter(Boolean);
-      return names.length > 0 ? names.join(', ') : 'Multiple Ledgers';
+      return names.length > 0 ? names.join(', ') : t('grpVch.multipleLedgers');
     }
-    
-    return v.party_ledger_name || v.particulars || 'General Ledger';
+
+    return v.party_ledger_name || v.particulars || t('grpVch.generalLedger');
   };
 
-  const filteredVouchers = vouchers.filter(v => 
-    v.v_no.toLowerCase().includes(searchTerm.toLowerCase()) ||
+  const filteredVouchers = vouchers.filter(v =>
+    (v.v_no || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
     (v.party_ledger_name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
     getCounterpartyName(v).toLowerCase().includes(searchTerm.toLowerCase())
   );
 
   const totalAmount = filteredVouchers.reduce((sum, v) => sum + (v.total_amount || 0), 0);
+  const selectedGroupName = groups.find(g => g.id === selectedGroup)?.name || t('grpVch.title');
 
   const handlePrint = () => {
-    printUtils.printElement('group-voucher-report', 'Group Voucher Report');
+    printUtils.printElement('group-voucher-report', `${t('grpVch.title')} - ${selectedGroupName}`, settings);
   };
 
   const handleDownload = () => {
     exportUtils.exportToPDF('group-voucher-report', 'Group_Voucher_Report');
   };
 
+  const handleDownloadExcel = () => {
+    const rows = filteredVouchers.map((v) => ({
+      date: formatReportDate(v.v_date, settings.dateFormat),
+      vch_no: formatVoucherNo(v.v_no),
+      particulars: getCounterpartyName(v),
+      vch_type: v.v_type || '',
+      amount: Number(Number(v.total_amount || 0).toFixed(2)),
+    }));
+
+    exportStructuredExcel({
+      fileName: `Group_Voucher_${selectedGroupName.replace(/\s+/g, '_')}_${dateRange.from}_to_${dateRange.to}`,
+      sheetName: 'Group Vouchers',
+      title: `${t('grpVch.title')} — ${selectedGroupName}`,
+      subtitle: `${formatReportDate(dateRange.from, settings.dateFormat)} ${t('common.to')} ${formatReportDate(dateRange.to, settings.dateFormat)}`,
+      headers: [t('grpVch.date'), t('grpVch.voucherNo'), t('grpVch.particulars'), t('grpVch.voucherType'), t('grpVch.amount')],
+      rows,
+      footerRow: {
+        date: '',
+        vch_no: '',
+        particulars: t('grpVch.total'),
+        vch_type: String(filteredVouchers.length),
+        amount: Number(totalAmount.toFixed(2)),
+      },
+      settings,
+      company,
+    });
+  };
+
+  const handleEmailReport = () => {
+    shareReportViaEmail({
+      title: `${t('grpVch.title')} — ${selectedGroupName}`,
+      subtitle: `${formatReportDate(dateRange.from, settings.dateFormat)} ${t('common.to')} ${formatReportDate(dateRange.to, settings.dateFormat)}`,
+      settings,
+      company,
+      summaryLines: [
+        `${t('grpVch.selectGroup')}: ${selectedGroupName}`,
+        `${t('grpVch.total')}: ${formatNumber(totalAmount)}`,
+      ],
+    });
+  };
+
+  if (isWorkbenchMode) {
+    return (
+      <GroupVoucherWorkbench
+        loading={loading}
+        groups={groups}
+        selectedGroup={selectedGroup}
+        onSelectGroup={setSelectedGroup}
+        startDate={dateRange.from}
+        endDate={dateRange.to}
+        onStartDateChange={(val) => setDateRange(prev => ({ ...prev, from: val }))}
+        onEndDateChange={(val) => setDateRange(prev => ({ ...prev, to: val }))}
+        searchTerm={searchTerm}
+        onSearchTermChange={setSearchTerm}
+        filteredVouchers={filteredVouchers}
+        getCounterpartyName={getCounterpartyName}
+        dateFormat={settings.dateFormat}
+        stripeView={stripeView}
+        onToggleStripeView={toggleStripeView}
+        onRefresh={fetchVouchers}
+        onPrint={handlePrint}
+        onDownloadPDF={handleDownload}
+        onDownloadExcel={handleDownloadExcel}
+        onEmailReport={handleEmailReport}
+        onOpenVoucher={(voucherId) => navigate(`/vouchers/view/${voucherId}`)}
+      />
+    );
+  }
+
   if (loading && groups.length === 0) {
     return <SkeletonLoader type="table" />;
   }
 
   return (
-    <div className="h-full flex flex-col overflow-hidden">
+    <div className="h-full flex flex-col overflow-hidden bg-background text-foreground">
       <div className="p-6 pb-4 shrink-0">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
           <div className="flex items-center gap-4">
             <button 
               onClick={() => navigate(-1)}
-              className="p-2 hover:bg-gray-100 rounded-full transition-colors"
+              className="p-2 hover:bg-muted rounded-full transition-colors cursor-pointer"
+              title={t('common.back')}
             >
               <ArrowLeft className="w-6 h-6" />
             </button>
             <EditableHeader 
               pageId="group_voucher"
-              defaultTitle="Group Voucher"
-              defaultSubtitle="List of vouchers for all ledgers in a group"
+              defaultTitle={t('grpVch.title')}
+              defaultSubtitle={t('grpVch.subtitle')}
             />
           </div>
           <div className="flex items-center gap-2">
             <button 
               onClick={handlePrint}
-              className="flex items-center gap-2 px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors"
+              className="flex items-center gap-2 px-4 py-2 text-sm font-medium text-foreground bg-card border border-border rounded-lg hover:bg-muted transition-colors cursor-pointer"
             >
               <Printer className="w-4 h-4" />
               {t('common.print')}
             </button>
             <button 
               onClick={handleDownload}
-              className="flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-primary rounded-lg hover:bg-primary/90 transition-colors"
+              className="flex items-center gap-2 px-4 py-2 text-sm font-medium text-primary-foreground bg-primary rounded-lg hover:bg-primary/90 transition-colors cursor-pointer"
             >
               <Download className="w-4 h-4" />
               {t('common.downloadPdf')}
@@ -156,31 +268,33 @@ export function GroupVoucher() {
           </div>
         </div>
 
-        <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-sm">
+        <div className="bg-card p-4 rounded-xl border border-border shadow-sm">
           <div className="flex flex-col md:flex-row gap-4">
             <div className="flex-1 relative">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
               <input
                 type="text"
-                placeholder="Search by voucher no or party name..."
+                placeholder={t('grpVch.searchPlaceholder')}
                 value={searchTerm}
                 onChange={e => setSearchTerm(e.target.value)}
-                className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent outline-none"
+                className="w-full pl-10 pr-4 py-2 bg-background border border-border text-foreground rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent outline-none"
               />
             </div>
             <div className="flex items-center gap-2">
-              <input
-                type="date"
+              <DateInput
                 value={dateRange.from}
-                onChange={e => setDateRange({ ...dateRange, from: e.target.value })}
-                className="px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary outline-none text-sm"
+                onChange={(val) => setDateRange({ ...dateRange, from: val })}
+                fieldSize="semi-compact"
+                className="w-[140px] shrink-0"
+                inputClassName="px-3 py-2 bg-background border border-border text-foreground rounded-lg focus:ring-2 focus:ring-primary text-sm h-9"
               />
-              <span className="text-gray-500 text-xs font-bold uppercase">to</span>
-              <input
-                type="date"
+              <span className="text-muted-foreground text-xs font-bold uppercase">{t('common.to')}</span>
+              <DateInput
                 value={dateRange.to}
-                onChange={e => setDateRange({ ...dateRange, to: e.target.value })}
-                className="px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary outline-none text-sm"
+                onChange={(val) => setDateRange({ ...dateRange, to: val })}
+                fieldSize="semi-compact"
+                className="w-[140px] shrink-0"
+                inputClassName="px-3 py-2 bg-background border border-border text-foreground rounded-lg focus:ring-2 focus:ring-primary text-sm h-9"
               />
             </div>
           </div>
@@ -189,9 +303,12 @@ export function GroupVoucher() {
 
       <div className="flex-1 overflow-hidden p-6 pt-0">
         <div className="grid grid-cols-1 lg:grid-cols-4 gap-6 h-full">
-          <div className="lg:col-span-1 flex flex-col min-h-0 bg-background rounded-xl border border-border shadow-sm">
-            <div className="px-4 py-3 border-b border-border bg-background/50 backdrop-blur-sm font-bold text-[10px] uppercase tracking-widest text-gray-500 shrink-0">
-              Select Group
+          <div className={cn(
+            "lg:col-span-1 flex flex-col min-h-0 bg-card rounded-xl border shadow-sm transition-all",
+            !selectedGroup ? "ring-2 ring-primary/50 border-primary" : "border-border"
+          )}>
+            <div className="px-4 py-3 border-b border-border bg-muted/40 font-bold text-[10px] uppercase tracking-widest text-muted-foreground shrink-0">
+              {t('grpVch.selectGroup')}
             </div>
             <div className="flex-1 overflow-y-auto divide-y divide-border">
               {groups.map(group => (
@@ -199,8 +316,8 @@ export function GroupVoucher() {
                   key={group.id}
                   onClick={() => setSelectedGroup(group.id)}
                   className={cn(
-                    "w-full px-4 py-3 text-left text-sm transition-colors flex items-center justify-between hover:bg-foreground/5",
-                    selectedGroup === group.id ? "bg-primary/5 text-primary font-semibold" : "text-gray-600"
+                    "w-full px-4 py-3 text-left text-sm transition-colors flex items-center justify-between hover:bg-muted/50 cursor-pointer",
+                    selectedGroup === group.id ? "bg-primary/10 text-primary font-semibold" : "text-muted-foreground"
                   )}
                 >
                   {group.name}
@@ -211,55 +328,61 @@ export function GroupVoucher() {
           </div>
 
           <div className="lg:col-span-3 flex flex-col min-h-0">
-            <div id="group-voucher-report" className="flex-1 bg-background rounded-xl border border-border overflow-hidden shadow-sm flex flex-col min-h-0 print:p-8 print:border-none print:shadow-none">
+            <div id="group-voucher-report" className="flex-1 bg-card rounded-xl border border-border overflow-hidden shadow-sm flex flex-col min-h-0 print:p-8 print:border-none print:shadow-none">
               <div className="shrink-0">
-                <ReportPrintHeader title="Group Voucher" subtitle={`${groups.find(g => g.id === selectedGroup)?.name} (From ${new Date(dateRange.from).toLocaleDateString()} to ${new Date(dateRange.to).toLocaleDateString()})`} />
+                <ReportPrintHeader title={t('grpVch.title')} subtitle={`${selectedGroupName} (${formatReportDate(dateRange.from, settings.dateFormat)} ${t('common.to')} ${formatReportDate(dateRange.to, settings.dateFormat)})`} />
               </div>
               
               <div className="flex-1 overflow-auto">
                 <table className="w-full text-left border-collapse">
-                  <thead className="sticky top-0 z-20 bg-background shadow-sm">
-                    <tr className="border-b border-border">
-                      <th className="px-6 py-4 text-[10px] uppercase tracking-widest font-mono text-gray-500">Date</th>
-                      <th className="px-6 py-4 text-[10px] uppercase tracking-widest font-mono text-gray-500">Voucher No</th>
-                      <th className="px-6 py-4 text-[10px] uppercase tracking-widest font-mono text-gray-500">Particulars</th>
-                      <th className="px-6 py-4 text-[10px] uppercase tracking-widest font-mono text-gray-500">Voucher Type</th>
-                      <th className="px-6 py-4 text-[10px] uppercase tracking-widest font-mono text-gray-500 text-right">Amount</th>
+                  <thead className="sticky top-0 z-20 bg-card shadow-sm">
+                    <tr className="border-b border-border bg-muted/40">
+                      <th className="px-6 py-4 text-[10px] uppercase tracking-widest font-mono text-muted-foreground align-middle">{t('grpVch.date')}</th>
+                      <th className="px-6 py-4 text-[10px] uppercase tracking-widest font-mono text-muted-foreground align-middle">{t('grpVch.voucherNo')}</th>
+                      <th className="px-6 py-4 text-[10px] uppercase tracking-widest font-mono text-muted-foreground align-middle">{t('grpVch.particulars')}</th>
+                      <th className="px-6 py-4 text-[10px] uppercase tracking-widest font-mono text-muted-foreground align-middle">{t('grpVch.voucherType')}</th>
+                      <th className="px-6 py-4 text-[10px] uppercase tracking-widest font-mono text-muted-foreground text-right align-middle">{t('grpVch.amount')}</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-gray-100">
+                  <tbody className="divide-y divide-border/60">
                     {loading ? (
                       <tr>
-                        <td colSpan={5} className="px-6 py-12 text-center">
+                        <td colSpan={5} className="px-6 py-12 text-center align-middle">
                           <Loader2 className="w-6 h-6 animate-spin mx-auto text-primary" />
+                        </td>
+                      </tr>
+                    ) : !selectedGroup ? (
+                      <tr>
+                        <td colSpan={5} className="px-6 py-12 text-center text-muted-foreground align-middle">
+                          <p className="font-semibold text-foreground">{t('grpSum.pleaseSelectGroup')}</p>
                         </td>
                       </tr>
                     ) : filteredVouchers.length > 0 ? filteredVouchers.map((v) => (
                       <tr 
                         key={v.id} 
-                        className="hover:bg-gray-50 transition-colors cursor-pointer group"
+                        className="hover:bg-muted/40 transition-colors cursor-pointer group"
                         onClick={() => navigate(`/vouchers/view/${v.id}`)}
                       >
-                        <td className="px-6 py-4 text-sm text-gray-600">
-                          {new Date(v.v_date).toLocaleDateString()}
+                        <td className="px-6 py-4 text-sm text-muted-foreground align-middle">
+                          {formatReportDate(v.v_date, settings.dateFormat)}
                         </td>
-                        <td className="px-6 py-4 text-sm font-medium text-gray-900">
+                        <td className="px-6 py-4 text-sm font-medium text-foreground align-middle">
                           {formatVoucherNo(v.v_no)}
                         </td>
-                        <td className="px-6 py-4 text-sm text-gray-600 font-medium group-hover:text-primary transition-colors">
+                        <td className="px-6 py-4 text-sm text-muted-foreground font-medium group-hover:text-primary transition-colors align-middle">
                           {getCounterpartyName(v)}
                         </td>
-                        <td className="px-6 py-4 text-sm text-gray-600">
+                        <td className="px-6 py-4 text-sm text-muted-foreground align-middle">
                           {v.v_type}
                         </td>
-                        <td className="px-6 py-4 text-sm font-bold text-gray-900 text-right">
+                        <td className="px-6 py-4 text-sm font-bold text-foreground text-right align-middle tabular-nums">
                           {formatCurrency(v.total_amount)}
                         </td>
                       </tr>
                     )) : (
                       <tr>
-                        <td colSpan={5} className="px-6 py-12 text-center text-gray-500">
-                          No vouchers found for this group in the selected period.
+                        <td colSpan={5} className="px-6 py-12 text-center text-muted-foreground align-middle">
+                          {t('grpVch.noVouchers')}
                         </td>
                       </tr>
                     )}
@@ -268,9 +391,9 @@ export function GroupVoucher() {
               </div>
 
               {filteredVouchers.length > 0 && (
-                <div className="shrink-0 bg-gray-50 p-6 flex justify-between items-center font-bold border-t border-gray-200">
-                  <span className="text-gray-900 uppercase tracking-widest text-[10px] font-mono">Total</span>
-                  <span className="text-primary text-lg">{formatCurrency(totalAmount)}</span>
+                <div className="shrink-0 bg-muted/40 p-6 flex justify-between items-center font-bold border-t border-border">
+                  <span className="text-foreground uppercase tracking-widest text-[10px] font-mono">{t('grpVch.total')}</span>
+                  <span className="text-primary text-lg tabular-nums">{formatCurrency(totalAmount)}</span>
                 </div>
               )}
 

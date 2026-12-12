@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..600&family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Inter:wght@400;500;600;700&family=Roboto:wght@400;500;700&family=Open+Sans:wght@400;600;700&family=Montserrat:wght@400;600;700&family=Lato:wght@400;700&family=Hind+Siliguri:wght@400;500;600;700&family=Noto+Sans+Bengali:wght@400;700&family=Tiro+Bangla&family=Mina:wght@400;700&family=Anek+Bangla:wght@400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..600&family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Roboto:wght@400;500;700&family=Open+Sans:wght@400;600;700&family=Montserrat:wght@400;600;700&family=Lato:wght@400;700&family=Hind+Siliguri:wght@400;500;600;700&family=Noto+Sans+Bengali:wght@400;700&family=Tiro+Bangla&family=Mina:wght@400;700&family=Anek+Bangla:wght@400;500;600;700&display=swap');
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
@@ -11,6 +11,10 @@
   --color-border: var(--border);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-highlight: var(--highlight);
+  --color-highlight-foreground: var(--highlight-foreground);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
 }
@@ -23,6 +27,10 @@
   --border: #e2e8f0;
   --primary: #2563eb;
   --primary-foreground: #ffffff;
+  --secondary: #475569;
+  --secondary-foreground: #ffffff;
+  --highlight: #0d9488;
+  --highlight-foreground: #ffffff;
   --muted: #f1f5f9;
   --muted-foreground: #64748b;
 
@@ -48,6 +56,10 @@
   --border: #1e2636;
   --primary: #3b82f6;
   --primary-foreground: #ffffff;
+  --secondary: #1e293b;
+  --secondary-foreground: #e2e8f0;
+  --highlight: #14b8a6;
+  --highlight-foreground: #042f2e;
   --muted: #171e2e;
   --muted-foreground: #94a3b8;
   --surface-elevated: #161d2d;
@@ -67,6 +79,10 @@
   --border: #e2e8f0;
   --primary: #2563eb;
   --primary-foreground: #ffffff;
+  --secondary: #475569;
+  --secondary-foreground: #ffffff;
+  --highlight: #0d9488;
+  --highlight-foreground: #ffffff;
   --muted: #f8fafc;
   --muted-foreground: #64748b;
 }
@@ -78,6 +94,10 @@
   --border: #d1fae5;
   --primary: #059669;
   --primary-foreground: #ffffff;
+  --secondary: #065f46;
+  --secondary-foreground: #ffffff;
+  --highlight: #0d9488;
+  --highlight-foreground: #ffffff;
   --muted: #ecfdf5;
   --muted-foreground: #047857;
   --ring-focus: rgba(5, 150, 105, 0.22);
@@ -90,6 +110,10 @@
   --border: #fde68a;
   --primary: #d97706;
   --primary-foreground: #ffffff;
+  --secondary: #92400e;
+  --secondary-foreground: #ffffff;
+  --highlight: #0284c7;
+  --highlight-foreground: #ffffff;
   --muted: #fef9e7;
   --muted-foreground: #b45309;
   --ring-focus: rgba(217, 119, 6, 0.22);
@@ -102,6 +126,10 @@
   --border: #fecdd3;
   --primary: #e11d48;
   --primary-foreground: #ffffff;
+  --secondary: #9f1239;
+  --secondary-foreground: #ffffff;
+  --highlight: #7c3aed;
+  --highlight-foreground: #ffffff;
   --muted: #fff1f2;
   --muted-foreground: #be123c;
   --ring-focus: rgba(225, 29, 72, 0.22);
@@ -114,6 +142,10 @@
   --border: #e2e8f0;
   --primary: #475569;
   --primary-foreground: #ffffff;
+  --secondary: #334155;
+  --secondary-foreground: #ffffff;
+  --highlight: #2563eb;
+  --highlight-foreground: #ffffff;
   --muted: #f1f5f9;
   --muted-foreground: #475569;
   --ring-focus: rgba(71, 85, 105, 0.22);
@@ -126,9 +158,122 @@
   --border: #dbe3ee;
   --primary: #0f172a;
   --primary-foreground: #ffffff;
+  --secondary: #334155;
+  --secondary-foreground: #ffffff;
+  --highlight: #2563eb;
+  --highlight-foreground: #ffffff;
   --muted: #f8fafc;
   --muted-foreground: #475569;
   --ring-focus: rgba(15, 23, 42, 0.18);
+}
+
+/* ==========================================================================
+   Selectable Colour System: TallyFlow Enterprise (Primary / Secondary / Highlight)
+   Activated when Founder sets colourSystemMode === 'tallyflow_enterprise'.
+   Preserves UI/UX 1-4 structural overrides and classic layout semantics.
+   ========================================================================== */
+:root[data-colour-system="tallyflow_enterprise"] {
+  --background: #f8fafc;
+  --foreground: #0f172a;
+  --card: #ffffff;
+  --border: #dbe4f0;
+  --primary: #1d4ed8;
+  --primary-foreground: #ffffff;
+  --secondary: #0f172a;
+  --secondary-foreground: #f8fafc;
+  --highlight: #059669;
+  --highlight-foreground: #ffffff;
+  --muted: #eef2f7;
+  --muted-foreground: #475569;
+  --ring-focus: rgba(29, 78, 216, 0.24);
+}
+
+:root.light[data-colour-system="tallyflow_enterprise"] {
+  --background: #ffffff;
+  --foreground: #0f172a;
+  --card: #ffffff;
+  --border: #dbe4f0;
+  --primary: #1d4ed8;
+  --primary-foreground: #ffffff;
+  --secondary: #0f172a;
+  --secondary-foreground: #f8fafc;
+  --highlight: #059669;
+  --highlight-foreground: #ffffff;
+  --muted: #f1f5f9;
+  --muted-foreground: #475569;
+  --ring-focus: rgba(29, 78, 216, 0.24);
+}
+
+:root.classic[data-colour-system="tallyflow_enterprise"] {
+  --background: #f8fafc;
+  --foreground: #0f172a;
+  --card: #ffffff;
+  --border: #d5dfec;
+  --primary: #1d4ed8;
+  --primary-foreground: #ffffff;
+  --secondary: #334155;
+  --secondary-foreground: #f8fafc;
+  --highlight: #059669;
+  --highlight-foreground: #ffffff;
+  --muted: #eef2f7;
+  --muted-foreground: #475569;
+  --ring-focus: rgba(29, 78, 216, 0.24);
+}
+
+:root.dark[data-colour-system="tallyflow_enterprise"] {
+  --background: #080d17;
+  --foreground: #f1f5f9;
+  --card: #0f1726;
+  --border: #1e293b;
+  --primary: #3b82f6;
+  --primary-foreground: #ffffff;
+  --secondary: #1e293b;
+  --secondary-foreground: #e2e8f0;
+  --highlight: #10b981;
+  --highlight-foreground: #022c22;
+  --muted: #162033;
+  --muted-foreground: #94a3b8;
+  --ring-focus: rgba(59, 130, 246, 0.30);
+}
+
+:root.emerald[data-colour-system="tallyflow_enterprise"] {
+  --primary: #047857;
+  --primary-foreground: #ffffff;
+  --secondary: #064e3b;
+  --secondary-foreground: #ecfdf5;
+  --highlight: #0284c7;
+  --highlight-foreground: #ffffff;
+  --ring-focus: rgba(4, 120, 87, 0.24);
+}
+
+:root.amber[data-colour-system="tallyflow_enterprise"] {
+  --primary: #b45309;
+  --primary-foreground: #ffffff;
+  --secondary: #78350f;
+  --secondary-foreground: #fffbeb;
+  --highlight: #0d9488;
+  --highlight-foreground: #ffffff;
+  --ring-focus: rgba(180, 83, 9, 0.24);
+}
+
+:root.rose[data-colour-system="tallyflow_enterprise"] {
+  --primary: #be123c;
+  --primary-foreground: #ffffff;
+  --secondary: #881337;
+  --secondary-foreground: #fff1f2;
+  --highlight: #6366f1;
+  --highlight-foreground: #ffffff;
+  --ring-focus: rgba(190, 18, 60, 0.24);
+}
+
+:root.slate[data-colour-system="tallyflow_enterprise"] {
+  --primary: #334155;
+  --primary-foreground: #ffffff;
+  --secondary: #0f172a;
+  --secondary-foreground: #f8fafc;
+  --highlight: #2563eb;
+  --highlight-foreground: #ffffff;
+  --ring-focus: rgba(51, 65, 85, 0.24);
 }
 
 .dark select option {
@@ -247,8 +392,14 @@
 
   [data-numeric="true"],
   .tabular-nums,
+  .font-mono,
   input[type="number"] {
     font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum" 1;
+  }
+
+  [data-numeric="true"] {
+    font-family: var(--font-mono);
   }
 
   /* Hide number input arrows */
@@ -494,6 +645,10 @@
   [data-ui-style="UI/UX 4"] {
     --primary: #6366f1;
     --primary-foreground: #ffffff;
+    --secondary: #1e293b;
+    --secondary-foreground: #e2e8f0;
+    --highlight: #22d3ee;
+    --highlight-foreground: #083344;
     --background: #070b14;
     --foreground: #f1f5f9;
     --card: #0f1624;

@@ -1,48 +1,46 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { createPortal } from 'react-dom';
+import React, { useState, useEffect, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { useLanguage } from '../contexts/LanguageContext';
+import { useSettings } from '../contexts/SettingsContext';
 import { erpService } from '../services/erpService';
-import { 
-  ShieldCheck, 
-  Search, 
-  Filter, 
-  RefreshCw, 
-  Printer, 
-  Download, 
-  Eye, 
-  Plus, 
-  Clock, 
-  Calendar, 
-  CheckCircle2, 
-  AlertTriangle, 
-  Trash2, 
-  Edit3, 
-  PlusCircle, 
-  User, 
-  FileText, 
-  ChevronRight, 
+import {
+  ShieldCheck,
+  Search,
+  RefreshCw,
+  Printer,
+  Download,
+  Eye,
+  Plus,
+  Clock,
+  AlertTriangle,
+  Trash2,
+  Edit3,
+  PlusCircle,
   X,
   Copy,
   Check,
-  Building,
   Info,
-  History,
-  ArrowRight,
-  TrendingUp,
-  TrendingDown,
-  Layers,
   MinusCircle,
   Columns2,
   Rows3,
   Table as TableIcon,
   ArrowDown,
   Code,
-  Shield
+  Shield,
+  TrendingUp,
+  TrendingDown,
+  ArrowLeft,
+  FileSpreadsheet,
+  Mail,
 } from 'lucide-react';
 import { cn, formatCurrency, formatNumber } from '../lib/utils';
+import { buildReportPrintHtml, executePrint } from '../utils/printUtils';
+import { printToPDF } from '../utils/pdfExportService';
+import { exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
 import { AuditTrailDetailView } from './AuditTrailDetailView';
 import { EnterpriseModal } from './ui/EnterpriseModal';
+import { AuditTrailWorkbench } from './reports/AuditTrailWorkbench';
 
 interface AuditLogEntry {
   id: string;
@@ -377,14 +375,21 @@ const getLogHistoryComparison = (log: AuditLogEntry | null, allLogs: AuditLogEnt
 
 export const AuditTrail: React.FC = () => {
   const { user, company: authCompany } = useAuth();
-  const { t, language } = useLanguage();
+  const { language, t } = useLanguage();
+  const settings = useSettings();
+  const navigate = useNavigate();
   const isFounder = user?.role === 'Founder' || user?.email?.toLowerCase() === 'sapientman46@gmail.com';
+  const isWorkbenchMode =
+    settings.reportsPageUiStyle !== 'classic' &&
+    settings.reportsPageUiStyle !== 'modern' &&
+    settings.reportsPageUiStyle !== 'grid';
 
   const [logs, setLogs] = useState<AuditLogEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [company, setCompany] = useState<any>(null);
   const [isSystemAuditModalOpen, setIsSystemAuditModalOpen] = useState(false);
+  const [stripeView, setStripeView] = useState(false);
 
   // Filters
   const [searchTerm, setSearchTerm] = useState('');
@@ -397,41 +402,12 @@ export const AuditTrail: React.FC = () => {
   const [copiedId, setCopiedId] = useState(false);
   const [inspectorLayout, setInspectorLayout] = useState<'side-by-side' | 'stacked' | 'diff-table'>('side-by-side');
   const [inspectorFilter, setInspectorFilter] = useState<'all' | 'changed-only'>('all');
-  const [showRawPayload, setShowRawPayload] = useState(false);
-
-  // When Audit Record Inspector popup is open, hide all top bars and lock body scroll
-  useEffect(() => {
-    if (selectedLog) {
-      document.body.classList.add('audit-inspector-open', 'erp-modal-open');
-      document.body.style.overflow = 'hidden';
-      const handleKeyDown = (e: KeyboardEvent) => {
-        if (e.key === 'Escape') setSelectedLog(null);
-      };
-      window.addEventListener('keydown', handleKeyDown);
-      return () => {
-        document.body.classList.remove('audit-inspector-open');
-        if (!document.querySelector('[data-enterprise-modal="true"]')) {
-          document.body.classList.remove('erp-modal-open');
-        }
-        document.body.style.overflow = '';
-        window.removeEventListener('keydown', handleKeyDown);
-      };
-    } else {
-      document.body.classList.remove('audit-inspector-open');
-      if (!document.querySelector('[data-enterprise-modal="true"]')) {
-        document.body.classList.remove('erp-modal-open');
-      }
-      document.body.style.overflow = '';
-    }
-  }, [selectedLog]);
 
   // Manual Audit Note Modal
   const [isNoteModalOpen, setIsNoteModalOpen] = useState(false);
   const [noteText, setNoteText] = useState('');
   const [noteCategory, setNoteCategory] = useState('Stock Verification');
   const [submittingNote, setSubmittingNote] = useState(false);
-
-  const isBn = language === 'bn';
 
   useEffect(() => {
     loadAuditData();
@@ -618,43 +594,153 @@ export const AuditTrail: React.FC = () => {
     setTimeout(() => setCopiedId(false), 2000);
   };
 
-  // Export CSV
+  const sanitizeCsvField = (value: unknown) => {
+    const raw = String(value ?? '');
+    const neutralized = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+    return `"${neutralized.replace(/"/g, '""')}"`;
+  };
+
+  // Export CSV safely using Blob + formula sanitization
   const handleExportCSV = () => {
     if (!filteredLogs.length) return;
-    const headers = ['Log ID', 'Timestamp', 'User Name', 'Role', 'Action', 'Module', 'Voucher/Entity No', 'Details', 'Amount'];
+    const headers = [
+      'Log ID',
+      t('audWb.colDateTime'),
+      t('audWb.colPerformedBy'),
+      'Role',
+      t('audWb.colActionType'),
+      t('audWb.colModuleVoucher'),
+      'Ref / Entity ID',
+      t('audWb.colAuditDetails'),
+      t('regWb.colAmount'),
+    ];
     const rows = filteredLogs.map((l) => [
-      l.id,
-      new Date(l.createdAt).toLocaleString(),
-      `"${(l.userName || l.userId || '').replace(/"/g, '""')}"`,
-      `"${(l.userRole || 'User').replace(/"/g, '""')}"`,
-      `"${l.action.replace(/"/g, '""')}"`,
-      `"${(l.entity_type || 'system').replace(/"/g, '""')}"`,
-      `"${(l.voucher_no || l.entity_id || '').toString().replace(/"/g, '""')}"`,
-      `"${l.details.replace(/"/g, '""')}"`,
-      l.amount || 0
+      sanitizeCsvField(l.id),
+      sanitizeCsvField(new Date(l.createdAt).toLocaleString()),
+      sanitizeCsvField(l.userName || l.userId || ''),
+      sanitizeCsvField(l.userRole || 'User'),
+      sanitizeCsvField(l.action),
+      sanitizeCsvField(l.entity_type || 'system'),
+      sanitizeCsvField(l.voucher_no || l.entity_id || ''),
+      sanitizeCsvField(l.details),
+      Number(l.amount || 0),
     ]);
 
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map((e) => e.join(','))].join('\n');
-    const encodedUri = encodeURI(csvContent);
+    const csvText = '\uFEFF' + [headers.map(sanitizeCsvField).join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `Audit_Trail_${company?.name || 'Company'}_${new Date().toISOString().split('T')[0]}.csv`);
+    link.href = url;
+    link.download = `Audit_Trail_${(company?.name || 'Company').replace(/\s+/g, '_')}_${new Date().toISOString().split('T')[0]}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  // Print Action
+  const buildAuditPrintHtml = () => {
+    return buildReportPrintHtml({
+      title: t('audWb.certifiedTitle'),
+      subtitle: `${t('audWb.totalActivities')}: ${formatNumber(filteredLogs.length)}`,
+      settings,
+      company: company || authCompany,
+      summaryCards: [
+        { label: t('audWb.totalActivities'), value: formatNumber(stats.total) },
+        { label: t('audWb.entriesCreated'), value: formatNumber(stats.created) },
+        { label: t('audWb.modifiedEntries'), value: formatNumber(stats.updated) },
+        { label: t('audWb.deletedRecords'), value: formatNumber(stats.deleted) },
+      ],
+      sections: [
+        {
+          columns: [
+            { label: t('audWb.colDateTime'), width: '16%' },
+            { label: t('audWb.colActionType'), width: '14%' },
+            { label: t('audWb.colModuleVoucher'), width: '14%' },
+            { label: t('audWb.colPerformedBy'), width: '14%' },
+            { label: t('audWb.colAuditDetails'), width: '30%' },
+            { label: t('regWb.colAmount'), align: 'right', width: '12%' },
+          ],
+          rows: filteredLogs.map((l) => ({
+            cells: [
+              new Date(l.createdAt).toLocaleString(),
+              l.action,
+              String(l.voucher_no || l.entity_id || l.entity_type || '-'),
+              l.userName || l.userId || 'System',
+              l.details || '',
+              l.amount ? formatCurrency(Number(l.amount)) : '-',
+            ],
+          })),
+          emptyMessage: t('audWb.noRecords'),
+        },
+      ],
+    });
+  };
+
   const handlePrint = () => {
-    window.print();
+    executePrint(buildAuditPrintHtml());
   };
 
-  // Action Badge Helper
+  const handleDownloadPDF = () => {
+    printToPDF({
+      title: t('audWb.certifiedTitle'),
+      subtitle: `${t('audWb.totalActivities')}: ${formatNumber(filteredLogs.length)}`,
+      fileName: `Audit_Trail_${new Date().toISOString().split('T')[0]}`,
+      htmlContent: buildAuditPrintHtml(),
+      settings,
+      company: company || authCompany,
+    });
+  };
+
+  const handleExportExcel = () => {
+    exportStructuredExcel({
+      fileName: `Audit_Trail_${new Date().toISOString().split('T')[0]}`,
+      sheetName: 'Audit Trail',
+      title: t('audWb.certifiedTitle'),
+      subtitle: `${t('audWb.totalActivities')}: ${formatNumber(filteredLogs.length)}`,
+      headers: [
+        'Log ID',
+        t('audWb.colDateTime'),
+        t('audWb.colPerformedBy'),
+        t('audWb.colActionType'),
+        t('audWb.colModuleVoucher'),
+        t('audWb.colAuditDetails'),
+        t('regWb.colAmount'),
+      ],
+      rows: filteredLogs.map((l) => [
+        l.id,
+        new Date(l.createdAt).toLocaleString(),
+        l.userName || l.userId || 'System',
+        l.action,
+        String(l.voucher_no || l.entity_id || l.entity_type || '-'),
+        l.details || '',
+        Number(l.amount) || 0,
+      ]),
+      settings,
+      company: company || authCompany,
+    });
+  };
+
+  const handleEmailReport = () => {
+    shareReportViaEmail({
+      title: t('audWb.certifiedTitle'),
+      subtitle: `${t('audWb.totalActivities')}: ${formatNumber(filteredLogs.length)}`,
+      settings,
+      company: company || authCompany,
+      summaryLines: [
+        `${t('audWb.totalActivities')}: ${stats.total}`,
+        `${t('audWb.entriesCreated')}: ${stats.created}`,
+        `${t('audWb.modifiedEntries')}: ${stats.updated}`,
+        `${t('audWb.deletedRecords')}: ${stats.deleted}`,
+      ],
+    });
+  };
+
+  // Action Badge Helper (sharp corners, zero rounded-full pills in table cells)
   const getActionBadge = (action: string) => {
     const act = action.toLowerCase();
     if (act.includes('delet') || act.includes('cancel') || act.includes('void')) {
       return (
-        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20">
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20">
           <Trash2 className="w-3 h-3 shrink-0" />
           {action}
         </span>
@@ -662,7 +748,7 @@ export const AuditTrail: React.FC = () => {
     }
     if (act.includes('creat') || act.includes('add')) {
       return (
-        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
           <PlusCircle className="w-3 h-3 shrink-0" />
           {action}
         </span>
@@ -670,7 +756,7 @@ export const AuditTrail: React.FC = () => {
     }
     if (act.includes('updat') || act.includes('modif')) {
       return (
-        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20">
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20">
           <Edit3 className="w-3 h-3 shrink-0" />
           {action}
         </span>
@@ -678,108 +764,185 @@ export const AuditTrail: React.FC = () => {
     }
     if (act.includes('note') || act.includes('remark')) {
       return (
-        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/20">
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/20">
           <ShieldCheck className="w-3 h-3 shrink-0" />
           {action}
         </span>
       );
     }
     return (
-      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-500/10 text-slate-600 dark:text-slate-400 border border-slate-500/20">
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-slate-500/10 text-slate-600 dark:text-slate-400 border border-slate-500/20">
         <Info className="w-3 h-3 shrink-0" />
         {action}
       </span>
     );
   };
 
+  const handleResetFilters = () => {
+    setSearchTerm('');
+    setActionFilter('ALL');
+    setEntityFilter('ALL');
+    setDatePreset('ALL');
+  };
+
   return (
-    <div className="flex flex-col h-screen w-full overflow-hidden bg-background text-foreground font-sans">
-      {/* ========================================================================= */}
-      {/* 1. FIXED PERMANENT HEADER (Strict User Rule: Header never scrolls) */}
-      {/* ========================================================================= */}
-      <header className={cn(
-        "shrink-0 z-20 border-b border-border bg-card shadow-xs print:hidden transition-all duration-150",
-        selectedLog && "hidden"
-      )}>
-        {/* Top bar: Title & Actions */}
-        <div className="px-6 py-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-xl bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border border-cyan-500/20 shadow-xs">
-              <ShieldCheck className="w-6 h-6" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-xl font-black tracking-tight">
-                  {isBn ? 'অডিট ট্রেইল ও হিস্ট্রি ট্র্যাকিং' : 'Audit Trail & Activity Logs'}
-                </h1>
-                <span className="px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider bg-primary/10 text-primary border border-primary/20">
-                  Compliance ISO/Tally
-                </span>
+    <div className="flex flex-col h-full flex-1 min-h-0 w-full overflow-hidden bg-background text-foreground font-sans">
+      {isWorkbenchMode ? (
+        <AuditTrailWorkbench
+          loading={loading}
+          refreshing={refreshing}
+          logs={filteredLogs}
+          allLogs={logs}
+          stats={stats}
+          searchTerm={searchTerm}
+          onSearchTermChange={setSearchTerm}
+          actionFilter={actionFilter}
+          onActionFilterChange={setActionFilter}
+          entityFilter={entityFilter}
+          onEntityFilterChange={setEntityFilter}
+          datePreset={datePreset}
+          onDatePresetChange={setDatePreset}
+          isFounder={isFounder}
+          stripeView={stripeView}
+          onToggleStripeView={() => setStripeView((p) => !p)}
+          getActionBadge={getActionBadge}
+          getRowHistorySummary={(log) => {
+            const itemHistory = getLogHistoryComparison(log, logs);
+            return {
+              hasHistory: itemHistory.hasHistory,
+              beforeAmount: itemHistory.beforeAmount,
+              afterAmount: itemHistory.afterAmount,
+              difference: itemHistory.difference,
+            };
+          }}
+          onInspectLog={(log) => setSelectedLog(log)}
+          onOpenRemarkModal={() => setIsNoteModalOpen(true)}
+          onOpenSystemAuditModal={() => setIsSystemAuditModalOpen(true)}
+          onRefresh={() => loadAuditData(true)}
+          onResetFilters={handleResetFilters}
+          onPrint={handlePrint}
+          onDownloadPDF={handleDownloadPDF}
+          onExportCSV={handleExportCSV}
+          onExportExcel={handleExportExcel}
+          onEmailReport={handleEmailReport}
+        />
+      ) : (
+        <>
+          {/* ========================================================================= */}
+          {/* 1. FIXED PERMANENT HEADER */}
+          {/* ========================================================================= */}
+          <header className={cn(
+            "shrink-0 z-20 border-b border-border bg-card shadow-xs print:hidden transition-all duration-150",
+            selectedLog && "hidden"
+          )}>
+            <div className="px-6 py-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <button
+                  onClick={() => navigate(-1)}
+                  className="p-2 rounded-lg border border-border text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+                  title={t('common.back')}
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                </button>
+                <div className="p-2.5 rounded-xl bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border border-cyan-500/20 shadow-xs">
+                  <ShieldCheck className="w-6 h-6" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h1 className="text-xl font-black tracking-tight">
+                      {t('audWb.title')}
+                    </h1>
+                    <span className="px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider bg-primary/10 text-primary border border-primary/20">
+                      {t('audWb.badge')}
+                    </span>
+                  </div>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    {t('audWb.subtitle')}
+                  </p>
+                </div>
               </div>
-              <p className="text-xs text-muted-foreground mt-0.5">
-                {isBn 
-                  ? 'প্রতিটি ভাউচার তৈরি, পরিবর্তন, ডিলিট এবং ব্যবহারকারীর কাজের সম্পূর্ণ কালানুক্রমিক অডিট রেকর্ড।'
-                  : 'Immutable chronological activity tracking, voucher alterations, deletion records, and compliance oversight.'}
-              </p>
+
+              <div className="flex items-center gap-2 flex-wrap">
+                {isFounder && (
+                  <button
+                    onClick={() => setIsSystemAuditModalOpen(true)}
+                    className="px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer"
+                    title={t('audWb.systemAuditBtn')}
+                  >
+                    <Shield className="w-4 h-4" />
+                    <span>{t('audWb.systemAuditBtn')}</span>
+                  </button>
+                )}
+
+                <button
+                  onClick={() => setIsNoteModalOpen(true)}
+                  className="px-3 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>{t('audWb.addRemark')}</span>
+                </button>
+
+                <button
+                  onClick={() => loadAuditData(true)}
+                  disabled={refreshing}
+                  className="p-2 border border-border rounded-xl text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors cursor-pointer"
+                  title={t('wb.refresh')}
+                >
+                  <RefreshCw className={cn("w-4 h-4", refreshing && "animate-spin text-primary")} />
+                </button>
+
+                <button
+                  onClick={handleExportExcel}
+                  disabled={filteredLogs.length === 0}
+                  className="px-3 py-2 border border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-600 hover:text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-4 h-4" />
+                  <span>{t('negWb.excel')}</span>
+                </button>
+
+                <button
+                  onClick={handleExportCSV}
+                  disabled={filteredLogs.length === 0}
+                  className="px-3 py-2 border border-border bg-card hover:bg-muted/50 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Download className="w-4 h-4 text-emerald-600" />
+                  <span>{t('audWb.exportCsv')}</span>
+                </button>
+
+                <button
+                  onClick={handleDownloadPDF}
+                  disabled={filteredLogs.length === 0}
+                  className="px-3 py-2 border border-border bg-card hover:bg-muted/50 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Download className="w-4 h-4 text-primary" />
+                  <span>{t('negWb.pdf')}</span>
+                </button>
+
+                <button
+                  onClick={handlePrint}
+                  className="px-3 py-2 border border-border bg-card hover:bg-muted/50 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Printer className="w-4 h-4 text-primary" />
+                  <span>{t('audWb.printCertified')}</span>
+                </button>
+
+                <button
+                  onClick={handleEmailReport}
+                  className="px-3 py-2 border border-border bg-card hover:bg-muted/50 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Mail className="w-4 h-4 text-muted-foreground" />
+                  <span>{t('negWb.email')}</span>
+                </button>
+              </div>
             </div>
-          </div>
 
-          <div className="flex items-center gap-2.5 flex-wrap">
-            {isFounder && (
-              <button
-                onClick={() => setIsSystemAuditModalOpen(true)}
-                className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5"
-                title="System Audit Trail & Hardware/IP Forensics (Founder Only)"
-              >
-                <Shield className="w-4 h-4" />
-                <span>{isBn ? 'সিস্টেম অডিট ও আইপি লগ (ফাউন্ডার)' : 'System Audit & IP Logs (Founder)'}</span>
-              </button>
-            )}
-
-            <button
-              onClick={() => setIsNoteModalOpen(true)}
-              className="px-3.5 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5"
-            >
-              <Plus className="w-4 h-4" />
-              <span>{isBn ? 'অডিট মন্তব্য যোগ' : 'Add Audit Remark'}</span>
-            </button>
-
-            <button
-              onClick={() => loadAuditData(true)}
-              disabled={refreshing}
-              className="p-2 border border-border rounded-xl text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors"
-              title={isBn ? 'রিফ্রেশ করুন' : 'Refresh Logs'}
-            >
-              <RefreshCw className={cn("w-4 h-4", refreshing && "animate-spin text-primary")} />
-            </button>
-
-            <button
-              onClick={handleExportCSV}
-              disabled={filteredLogs.length === 0}
-              className="px-3.5 py-2 border border-border bg-card hover:bg-muted/50 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5"
-            >
-              <Download className="w-4 h-4 text-emerald-600" />
-              <span>{isBn ? 'CSV এক্সপোর্ট' : 'Export CSV'}</span>
-            </button>
-
-            <button
-              onClick={handlePrint}
-              className="px-3.5 py-2 border border-border bg-card hover:bg-muted/50 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5"
-            >
-              <Printer className="w-4 h-4 text-primary" />
-              <span>{isBn ? 'প্রিন্ট রিপোর্ট' : 'Print Certified'}</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Metric Summary Bar */}
         <div className="px-6 py-2.5 bg-muted/30 border-t border-border grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
           <div className="flex items-center gap-2.5">
             <div className="p-1.5 rounded-lg bg-blue-500/10 text-blue-600">
               <Clock className="w-4 h-4" />
             </div>
             <div>
-              <p className="text-[10px] uppercase font-bold text-muted-foreground">{isBn ? 'মোট কার্যক্রম' : 'Total Activities'}</p>
+              <p className="text-[10px] uppercase font-bold text-muted-foreground">{t('audWb.totalActivities')}</p>
               <p className="text-sm font-black">{formatNumber(stats.total)}</p>
             </div>
           </div>
@@ -789,7 +952,7 @@ export const AuditTrail: React.FC = () => {
               <PlusCircle className="w-4 h-4" />
             </div>
             <div>
-              <p className="text-[10px] uppercase font-bold text-muted-foreground">{isBn ? 'তৈরি রেকর্ড' : 'Entries Created'}</p>
+              <p className="text-[10px] uppercase font-bold text-muted-foreground">{t('audWb.entriesCreated')}</p>
               <p className="text-sm font-black text-emerald-600">{formatNumber(stats.created)}</p>
             </div>
           </div>
@@ -799,7 +962,7 @@ export const AuditTrail: React.FC = () => {
               <Edit3 className="w-4 h-4" />
             </div>
             <div>
-              <p className="text-[10px] uppercase font-bold text-muted-foreground">{isBn ? 'সংশোধিত রেকর্ড' : 'Modified Entries'}</p>
+              <p className="text-[10px] uppercase font-bold text-muted-foreground">{t('audWb.modifiedEntries')}</p>
               <p className="text-sm font-black text-blue-600">{formatNumber(stats.updated)}</p>
             </div>
           </div>
@@ -809,7 +972,7 @@ export const AuditTrail: React.FC = () => {
               <AlertTriangle className="w-4 h-4" />
             </div>
             <div>
-              <p className="text-[10px] uppercase font-bold text-muted-foreground">{isBn ? 'মুছে ফেলা (Critical)' : 'Deleted Records'}</p>
+              <p className="text-[10px] uppercase font-bold text-muted-foreground">{t('audWb.deletedRecords')}</p>
               <p className="text-sm font-black text-rose-600">{formatNumber(stats.deleted)}</p>
             </div>
           </div>
@@ -819,7 +982,7 @@ export const AuditTrail: React.FC = () => {
               <ShieldCheck className="w-4 h-4" />
             </div>
             <div>
-              <p className="text-[10px] uppercase font-bold text-muted-foreground">{isBn ? 'অডিট মন্তব্য' : 'Audit Remarks'}</p>
+              <p className="text-[10px] uppercase font-bold text-muted-foreground">{t('audWb.auditRemarks')}</p>
               <p className="text-sm font-black text-purple-600">{formatNumber(stats.notes)}</p>
             </div>
           </div>
@@ -827,12 +990,11 @@ export const AuditTrail: React.FC = () => {
 
         {/* Filter Controls Bar */}
         <div className="px-6 py-3 border-t border-border flex flex-col md:flex-row md:items-center justify-between gap-3">
-          {/* Search Box */}
           <div className="relative flex-1 max-w-md">
             <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
             <input
               type="text"
-              placeholder={isBn ? 'ভাউচার নং, অ্যাকশন, ইউজার বা বিবরণ অনুসন্ধান...' : 'Search by voucher #, user, action, remarks...'}
+              placeholder={t('audWb.searchPlaceholder')}
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               className="w-full pl-9.5 pr-4 py-2 bg-background border border-border rounded-xl text-xs focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all"
@@ -847,62 +1009,58 @@ export const AuditTrail: React.FC = () => {
             )}
           </div>
 
-          {/* Filter Selects & Date Presets */}
           <div className="flex items-center gap-2.5 flex-wrap">
-            {/* Action Filter */}
             <div className="flex items-center gap-1 bg-background border border-border rounded-xl p-1 text-xs">
               <span className="text-[10px] font-bold uppercase text-muted-foreground px-2">
-                {isBn ? 'অ্যাকশন:' : 'Action:'}
+                {t('audWb.actionLabel')}
               </span>
               <select
                 value={actionFilter}
                 onChange={(e) => setActionFilter(e.target.value)}
                 className="bg-transparent text-xs font-semibold outline-none pr-2 py-0.5 cursor-pointer"
               >
-                <option value="ALL">{isBn ? 'সব অ্যাকশন' : 'All Actions'}</option>
-                <option value="CREATE">{isBn ? 'তৈরি (Created)' : 'Created'}</option>
-                <option value="UPDATE">{isBn ? 'আপডেট (Updated)' : 'Updated'}</option>
-                <option value="DELETE">{isBn ? 'ডিলিট (Deleted)' : 'Deleted / Void'}</option>
-                <option value="NOTE">{isBn ? 'অডিট মন্তব্য (Remarks)' : 'Audit Remarks'}</option>
+                <option value="ALL">{t('audWb.allActions')}</option>
+                <option value="CREATE">{t('audWb.created')}</option>
+                <option value="UPDATE">{t('audWb.updated')}</option>
+                <option value="DELETE">{t('audWb.deleted')}</option>
+                <option value="NOTE">{t('audWb.remarks')}</option>
               </select>
             </div>
 
-            {/* Entity Filter */}
             <div className="flex items-center gap-1 bg-background border border-border rounded-xl p-1 text-xs">
               <span className="text-[10px] font-bold uppercase text-muted-foreground px-2">
-                {isBn ? 'মডিউল:' : 'Module:'}
+                {t('audWb.moduleLabel')}
               </span>
               <select
                 value={entityFilter}
                 onChange={(e) => setEntityFilter(e.target.value)}
                 className="bg-transparent text-xs font-semibold outline-none pr-2 py-0.5 cursor-pointer"
               >
-                <option value="ALL">{isBn ? 'সব মডিউল' : 'All Modules'}</option>
-                <option value="VOUCHER">{isBn ? 'ভাউচার' : 'Vouchers'}</option>
-                <option value="LEDGER">{isBn ? 'লেজার' : 'Ledgers'}</option>
-                <option value="ITEM">{isBn ? 'ইনভেন্টরি' : 'Inventory Items'}</option>
-                <option value="SYSTEM">{isBn ? 'সিস্টেম / কোম্পানি' : 'System / Settings'}</option>
+                <option value="ALL">{t('audWb.allModules')}</option>
+                <option value="VOUCHER">{t('audWb.vouchers')}</option>
+                <option value="LEDGER">{t('audWb.ledgers')}</option>
+                <option value="ITEM">{t('audWb.inventoryItems')}</option>
+                <option value="SYSTEM">{t('audWb.systemSettings')}</option>
               </select>
             </div>
 
-            {/* Date Preset */}
             <div className="flex items-center bg-background border border-border rounded-xl p-0.5 text-xs">
               {(['ALL', 'TODAY', 'YESTERDAY', 'WEEK', 'MONTH'] as const).map((preset) => (
                 <button
                   key={preset}
                   onClick={() => setDatePreset(preset)}
                   className={cn(
-                    "px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all",
+                    "px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer",
                     datePreset === preset
                       ? "bg-primary text-primary-foreground shadow-xs"
                       : "text-muted-foreground hover:text-foreground"
                   )}
                 >
-                  {preset === 'ALL' && (isBn ? 'সব' : 'All')}
-                  {preset === 'TODAY' && (isBn ? 'আজ' : 'Today')}
-                  {preset === 'YESTERDAY' && (isBn ? 'গতকাল' : 'Yesterday')}
-                  {preset === 'WEEK' && (isBn ? '৭ দিন' : '7 Days')}
-                  {preset === 'MONTH' && (isBn ? '৩০ দিন' : '30 Days')}
+                  {preset === 'ALL' && t('audWb.presetAll')}
+                  {preset === 'TODAY' && t('audWb.presetToday')}
+                  {preset === 'YESTERDAY' && t('audWb.presetYesterday')}
+                  {preset === 'WEEK' && t('audWb.presetWeek')}
+                  {preset === 'MONTH' && t('audWb.presetMonth')}
                 </button>
               ))}
             </div>
@@ -910,52 +1068,42 @@ export const AuditTrail: React.FC = () => {
         </div>
       </header>
 
-      {/* ========================================================================= */}
-      {/* 2. SCROLLABLE DATA SECTION (Only data scrolls, Table Header is STICKY) */}
-      {/* ========================================================================= */}
       <main className="flex-1 overflow-auto bg-muted/10 p-6 print:p-0 print:overflow-visible">
         {loading ? (
           <div className="h-64 flex flex-col items-center justify-center gap-3">
             <RefreshCw className="w-8 h-8 text-primary animate-spin" />
-            <p className="text-xs font-medium text-muted-foreground">
-              {isBn ? 'অডিট ট্রেইল ডেটা লোড হচ্ছে...' : 'Loading audit trail logs...'}
-            </p>
+            <p className="text-xs font-medium text-muted-foreground">{t('audWb.loading')}</p>
           </div>
         ) : filteredLogs.length === 0 ? (
           <div className="h-64 border border-dashed border-border rounded-2xl flex flex-col items-center justify-center p-8 text-center bg-card">
-            <div className="p-3 rounded-full bg-muted text-muted-foreground mb-3">
+            <div className="p-3 rounded-xl bg-muted text-muted-foreground mb-3">
               <ShieldCheck className="w-8 h-8" />
             </div>
-            <h3 className="text-sm font-bold">{isBn ? 'কোনো অডিট রেকর্ড পাওয়া যায়নি' : 'No Audit Records Found'}</h3>
-            <p className="text-xs text-muted-foreground max-w-sm mt-1">
-              {isBn 
-                ? 'বর্তমান ফিল্টার শর্তে কোনো কার্যক্রম নেই। ফিল্টার পরিবর্তন করুন অথবা নতুন ট্রানজ্যাকশন সম্পন্ন করুন।'
-                : 'No audit trail activities matched your filters. Adjust filter criteria or execute transactions.'}
-            </p>
+            <h3 className="text-sm font-bold">{t('audWb.noRecords')}</h3>
+            <p className="text-xs text-muted-foreground max-w-sm mt-1">{t('audWb.noRecordsDesc')}</p>
           </div>
         ) : (
           <div className="rounded-2xl border border-border bg-card shadow-xs overflow-hidden">
             <table className="w-full text-left border-collapse text-xs">
-              {/* STICKY TABLE HEADER (Strict User Rule) */}
               <thead className="sticky top-0 z-10 bg-muted/80 backdrop-blur-md border-b border-border shadow-xs">
                 <tr>
-                  <th className="py-3 px-4 font-black text-muted-foreground uppercase tracking-wider text-[10px]">
-                    {isBn ? 'তারিখ ও সময়' : 'Date & Time'}
+                  <th className="py-3 px-4 font-black text-muted-foreground uppercase tracking-wider text-[10px] align-middle">
+                    {t('audWb.colDateTime')}
                   </th>
-                  <th className="py-3 px-4 font-black text-muted-foreground uppercase tracking-wider text-[10px]">
-                    {isBn ? 'অ্যাকশন' : 'Action Type'}
+                  <th className="py-3 px-4 font-black text-muted-foreground uppercase tracking-wider text-[10px] align-middle">
+                    {t('audWb.colActionType')}
                   </th>
-                  <th className="py-3 px-4 font-black text-muted-foreground uppercase tracking-wider text-[10px]">
-                    {isBn ? 'মডিউল / ভাউচার' : 'Module / Voucher #'}
+                  <th className="py-3 px-4 font-black text-muted-foreground uppercase tracking-wider text-[10px] align-middle">
+                    {t('audWb.colModuleVoucher')}
                   </th>
-                  <th className="py-3 px-4 font-black text-muted-foreground uppercase tracking-wider text-[10px]">
-                    {isBn ? 'ব্যবহারকারী (User)' : 'Performed By'}
+                  <th className="py-3 px-4 font-black text-muted-foreground uppercase tracking-wider text-[10px] align-middle">
+                    {t('audWb.colPerformedBy')}
                   </th>
-                  <th className="py-3 px-4 font-black text-muted-foreground uppercase tracking-wider text-[10px]">
-                    {isBn ? 'বিস্তারিত বিবরণ' : 'Audit Details'}
+                  <th className="py-3 px-4 font-black text-muted-foreground uppercase tracking-wider text-[10px] align-middle">
+                    {t('audWb.colAuditDetails')}
                   </th>
-                  <th className="py-3 px-4 font-black text-muted-foreground uppercase tracking-wider text-[10px] text-right print:hidden">
-                    {isBn ? 'পদক্ষেপ' : 'Inspect'}
+                  <th className="py-3 px-4 font-black text-muted-foreground uppercase tracking-wider text-[10px] text-right print:hidden align-middle">
+                    {t('audWb.colInspect')}
                   </th>
                 </tr>
               </thead>
@@ -965,37 +1113,34 @@ export const AuditTrail: React.FC = () => {
                   const isRecent = Date.now() - dateObj.getTime() < 3600000;
 
                   return (
-                    <tr 
-                      key={log.id} 
+                    <tr
+                      key={log.id}
                       className="hover:bg-muted/40 transition-colors group cursor-pointer"
                       onClick={() => setSelectedLog(log)}
                     >
-                      {/* Timestamp */}
-                      <td className="py-3 px-4 whitespace-nowrap">
+                      <td className="py-3 px-4 whitespace-nowrap align-middle">
                         <div className="font-bold text-foreground">
                           {dateObj.toLocaleDateString(language === 'bn' ? 'bn-BD' : 'en-US', {
                             year: 'numeric',
                             month: 'short',
-                            day: '2-digit'
+                            day: '2-digit',
                           })}
                         </div>
                         <div className="text-[11px] text-muted-foreground flex items-center gap-1 mt-0.5">
                           <span>{dateObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
                           {isRecent && (
-                            <span className="px-1.5 py-0.2 rounded-full text-[9px] font-black bg-cyan-500/10 text-cyan-600">
+                            <span className="px-1.5 py-0.2 rounded text-[9px] font-black bg-cyan-500/10 text-cyan-600 dark:text-cyan-400">
                               NEW
                             </span>
                           )}
                         </div>
                       </td>
 
-                      {/* Action */}
-                      <td className="py-3 px-4 whitespace-nowrap">
+                      <td className="py-3 px-4 whitespace-nowrap align-middle">
                         {getActionBadge(log.action)}
                       </td>
 
-                      {/* Module / Voucher */}
-                      <td className="py-3 px-4 whitespace-nowrap">
+                      <td className="py-3 px-4 whitespace-nowrap align-middle">
                         <span className="font-mono font-bold text-foreground bg-muted/60 px-2 py-0.5 rounded-md text-[11px] border border-border">
                           {log.voucher_no || log.entity_id || (log.entity_type ? log.entity_type.toUpperCase() : 'SYSTEM')}
                         </span>
@@ -1006,10 +1151,9 @@ export const AuditTrail: React.FC = () => {
                         )}
                       </td>
 
-                      {/* User */}
-                      <td className="py-3 px-4 whitespace-nowrap">
+                      <td className="py-3 px-4 whitespace-nowrap align-middle">
                         <div className="flex items-center gap-2">
-                          <div className="w-6 h-6 rounded-full bg-primary/10 text-primary flex items-center justify-center font-bold text-[10px]">
+                          <div className="w-6 h-6 rounded-md bg-primary/10 text-primary flex items-center justify-center font-bold text-[10px]">
                             {(log.userName || log.userId || 'U')[0].toUpperCase()}
                           </div>
                           <div>
@@ -1023,8 +1167,7 @@ export const AuditTrail: React.FC = () => {
                         </div>
                       </td>
 
-                      {/* Details */}
-                      <td className="py-3 px-4">
+                      <td className="py-3 px-4 align-middle">
                         <p className="text-foreground leading-relaxed font-medium line-clamp-2 max-w-xl">
                           {log.details}
                         </p>
@@ -1034,12 +1177,12 @@ export const AuditTrail: React.FC = () => {
                             return (
                               <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
                                 <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-md bg-rose-500/10 text-rose-600 dark:text-rose-400 font-bold border border-rose-500/20">
-                                  <span>{isBn ? 'পূর্বে:' : 'Before:'}</span>
+                                  <span>{t('audWb.beforeLabel')}</span>
                                   <span className="font-mono">{formatCurrency(itemHistory.beforeAmount ?? 0)}</span>
                                 </span>
                                 <span className="text-muted-foreground text-[10px]">➔</span>
                                 <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-bold border border-emerald-500/20">
-                                  <span>{isBn ? 'পরে:' : 'After:'}</span>
+                                  <span>{t('audWb.afterLabel')}</span>
                                   <span className="font-mono">{formatCurrency(itemHistory.afterAmount ?? 0)}</span>
                                 </span>
                                 {itemHistory.difference !== undefined && (
@@ -1056,7 +1199,7 @@ export const AuditTrail: React.FC = () => {
                           if (log.amount !== undefined && log.amount > 0) {
                             return (
                               <span className="inline-block mt-1 text-[11px] font-black text-primary font-mono">
-                                {isBn ? 'টাকার পরিমাণ:' : 'Amount:'} {formatCurrency(log.amount)}
+                                {t('audWb.amountLabel')} {formatCurrency(log.amount)}
                               </span>
                             );
                           }
@@ -1064,15 +1207,14 @@ export const AuditTrail: React.FC = () => {
                         })()}
                       </td>
 
-                      {/* Inspect Action */}
-                      <td className="py-3 px-4 text-right whitespace-nowrap print:hidden">
+                      <td className="py-3 px-4 text-right whitespace-nowrap print:hidden align-middle">
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
                             setSelectedLog(log);
                           }}
-                          className="p-1.5 rounded-lg border border-border text-muted-foreground hover:text-primary hover:bg-muted transition-colors"
-                          title={isBn ? 'বিস্তারিত দেখুন' : 'Inspect Audit Log'}
+                          className="p-1.5 rounded-lg border border-border text-muted-foreground hover:text-primary hover:bg-muted transition-colors cursor-pointer"
+                          title={t('audWb.inspectTitle')}
                         >
                           <Eye className="w-4 h-4" />
                         </button>
@@ -1085,15 +1227,23 @@ export const AuditTrail: React.FC = () => {
           </div>
         )}
       </main>
+        </>
+      )}
 
       {/* ========================================================================= */}
       {/* 3. AUDIT INSPECTION MODAL (Detailed Audit Record) */}
       {/* ========================================================================= */}
-      {selectedLog && createPortal((() => {
+      {(() => {
         const history = getLogHistoryComparison(selectedLog, logs);
-        const displayedFields = history.fields.filter(f => 
+        const displayedFields = history.fields.filter((f) =>
           inspectorFilter === 'changed-only' ? f.status !== 'unchanged' : true
         );
+
+        const getFieldLabel = (field: FieldDiffItem) => {
+          const key = `auditInspector.field.${field.id}`;
+          const translated = t(key);
+          return translated !== key ? translated : field.label;
+        };
 
         const renderDiffBadge = (status: DiffChangeType) => {
           switch (status) {
@@ -1101,28 +1251,28 @@ export const AuditTrail: React.FC = () => {
               return (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-500/30">
                   <Edit3 className="w-3 h-3 text-amber-600 dark:text-amber-400" />
-                  <span>{isBn ? '~ পরিবর্তিত' : '~ Updated'}</span>
+                  <span>{t('auditInspector.badgeUpdated')}</span>
                 </span>
               );
             case 'added':
               return (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30">
                   <PlusCircle className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
-                  <span>{isBn ? '+ যুক্ত' : '+ Added'}</span>
+                  <span>{t('auditInspector.badgeAdded')}</span>
                 </span>
               );
             case 'removed':
               return (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-rose-500/15 text-rose-700 dark:text-rose-400 border border-rose-500/30">
                   <MinusCircle className="w-3 h-3 text-rose-600 dark:text-rose-400" />
-                  <span>{isBn ? '- অপসারিত' : '- Removed'}</span>
+                  <span>{t('auditInspector.badgeRemoved')}</span>
                 </span>
               );
             case 'unchanged':
             default:
               return (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-muted text-muted-foreground border border-border">
-                  <span>{isBn ? '= অপরিবর্তিত' : '= Unchanged'}</span>
+                  <span>{t('auditInspector.badgeUnchanged')}</span>
                 </span>
               );
           }
@@ -1145,129 +1295,144 @@ export const AuditTrail: React.FC = () => {
         };
 
         return (
-          <div 
+          <EnterpriseModal
             id="audit-record-inspector-modal"
-            data-enterprise-modal="true"
-            onClick={(e) => {
-              if (e.target === e.currentTarget) setSelectedLog(null);
-            }}
-            className="fixed inset-0 z-[999999] w-screen h-screen flex items-center justify-center p-3 sm:p-4 md:p-6 bg-slate-950/60 backdrop-blur-md animate-in fade-in"
-          >
-            <div 
-              onClick={(e) => e.stopPropagation()}
-              className="bg-card border border-border rounded-2xl shadow-2xl w-full max-w-4xl lg:max-w-5xl overflow-hidden flex flex-col max-h-[92vh]"
-            >
-              {/* Modal Header */}
-              <div className="px-5 py-3.5 border-b border-border flex flex-wrap items-center justify-between gap-3 bg-muted/40">
-                <div className="flex items-center gap-2.5">
-                  <div className="p-2 rounded-xl bg-primary/10 text-primary border border-primary/20">
-                    <ShieldCheck className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <h3 className="text-sm font-black text-foreground">
-                        {isBn ? 'অডিট রেকর্ড পরিদর্শন ও তুলনা' : 'Audit Record Inspector'}
-                      </h3>
-                      <div className="scale-90 origin-left">
-                        {getActionBadge(selectedLog.action)}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2 mt-0.5">
-                      <p className="text-[10px] font-mono text-muted-foreground">ID: {selectedLog.id}</p>
-                      <button
-                        onClick={() => handleCopyId(selectedLog.id)}
-                        className="text-[10px] text-muted-foreground hover:text-primary transition-colors flex items-center gap-1 font-mono"
-                        title={isBn ? 'লগ ID কপি করুন' : 'Copy Log ID'}
-                      >
-                        {copiedId ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
-                        <span>{copiedId ? (isBn ? 'কপি হয়েছে' : 'Copied') : ''}</span>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                {/* View Layout Switcher & Close Button */}
-                <div className="flex items-center gap-2">
-                  {/* Layout Mode Segmented Control */}
-                  <div className="inline-flex items-center p-1 rounded-xl bg-muted border border-border text-xs">
-                    <button
-                      type="button"
-                      onClick={() => setInspectorLayout('side-by-side')}
-                      className={cn(
-                        "px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition-all",
-                        inspectorLayout === 'side-by-side'
-                          ? "bg-card text-foreground shadow-xs border border-border"
-                          : "text-muted-foreground hover:text-foreground"
-                      )}
-                      title={isBn ? 'পাশাপাশি তুলনা (Side-by-Side)' : 'Side-by-Side Grid'}
-                    >
-                      <Columns2 className="w-3.5 h-3.5 text-primary" />
-                      <span>{isBn ? 'পাশাপাশি' : 'Side-by-Side'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setInspectorLayout('stacked')}
-                      className={cn(
-                        "px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition-all",
-                        inspectorLayout === 'stacked'
-                          ? "bg-card text-foreground shadow-xs border border-border"
-                          : "text-muted-foreground hover:text-foreground"
-                      )}
-                      title={isBn ? 'উপরে-নিচে তুলনা (Stacked)' : 'Stacked Grid'}
-                    >
-                      <Rows3 className="w-3.5 h-3.5 text-primary" />
-                      <span>{isBn ? 'স্ট্যাকড' : 'Stacked'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setInspectorLayout('diff-table')}
-                      className={cn(
-                        "px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition-all",
-                        inspectorLayout === 'diff-table'
-                          ? "bg-card text-foreground shadow-xs border border-border"
-                          : "text-muted-foreground hover:text-foreground"
-                      )}
-                      title={isBn ? 'তুলনামূলক টেবিল (Diff Table)' : 'Diff Table'}
-                    >
-                      <TableIcon className="w-3.5 h-3.5 text-primary" />
-                      <span>{isBn ? 'টেবিল' : 'Diff Table'}</span>
-                    </button>
-                  </div>
+            isOpen={Boolean(selectedLog)}
+            onClose={() => setSelectedLog(null)}
+            size="full"
+            className="max-w-5xl"
+            bodyClassName="p-5 sm:p-6 space-y-4 text-xs"
+            icon={<ShieldCheck className="w-5 h-5 text-primary" />}
+            title={
+              selectedLog ? (
+                <span className="flex items-center gap-2">
+                  <span>{t('auditInspector.title')}</span>
+                  <span className="scale-90 origin-left">{getActionBadge(selectedLog.action)}</span>
+                </span>
+              ) : (
+                t('auditInspector.title')
+              )
+            }
+            subtitle={
+              selectedLog ? (
+                <span className="inline-flex items-center gap-2 font-mono text-[11px]">
+                  <span>ID: {selectedLog.id}</span>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyId(selectedLog.id)}
+                    className="text-muted-foreground hover:text-primary transition-colors inline-flex items-center gap-1 cursor-pointer"
+                    title={t('auditInspector.copyLogIdTitle')}
+                  >
+                    {copiedId ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
+                    {copiedId && <span>{t('auditInspector.copiedShort')}</span>}
+                  </button>
+                </span>
+              ) : undefined
+            }
+            headerExtra={
+              <div className="hidden sm:inline-flex items-center p-1 rounded-xl bg-muted border border-border text-xs">
+                <button
+                  type="button"
+                  onClick={() => setInspectorLayout('side-by-side')}
+                  className={cn(
+                    'px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition-all cursor-pointer',
+                    inspectorLayout === 'side-by-side'
+                      ? 'bg-card text-foreground shadow-xs border border-border'
+                      : 'text-muted-foreground hover:text-foreground'
+                  )}
+                  title={t('auditInspector.layoutSideTitle')}
+                >
+                  <Columns2 className="w-3.5 h-3.5 text-primary" />
+                  <span>{t('auditInspector.layoutSide')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInspectorLayout('stacked')}
+                  className={cn(
+                    'px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition-all cursor-pointer',
+                    inspectorLayout === 'stacked'
+                      ? 'bg-card text-foreground shadow-xs border border-border'
+                      : 'text-muted-foreground hover:text-foreground'
+                  )}
+                  title={t('auditInspector.layoutStackedTitle')}
+                >
+                  <Rows3 className="w-3.5 h-3.5 text-primary" />
+                  <span>{t('auditInspector.layoutStacked')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInspectorLayout('diff-table')}
+                  className={cn(
+                    'px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition-all cursor-pointer',
+                    inspectorLayout === 'diff-table'
+                      ? 'bg-card text-foreground shadow-xs border border-border'
+                      : 'text-muted-foreground hover:text-foreground'
+                  )}
+                  title={t('auditInspector.layoutTableTitle')}
+                >
+                  <TableIcon className="w-3.5 h-3.5 text-primary" />
+                  <span>{t('auditInspector.layoutTable')}</span>
+                </button>
+              </div>
+            }
+            footer={
+              selectedLog ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 w-full">
+                  <button
+                    type="button"
+                    onClick={() => handleCopyId(selectedLog.id)}
+                    className="px-3 py-1.5 rounded-lg border border-border bg-card text-muted-foreground hover:text-foreground flex items-center gap-1.5 text-[11px] font-bold shadow-2xs transition-colors cursor-pointer"
+                  >
+                    {copiedId ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{copiedId ? t('auditInspector.copiedFull') : t('auditInspector.copyLogId')}</span>
+                  </button>
 
                   <button
+                    type="button"
                     onClick={() => setSelectedLog(null)}
-                    className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors border border-transparent hover:border-border ml-1"
+                    className="px-4 py-1.5 bg-primary text-primary-foreground rounded-lg font-bold text-xs shadow-xs hover:bg-primary/90 transition-all cursor-pointer"
                   >
-                    <X className="w-4 h-4" />
+                    {t('auditInspector.closeInspector')}
                   </button>
                 </div>
-              </div>
-
-              {/* Modal Body */}
-              <div className="p-5 sm:p-6 overflow-y-auto space-y-4 text-xs">
+              ) : undefined
+            }
+          >
+            {selectedLog && (
+              <>
                 {/* 1. Executive Summary Grid */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3.5 bg-muted/30 rounded-xl border border-border">
                   <div>
-                    <span className="text-[10px] uppercase font-bold text-muted-foreground">{isBn ? 'অ্যাকশন' : 'Action'}</span>
+                    <span className="text-[10px] uppercase font-bold text-muted-foreground">
+                      {t('auditInspector.action')}
+                    </span>
                     <div className="mt-0.5">{getActionBadge(selectedLog.action)}</div>
                   </div>
                   <div>
-                    <span className="text-[10px] uppercase font-bold text-muted-foreground">{isBn ? 'মডিউল' : 'Entity Type'}</span>
+                    <span className="text-[10px] uppercase font-bold text-muted-foreground">
+                      {t('auditInspector.entityType')}
+                    </span>
                     <p className="font-bold mt-0.5 capitalize">{selectedLog.entity_type || 'System'}</p>
                   </div>
                   <div>
-                    <span className="text-[10px] uppercase font-bold text-muted-foreground">{isBn ? 'ব্যবহারকারী' : 'User'}</span>
+                    <span className="text-[10px] uppercase font-bold text-muted-foreground">
+                      {t('auditInspector.user')}
+                    </span>
                     <p className="font-bold mt-0.5">{selectedLog.userName || selectedLog.userId || 'System'}</p>
                   </div>
                   <div>
-                    <span className="text-[10px] uppercase font-bold text-muted-foreground">{isBn ? 'তারিখ ও সময়' : 'Recorded At'}</span>
+                    <span className="text-[10px] uppercase font-bold text-muted-foreground">
+                      {t('auditInspector.recordedAt')}
+                    </span>
                     <p className="font-bold mt-0.5">{new Date(selectedLog.createdAt).toLocaleString()}</p>
                   </div>
                 </div>
 
                 {/* Narrative Statement */}
                 <div>
-                  <span className="text-[10px] uppercase font-bold text-muted-foreground">{isBn ? 'পূর্ণ বিবরণ (Audit Narrative)' : 'Full Audit Narrative'}</span>
+                  <span className="text-[10px] uppercase font-bold text-muted-foreground">
+                    {t('auditInspector.fullNarrative')}
+                  </span>
                   <div className="mt-1 p-3 rounded-xl bg-background border border-border leading-relaxed font-medium text-foreground">
                     {selectedLog.details}
                   </div>
@@ -1278,44 +1443,58 @@ export const AuditTrail: React.FC = () => {
                   {/* Status Indicator Chips */}
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <span className="text-[11px] font-bold text-muted-foreground mr-1">
-                      {isBn ? 'পার্থক্য পরিসংখ্যান:' : 'Diff Summary:'}
+                      {t('auditInspector.diffSummary')}
                     </span>
                     {/* Yellow for Updated */}
-                    <span className={cn(
-                      "px-2 py-0.5 rounded-full text-[10px] font-black font-mono border flex items-center gap-1",
-                      history.counts.updated > 0
-                        ? "bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30"
-                        : "bg-muted text-muted-foreground border-border opacity-60"
-                    )}>
+                    <span
+                      className={cn(
+                        'px-2 py-0.5 rounded-full text-[10px] font-black font-mono border flex items-center gap-1',
+                        history.counts.updated > 0
+                          ? 'bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30'
+                          : 'bg-muted text-muted-foreground border-border opacity-60'
+                      )}
+                    >
                       <Edit3 className="w-3 h-3 text-amber-500" />
-                      <span>{history.counts.updated} {isBn ? 'পরিবর্তিত' : 'Updated'}</span>
+                      <span>
+                        {history.counts.updated} {t('auditInspector.countUpdated')}
+                      </span>
                     </span>
 
                     {/* Green for Added */}
-                    <span className={cn(
-                      "px-2 py-0.5 rounded-full text-[10px] font-black font-mono border flex items-center gap-1",
-                      history.counts.added > 0
-                        ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30"
-                        : "bg-muted text-muted-foreground border-border opacity-60"
-                    )}>
+                    <span
+                      className={cn(
+                        'px-2 py-0.5 rounded-full text-[10px] font-black font-mono border flex items-center gap-1',
+                        history.counts.added > 0
+                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30'
+                          : 'bg-muted text-muted-foreground border-border opacity-60'
+                      )}
+                    >
                       <PlusCircle className="w-3 h-3 text-emerald-500" />
-                      <span>{history.counts.added} {isBn ? 'যুক্ত' : 'Added'}</span>
+                      <span>
+                        {history.counts.added} {t('auditInspector.countAdded')}
+                      </span>
                     </span>
 
                     {/* Red for Removed */}
-                    <span className={cn(
-                      "px-2 py-0.5 rounded-full text-[10px] font-black font-mono border flex items-center gap-1",
-                      history.counts.removed > 0
-                        ? "bg-rose-500/15 text-rose-700 dark:text-rose-400 border-rose-500/30"
-                        : "bg-muted text-muted-foreground border-border opacity-60"
-                    )}>
+                    <span
+                      className={cn(
+                        'px-2 py-0.5 rounded-full text-[10px] font-black font-mono border flex items-center gap-1',
+                        history.counts.removed > 0
+                          ? 'bg-rose-500/15 text-rose-700 dark:text-rose-400 border-rose-500/30'
+                          : 'bg-muted text-muted-foreground border-border opacity-60'
+                      )}
+                    >
                       <MinusCircle className="w-3 h-3 text-rose-500" />
-                      <span>{history.counts.removed} {isBn ? 'অপসারিত' : 'Removed'}</span>
+                      <span>
+                        {history.counts.removed} {t('auditInspector.countRemoved')}
+                      </span>
                     </span>
 
                     {/* Gray for Unchanged */}
                     <span className="px-2 py-0.5 rounded-full text-[10px] font-bold font-mono border bg-muted text-muted-foreground border-border">
-                      <span>{history.counts.unchanged} {isBn ? 'অপরিবর্তিত' : 'Unchanged'}</span>
+                      <span>
+                        {history.counts.unchanged} {t('auditInspector.countUnchanged')}
+                      </span>
                     </span>
                   </div>
 
@@ -1326,13 +1505,19 @@ export const AuditTrail: React.FC = () => {
                       <div className="flex items-center gap-1 text-[11px] font-black font-mono">
                         {history.difference > 0 && <TrendingUp className="w-3.5 h-3.5 text-emerald-600" />}
                         {history.difference < 0 && <TrendingDown className="w-3.5 h-3.5 text-rose-600" />}
-                        <span className={cn(
-                          "px-2 py-0.5 rounded-full border",
-                          history.difference > 0 ? "bg-emerald-500/10 text-emerald-600 border-emerald-500/20" :
-                          history.difference < 0 ? "bg-rose-500/10 text-rose-600 border-rose-500/20" :
-                          "bg-muted text-muted-foreground border-border"
-                        )}>
-                          {history.difference > 0 ? `+${formatCurrency(history.difference)} Net` : `${formatCurrency(history.difference)} Net`}
+                        <span
+                          className={cn(
+                            'px-2 py-0.5 rounded-full border',
+                            history.difference > 0
+                              ? 'bg-emerald-500/10 text-emerald-600 border-emerald-500/20'
+                              : history.difference < 0
+                                ? 'bg-rose-500/10 text-rose-600 border-rose-500/20'
+                                : 'bg-muted text-muted-foreground border-border'
+                          )}
+                        >
+                          {history.difference > 0
+                            ? `+${formatCurrency(history.difference)} ${t('auditInspector.netLabel')}`
+                            : `${formatCurrency(history.difference)} ${t('auditInspector.netLabel')}`}
                         </span>
                       </div>
                     )}
@@ -1343,26 +1528,26 @@ export const AuditTrail: React.FC = () => {
                         type="button"
                         onClick={() => setInspectorFilter('all')}
                         className={cn(
-                          "px-2 py-0.5 rounded text-[10px] font-bold transition-colors",
+                          'px-2 py-0.5 rounded text-[10px] font-bold transition-colors cursor-pointer',
                           inspectorFilter === 'all'
-                            ? "bg-card text-foreground shadow-2xs font-black"
-                            : "text-muted-foreground hover:text-foreground"
+                            ? 'bg-card text-foreground shadow-2xs font-black'
+                            : 'text-muted-foreground hover:text-foreground'
                         )}
                       >
-                        {isBn ? `সব ফিল্ড (${history.counts.total})` : `All Fields (${history.counts.total})`}
+                        {t('auditInspector.allFieldsCount', { count: history.counts.total })}
                       </button>
                       <button
                         type="button"
                         onClick={() => setInspectorFilter('changed-only')}
                         className={cn(
-                          "px-2 py-0.5 rounded text-[10px] font-bold transition-colors flex items-center gap-1",
+                          'px-2 py-0.5 rounded text-[10px] font-bold transition-colors flex items-center gap-1 cursor-pointer',
                           inspectorFilter === 'changed-only'
-                            ? "bg-amber-500/20 text-amber-700 dark:text-amber-300 font-black"
-                            : "text-muted-foreground hover:text-foreground"
+                            ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300 font-black'
+                            : 'text-muted-foreground hover:text-foreground'
                         )}
                       >
-                        <span>{isBn ? 'শুধু পরিবর্তন' : 'Changed Only'}</span>
-                        <span className="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
+                        <span>{t('auditInspector.changedOnly')}</span>
+                        <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
                       </button>
                     </div>
                   </div>
@@ -1372,14 +1557,14 @@ export const AuditTrail: React.FC = () => {
                 {displayedFields.length === 0 ? (
                   <div className="p-8 text-center bg-muted/20 border border-dashed border-border rounded-xl">
                     <p className="text-muted-foreground font-medium">
-                      {isBn ? 'ফিল্টারের সাথে মিলে এমন কোনো পরিবর্তিত ফিল্ড পাওয়া যায়নি।' : 'No changed fields match the current filter.'}
+                      {t('auditInspector.noChangedFields')}
                     </p>
                     <button
                       type="button"
                       onClick={() => setInspectorFilter('all')}
-                      className="mt-2 text-xs font-bold text-primary hover:underline"
+                      className="mt-2 text-xs font-bold text-primary hover:underline cursor-pointer"
                     >
-                      {isBn ? 'সব ফিল্ড দেখুন' : 'Show All Fields'}
+                      {t('auditInspector.showAllFields')}
                     </button>
                   </div>
                 ) : (
@@ -1391,18 +1576,18 @@ export const AuditTrail: React.FC = () => {
                         <div className="rounded-xl border border-rose-500/25 bg-rose-500/[0.02] dark:bg-rose-950/[0.05] overflow-hidden flex flex-col shadow-xs">
                           <div className="px-4 py-2.5 bg-rose-500/10 border-b border-rose-500/20 flex items-center justify-between">
                             <div className="flex items-center gap-2">
-                              <span className="w-2.5 h-2.5 rounded-full bg-rose-500"></span>
+                              <span className="w-2.5 h-2.5 rounded-full bg-rose-500" />
                               <span className="font-black text-xs uppercase tracking-wider text-rose-700 dark:text-rose-400">
-                                {isBn ? 'পূর্বে ছিল (BEFORE - Old State)' : 'BEFORE (Old State)'}
+                                {t('auditInspector.beforeOldState')}
                               </span>
                             </div>
                             <span className="text-[10px] font-bold text-rose-700 dark:text-rose-400 px-2 py-0.5 rounded bg-rose-500/15">
-                              {isBn ? 'সংশোধনের পূর্ববর্তী মান' : 'Previous Revision'}
+                              {t('auditInspector.previousRevision')}
                             </span>
                           </div>
 
                           <div className="p-3.5 space-y-2.5 flex-1">
-                            {displayedFields.map(field => {
+                            {displayedFields.map((field) => {
                               const isUpd = field.status === 'updated';
                               const isRem = field.status === 'removed';
                               const isAdd = field.status === 'added';
@@ -1410,25 +1595,35 @@ export const AuditTrail: React.FC = () => {
                                 <div
                                   key={`before-${field.id}`}
                                   className={cn(
-                                    "p-2.5 rounded-xl border transition-colors flex flex-col justify-between min-h-[62px]",
-                                    isUpd ? "bg-amber-500/10 border-amber-500/30" :
-                                    isRem ? "bg-rose-500/10 border-rose-500/30" :
-                                    isAdd ? "bg-muted/20 border-dashed border-border opacity-70" :
-                                    "bg-muted/30 border-border"
+                                    'p-2.5 rounded-xl border transition-colors flex flex-col justify-between min-h-[62px]',
+                                    isUpd
+                                      ? 'bg-amber-500/10 border-amber-500/30'
+                                      : isRem
+                                        ? 'bg-rose-500/10 border-rose-500/30'
+                                        : isAdd
+                                          ? 'bg-muted/20 border-dashed border-border opacity-70'
+                                          : 'bg-muted/30 border-border'
                                   )}
                                 >
                                   <div className="flex items-center justify-between text-[11px] mb-1">
-                                    <span className="font-bold text-muted-foreground">{isBn ? field.labelBn : field.label}</span>
+                                    <span className="font-bold text-muted-foreground">{getFieldLabel(field)}</span>
                                     {renderDiffBadge(field.status)}
                                   </div>
-                                  <div className={cn(
-                                    "text-xs",
-                                    isUpd ? "line-through text-muted-foreground font-mono" :
-                                    isRem ? "text-rose-600 dark:text-rose-400 font-bold" :
-                                    isAdd ? "text-muted-foreground italic text-[11px]" :
-                                    "font-medium text-foreground"
-                                  )}>
-                                    {isAdd ? (isBn ? '— (পূর্বে বিদ্যমান ছিল না)' : '— (Not present in prior state)') : renderFieldValue(field.beforeValue, field.isCurrency, field.isDate)}
+                                  <div
+                                    className={cn(
+                                      'text-xs',
+                                      isUpd
+                                        ? 'line-through text-muted-foreground font-mono'
+                                        : isRem
+                                          ? 'text-rose-600 dark:text-rose-400 font-bold'
+                                          : isAdd
+                                            ? 'text-muted-foreground italic text-[11px]'
+                                            : 'font-medium text-foreground'
+                                    )}
+                                  >
+                                    {isAdd
+                                      ? t('auditInspector.notPresentPrior')
+                                      : renderFieldValue(field.beforeValue, field.isCurrency, field.isDate)}
                                   </div>
                                 </div>
                               );
@@ -1440,18 +1635,18 @@ export const AuditTrail: React.FC = () => {
                         <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/[0.02] dark:bg-emerald-950/[0.05] overflow-hidden flex flex-col shadow-xs">
                           <div className="px-4 py-2.5 bg-emerald-500/10 border-b border-emerald-500/20 flex items-center justify-between">
                             <div className="flex items-center gap-2">
-                              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
+                              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
                               <span className="font-black text-xs uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
-                                {isBn ? 'পরিবর্তিত / বর্তমানে (AFTER - Updated State)' : 'AFTER (Updated State)'}
+                                {t('auditInspector.afterUpdatedState')}
                               </span>
                             </div>
                             <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-400 px-2 py-0.5 rounded bg-emerald-500/15">
-                              {isBn ? 'বর্তমান সক্রিয় মান' : 'Active Record'}
+                              {t('auditInspector.activeRecord')}
                             </span>
                           </div>
 
                           <div className="p-3.5 space-y-2.5 flex-1">
-                            {displayedFields.map(field => {
+                            {displayedFields.map((field) => {
                               const isUpd = field.status === 'updated';
                               const isRem = field.status === 'removed';
                               const isAdd = field.status === 'added';
@@ -1459,25 +1654,35 @@ export const AuditTrail: React.FC = () => {
                                 <div
                                   key={`after-${field.id}`}
                                   className={cn(
-                                    "p-2.5 rounded-xl border transition-colors flex flex-col justify-between min-h-[62px]",
-                                    isUpd ? "bg-amber-500/15 border-amber-500/40 shadow-xs ring-1 ring-amber-500/20" :
-                                    isAdd ? "bg-emerald-500/15 border-emerald-500/40 shadow-xs ring-1 ring-emerald-500/20" :
-                                    isRem ? "bg-muted/20 border-dashed border-border opacity-70" :
-                                    "bg-muted/30 border-border"
+                                    'p-2.5 rounded-xl border transition-colors flex flex-col justify-between min-h-[62px]',
+                                    isUpd
+                                      ? 'bg-amber-500/15 border-amber-500/40 shadow-xs ring-1 ring-amber-500/20'
+                                      : isAdd
+                                        ? 'bg-emerald-500/15 border-emerald-500/40 shadow-xs ring-1 ring-emerald-500/20'
+                                        : isRem
+                                          ? 'bg-muted/20 border-dashed border-border opacity-70'
+                                          : 'bg-muted/30 border-border'
                                   )}
                                 >
                                   <div className="flex items-center justify-between text-[11px] mb-1">
-                                    <span className="font-bold text-muted-foreground">{isBn ? field.labelBn : field.label}</span>
+                                    <span className="font-bold text-muted-foreground">{getFieldLabel(field)}</span>
                                     {renderDiffBadge(field.status)}
                                   </div>
-                                  <div className={cn(
-                                    "text-xs",
-                                    isUpd ? "font-bold text-amber-800 dark:text-amber-300" :
-                                    isAdd ? "font-bold text-emerald-800 dark:text-emerald-300" :
-                                    isRem ? "text-muted-foreground italic text-[11px]" :
-                                    "font-medium text-foreground"
-                                  )}>
-                                    {isRem ? (isBn ? '— (অপসারিত)' : '— (Removed in this revision)') : renderFieldValue(field.afterValue, field.isCurrency, field.isDate)}
+                                  <div
+                                    className={cn(
+                                      'text-xs',
+                                      isUpd
+                                        ? 'font-bold text-amber-800 dark:text-amber-300'
+                                        : isAdd
+                                          ? 'font-bold text-emerald-800 dark:text-emerald-300'
+                                          : isRem
+                                            ? 'text-muted-foreground italic text-[11px]'
+                                            : 'font-medium text-foreground'
+                                    )}
+                                  >
+                                    {isRem
+                                      ? t('auditInspector.removedRevision')
+                                      : renderFieldValue(field.afterValue, field.isCurrency, field.isDate)}
                                   </div>
                                 </div>
                               );
@@ -1494,39 +1699,49 @@ export const AuditTrail: React.FC = () => {
                         <div className="rounded-xl border border-rose-500/25 bg-rose-500/[0.02] dark:bg-rose-950/[0.05] overflow-hidden shadow-xs">
                           <div className="px-4 py-2.5 bg-rose-500/10 border-b border-rose-500/20 flex items-center justify-between">
                             <div className="flex items-center gap-2">
-                              <span className="w-2.5 h-2.5 rounded-full bg-rose-500"></span>
+                              <span className="w-2.5 h-2.5 rounded-full bg-rose-500" />
                               <span className="font-black text-xs uppercase tracking-wider text-rose-700 dark:text-rose-400">
-                                {isBn ? '১. পূর্বে ছিল (BEFORE - Old State)' : '1. BEFORE (Old State)'}
+                                {t('auditInspector.stackedBefore')}
                               </span>
                             </div>
                             <span className="text-[10px] font-bold text-rose-700 dark:text-rose-400 px-2 py-0.5 rounded bg-rose-500/15">
-                              {isBn ? 'সংশোধনের আগের মান' : 'Prior Revision'}
+                              {t('auditInspector.priorRevision')}
                             </span>
                           </div>
                           <div className="p-3.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                            {displayedFields.map(field => (
+                            {displayedFields.map((field) => (
                               <div
                                 key={`stacked-before-${field.id}`}
                                 className={cn(
-                                  "p-2.5 rounded-lg border",
-                                  field.status === 'updated' ? "bg-amber-500/10 border-amber-500/30" :
-                                  field.status === 'removed' ? "bg-rose-500/10 border-rose-500/30" :
-                                  field.status === 'added' ? "bg-muted/20 border-dashed border-border opacity-70" :
-                                  "bg-muted/30 border-border"
+                                  'p-2.5 rounded-lg border',
+                                  field.status === 'updated'
+                                    ? 'bg-amber-500/10 border-amber-500/30'
+                                    : field.status === 'removed'
+                                      ? 'bg-rose-500/10 border-rose-500/30'
+                                      : field.status === 'added'
+                                        ? 'bg-muted/20 border-dashed border-border opacity-70'
+                                        : 'bg-muted/30 border-border'
                                 )}
                               >
                                 <div className="flex items-center justify-between text-[11px] mb-1">
-                                  <span className="font-bold text-muted-foreground">{isBn ? field.labelBn : field.label}</span>
+                                  <span className="font-bold text-muted-foreground">{getFieldLabel(field)}</span>
                                   {renderDiffBadge(field.status)}
                                 </div>
-                                <div className={cn(
-                                  "text-xs",
-                                  field.status === 'updated' ? "line-through text-muted-foreground font-mono" :
-                                  field.status === 'removed' ? "text-rose-600 font-bold" :
-                                  field.status === 'added' ? "text-muted-foreground italic text-[11px]" :
-                                  "font-medium text-foreground"
-                                )}>
-                                  {field.status === 'added' ? '—' : renderFieldValue(field.beforeValue, field.isCurrency, field.isDate)}
+                                <div
+                                  className={cn(
+                                    'text-xs',
+                                    field.status === 'updated'
+                                      ? 'line-through text-muted-foreground font-mono'
+                                      : field.status === 'removed'
+                                        ? 'text-rose-600 font-bold'
+                                        : field.status === 'added'
+                                          ? 'text-muted-foreground italic text-[11px]'
+                                          : 'font-medium text-foreground'
+                                  )}
+                                >
+                                  {field.status === 'added'
+                                    ? '—'
+                                    : renderFieldValue(field.beforeValue, field.isCurrency, field.isDate)}
                                 </div>
                               </div>
                             ))}
@@ -1537,12 +1752,18 @@ export const AuditTrail: React.FC = () => {
                         <div className="flex items-center justify-center py-1">
                           <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-muted border border-border text-[11px] font-bold text-muted-foreground shadow-2xs">
                             <ArrowDown className="w-3.5 h-3.5 text-primary" />
-                            <span>{isBn ? 'সংশোধিত হয়ে পরিবর্তিত হয়েছে' : 'Transformed / Modified'}</span>
+                            <span>{t('auditInspector.transformedModified')}</span>
                             {history.difference !== undefined && (
-                              <span className={cn(
-                                "font-mono font-black ml-1",
-                                history.difference > 0 ? "text-emerald-600" : history.difference < 0 ? "text-rose-600" : "text-muted-foreground"
-                              )}>
+                              <span
+                                className={cn(
+                                  'font-mono font-black ml-1',
+                                  history.difference > 0
+                                    ? 'text-emerald-600'
+                                    : history.difference < 0
+                                      ? 'text-rose-600'
+                                      : 'text-muted-foreground'
+                                )}
+                              >
                                 ({history.difference > 0 ? `+${formatCurrency(history.difference)}` : formatCurrency(history.difference)})
                               </span>
                             )}
@@ -1553,39 +1774,49 @@ export const AuditTrail: React.FC = () => {
                         <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/[0.02] dark:bg-emerald-950/[0.05] overflow-hidden shadow-xs">
                           <div className="px-4 py-2.5 bg-emerald-500/10 border-b border-emerald-500/20 flex items-center justify-between">
                             <div className="flex items-center gap-2">
-                              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
+                              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
                               <span className="font-black text-xs uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
-                                {isBn ? '২. পরিবর্তিত / বর্তমানে (AFTER - Updated State)' : '2. AFTER (Updated State)'}
+                                {t('auditInspector.stackedAfter')}
                               </span>
                             </div>
                             <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-400 px-2 py-0.5 rounded bg-emerald-500/15">
-                              {isBn ? 'বর্তমান সক্রিয় মান' : 'Active Record'}
+                              {t('auditInspector.activeRecord')}
                             </span>
                           </div>
                           <div className="p-3.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                            {displayedFields.map(field => (
+                            {displayedFields.map((field) => (
                               <div
                                 key={`stacked-after-${field.id}`}
                                 className={cn(
-                                  "p-2.5 rounded-lg border",
-                                  field.status === 'updated' ? "bg-amber-500/15 border-amber-500/40 shadow-xs ring-1 ring-amber-500/20" :
-                                  field.status === 'added' ? "bg-emerald-500/15 border-emerald-500/40 shadow-xs ring-1 ring-emerald-500/20" :
-                                  field.status === 'removed' ? "bg-muted/20 border-dashed border-border opacity-70" :
-                                  "bg-muted/30 border-border"
+                                  'p-2.5 rounded-lg border',
+                                  field.status === 'updated'
+                                    ? 'bg-amber-500/15 border-amber-500/40 shadow-xs ring-1 ring-amber-500/20'
+                                    : field.status === 'added'
+                                      ? 'bg-emerald-500/15 border-emerald-500/40 shadow-xs ring-1 ring-emerald-500/20'
+                                      : field.status === 'removed'
+                                        ? 'bg-muted/20 border-dashed border-border opacity-70'
+                                        : 'bg-muted/30 border-border'
                                 )}
                               >
                                 <div className="flex items-center justify-between text-[11px] mb-1">
-                                  <span className="font-bold text-muted-foreground">{isBn ? field.labelBn : field.label}</span>
+                                  <span className="font-bold text-muted-foreground">{getFieldLabel(field)}</span>
                                   {renderDiffBadge(field.status)}
                                 </div>
-                                <div className={cn(
-                                  "text-xs",
-                                  field.status === 'updated' ? "font-bold text-amber-800 dark:text-amber-300" :
-                                  field.status === 'added' ? "font-bold text-emerald-800 dark:text-emerald-300" :
-                                  field.status === 'removed' ? "text-muted-foreground italic text-[11px]" :
-                                  "font-medium text-foreground"
-                                )}>
-                                  {field.status === 'removed' ? '—' : renderFieldValue(field.afterValue, field.isCurrency, field.isDate)}
+                                <div
+                                  className={cn(
+                                    'text-xs',
+                                    field.status === 'updated'
+                                      ? 'font-bold text-amber-800 dark:text-amber-300'
+                                      : field.status === 'added'
+                                        ? 'font-bold text-emerald-800 dark:text-emerald-300'
+                                        : field.status === 'removed'
+                                          ? 'text-muted-foreground italic text-[11px]'
+                                          : 'font-medium text-foreground'
+                                  )}
+                                >
+                                  {field.status === 'removed'
+                                    ? '—'
+                                    : renderFieldValue(field.afterValue, field.isCurrency, field.isDate)}
                                 </div>
                               </div>
                             ))}
@@ -1594,24 +1825,24 @@ export const AuditTrail: React.FC = () => {
                       </div>
                     )}
 
-                    {/* Mode C: Structured Diff Table */}
+                    {/* Mode C: Structured Diff Table (Workbench Table) */}
                     {inspectorLayout === 'diff-table' && (
                       <div className="rounded-xl border border-border bg-card overflow-hidden shadow-xs">
                         <table className="w-full text-left border-collapse text-xs">
-                          <thead>
-                            <tr className="bg-muted/60 border-b border-border text-[11px] font-black uppercase text-muted-foreground">
-                              <th className="py-2.5 px-3.5">{isBn ? 'ফিল্ডের নাম' : 'Field Attribute'}</th>
+                          <thead className="sticky top-0 z-10 bg-muted/80 backdrop-blur-xs">
+                            <tr className="border-b border-border text-[11px] font-black uppercase text-muted-foreground">
+                              <th className="py-2.5 px-3.5">{t('auditInspector.colAttribute')}</th>
                               <th className="py-2.5 px-3.5 bg-rose-500/5 text-rose-700 dark:text-rose-400">
-                                {isBn ? 'পূর্বে ছিল (BEFORE)' : 'BEFORE (Old)'}
+                                {t('auditInspector.colBefore')}
                               </th>
-                              <th className="py-2.5 px-3.5 text-center">{isBn ? 'পরিবর্তন (Diff)' : 'Diff Status'}</th>
+                              <th className="py-2.5 px-3.5 text-center">{t('auditInspector.colDiffStatus')}</th>
                               <th className="py-2.5 px-3.5 bg-emerald-500/5 text-emerald-700 dark:text-emerald-400">
-                                {isBn ? 'বর্তমানে / পরে (AFTER)' : 'AFTER (New)'}
+                                {t('auditInspector.colAfter')}
                               </th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-border">
-                            {displayedFields.map(field => {
+                            {displayedFields.map((field) => {
                               const isUpd = field.status === 'updated';
                               const isRem = field.status === 'removed';
                               const isAdd = field.status === 'added';
@@ -1619,36 +1850,51 @@ export const AuditTrail: React.FC = () => {
                                 <tr
                                   key={`table-${field.id}`}
                                   className={cn(
-                                    "transition-colors",
-                                    isUpd ? "bg-amber-500/[0.04]" :
-                                    isAdd ? "bg-emerald-500/[0.04]" :
-                                    isRem ? "bg-rose-500/[0.04]" :
-                                    "hover:bg-muted/30"
+                                    'transition-colors',
+                                    isUpd
+                                      ? 'bg-amber-500/[0.04]'
+                                      : isAdd
+                                        ? 'bg-emerald-500/[0.04]'
+                                        : isRem
+                                          ? 'bg-rose-500/[0.04]'
+                                          : 'hover:bg-muted/30'
                                   )}
                                 >
                                   <td className="py-2.5 px-3.5 font-bold text-foreground">
-                                    <span>{isBn ? field.labelBn : field.label}</span>
-                                    <span className="block text-[10px] font-mono text-muted-foreground font-normal">{field.id}</span>
+                                    <span>{getFieldLabel(field)}</span>
+                                    <span className="block text-[10px] font-mono text-muted-foreground font-normal">
+                                      {field.id}
+                                    </span>
                                   </td>
-                                  <td className={cn(
-                                    "py-2.5 px-3.5 bg-rose-500/[0.02]",
-                                    isUpd ? "line-through text-muted-foreground font-mono" :
-                                    isRem ? "text-rose-600 font-bold" :
-                                    isAdd ? "text-muted-foreground italic text-[11px]" :
-                                    "text-foreground font-medium"
-                                  )}>
+                                  <td
+                                    className={cn(
+                                      'py-2.5 px-3.5 bg-rose-500/[0.02]',
+                                      isUpd
+                                        ? 'line-through text-muted-foreground font-mono'
+                                        : isRem
+                                          ? 'text-rose-600 font-bold'
+                                          : isAdd
+                                            ? 'text-muted-foreground italic text-[11px]'
+                                            : 'text-foreground font-medium'
+                                    )}
+                                  >
                                     {isAdd ? '—' : renderFieldValue(field.beforeValue, field.isCurrency, field.isDate)}
                                   </td>
                                   <td className="py-2.5 px-3.5 text-center whitespace-nowrap">
                                     {renderDiffBadge(field.status)}
                                   </td>
-                                  <td className={cn(
-                                    "py-2.5 px-3.5 bg-emerald-500/[0.02]",
-                                    isUpd ? "font-bold text-amber-800 dark:text-amber-300" :
-                                    isAdd ? "font-bold text-emerald-800 dark:text-emerald-300" :
-                                    isRem ? "text-muted-foreground italic text-[11px]" :
-                                    "text-foreground font-medium"
-                                  )}>
+                                  <td
+                                    className={cn(
+                                      'py-2.5 px-3.5 bg-emerald-500/[0.02]',
+                                      isUpd
+                                        ? 'font-bold text-amber-800 dark:text-amber-300'
+                                        : isAdd
+                                          ? 'font-bold text-emerald-800 dark:text-emerald-300'
+                                          : isRem
+                                            ? 'text-muted-foreground italic text-[11px]'
+                                            : 'text-foreground font-medium'
+                                    )}
+                                  >
                                     {isRem ? '—' : renderFieldValue(field.afterValue, field.isCurrency, field.isDate)}
                                   </td>
                                 </tr>
@@ -1666,58 +1912,40 @@ export const AuditTrail: React.FC = () => {
                   <summary className="px-4 py-2.5 flex items-center justify-between cursor-pointer font-bold text-muted-foreground hover:text-foreground transition-colors select-none">
                     <div className="flex items-center gap-2">
                       <Code className="w-4 h-4 text-primary" />
-                      <span>{isBn ? 'র\' অডিট মেটাডাটা ও পে-লোড (Raw JSON Payload)' : 'Raw Audit Payload (JSON Metadata)'}</span>
+                      <span>{t('auditInspector.rawPayload')}</span>
                     </div>
                     <span className="text-[10px] uppercase font-mono px-2 py-0.5 rounded bg-muted border border-border">
-                      {isBn ? 'ক্লিক করে দেখুন' : 'Expand / Collapse'}
+                      {t('auditInspector.expandCollapse')}
                     </span>
                   </summary>
                   <div className="p-3.5 bg-card border-t border-border">
                     <pre className="p-3 rounded-lg bg-muted/60 font-mono text-[11px] leading-relaxed overflow-x-auto text-foreground border border-border">
-                      {JSON.stringify({
-                        id: selectedLog.id,
-                        action: selectedLog.action,
-                        entity_type: selectedLog.entity_type,
-                        entity_id: selectedLog.entity_id,
-                        voucher_no: selectedLog.voucher_no,
-                        amount: selectedLog.amount,
-                        before_amount: selectedLog.before_amount,
-                        after_amount: selectedLog.after_amount,
-                        party_name: selectedLog.party_name,
-                        createdAt: selectedLog.createdAt,
-                        details: selectedLog.details,
-                        metadata: selectedLog.metadata
-                      }, null, 2)}
+                      {JSON.stringify(
+                        {
+                          id: selectedLog.id,
+                          action: selectedLog.action,
+                          entity_type: selectedLog.entity_type,
+                          entity_id: selectedLog.entity_id,
+                          voucher_no: selectedLog.voucher_no,
+                          amount: selectedLog.amount,
+                          before_amount: selectedLog.before_amount,
+                          after_amount: selectedLog.after_amount,
+                          party_name: selectedLog.party_name,
+                          createdAt: selectedLog.createdAt,
+                          details: selectedLog.details,
+                          metadata: selectedLog.metadata,
+                        },
+                        null,
+                        2
+                      )}
                     </pre>
                   </div>
                 </details>
-              </div>
-
-              {/* Modal Footer */}
-              <div className="px-5 py-3 border-t border-border bg-muted/20 flex flex-wrap items-center justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleCopyId(selectedLog.id)}
-                  className="px-3 py-1.5 rounded-lg border border-border bg-card text-muted-foreground hover:text-foreground flex items-center gap-1.5 text-[11px] font-bold shadow-2xs transition-colors"
-                >
-                  {copiedId ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
-                  <span>{copiedId ? (isBn ? 'আইডি কপি হয়েছে' : 'Copied!') : (isBn ? 'লগ ID কপি' : 'Copy Log ID')}</span>
-                </button>
-
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedLog(null)}
-                    className="px-4 py-1.5 bg-primary text-primary-foreground rounded-lg font-bold text-xs shadow-xs hover:bg-primary/90 transition-all"
-                  >
-                    {isBn ? 'বন্ধ করুন' : 'Close Inspector'}
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
+              </>
+            )}
+          </EnterpriseModal>
         );
-      })(), document.body)}
+      })()}
 
       {/* ========================================================================= */}
       {/* 4. MANUAL AUDIT REMARK MODAL */}
@@ -1725,7 +1953,7 @@ export const AuditTrail: React.FC = () => {
       <EnterpriseModal
         isOpen={isNoteModalOpen}
         onClose={() => setIsNoteModalOpen(false)}
-        title={isBn ? 'অফিশিয়াল অডিট মন্তব্য সংরক্ষণ' : 'Log Formal Audit Remark'}
+        title={t('auditInspector.remarkTitle')}
         icon={<ShieldCheck className="w-4 h-4 text-purple-600" />}
         size="md"
         footer={
@@ -1735,7 +1963,7 @@ export const AuditTrail: React.FC = () => {
               onClick={() => setIsNoteModalOpen(false)}
               className="px-4 py-2 border border-border rounded-xl text-xs font-bold hover:bg-muted cursor-pointer"
             >
-              {isBn ? 'বাতিল' : 'Cancel'}
+              {t('common.cancel')}
             </button>
             <button
               type="submit"
@@ -1744,7 +1972,7 @@ export const AuditTrail: React.FC = () => {
               className="px-5 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs disabled:opacity-50 cursor-pointer"
             >
               {submittingNote && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
-              <span>{isBn ? 'সংরক্ষণ করুন' : 'Log Audit Remark'}</span>
+              <span>{t('auditInspector.remarkSaveBtn')}</span>
             </button>
           </div>
         }
@@ -1752,30 +1980,30 @@ export const AuditTrail: React.FC = () => {
         <form id="audit-remark-form" onSubmit={handleSaveAuditNote} className="space-y-4 text-xs">
           <div>
             <label className="block font-bold text-muted-foreground mb-1.5">
-              {isBn ? 'অডিট ক্যাটাগরি' : 'Audit Category'}
+              {t('auditInspector.remarkCategory')}
             </label>
             <select
               value={noteCategory}
               onChange={(e) => setNoteCategory(e.target.value)}
               className="w-full px-3 py-2 rounded-xl bg-background border border-border font-medium outline-none focus:ring-2 focus:ring-primary/20"
             >
-              <option value="Stock Verification">Stock Verification (ফিজিক্যাল স্টক যাচাই)</option>
-              <option value="Bank Reconciliation">Bank Reconciliation (ব্যাংক স্টেটমেন্ট রিকনসিলিয়েশন)</option>
-              <option value="Cash Count">Cash In Hand Count (ক্যাশ গণনা)</option>
-              <option value="Voucher Review">Voucher Audit & Compliance (ভাউচার অডিট)</option>
-              <option value="Tax & VAT Filing">Tax & VAT Filing (ট্যাক্স ও ভ্যাট দাখিল)</option>
-              <option value="General Remark">General Audit Remark (সাধারণ অডিট নোট)</option>
+              <option value="Stock Verification">{t('auditInspector.catStockVerification')}</option>
+              <option value="Bank Reconciliation">{t('auditInspector.catBankReconciliation')}</option>
+              <option value="Cash Count">{t('auditInspector.catCashCount')}</option>
+              <option value="Voucher Review">{t('auditInspector.catVoucherReview')}</option>
+              <option value="Tax & VAT Filing">{t('auditInspector.catTaxVat')}</option>
+              <option value="General Remark">{t('auditInspector.catGeneral')}</option>
             </select>
           </div>
 
           <div>
             <label className="block font-bold text-muted-foreground mb-1.5">
-              {isBn ? 'অডিট পর্যবেক্ষণ ও মন্তব্য' : 'Audit Observation & Notes'}
+              {t('auditInspector.remarkObservation')}
             </label>
             <textarea
               required
               rows={4}
-              placeholder={isBn ? 'অডিট সংক্রান্ত আনুষ্ঠানিক পর্যবেক্ষণ লিপিবদ্ধ করুন...' : 'Enter formal audit observation or compliance note...'}
+              placeholder={t('auditInspector.remarkPlaceholder')}
               value={noteText}
               onChange={(e) => setNoteText(e.target.value)}
               className="w-full p-3 rounded-xl bg-background border border-border font-medium outline-none focus:ring-2 focus:ring-primary/20 resize-none leading-relaxed"
@@ -1783,9 +2011,7 @@ export const AuditTrail: React.FC = () => {
           </div>
 
           <div className="p-3 bg-purple-500/10 rounded-xl border border-purple-500/20 text-[11px] text-purple-700 dark:text-purple-300">
-            {isBn 
-              ? 'এই মন্তব্যটি কোম্পানির অডিট ট্রেইলে অপরিবর্তনীয় রেকর্ড হিসেবে সংরক্ষিত থাকবে এবং অডিট রিপোর্টে দৃশ্যমান হবে।'
-              : 'This remark will be permanently logged into company compliance audit trail with your timestamp.'}
+            {t('auditInspector.remarkImmutableNotice')}
           </div>
         </form>
       </EnterpriseModal>
@@ -1798,39 +2024,39 @@ export const AuditTrail: React.FC = () => {
         {/* Top Header with Strict Top-Right Page Number */}
         <div className="flex justify-between items-start border-b-2 border-black pb-4 mb-4">
           <div>
-            <h1 className="text-xl font-bold uppercase tracking-wider">{company?.name || 'Company Name'}</h1>
-            <p className="text-xs text-gray-700">{company?.address || 'Official Business Address'}</p>
-            <p className="text-xs text-gray-700">Phone: {company?.phone || 'N/A'} | Email: {company?.email || 'N/A'}</p>
+            <h1 className="text-xl font-bold uppercase tracking-wider">{company?.name || t('auditPrint.companyNameFallback')}</h1>
+            <p className="text-xs text-gray-700">{company?.address || t('auditPrint.addressFallback')}</p>
+            <p className="text-xs text-gray-700">{t('auditPrint.phoneLabel')}: {company?.phone || 'N/A'} | {t('auditPrint.emailLabel')}: {company?.email || 'N/A'}</p>
             <h2 className="text-sm font-bold uppercase mt-2 text-black underline">
-              Certified Audit Trail & Activity Register
+              {t('auditPrint.title')}
             </h2>
           </div>
           {/* Top-Right Page Numbering ONLY */}
           <div className="text-right">
-            <p className="text-xs font-bold font-mono">Page 1 of 1</p>
-            <p className="text-[10px] text-gray-600">Generated: {new Date().toLocaleString()}</p>
-            <p className="text-[10px] text-gray-600">Auditor: {user?.displayName || user?.email || 'Authorized Auditor'}</p>
+            <p className="text-xs font-bold font-mono">{t('auditPrint.pageOf')}</p>
+            <p className="text-[10px] text-gray-600">{t('auditPrint.generatedLabel')}: {new Date().toLocaleString()}</p>
+            <p className="text-[10px] text-gray-600">{t('auditPrint.auditorLabel')}: {user?.displayName || user?.email || t('auditPrint.authorizedAuditor')}</p>
           </div>
         </div>
 
         {/* Audit Metrics Table */}
         <div className="grid grid-cols-4 gap-2 border border-black p-2 mb-4 text-[10px]">
-          <div><strong>Total Logs:</strong> {stats.total}</div>
-          <div><strong>Created:</strong> {stats.created}</div>
-          <div><strong>Modified:</strong> {stats.updated}</div>
-          <div><strong>Deleted / Void:</strong> {stats.deleted}</div>
+          <div><strong>{t('auditPrint.totalLogs')}</strong> {stats.total}</div>
+          <div><strong>{t('auditPrint.created')}</strong> {stats.created}</div>
+          <div><strong>{t('auditPrint.modified')}</strong> {stats.updated}</div>
+          <div><strong>{t('auditPrint.deletedVoid')}</strong> {stats.deleted}</div>
         </div>
 
         {/* Print Table */}
         <table className="w-full text-left border-collapse text-[10px] mb-8">
           <thead>
             <tr className="border-b-2 border-black bg-gray-100">
-              <th className="py-2 px-1 font-bold">Date & Time</th>
-              <th className="py-2 px-1 font-bold">Action</th>
-              <th className="py-2 px-1 font-bold">Module/Ref</th>
-              <th className="py-2 px-1 font-bold">User</th>
-              <th className="py-2 px-1 font-bold">Details</th>
-              <th className="py-2 px-1 font-bold text-right">Amount</th>
+              <th className="py-2 px-1 font-bold">{t('auditPrint.colDateTime')}</th>
+              <th className="py-2 px-1 font-bold">{t('auditPrint.colAction')}</th>
+              <th className="py-2 px-1 font-bold">{t('auditPrint.colModuleRef')}</th>
+              <th className="py-2 px-1 font-bold">{t('auditPrint.colUser')}</th>
+              <th className="py-2 px-1 font-bold">{t('auditPrint.colDetails')}</th>
+              <th className="py-2 px-1 font-bold text-right">{t('auditPrint.colAmount')}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-300">
@@ -1850,16 +2076,16 @@ export const AuditTrail: React.FC = () => {
         {/* Signatures */}
         <div className="grid grid-cols-3 gap-8 pt-12 text-center text-xs">
           <div className="border-t border-black pt-1">
-            <p className="font-bold">Prepared By</p>
-            <p className="text-[10px] text-gray-600">Accountant / Data Operator</p>
+            <p className="font-bold">{t('auditPrint.sigPreparedBy')}</p>
+            <p className="text-[10px] text-gray-600">{t('auditPrint.sigPreparedRole')}</p>
           </div>
           <div className="border-t border-black pt-1">
-            <p className="font-bold">Verified By</p>
-            <p className="text-[10px] text-gray-600">Internal Auditor</p>
+            <p className="font-bold">{t('auditPrint.sigVerifiedBy')}</p>
+            <p className="text-[10px] text-gray-600">{t('auditPrint.sigVerifiedRole')}</p>
           </div>
           <div className="border-t border-black pt-1">
-            <p className="font-bold">Authorized Signatory</p>
-            <p className="text-[10px] text-gray-600">Managing Director / Partner</p>
+            <p className="font-bold">{t('auditPrint.sigAuthorized')}</p>
+            <p className="text-[10px] text-gray-600">{t('auditPrint.sigAuthorizedRole')}</p>
           </div>
         </div>
       </div>

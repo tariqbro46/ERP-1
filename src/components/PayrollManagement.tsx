@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { 
   Building2, 
@@ -37,26 +37,40 @@ import {
   History,
   Eye,
   BookOpen,
-  HelpCircle
+  HelpCircle,
+  AlertTriangle,
+  Loader2
 } from 'lucide-react';
 import { EnterpriseModal } from './ui/EnterpriseModal';
-import { erpService } from '../services/erpService';
+import { erpService, deduplicateByName } from '../services/erpService';
 import { useAuth } from '../contexts/AuthContext';
 import { useNotification } from '../contexts/NotificationContext';
 import { useSettings } from '../contexts/SettingsContext';
 import { useLanguage } from '../contexts/LanguageContext';
-import { formatCurrency, cn } from '../lib/utils';
+import { useCacheSync } from '../hooks/useCacheSync';
+import { formatCurrency, formatNumber, cn } from '../lib/utils';
 import { format, startOfMonth, endOfMonth, differenceInDays, subMonths } from 'date-fns';
+import { DateInput } from './DateInput';
+import { buildReportPrintHtml, executePrint } from '../utils/printUtils';
+import { printToPDF } from '../utils/pdfExportService';
+import { exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
+import { PayrollWorkbench } from './payroll/PayrollWorkbench';
+import {
+  PayrollConfigModal,
+  PayrollUiConfig,
+  DEFAULT_PAYROLL_UI_CONFIG,
+} from './payroll/PayrollConfigModal';
 
 type PayrollTab = 'analytics' | 'processing' | 'attendance' | 'structures' | 'components' | 'groups' | 'advances' | 'bonus' | 'service';
+const PAYROLL_UI_STORAGE_KEY = 'tallyflow_payroll_ui_config_v1';
 
 export function PayrollManagement() {
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, company } = useAuth();
   const { showNotification } = useNotification();
   const { t } = useLanguage();
   const settings = useSettings();
-  const { baseCurrencySymbol = '৳' } = settings;
+  const { baseCurrencySymbol = '৳', payrollPageUiStyle = 'classic' } = settings;
 
   const [activeTab, setActiveTab] = useState<PayrollTab>('analytics');
   const [loading, setLoading] = useState(true);
@@ -139,6 +153,53 @@ export function PayrollManagement() {
   // Tooltip state for Analytics Chart
   const [hoveredChartMonth, setHoveredChartMonth] = useState<any>(null);
 
+  // Workbench UI Config & Custom Confirm Dialog
+  const [isConfigOpen, setIsConfigOpen] = useState(false);
+  const [payrollUiConfig, setPayrollUiConfig] = useState<PayrollUiConfig>(() => {
+    try {
+      const saved = localStorage.getItem(PAYROLL_UI_STORAGE_KEY);
+      if (saved) return { ...DEFAULT_PAYROLL_UI_CONFIG, ...JSON.parse(saved) };
+    } catch {}
+    return DEFAULT_PAYROLL_UI_CONFIG;
+  });
+
+  const handleSavePayrollConfig = (next: PayrollUiConfig) => {
+    setPayrollUiConfig(next);
+    try {
+      localStorage.setItem(PAYROLL_UI_STORAGE_KEY, JSON.stringify(next));
+    } catch {}
+  };
+
+  const [confirmDialog, setConfirmDialog] = useState<{
+    title: string;
+    subtitle?: string;
+    message: string;
+    onConfirm: () => Promise<void> | void;
+  } | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const confirmBtnRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!confirmDialog) return;
+    const raf = requestAnimationFrame(() => {
+      confirmBtnRef.current?.focus({ preventScroll: true });
+    });
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const active = document.activeElement as HTMLElement | null;
+        if (active?.dataset?.confirmCancel === 'true') return;
+        e.preventDefault();
+        e.stopPropagation();
+        confirmBtnRef.current?.click();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [confirmDialog]);
+
   // Cleaning duplicates & Service History State
   const [cleaningDuplicates, setCleaningDuplicates] = useState(false);
   const [isIncrementModalOpen, setIsIncrementModalOpen] = useState(false);
@@ -162,6 +223,47 @@ export function PayrollManagement() {
     }
   }, [user?.companyId]);
 
+  const syncPayrollFromCache = useCallback((colName: string) => {
+    if (!user?.companyId) return;
+    const snap = erpService.getCachedCollectionSnapshot(colName, user.companyId);
+    if (!snap) return;
+    switch (colName) {
+      case 'employees':
+        setEmployees(snap);
+        break;
+      case 'employee_groups':
+        setEmployeeGroups(deduplicateByName(snap));
+        break;
+      case 'salary_sheets':
+        setSalarySheets(snap);
+        break;
+      case 'advances':
+        setAdvances(snap);
+        break;
+      case 'loans':
+        setLoans(snap);
+        break;
+      case 'attendance':
+        setAttendanceRecords(snap);
+        break;
+      case 'pay_heads':
+        setPayHeads(snap);
+        break;
+      case 'salary_structures':
+        setSalaryStructures(snap);
+        break;
+      case 'ledgers':
+        setLedgers(snap);
+        break;
+    }
+  }, [user?.companyId]);
+
+  useCacheSync(
+    user?.companyId,
+    ['employees', 'employee_groups', 'salary_sheets', 'advances', 'loans', 'attendance', 'pay_heads', 'salary_structures', 'ledgers'],
+    syncPayrollFromCache
+  );
+
   // Sync loan EMI calculation
   useEffect(() => {
     if (loanForm.amount && loanForm.emiDuration) {
@@ -179,20 +281,42 @@ export function PayrollManagement() {
     }
   }, [loanForm.amount, loanForm.interestRate, loanForm.emiDuration]);
 
+  const totalMonthDays = useMemo(() => {
+    try {
+      const monthStart = startOfMonth(new Date(selectedMonth + '-01'));
+      const monthEnd = endOfMonth(monthStart);
+      return monthEnd.getDate() || 30;
+    } catch {
+      return 30;
+    }
+  }, [selectedMonth]);
+
   // Load and calculate attendance map whenever selectedMonth or attendance changes
   useEffect(() => {
-    const monthStart = startOfMonth(new Date(selectedMonth + '-01'));
-    const monthEnd = endOfMonth(monthStart);
-    const totalMonthDays = monthEnd.getDate();
-
     const newMap: Record<string, { presentDays: number; lwpDays: number; overtimeHours: number }> = {};
     employees.forEach(emp => {
-      const empMonthlyAtt = attendanceRecords.filter(a => a.employeeId === emp.id && a.date?.startsWith(selectedMonth));
+      const empMonthlyAtt = attendanceRecords.filter(
+        a => a.employeeId === emp.id && (a.month === selectedMonth || a.date?.startsWith(selectedMonth))
+      );
       if (empMonthlyAtt.length > 0) {
-        const present = empMonthlyAtt.filter(a => a.status === 'Present' || a.status === 'Half Day').length;
-        const lwp = empMonthlyAtt.filter(a => a.status === 'Absent').length;
-        const overtime = empMonthlyAtt.reduce((sum, a) => sum + (Number(a.overtimeHours) || 0), 0);
-        newMap[emp.id] = { presentDays: present, lwpDays: lwp, overtimeHours: overtime };
+        const numericDocs = empMonthlyAtt.filter(a => typeof a.presentDays === 'number');
+        if (numericDocs.length > 0) {
+          const detDoc = numericDocs.find(a => String(a.id || '').startsWith('att_')) || numericDocs[numericDocs.length - 1];
+          newMap[emp.id] = {
+            presentDays: Number(detDoc.presentDays) || 0,
+            lwpDays: Number(detDoc.lwpDays) || 0,
+            overtimeHours: Number(detDoc.overtimeHours) || 0
+          };
+        } else {
+          const present = empMonthlyAtt.reduce((sum, a) => {
+            if (a.status === 'Present') return sum + 1;
+            if (a.status === 'Half Day') return sum + 0.5;
+            return sum;
+          }, 0);
+          const lwp = empMonthlyAtt.filter(a => a.status === 'Absent').length;
+          const overtime = empMonthlyAtt.reduce((sum, a) => sum + (Number(a.overtimeHours) || 0), 0);
+          newMap[emp.id] = { presentDays: present, lwpDays: lwp, overtimeHours: overtime };
+        }
       } else {
         newMap[emp.id] = {
           presentDays: Math.min(26, totalMonthDays),
@@ -202,7 +326,7 @@ export function PayrollManagement() {
       }
     });
     setMonthlyAttendanceMap(newMap);
-  }, [employees, attendanceRecords, selectedMonth]);
+  }, [employees, attendanceRecords, selectedMonth, totalMonthDays]);
 
   async function loadInitialData(forceRefresh = false) {
     if (!user?.companyId) return;
@@ -219,7 +343,7 @@ export function PayrollManagement() {
         structData,
         ledgersData
       ] = await Promise.all([
-        erpService.getEmployees(user.companyId),
+        erpService.getEmployees(user.companyId, forceRefresh),
         erpService.getEmployeeGroups(user.companyId),
         erpService.getSalarySheets(user.companyId, forceRefresh),
         erpService.getAdvances(user.companyId, forceRefresh),
@@ -241,7 +365,7 @@ export function PayrollManagement() {
       setLedgers(ledgersData || []);
     } catch (err) {
       console.error('Error loading payroll data:', err);
-      showNotification('Failed to load payroll data', 'error');
+      showNotification(t('payWb.msg.loadError'), 'error');
     } finally {
       setLoading(false);
     }
@@ -252,13 +376,13 @@ export function PayrollManagement() {
     const newMap = { ...monthlyAttendanceMap };
     employees.forEach(emp => {
       newMap[emp.id] = {
-        presentDays: days,
+        presentDays: Math.min(days, totalMonthDays),
         lwpDays: 0,
         overtimeHours: newMap[emp.id]?.overtimeHours || 0
       };
     });
     setMonthlyAttendanceMap(newMap);
-    showNotification(`Auto-filled ${days} standard working days for all active employees`);
+    showNotification(t('payWb.msg.attendanceFilled'));
   };
 
   const handleAttendanceChange = (empId: string, field: 'presentDays' | 'lwpDays' | 'overtimeHours', val: number) => {
@@ -277,9 +401,12 @@ export function PayrollManagement() {
     try {
       const recordsToSave: any[] = [];
       const dateSample = `${selectedMonth}-01`;
-      
+      const staleIdsToDelete = attendanceRecords
+        .filter(a => (a.month === selectedMonth || a.date?.startsWith(selectedMonth)) && a.id && !String(a.id).startsWith('att_'))
+        .map(a => a.id);
+
       for (const emp of employees) {
-        const att = monthlyAttendanceMap[emp.id] || { presentDays: 26, lwpDays: 0, overtimeHours: 0 };
+        const att = monthlyAttendanceMap[emp.id] || { presentDays: Math.min(26, totalMonthDays), lwpDays: 0, overtimeHours: 0 };
         recordsToSave.push({
           employeeId: emp.id,
           employeeName: emp.name,
@@ -292,10 +419,10 @@ export function PayrollManagement() {
         });
       }
 
-      await erpService.bulkCreateAttendance(user.companyId, recordsToSave);
-      
-      // Auto-recalculate existing salary sheets for this month if they already exist
-      const existingSheets = salarySheets.filter(s => s.month === selectedMonth);
+      await erpService.bulkCreateAttendance(user.companyId, recordsToSave, staleIdsToDelete);
+
+      // Auto-recalculate only regular salary sheets (never overwrite Bonus sheets)
+      const existingSheets = salarySheets.filter(s => s.month === selectedMonth && s.type !== 'Bonus');
       if (existingSheets.length > 0) {
         for (const sheet of existingSheets) {
           const emp = employees.find(e => e.id === sheet.employeeId);
@@ -316,15 +443,15 @@ export function PayrollManagement() {
             }, user.companyId);
           }
         }
-        showNotification(`Attendance saved & recalculated ${existingSheets.length} employee salary sheets for ${selectedMonth}!`);
+        showNotification(`${t('payWb.msg.attendanceRecalc')} (${existingSheets.length})`);
       } else {
-        showNotification('Attendance register saved successfully');
+        showNotification(t('payWb.msg.attendanceSaved'));
       }
 
       await loadInitialData(true);
     } catch (err) {
       console.error('Error saving attendance register:', err);
-      showNotification('Failed to save attendance register', 'error');
+      showNotification(t('payWb.msg.loadError'), 'error');
     } finally {
       setLoading(false);
     }
@@ -337,28 +464,32 @@ export function PayrollManagement() {
     try {
       const res = await erpService.cleanDuplicateSalarySheets(user.companyId, selectedMonth);
       if (res.deletedCount > 0) {
-        showNotification(`Cleaned ${res.deletedCount} duplicate entries. ${res.remainingCount} unique staff active.`);
+        showNotification(`${t('payWb.msg.cleanedDuplicates')} (${res.deletedCount})`);
       } else {
-        showNotification('No duplicate employee records found for this month.', 'info');
+        showNotification(t('payWb.msg.noDuplicates'), 'info');
       }
       await loadInitialData(true);
     } catch (err) {
       console.error('Error cleaning duplicates:', err);
-      showNotification('Failed to clean duplicate salary records', 'error');
+      showNotification(t('payWb.msg.loadError'), 'error');
     } finally {
       setCleaningDuplicates(false);
     }
   };
 
-  const handleDeleteSalarySheetRow = async (sheetId: string, empName: string) => {
+  const handleDeleteSalarySheetRow = (sheetId: string, empName: string) => {
     if (!user?.companyId) return;
-    try {
-      await erpService.deleteSalarySheet(sheetId, user.companyId);
-      setSalarySheets(prev => prev.filter(s => s.id !== sheetId));
-      showNotification(`Removed salary row for ${empName}`);
-    } catch (err) {
-      showNotification('Failed to remove salary row', 'error');
-    }
+    setConfirmDialog({
+      title: t('payWb.confirmTitle'),
+      subtitle: empName,
+      message: `${t('payWb.confirmDeleteSalaryRow')} "${empName}"?`,
+      onConfirm: async () => {
+        if (!user?.companyId) return;
+        await erpService.deleteSalarySheet(sheetId, user.companyId);
+        setSalarySheets(prev => prev.filter(s => s.id !== sheetId));
+        showNotification(`${t('payWb.msg.rowRemoved')} ${empName}`);
+      }
+    });
   };
 
   // --- ADVANCES & LOANS MANAGEMENT ACTIONS ---
@@ -368,34 +499,40 @@ export function PayrollManagement() {
     try {
       await erpService.updateAdvance(advance.id, { status: nextStatus }, user.companyId);
       setAdvances(prev => prev.map(a => a.id === advance.id ? { ...a, status: nextStatus } : a));
-      showNotification(`Advance marked as ${nextStatus}`);
+      showNotification(`${t('payWb.msg.advanceUpdated')} ${nextStatus === 'Settled' ? t('payWb.settled') : t('payWb.statusPending')}`);
     } catch (err) {
-      showNotification('Failed to update advance status', 'error');
+      showNotification(t('payWb.msg.loadError'), 'error');
     }
   };
 
-  const handleDeleteAdvance = async (advanceId: string) => {
+  const handleDeleteAdvance = (advanceId: string, empName?: string) => {
     if (!user?.companyId) return;
-    if (!confirm('Are you sure you want to remove this advance record?')) return;
-    try {
-      await erpService.deleteAdvance(advanceId, user.companyId);
-      setAdvances(prev => prev.filter(a => a.id !== advanceId));
-      showNotification('Advance record deleted');
-    } catch (err) {
-      showNotification('Failed to delete advance', 'error');
-    }
+    setConfirmDialog({
+      title: t('payWb.confirmTitle'),
+      subtitle: empName,
+      message: t('payWb.confirmDeleteAdvance'),
+      onConfirm: async () => {
+        if (!user?.companyId) return;
+        await erpService.deleteAdvance(advanceId, user.companyId);
+        setAdvances(prev => prev.filter(a => a.id !== advanceId));
+        showNotification(t('payWb.msg.advanceDeleted'));
+      }
+    });
   };
 
-  const handleDeleteLoan = async (loanId: string) => {
+  const handleDeleteLoan = (loanId: string, empName?: string) => {
     if (!user?.companyId) return;
-    if (!confirm('Are you sure you want to delete this loan record?')) return;
-    try {
-      await erpService.deleteLoan(loanId, user.companyId);
-      setLoans(prev => prev.filter(l => l.id !== loanId));
-      showNotification('Loan record deleted');
-    } catch (err) {
-      showNotification('Failed to delete loan', 'error');
-    }
+    setConfirmDialog({
+      title: t('payWb.confirmTitle'),
+      subtitle: empName,
+      message: t('payWb.confirmDeleteLoan'),
+      onConfirm: async () => {
+        if (!user?.companyId) return;
+        await erpService.deleteLoan(loanId, user.companyId);
+        setLoans(prev => prev.filter(l => l.id !== loanId));
+        showNotification(t('payWb.msg.loanDeleted'));
+      }
+    });
   };
 
   // --- EMPLOYEE INCREMENTS & SERVICE STATUS ACTIONS ---
@@ -550,8 +687,16 @@ export function PayrollManagement() {
     const empPendingAdvances = advances.filter(a => a.employeeId === emp.id && a.status === 'Pending');
     const advanceDeduction = empPendingAdvances.reduce((sum, a) => sum + (Number(a.amount) || 0), 0);
 
-    const empActiveLoans = loans.filter(l => l.employeeId === emp.id && l.status === 'Active');
-    const loanDeduction = empActiveLoans.reduce((sum, l) => sum + (Number(l.monthlyEMI) || 0), 0);
+    const empActiveLoans = loans.filter(
+      l => l.employeeId === emp.id && l.status === 'Active' && Number(l.remainingBalance ?? l.totalRepayable ?? l.amount ?? 0) > 0
+    );
+    const loanDeduction = Number(
+      empActiveLoans.reduce((sum, l) => {
+        const rem = Number(l.remainingBalance ?? l.totalRepayable ?? l.amount ?? 0);
+        const emi = Math.min(Number(l.monthlyEMI) || 0, Math.max(0, rem));
+        return sum + emi;
+      }, 0).toFixed(2)
+    );
 
     const netSalary = Math.max(0, calculatedBasic + allowancesTotal - deductionsTotal - advanceDeduction - loanDeduction);
 
@@ -575,17 +720,23 @@ export function PayrollManagement() {
     if (!user?.companyId) return;
     setLoading(true);
     try {
-      const targetEmployees = selectedGroupFilter === 'all' 
-        ? employees 
-        : employees.filter(e => e.groupId === selectedGroupFilter || e.department === selectedGroupFilter);
+      const selectedGroupObj = derivedEmployeeGroups.find(g => g.id === selectedGroupFilter);
+      const targetEmployees = selectedGroupFilter === 'all'
+        ? employees
+        : employees.filter(e =>
+            e.groupId === selectedGroupFilter ||
+            e.department === selectedGroupFilter ||
+            (selectedGroupObj && e.department && e.department.toLowerCase() === selectedGroupObj.name.toLowerCase())
+          );
 
       if (targetEmployees.length === 0) {
-        showNotification('No employees found in selected group', 'warning');
+        showNotification(t('payWb.msg.noEmployeesGroup'), 'warning');
         setLoading(false);
         return;
       }
 
-      const existingSheets = salarySheets.filter(s => s.month === selectedMonth);
+      // Skip Bonus sheets so regular payroll runs never overwrite/delete festival bonuses
+      const existingSheets = salarySheets.filter(s => s.month === selectedMonth && s.type !== 'Bonus');
       const batchToCreate: any[] = [];
       const sheetsToUpdate: any[] = [];
       const redundantDuplicatesToDelete: string[] = [];
@@ -595,7 +746,6 @@ export function PayrollManagement() {
         const matchingExisting = existingSheets.filter(s => s.employeeId === emp.id);
         const primaryExisting = matchingExisting[0];
 
-        // If duplicate sheets were previously generated for this employee, clean them up
         if (matchingExisting.length > 1) {
           for (let i = 1; i < matchingExisting.length; i++) {
             redundantDuplicatesToDelete.push(matchingExisting[i].id);
@@ -642,11 +792,11 @@ export function PayrollManagement() {
         await erpService.updateSalarySheet(item.id, item.data, user.companyId);
       }
 
-      showNotification(`Processed payroll calculation for ${targetEmployees.length} employees`);
+      showNotification(`${t('payWb.msg.processed')} (${targetEmployees.length})`);
       await loadInitialData(true);
     } catch (err) {
       console.error('Error processing monthly payroll:', err);
-      showNotification('Failed to process monthly payroll', 'error');
+      showNotification(t('payWb.msg.loadError'), 'error');
     } finally {
       setLoading(false);
     }
@@ -657,41 +807,48 @@ export function PayrollManagement() {
     if (!user?.companyId) return;
     const currentMonthSheets = salarySheets.filter(s => s.month === selectedMonth);
     if (currentMonthSheets.length === 0) {
-      showNotification('Please calculate monthly payroll first before posting voucher', 'warning');
+      showNotification(t('payWb.msg.calcFirst'), 'warning');
       return;
     }
 
-    const alreadyPosted = currentMonthSheets.some(s => s.journalVoucherId);
-    if (alreadyPosted) {
-      showNotification('Accounting Journal Voucher is already posted for this month', 'info');
+    const unpostedSheets = currentMonthSheets.filter(s => !s.journalVoucherId);
+    if (unpostedSheets.length === 0) {
+      showNotification(t('payWb.msg.alreadyPosted'), 'info');
       return;
     }
 
     setLoading(true);
     try {
-      const totalGross = currentMonthSheets.reduce((sum, s) => sum + (s.basicSalary + s.allowances), 0);
-      const totalNet = currentMonthSheets.reduce((sum, s) => sum + s.netSalary, 0);
-      const totalAdvance = currentMonthSheets.reduce((sum, s) => sum + (s.advanceDeduction || 0), 0);
-      const totalLoan = currentMonthSheets.reduce((sum, s) => sum + (s.loanDeduction || 0), 0);
-      const totalDeductions = currentMonthSheets.reduce((sum, s) => sum + (s.deductions || 0), 0);
+      const totalGross = unpostedSheets.reduce(
+        (sum, s) => sum + (s.type === 'Bonus' ? Number(s.netSalary || s.allowances || 0) : (Number(s.basicSalary || 0) + Number(s.allowances || 0))),
+        0
+      );
+      const totalNet = unpostedSheets.reduce((sum, s) => sum + (Number(s.netSalary) || 0), 0);
+      const totalAdvance = unpostedSheets.reduce((sum, s) => sum + (Number(s.advanceDeduction) || 0), 0);
+      const totalLoan = unpostedSheets.reduce((sum, s) => sum + (Number(s.loanDeduction) || 0), 0);
+      const totalDeductions = unpostedSheets.reduce((sum, s) => sum + (Number(s.deductions) || 0), 0);
 
-      const result = await erpService.postPayrollJournalVoucher(user.companyId, {
-        month: selectedMonth,
-        date: `${selectedMonth}-28`,
-        totalGross,
-        totalNet,
-        totalAdvanceDeduction: totalAdvance,
-        totalLoanDeduction: totalLoan,
-        totalOtherDeductions: totalDeductions,
-        employeeCount: currentMonthSheets.length,
-        sheetIds: currentMonthSheets.map(s => s.id)
-      });
+      const result = await erpService.postPayrollJournalVoucher(
+        user.companyId,
+        {
+          month: selectedMonth,
+          date: `${selectedMonth}-28`,
+          totalGross,
+          totalNet,
+          totalAdvanceDeduction: totalAdvance,
+          totalLoanDeduction: totalLoan,
+          totalOtherDeductions: totalDeductions,
+          employeeCount: unpostedSheets.length,
+          sheetIds: unpostedSheets.map(s => s.id)
+        },
+        user.uid
+      );
 
-      showNotification(`Posted Accounting Journal Voucher #${result?.v_no || result?.serial_no || 'JV'}`);
+      showNotification(`${t('payWb.msg.journalPosted')} #${(result as any)?.v_no || result?.serial_no || 'JV'}`);
       await loadInitialData(true);
     } catch (err) {
       console.error('Error posting journal voucher:', err);
-      showNotification('Failed to post accounting journal voucher', 'error');
+      showNotification(t('payWb.msg.journalError'), 'error');
     } finally {
       setLoading(false);
     }
@@ -704,7 +861,7 @@ export function PayrollManagement() {
 
     const currentMonthSheets = salarySheets.filter(s => s.month === selectedMonth && s.paymentStatus !== 'Paid');
     if (currentMonthSheets.length === 0) {
-      showNotification('No pending salary sheets for disbursement', 'warning');
+      showNotification(t('payWb.msg.noPendingDisbursement'), 'warning');
       setIsDisbursementModalOpen(false);
       return;
     }
@@ -712,23 +869,57 @@ export function PayrollManagement() {
     setLoading(true);
     try {
       const selectedLedger = ledgers.find(l => l.id === disbursementForm.paymentLedgerId);
-      const totalAmount = currentMonthSheets.reduce((sum, s) => sum + s.netSalary, 0);
+      const totalAmount = currentMonthSheets.reduce((sum, s) => sum + (Number(s.netSalary) || 0), 0);
 
-      await erpService.disbursePayrollPayment(user.companyId, {
-        month: selectedMonth,
-        paymentDate: disbursementForm.paymentDate,
-        bankOrCashLedgerId: selectedLedger?.id || '',
-        bankOrCashLedgerName: selectedLedger?.name || 'Cash/Bank',
-        totalAmount,
-        sheetIds: currentMonthSheets.map(s => s.id)
-      });
+      const salaryEmpIds = new Set(
+        currentMonthSheets.filter(s => s.type !== 'Bonus' && s.employeeId).map(s => s.employeeId)
+      );
+      const advanceIdsToSettle =
+        salaryEmpIds.size > 0
+          ? advances
+              .filter(a => a.status === 'Pending' && salaryEmpIds.has(a.employeeId))
+              .map(a => a.id)
+          : [];
+      const loanDeductionsToApply =
+        salaryEmpIds.size > 0
+          ? loans
+              .filter(l => {
+                const rem = Number(l.remainingBalance ?? l.totalRepayable ?? l.amount ?? 0);
+                return l.status === 'Active' && salaryEmpIds.has(l.employeeId) && rem > 0;
+              })
+              .map(l => {
+                const rem = Number(l.remainingBalance ?? l.totalRepayable ?? l.amount ?? 0);
+                const deduction = Math.min(Number(l.monthlyEMI) || 0, Math.max(0, rem));
+                return {
+                  loanId: l.id,
+                  deductionAmount: deduction,
+                  currentRemaining: rem
+                };
+              })
+              .filter(d => d.deductionAmount > 0)
+          : [];
 
-      showNotification(`Disbursed salary of ${formatCurrency(totalAmount, baseCurrencySymbol)} via ${selectedLedger?.name}`);
+      await erpService.disbursePayrollPayment(
+        user.companyId,
+        {
+          month: selectedMonth,
+          paymentDate: disbursementForm.paymentDate,
+          bankOrCashLedgerId: selectedLedger?.id || '',
+          bankOrCashLedgerName: selectedLedger?.name || 'Cash/Bank',
+          totalAmount,
+          sheetIds: currentMonthSheets.map(s => s.id),
+          advanceIds: advanceIdsToSettle,
+          loanDeductions: loanDeductionsToApply
+        },
+        user.uid
+      );
+
+      showNotification(`${t('payWb.msg.disbursed')} ${selectedLedger?.name || ''} (${formatCurrency(totalAmount, baseCurrencySymbol)})`);
       setIsDisbursementModalOpen(false);
       await loadInitialData(true);
     } catch (err) {
       console.error('Error disbursing payroll:', err);
-      showNotification('Failed to disburse salary payment', 'error');
+      showNotification(t('payWb.msg.disburseError'), 'error');
     } finally {
       setLoading(false);
     }
@@ -780,18 +971,22 @@ export function PayrollManagement() {
     }
   };
 
-  const handleDeletePayHead = async (id: string) => {
-    if (!confirm('Are you sure you want to delete this Pay Component?')) return;
-    setLoading(true);
-    try {
-      await erpService.deletePayHead(id, user?.companyId);
-      showNotification('Pay Component removed');
-      await loadInitialData(true);
-    } catch (err) {
-      showNotification('Failed to delete pay component', 'error');
-    } finally {
-      setLoading(false);
-    }
+  const handleDeletePayHead = (id: string, name?: string) => {
+    setConfirmDialog({
+      title: t('payWb.confirmTitle'),
+      subtitle: name,
+      message: t('payWb.confirmDeletePayHead'),
+      onConfirm: async () => {
+        setLoading(true);
+        try {
+          await erpService.deletePayHead(id, user?.companyId);
+          showNotification(t('payWb.msg.payHeadDeleted'));
+          await loadInitialData(true);
+        } finally {
+          setLoading(false);
+        }
+      }
+    });
   };
 
   // --- CRUD: EMPLOYEE GROUPS ---
@@ -912,16 +1107,25 @@ export function PayrollManagement() {
     setLoading(true);
     try {
       const emp = employees.find(e => e.id === loanForm.employeeId);
-      const amt = parseFloat(loanForm.amount);
+      const amt = parseFloat(loanForm.amount) || 0;
+      const interestRate = parseFloat(loanForm.interestRate || '0') || 0;
+      const durationMonths = parseInt(loanForm.emiDuration || '12') || 12;
+      const monthlyEMI = parseFloat(loanForm.monthlyEMI || '0') || 0;
+      const totalRepayable =
+        interestRate > 0 && monthlyEMI > 0
+          ? Number((monthlyEMI * durationMonths).toFixed(2))
+          : amt;
+
       await erpService.createLoan(user.companyId, {
         employeeId: loanForm.employeeId,
         employeeName: emp?.name || 'Staff',
         amount: amt,
         date: loanForm.date,
-        interestRate: parseFloat(loanForm.interestRate || '0'),
-        totalRepayable: amt,
-        monthlyEMI: parseFloat(loanForm.monthlyEMI || '0'),
-        remainingBalance: amt,
+        interestRate,
+        emiDuration: durationMonths,
+        totalRepayable,
+        monthlyEMI,
+        remainingBalance: totalRepayable,
         status: 'Active'
       });
       showNotification('Employee Loan recorded');
@@ -1043,11 +1247,137 @@ export function PayrollManagement() {
     });
   }, [salarySheets, selectedMonth, statusFilter, selectedGroupFilter, searchEmployeeQuery, employees, derivedEmployeeGroups]);
 
-  // Processing summary metrics
-  const totalGross = useMemo(() => filteredSheets.reduce((sum, s) => sum + (s.basicSalary + s.allowances), 0), [filteredSheets]);
-  const totalDeductions = useMemo(() => filteredSheets.reduce((sum, s) => sum + (s.deductions + (s.advanceDeduction || 0) + (s.loanDeduction || 0)), 0), [filteredSheets]);
-  const totalNet = useMemo(() => filteredSheets.reduce((sum, s) => sum + s.netSalary, 0), [filteredSheets]);
+  // Processing summary metrics (Bonus sheets contribute only net/bonus amount, not basic+bonus)
+  const totalGross = useMemo(
+    () =>
+      filteredSheets.reduce(
+        (sum, s) =>
+          sum + (s.type === 'Bonus' ? Number(s.netSalary || s.allowances || 0) : (Number(s.basicSalary || 0) + Number(s.allowances || 0))),
+        0
+      ),
+    [filteredSheets]
+  );
+  const totalDeductions = useMemo(
+    () => filteredSheets.reduce((sum, s) => sum + (Number(s.deductions || 0) + Number(s.advanceDeduction || 0) + Number(s.loanDeduction || 0)), 0),
+    [filteredSheets]
+  );
+  const totalNet = useMemo(() => filteredSheets.reduce((sum, s) => sum + (Number(s.netSalary) || 0), 0), [filteredSheets]);
   const isVoucherPosted = useMemo(() => filteredSheets.length > 0 && filteredSheets.every(s => s.journalVoucherId), [filteredSheets]);
+
+  // Payroll Export Helpers (Print, PDF, Excel, WhatsApp, Email)
+  const payrollSubtitle = `${t('payWb.reportSubtitle')}: ${selectedMonth} · ${filteredSheets.length} ${t('payWb.staffSuffix')}`;
+
+  const buildPayrollPrintHtml = () =>
+    buildReportPrintHtml({
+      title: t('payWb.reportTitle'),
+      subtitle: payrollSubtitle,
+      settings,
+      company,
+      summaryCards: [
+        { label: t('payWb.kpi.employeesProcessed'), value: `${filteredSheets.length} / ${employees.length}` },
+        { label: t('payWb.kpi.grossComp'), value: formatCurrency(totalGross, baseCurrencySymbol) },
+        { label: t('payWb.kpi.totalDeductions'), value: formatCurrency(totalDeductions, baseCurrencySymbol) },
+        { label: t('payWb.kpi.netPayable'), value: formatCurrency(totalNet, baseCurrencySymbol) },
+      ],
+      sections: [
+        {
+          columns: [
+            { label: '#', align: 'center', width: '6%' },
+            { label: t('payWb.col.staff'), align: 'left', width: '24%' },
+            { label: t('payWb.col.daysWorked'), align: 'center', width: '12%' },
+            { label: t('payWb.col.basicPay'), align: 'right', width: '14%' },
+            { label: t('payWb.col.allowancesOt'), align: 'right', width: '14%' },
+            { label: t('payWb.col.deductions'), align: 'right', width: '14%' },
+            { label: t('payWb.col.netPayable'), align: 'right', width: '16%' },
+          ],
+          rows: filteredSheets.map((s, i) => ({
+            cells: [
+              String(i + 1),
+              s.type === 'Bonus' ? `${s.employeeName} (${s.bonusType || t('payWb.bonusTag')})` : s.employeeName,
+              s.type === 'Bonus' ? '—' : `${s.presentDays ?? Math.min(26, totalMonthDays)}/${s.totalDays ?? totalMonthDays}`,
+              s.type === 'Bonus' ? '—' : formatNumber(s.basicSalary),
+              formatNumber(s.allowances),
+              formatNumber((Number(s.deductions) || 0) + (Number(s.advanceDeduction) || 0) + (Number(s.loanDeduction) || 0)),
+              formatNumber(s.netSalary),
+            ],
+          })),
+        },
+      ],
+    });
+
+  const handlePrintPayroll = () => executePrint(buildPayrollPrintHtml());
+
+  const handleDownloadPayrollPDF = () => {
+    printToPDF({
+      title: t('payWb.reportTitle'),
+      subtitle: payrollSubtitle,
+      fileName: `Payroll_Register_${selectedMonth}`,
+      htmlContent: buildPayrollPrintHtml(),
+      settings,
+      company,
+    });
+  };
+
+  const handleDownloadPayrollExcel = () => {
+    const colStaff = t('payWb.col.staff');
+    const colDays = t('payWb.col.daysWorked');
+    const colBasic = t('payWb.col.basicPay');
+    const colAllow = t('payWb.col.allowancesOt');
+    const colDed = t('payWb.col.deductions');
+    const colNet = t('payWb.col.netPayable');
+    const colStatus = t('payWb.col.status');
+    const headers = ['#', colStaff, colDays, colBasic, colAllow, colDed, colNet, colStatus];
+    const rows = filteredSheets.map((s, i) => ({
+      '#': i + 1,
+      [colStaff]: s.type === 'Bonus' ? `${s.employeeName} (${s.bonusType || t('payWb.bonusTag')})` : s.employeeName,
+      [colDays]: s.type === 'Bonus' ? '—' : `${s.presentDays ?? Math.min(26, totalMonthDays)}/${s.totalDays ?? totalMonthDays}`,
+      [colBasic]: s.type === 'Bonus' ? 0 : Number(s.basicSalary || 0),
+      [colAllow]: Number(s.allowances || 0),
+      [colDed]: Number((Number(s.deductions) || 0) + (Number(s.advanceDeduction) || 0) + (Number(s.loanDeduction) || 0)),
+      [colNet]: Number(s.netSalary || 0),
+      [colStatus]: s.paymentStatus || 'Pending',
+    }));
+    exportStructuredExcel({
+      fileName: `Payroll_Register_${selectedMonth}`,
+      sheetName: 'Payroll Register',
+      title: t('payWb.reportTitle'),
+      subtitle: payrollSubtitle,
+      headers,
+      rows,
+      settings,
+      company,
+    });
+  };
+
+  const handleSharePayrollWhatsapp = () => {
+    const msg = [
+      `*${t('payWb.reportTitle')}*`,
+      payrollSubtitle,
+      `${t('payWb.kpi.grossComp')}: ${formatCurrency(totalGross, baseCurrencySymbol)}`,
+      `${t('payWb.kpi.totalDeductions')}: ${formatCurrency(totalDeductions, baseCurrencySymbol)}`,
+      `${t('payWb.kpi.netPayable')}: ${formatCurrency(totalNet, baseCurrencySymbol)}`,
+    ].join('\n');
+    const link = document.createElement('a');
+    link.href = `https://wa.me/?text=${encodeURIComponent(msg)}`;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.click();
+  };
+
+  const handleEmailPayrollReport = () => {
+    shareReportViaEmail({
+      title: t('payWb.reportTitle'),
+      subtitle: payrollSubtitle,
+      settings,
+      company,
+      summaryLines: [
+        `${t('payWb.kpi.employeesProcessed')}: ${filteredSheets.length} / ${employees.length}`,
+        `${t('payWb.kpi.grossComp')}: ${formatCurrency(totalGross, baseCurrencySymbol)}`,
+        `${t('payWb.kpi.totalDeductions')}: ${formatCurrency(totalDeductions, baseCurrencySymbol)}`,
+        `${t('payWb.kpi.netPayable')}: ${formatCurrency(totalNet, baseCurrencySymbol)}`,
+      ],
+    });
+  };
 
   // Bank & Cash ledgers for payment disbursement
   const bankAndCashLedgers = useMemo(() => {
@@ -1073,7 +1403,11 @@ export function PayrollManagement() {
   const monthlyAnalyticsData = useMemo(() => {
     return analyticsMonths.map(mStr => {
       const monthSheets = salarySheets.filter(s => s.month === mStr);
-      const gross = monthSheets.reduce((sum, s) => sum + (Number(s.basicSalary || 0) + Number(s.allowances || 0)), 0);
+      const gross = monthSheets.reduce(
+        (sum, s) =>
+          sum + (s.type === 'Bonus' ? Number(s.netSalary || s.allowances || 0) : (Number(s.basicSalary || 0) + Number(s.allowances || 0))),
+        0
+      );
       const deductions = monthSheets.reduce((sum, s) => sum + (Number(s.deductions || 0) + Number(s.advanceDeduction || 0) + Number(s.loanDeduction || 0)), 0);
       const net = monthSheets.reduce((sum, s) => sum + Number(s.netSalary || 0), 0);
       const bonus = monthSheets.filter(s => s.type === 'Bonus').reduce((sum, s) => sum + Number(s.netSalary || 0), 0);
@@ -1153,377 +1487,12 @@ export function PayrollManagement() {
     return maxVal * 1.15; // 15% headroom
   }, [monthlyAnalyticsData]);
 
-  return (
-    <div className="flex flex-col h-full bg-background text-foreground">
-      {/* 1. PERMANENT / FIXED PAGE HEADER (Cleaned up, no verbose subtitles, no redundant title) */}
-      <div className="shrink-0 bg-card border-b border-border px-6 py-3.5 z-20">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-          {/* High-Contrast, Highlighted, Executive Menu Tabs */}
-          <div className="flex items-center gap-1 p-1 bg-muted/80 dark:bg-muted/40 rounded-xl border border-border shadow-xs overflow-x-auto scrollbar-none flex-1 max-w-full">
-            <button
-              onClick={() => setActiveTab('analytics')}
-              className={cn(
-                "px-3 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer",
-                activeTab === 'analytics' 
-                  ? "bg-primary text-primary-foreground font-bold shadow-sm" 
-                  : "text-muted-foreground hover:text-foreground hover:bg-muted/80"
-              )}
-            >
-              <BarChart3 className="w-3.5 h-3.5 shrink-0" />
-              <span>Analytics Dashboard</span>
-            </button>
-
-            <button
-              onClick={() => setActiveTab('processing')}
-              className={cn(
-                "px-3 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer",
-                activeTab === 'processing' 
-                  ? "bg-primary text-primary-foreground font-bold shadow-sm" 
-                  : "text-muted-foreground hover:text-foreground hover:bg-muted/80"
-              )}
-            >
-              <Calculator className="w-3.5 h-3.5 shrink-0" />
-              <span>Salary Processing</span>
-            </button>
-
-            <button
-              onClick={() => setActiveTab('attendance')}
-              className={cn(
-                "px-3 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer",
-                activeTab === 'attendance' 
-                  ? "bg-primary text-primary-foreground font-bold shadow-sm" 
-                  : "text-muted-foreground hover:text-foreground hover:bg-muted/80"
-              )}
-            >
-              <CalendarCheck className="w-3.5 h-3.5 shrink-0" />
-              <span>Attendance Register</span>
-            </button>
-
-            <button
-              onClick={() => setActiveTab('structures')}
-              className={cn(
-                "px-3 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer",
-                activeTab === 'structures' 
-                  ? "bg-primary text-primary-foreground font-bold shadow-sm" 
-                  : "text-muted-foreground hover:text-foreground hover:bg-muted/80"
-              )}
-            >
-              <Layers className="w-3.5 h-3.5 shrink-0" />
-              <span>Salary Structures</span>
-            </button>
-
-            <button
-              onClick={() => setActiveTab('components')}
-              className={cn(
-                "px-3 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer",
-                activeTab === 'components' 
-                  ? "bg-primary text-primary-foreground font-bold shadow-sm" 
-                  : "text-muted-foreground hover:text-foreground hover:bg-muted/80"
-              )}
-            >
-              <Coins className="w-3.5 h-3.5 shrink-0" />
-              <span>Pay Components</span>
-            </button>
-
-            <button
-              onClick={() => setActiveTab('groups')}
-              className={cn(
-                "px-3 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer",
-                activeTab === 'groups' 
-                  ? "bg-primary text-primary-foreground font-bold shadow-sm" 
-                  : "text-muted-foreground hover:text-foreground hover:bg-muted/80"
-              )}
-            >
-              <Users className="w-3.5 h-3.5 shrink-0" />
-              <span>Employee Groups</span>
-            </button>
-
-            <button
-              onClick={() => setActiveTab('advances')}
-              className={cn(
-                "px-3 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer",
-                activeTab === 'advances' 
-                  ? "bg-primary text-primary-foreground font-bold shadow-sm" 
-                  : "text-muted-foreground hover:text-foreground hover:bg-muted/80"
-              )}
-            >
-              <HandCoins className="w-3.5 h-3.5 shrink-0" />
-              <span>Advances & Loans</span>
-            </button>
-
-            <button
-              onClick={() => setActiveTab('bonus')}
-              className={cn(
-                "px-3 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer",
-                activeTab === 'bonus' 
-                  ? "bg-primary text-primary-foreground font-bold shadow-sm" 
-                  : "text-muted-foreground hover:text-foreground hover:bg-muted/80"
-              )}
-            >
-              <Gift className="w-3.5 h-3.5 shrink-0" />
-              <span>Festival Bonus</span>
-            </button>
-
-            <button
-              onClick={() => setActiveTab('service')}
-              className={cn(
-                "px-3 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer",
-                activeTab === 'service' 
-                  ? "bg-primary text-primary-foreground font-bold shadow-sm" 
-                  : "text-muted-foreground hover:text-foreground hover:bg-muted/80"
-              )}
-            >
-              <UserCheck className="w-3.5 h-3.5 shrink-0" />
-              <span>Service & Increments</span>
-            </button>
-          </div>
-
-          {/* Quick Guide & Docs Action Button */}
-          <button
-            onClick={() => navigate('/help?category=payroll-guide')}
-            className="px-3 py-1.5 bg-muted/80 hover:bg-muted text-foreground text-xs font-semibold rounded-lg transition-colors border border-border flex items-center gap-1.5 cursor-pointer shrink-0"
-            title="Open TallyFlow Docs & Beginner Payroll Guide"
-          >
-            <BookOpen className="w-3.5 h-3.5 text-primary" />
-            <span>📖 User Guide & Help</span>
-          </button>
-        </div>
-
-        {/* Global Filter Bar (Month / Period Selector) */}
-        <div className="flex flex-wrap items-center justify-between gap-3 mt-3 pt-3 border-t border-border/60">
-          <div className="flex flex-wrap items-center gap-2">
-            {activeTab === 'analytics' ? (
-              <div className="flex items-center gap-1 bg-muted/60 p-1 rounded-lg border border-border">
-                <button
-                  onClick={() => setAnalyticsMonthsCount(6)}
-                  className={cn(
-                    "px-2.5 py-1 text-xs font-semibold rounded-md transition-colors",
-                    analyticsMonthsCount === 6 ? "bg-card text-foreground shadow-xs font-bold" : "text-muted-foreground hover:text-foreground"
-                  )}
-                >
-                  Last 6 Months
-                </button>
-                <button
-                  onClick={() => setAnalyticsMonthsCount(12)}
-                  className={cn(
-                    "px-2.5 py-1 text-xs font-semibold rounded-md transition-colors",
-                    analyticsMonthsCount === 12 ? "bg-card text-foreground shadow-xs font-bold" : "text-muted-foreground hover:text-foreground"
-                  )}
-                >
-                  Last 12 Months
-                </button>
-              </div>
-            ) : (
-              <div className="flex items-center gap-1.5 bg-muted/60 px-2.5 py-1.5 rounded-lg border border-border">
-                <Calendar className="w-3.5 h-3.5 text-muted-foreground" />
-                <span className="text-xs font-medium text-muted-foreground">Month:</span>
-                <input
-                  type="month"
-                  value={selectedMonth}
-                  onChange={e => setSelectedMonth(e.target.value)}
-                  className="bg-transparent text-xs font-semibold focus:outline-none cursor-pointer"
-                />
-              </div>
-            )}
-
-            {(activeTab === 'processing' || activeTab === 'attendance' || activeTab === 'service') && (
-              <div className="flex items-center gap-1.5 bg-muted/60 px-2.5 py-1.5 rounded-lg border border-border">
-                <Users className="w-3.5 h-3.5 text-muted-foreground" />
-                <select
-                  value={selectedGroupFilter}
-                  onChange={e => setSelectedGroupFilter(e.target.value)}
-                  className="bg-transparent text-xs font-medium focus:outline-none cursor-pointer"
-                >
-                  <option value="all">All Groups / Departments</option>
-                  {derivedEmployeeGroups.map(g => (
-                    <option key={g.id} value={g.id}>{g.name}</option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            {(activeTab === 'processing' || activeTab === 'service') && (
-              <div className="flex items-center gap-1.5 bg-muted/60 px-2.5 py-1.5 rounded-lg border border-border">
-                <Search className="w-3.5 h-3.5 text-muted-foreground" />
-                <input
-                  type="text"
-                  placeholder="Search staff / role..."
-                  value={searchEmployeeQuery}
-                  onChange={e => setSearchEmployeeQuery(e.target.value)}
-                  className="bg-transparent text-xs focus:outline-none w-36"
-                />
-              </div>
-            )}
-          </div>
-
-          {/* Action Buttons */}
-          <div className="flex items-center gap-2">
-            {activeTab === 'analytics' && (
-              <button
-                onClick={() => loadInitialData(true)}
-                disabled={loading}
-                className="px-3 py-1.5 bg-muted hover:bg-muted/80 text-foreground text-xs font-semibold rounded-lg transition-colors border border-border flex items-center gap-1.5 cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                Refresh Data
-              </button>
-            )}
-
-            {activeTab === 'processing' && (
-              <>
-                <button
-                  onClick={handleCleanDuplicates}
-                  disabled={loading || cleaningDuplicates}
-                  className="px-3 py-1.5 bg-amber-500/10 hover:bg-amber-500/20 text-amber-600 dark:text-amber-400 border border-amber-500/30 text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer"
-                  title="Remove duplicate employee rows for this month"
-                >
-                  <Filter className="w-3.5 h-3.5" />
-                  {cleaningDuplicates ? 'Cleaning...' : 'Clean Duplicates'}
-                </button>
-
-                <button
-                  onClick={handleProcessMonthlySalary}
-                  disabled={loading}
-                  className="px-3 py-1.5 bg-primary text-primary-foreground hover:bg-primary/90 text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  Auto-Calculate Monthly Payroll
-                </button>
-
-                <button
-                  onClick={handlePostJournalVoucher}
-                  disabled={loading || filteredSheets.length === 0 || isVoucherPosted}
-                  className={cn(
-                    "px-3 py-1.5 text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer",
-                    isVoucherPosted 
-                      ? "bg-emerald-600/20 text-emerald-600 border border-emerald-500/30 cursor-default"
-                      : "bg-indigo-600 hover:bg-indigo-700 text-white"
-                  )}
-                >
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                  {isVoucherPosted ? 'Journal Voucher Posted' : 'Post Accounting Journal'}
-                </button>
-
-                <button
-                  onClick={() => setIsDisbursementModalOpen(true)}
-                  disabled={loading || filteredSheets.length === 0}
-                  className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer"
-                >
-                  <CreditCard className="w-3.5 h-3.5" />
-                  Disburse Payment
-                </button>
-              </>
-            )}
-
-            {activeTab === 'attendance' && (
-              <>
-                <button
-                  onClick={() => handleAutoFillAttendance(26)}
-                  className="px-3 py-1.5 bg-muted hover:bg-muted/80 text-foreground text-xs font-semibold rounded-lg transition-colors border border-border cursor-pointer"
-                >
-                  Auto-Fill 26 Days
-                </button>
-                <button
-                  onClick={() => handleAutoFillAttendance(30)}
-                  className="px-3 py-1.5 bg-muted hover:bg-muted/80 text-foreground text-xs font-semibold rounded-lg transition-colors border border-border cursor-pointer"
-                >
-                  Auto-Fill 30 Days
-                </button>
-                <button
-                  onClick={handleSaveAttendanceMatrix}
-                  disabled={loading}
-                  className="px-3 py-1.5 bg-primary text-primary-foreground text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer"
-                >
-                  <Check className="w-3.5 h-3.5" />
-                  Save & Recalculate Payroll
-                </button>
-              </>
-            )}
-
-            {activeTab === 'components' && (
-              <button
-                onClick={() => {
-                  setEditingPayHead(null);
-                  setComponentForm({
-                    name: '',
-                    type: 'Earning',
-                    calculationType: 'Fixed',
-                    basePayHeadId: '',
-                    percentage: '',
-                    ratePerHour: '',
-                    expenseLedgerId: '',
-                    description: ''
-                  });
-                  setIsPayComponentModalOpen(true);
-                }}
-                className="px-3 py-1.5 bg-primary text-primary-foreground text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 shadow-xs"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Add Pay Component
-              </button>
-            )}
-
-            {activeTab === 'groups' && (
-              <button
-                onClick={() => setIsGroupModalOpen(true)}
-                className="px-3 py-1.5 bg-primary text-primary-foreground text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 shadow-xs"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Create Employee Group
-              </button>
-            )}
-
-            {activeTab === 'advances' && (
-              <>
-                <button
-                  onClick={() => setIsAdvanceModalOpen(true)}
-                  className="px-3 py-1.5 bg-primary text-primary-foreground text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 shadow-xs"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  Issue Staff Advance
-                </button>
-                <button
-                  onClick={() => setIsLoanModalOpen(true)}
-                  className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 shadow-xs"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  Issue Employee Loan
-                </button>
-              </>
-            )}
-          </div>
-        </div>
-
-        {/* Processing Tab Financial KPI Summary */}
-        {activeTab === 'processing' && (
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mt-3 pt-3 border-t border-border/40">
-            <div className="bg-muted/40 p-2.5 rounded-lg border border-border/60">
-              <span className="text-[11px] text-muted-foreground uppercase font-semibold">Employees Processed</span>
-              <div className="text-lg font-bold tabular-nums mt-0.5">{filteredSheets.length} / {employees.length}</div>
-            </div>
-            <div className="bg-muted/40 p-2.5 rounded-lg border border-border/60">
-              <span className="text-[11px] text-muted-foreground uppercase font-semibold">Gross Compensation</span>
-              <div className="text-lg font-bold tabular-nums text-foreground mt-0.5">{formatCurrency(totalGross, baseCurrencySymbol)}</div>
-            </div>
-            <div className="bg-muted/40 p-2.5 rounded-lg border border-border/60">
-              <span className="text-[11px] text-muted-foreground uppercase font-semibold">Total Deductions</span>
-              <div className="text-lg font-bold tabular-nums text-rose-600 dark:text-rose-400 mt-0.5">{formatCurrency(totalDeductions, baseCurrencySymbol)}</div>
-            </div>
-            <div className="bg-muted/40 p-2.5 rounded-lg border border-border/60">
-              <span className="text-[11px] text-muted-foreground uppercase font-semibold">Net Salary Payable</span>
-              <div className="text-lg font-bold tabular-nums text-emerald-600 dark:text-emerald-400 mt-0.5">{formatCurrency(totalNet, baseCurrencySymbol)}</div>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* 2. SCROLLABLE DATA SECTION WITH STICKY HEADERS */}
-      <div className="flex-1 overflow-y-auto p-6 space-y-6">
-
-        {/* ========================================================================= */}
-        {/* VIEW 0: PAYROLL ANALYTICS & DATA DASHBOARD (NEW TAB) */}
-        {/* ========================================================================= */}
-        {activeTab === 'analytics' && (
+  const renderSecondaryTabViews = () => (
+    <>
+      {/* ========================================================================= */}
+      {/* VIEW 0: PAYROLL ANALYTICS & DATA DASHBOARD */}
+      {/* ========================================================================= */}
+      {activeTab === 'analytics' && (
           <div className="space-y-6">
             {/* Top Executive KPI Metric Cards */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -1818,129 +1787,6 @@ export function PayrollManagement() {
         )}
 
         {/* ========================================================================= */}
-        {/* VIEW 1: SALARY PROCESSING TABLE */}
-        {/* ========================================================================= */}
-        {activeTab === 'processing' && (
-          <div className="bg-card border border-border rounded-xl shadow-xs overflow-hidden">
-            <div className="overflow-x-auto max-h-[calc(100vh-320px)]">
-              <table className="w-full text-left text-xs border-collapse">
-                <thead className="sticky top-0 bg-muted/90 backdrop-blur-xs text-muted-foreground font-semibold uppercase tracking-wider text-[11px] border-b border-border z-10">
-                  <tr>
-                    <th className="py-3 px-4 text-center w-12" style={{ verticalAlign: 'middle' }}>#</th>
-                    <th className="py-3 px-4" style={{ verticalAlign: 'middle' }}>Staff / Employee</th>
-                    <th className="py-3 px-4" style={{ verticalAlign: 'middle' }}>Group / Role</th>
-                    <th className="py-3 px-4 text-center" style={{ verticalAlign: 'middle' }}>Days Worked</th>
-                    <th className="py-3 px-4 text-right" style={{ verticalAlign: 'middle' }}>Basic Pay</th>
-                    <th className="py-3 px-4 text-right" style={{ verticalAlign: 'middle' }}>Allowances & OT</th>
-                    <th className="py-3 px-4 text-right" style={{ verticalAlign: 'middle' }}>Deductions</th>
-                    <th className="py-3 px-4 text-right" style={{ verticalAlign: 'middle' }}>Adv / Loan</th>
-                    <th className="py-3 px-4 text-right font-bold" style={{ verticalAlign: 'middle' }}>Net Payable</th>
-                    <th className="py-3 px-4 text-center" style={{ verticalAlign: 'middle' }}>Status</th>
-                    <th className="py-3 px-4 text-center" style={{ verticalAlign: 'middle' }}>Journal Link</th>
-                    <th className="py-3 px-4 text-center w-28" style={{ verticalAlign: 'middle' }}>Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border/60">
-                  {filteredSheets.length === 0 ? (
-                    <tr>
-                      <td colSpan={12} className="py-12 text-center text-muted-foreground">
-                        <FileText className="w-8 h-8 mx-auto mb-2 opacity-40" />
-                        <p className="font-semibold text-sm">No salary records generated for {selectedMonth}</p>
-                        <p className="text-xs text-muted-foreground mt-1">Click "Auto-Calculate Monthly Payroll" to compute compensation for active staff.</p>
-                      </td>
-                    </tr>
-                  ) : (
-                    filteredSheets.map((sheet, index) => {
-                      const emp = employees.find(e => e.id === sheet.employeeId);
-                      const group = employeeGroups.find(g => g.id === emp?.groupId);
-                      return (
-                        <tr key={sheet.id || index} className="hover:bg-muted/30 transition-colors">
-                          <td className="py-2.5 px-4 text-center text-muted-foreground tabular-nums" style={{ verticalAlign: 'middle' }}>
-                            {index + 1}
-                          </td>
-                          <td className="py-2.5 px-4 font-semibold text-foreground" style={{ verticalAlign: 'middle' }}>
-                            <div>{sheet.employeeName}</div>
-                            <div className="text-[11px] text-muted-foreground font-normal">{emp?.employee_id || emp?.id?.substring(0, 8)}</div>
-                          </td>
-                          <td className="py-2.5 px-4 text-muted-foreground" style={{ verticalAlign: 'middle' }}>
-                            <div>{group?.name || emp?.department || '—'}</div>
-                            <div className="text-[11px] text-muted-foreground">{emp?.designation || 'Staff'}</div>
-                          </td>
-                          <td className="py-2.5 px-4 text-center tabular-nums" style={{ verticalAlign: 'middle' }}>
-                            <span className="font-semibold">{sheet.presentDays ?? 26}</span>
-                            <span className="text-muted-foreground"> / {sheet.totalDays ?? 30}</span>
-                            {sheet.overtimeHours > 0 && (
-                              <div className="text-[10px] text-indigo-500 font-medium">+{sheet.overtimeHours}h OT</div>
-                            )}
-                          </td>
-                          <td className="py-2.5 px-4 text-right tabular-nums" style={{ verticalAlign: 'middle' }}>
-                            {formatCurrency(sheet.basicSalary, baseCurrencySymbol)}
-                          </td>
-                          <td className="py-2.5 px-4 text-right tabular-nums text-foreground font-medium" style={{ verticalAlign: 'middle' }}>
-                            {formatCurrency(sheet.allowances, baseCurrencySymbol)}
-                          </td>
-                          <td className="py-2.5 px-4 text-right tabular-nums text-rose-500" style={{ verticalAlign: 'middle' }}>
-                            {sheet.deductions > 0 ? `-${formatCurrency(sheet.deductions, baseCurrencySymbol)}` : '—'}
-                          </td>
-                          <td className="py-2.5 px-4 text-right tabular-nums text-rose-500" style={{ verticalAlign: 'middle' }}>
-                            {(sheet.advanceDeduction + sheet.loanDeduction) > 0 ? (
-                              `-${formatCurrency(sheet.advanceDeduction + sheet.loanDeduction, baseCurrencySymbol)}`
-                            ) : '—'}
-                          </td>
-                          <td className="py-2.5 px-4 text-right tabular-nums font-bold text-foreground text-sm" style={{ verticalAlign: 'middle' }}>
-                            {formatCurrency(sheet.netSalary, baseCurrencySymbol)}
-                          </td>
-                          <td className="py-2.5 px-4 text-center" style={{ verticalAlign: 'middle' }}>
-                            <span className={cn(
-                              "text-[11px] font-semibold px-2 py-0.5 rounded-md inline-block",
-                              sheet.paymentStatus === 'Paid' 
-                                ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-                                : "bg-amber-500/10 text-amber-600 dark:text-amber-400"
-                            )}>
-                              {sheet.paymentStatus || 'Pending'}
-                            </span>
-                          </td>
-                          <td className="py-2.5 px-4 text-center tabular-nums" style={{ verticalAlign: 'middle' }}>
-                            {sheet.journalVoucherId ? (
-                              <span className="text-[11px] font-mono text-indigo-500 font-semibold">
-                                #{sheet.journalVoucherNo || sheet.journalVoucherId.substring(0, 6)}
-                              </span>
-                            ) : (
-                              <span className="text-[11px] text-muted-foreground">Unposted</span>
-                            )}
-                          </td>
-                          <td className="py-2.5 px-4 text-center" style={{ verticalAlign: 'middle' }}>
-                            <div className="flex items-center justify-center gap-1.5">
-                              <button
-                                onClick={() => {
-                                  setPayslipData({ ...sheet, employee: emp });
-                                  setIsPayslipModalOpen(true);
-                                }}
-                                title="Print / View Payslip"
-                                className="p-1 text-muted-foreground hover:text-foreground transition-colors hover:bg-muted rounded cursor-pointer"
-                              >
-                                <Printer className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                onClick={() => handleDeleteSalarySheetRow(sheet.id, sheet.employeeName)}
-                                title="Delete this employee salary row"
-                                className="p-1 text-rose-500 hover:text-rose-600 transition-colors hover:bg-rose-500/10 rounded cursor-pointer"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
-
-        {/* ========================================================================= */}
         {/* VIEW 2: ATTENDANCE & OVERTIME REGISTER MATRIX */}
         {/* ========================================================================= */}
         {activeTab === 'attendance' && (
@@ -1954,16 +1800,16 @@ export function PayrollManagement() {
               </div>
               <div className="flex items-center gap-2">
                 <button
-                  onClick={() => handleAutoFillAttendance(26)}
+                  onClick={() => handleAutoFillAttendance(Math.min(26, totalMonthDays))}
                   className="px-2.5 py-1.5 bg-muted hover:bg-muted/80 text-foreground text-xs font-semibold rounded-lg transition-colors border border-border cursor-pointer"
                 >
-                  Auto-Fill 26 Days
+                  Auto-Fill {Math.min(26, totalMonthDays)} Days
                 </button>
                 <button
-                  onClick={() => handleAutoFillAttendance(30)}
+                  onClick={() => handleAutoFillAttendance(totalMonthDays)}
                   className="px-2.5 py-1.5 bg-muted hover:bg-muted/80 text-foreground text-xs font-semibold rounded-lg transition-colors border border-border cursor-pointer"
                 >
-                  Auto-Fill 30 Days
+                  Auto-Fill {totalMonthDays} Days
                 </button>
                 <button
                   onClick={handleSaveAttendanceMatrix}
@@ -1998,7 +1844,7 @@ export function PayrollManagement() {
                     </tr>
                   ) : (
                     employees.map((emp, index) => {
-                      const att = monthlyAttendanceMap[emp.id] || { presentDays: 26, lwpDays: 0, overtimeHours: 0 };
+                      const att = monthlyAttendanceMap[emp.id] || { presentDays: Math.min(26, totalMonthDays), lwpDays: 0, overtimeHours: 0 };
                       const group = employeeGroups.find(g => g.id === emp.groupId);
                       return (
                         <tr key={emp.id} className="hover:bg-muted/30 transition-colors">
@@ -2016,7 +1862,7 @@ export function PayrollManagement() {
                             <input
                               type="number"
                               min="0"
-                              max="31"
+                              max={totalMonthDays}
                               value={att.presentDays}
                               onChange={e => handleAttendanceChange(emp.id, 'presentDays', parseInt(e.target.value) || 0)}
                               className="w-20 px-2 py-1 text-center bg-muted/60 border border-border rounded font-bold tabular-nums text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
@@ -2026,7 +1872,7 @@ export function PayrollManagement() {
                             <input
                               type="number"
                               min="0"
-                              max="31"
+                              max={totalMonthDays}
                               value={att.lwpDays}
                               onChange={e => handleAttendanceChange(emp.id, 'lwpDays', parseInt(e.target.value) || 0)}
                               className="w-20 px-2 py-1 text-center bg-muted/60 border border-border rounded font-bold tabular-nums text-rose-500 focus:outline-none focus:ring-1 focus:ring-rose-500"
@@ -2043,8 +1889,8 @@ export function PayrollManagement() {
                             />
                           </td>
                           <td className="py-2.5 px-4 text-right tabular-nums text-muted-foreground" style={{ verticalAlign: 'middle' }}>
-                            <span className="font-semibold text-foreground">{att.presentDays}</span> / 30 Days (
-                            {((att.presentDays / 30) * 100).toFixed(0)}%)
+                            <span className="font-semibold text-foreground">{att.presentDays}</span> / {totalMonthDays} Days (
+                            {totalMonthDays > 0 ? ((att.presentDays / totalMonthDays) * 100).toFixed(0) : '0'}%)
                           </td>
                         </tr>
                       );
@@ -2073,14 +1919,18 @@ export function PayrollManagement() {
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {employeeGroups.length === 0 ? (
+                {derivedEmployeeGroups.length === 0 ? (
                   <div className="col-span-full py-8 text-center text-muted-foreground text-xs">
                     No Employee Groups created yet. Please create groups in the "Employee Groups" tab.
                   </div>
                 ) : (
-                  employeeGroups.map(group => {
+                  derivedEmployeeGroups.map(group => {
                     const groupStructures = salaryStructures.filter(s => s.targetType === 'Group' && s.groupId === group.id);
-                    const memberCount = employees.filter(e => e.groupId === group.id).length;
+                    const memberCount = employees.filter(e =>
+                      e.groupId === group.id ||
+                      (e.department && e.department.toLowerCase() === group.name?.toLowerCase()) ||
+                      (!e.department && !e.groupId && group.name?.toLowerCase().includes('general'))
+                    ).length;
                     return (
                       <div key={group.id} className="border border-border rounded-lg p-4 bg-muted/20 flex flex-col justify-between">
                         <div>
@@ -2282,7 +2132,7 @@ export function PayrollManagement() {
                                 <Edit2 className="w-3.5 h-3.5" />
                               </button>
                               <button
-                                onClick={() => handleDeletePayHead(ph.id)}
+                                onClick={() => handleDeletePayHead(ph.id, ph.name)}
                                 className="p-1 text-muted-foreground hover:text-rose-600 hover:bg-rose-500/10 rounded cursor-pointer"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
@@ -2437,7 +2287,7 @@ export function PayrollManagement() {
                                 <CheckCircle2 className="w-3.5 h-3.5" />
                               </button>
                               <button
-                                onClick={() => handleDeleteAdvance(a.id)}
+                                onClick={() => handleDeleteAdvance(a.id, a.employeeName)}
                                 title="Delete advance record"
                                 className="p-1 text-rose-500 hover:text-rose-600 hover:bg-rose-500/10 rounded cursor-pointer transition-colors"
                               >
@@ -2485,21 +2335,31 @@ export function PayrollManagement() {
                     ) : (
                       loans.map(l => (
                         <tr key={l.id} className="hover:bg-muted/30">
-                          <td className="py-2 px-4 font-semibold text-foreground" style={{ verticalAlign: 'middle' }}>{l.employeeName}</td>
+                          <td className="py-2 px-4 font-semibold text-foreground" style={{ verticalAlign: 'middle' }}>
+                            <div>{l.employeeName}</div>
+                            {typeof l.remainingBalance === 'number' && (
+                              <div className="text-[10px] text-muted-foreground font-normal tabular-nums">
+                                Bal: {formatCurrency(l.remainingBalance, baseCurrencySymbol)}
+                              </div>
+                            )}
+                          </td>
                           <td className="py-2 px-4 text-right font-bold tabular-nums text-foreground" style={{ verticalAlign: 'middle' }}>
-                            {formatCurrency(l.amount, baseCurrencySymbol)}
+                            {formatCurrency(l.totalRepayable ?? l.amount, baseCurrencySymbol)}
                           </td>
                           <td className="py-2 px-4 text-right tabular-nums text-rose-500 font-semibold" style={{ verticalAlign: 'middle' }}>
                             {formatCurrency(l.monthlyEMI, baseCurrencySymbol)}/mo
                           </td>
                           <td className="py-2 px-4 text-center" style={{ verticalAlign: 'middle' }}>
-                            <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-indigo-500/10 text-indigo-500">
+                            <span className={cn(
+                              "text-[10px] font-semibold px-2 py-0.5 rounded",
+                              l.status === 'Settled' ? "bg-emerald-500/10 text-emerald-600" : "bg-indigo-500/10 text-indigo-500"
+                            )}>
                               {l.status}
                             </span>
                           </td>
                           <td className="py-2 px-4 text-center" style={{ verticalAlign: 'middle' }}>
                             <button
-                              onClick={() => handleDeleteLoan(l.id)}
+                              onClick={() => handleDeleteLoan(l.id, l.employeeName)}
                               title="Delete loan record"
                               className="p-1 text-rose-500 hover:text-rose-600 hover:bg-rose-500/10 rounded cursor-pointer transition-colors"
                             >
@@ -2553,11 +2413,12 @@ export function PayrollManagement() {
                 </div>
                 <div>
                   <label className="text-xs font-semibold text-muted-foreground block mb-1">Effective Application Date</label>
-                  <input
-                    type="date"
+                  <DateInput
                     value={bonusDate}
-                    onChange={e => setBonusDate(e.target.value)}
-                    className="w-full px-3 py-2 bg-muted/60 border border-border rounded-lg text-xs font-semibold focus:outline-none"
+                    onChange={setBonusDate}
+                    ariaLabel="Effective Application Date"
+                    fieldSize="semi-compact"
+                    inputClassName="w-full px-3 py-2 bg-muted/60 border border-border rounded-lg text-xs font-semibold h-9"
                   />
                 </div>
               </div>
@@ -2698,7 +2559,565 @@ export function PayrollManagement() {
             </div>
           </div>
         )}
-      </div>
+    </>
+  );
+
+  return (
+    <>
+      {payrollPageUiStyle === 'workbench' ? (
+        <PayrollWorkbench
+          activeTab={activeTab}
+          onTabChange={(tab) => setActiveTab(tab)}
+          loading={loading}
+          cleaningDuplicates={cleaningDuplicates}
+          baseCurrencySymbol={baseCurrencySymbol}
+          selectedMonth={selectedMonth}
+          onSelectedMonthChange={setSelectedMonth}
+          analyticsMonthsCount={analyticsMonthsCount}
+          onAnalyticsMonthsCountChange={setAnalyticsMonthsCount}
+          selectedGroupFilter={selectedGroupFilter}
+          onGroupFilterChange={setSelectedGroupFilter}
+          searchEmployeeQuery={searchEmployeeQuery}
+          onSearchEmployeeChange={setSearchEmployeeQuery}
+          statusFilter={statusFilter}
+          onStatusFilterChange={setStatusFilter}
+          derivedEmployeeGroups={derivedEmployeeGroups}
+          employees={employees}
+          employeeGroups={employeeGroups}
+          filteredSheets={filteredSheets}
+          totalGross={totalGross}
+          totalDeductions={totalDeductions}
+          totalNet={totalNet}
+          isVoucherPosted={isVoucherPosted}
+          totalMonthDays={totalMonthDays}
+          uiConfig={payrollUiConfig}
+          onOpenConfig={() => setIsConfigOpen(true)}
+          onRefresh={() => loadInitialData(true)}
+          onProcessMonthlySalary={handleProcessMonthlySalary}
+          onCleanDuplicates={handleCleanDuplicates}
+          onPostJournalVoucher={handlePostJournalVoucher}
+          onOpenDisbursementModal={() => setIsDisbursementModalOpen(true)}
+          onAutoFillAttendance={handleAutoFillAttendance}
+          onSaveAttendanceMatrix={handleSaveAttendanceMatrix}
+          onOpenNewComponent={() => {
+            setEditingPayHead(null);
+            setComponentForm({
+              name: '',
+              type: 'Earning',
+              calculationType: 'Fixed',
+              basePayHeadId: '',
+              percentage: '',
+              ratePerHour: '',
+              expenseLedgerId: '',
+              description: ''
+            });
+            setIsPayComponentModalOpen(true);
+          }}
+          onOpenNewGroup={() => setIsGroupModalOpen(true)}
+          onOpenNewAdvance={() => setIsAdvanceModalOpen(true)}
+          onOpenNewLoan={() => setIsLoanModalOpen(true)}
+          onOpenUserGuide={() => navigate('/instructions?section=pay-employees')}
+          onViewPayslip={(sheet, emp) => {
+            setPayslipData({ ...sheet, employee: emp });
+            setIsPayslipModalOpen(true);
+          }}
+          onRequestDeleteSalaryRow={(sheet) => handleDeleteSalarySheetRow(sheet.id, sheet.employeeName)}
+          onPrint={handlePrintPayroll}
+          onDownloadPDF={handleDownloadPayrollPDF}
+          onDownloadExcel={handleDownloadPayrollExcel}
+          onShareWhatsapp={handleSharePayrollWhatsapp}
+          onEmailReport={handleEmailPayrollReport}
+          renderTabContent={renderSecondaryTabViews}
+        />
+      ) : (
+        <div className="flex flex-col h-full bg-background text-foreground">
+          {/* 1. PERMANENT / FIXED PAGE HEADER (Cleaned up, no verbose subtitles, no redundant title) */}
+          <div className="shrink-0 bg-card border-b border-border px-6 py-3.5 z-20">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+              {/* High-Contrast, Highlighted, Executive Menu Tabs */}
+              <div className="flex items-center gap-1 p-1 bg-muted/80 dark:bg-muted/40 rounded-xl border border-border shadow-xs overflow-x-auto scrollbar-none flex-1 max-w-full">
+                <button
+                  onClick={() => setActiveTab('analytics')}
+                  className={cn(
+                    "px-3 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer",
+                    activeTab === 'analytics' 
+                      ? "bg-primary text-primary-foreground font-bold shadow-sm" 
+                      : "text-muted-foreground hover:text-foreground hover:bg-muted/80"
+                  )}
+                >
+                  <BarChart3 className="w-3.5 h-3.5 shrink-0" />
+                  <span>Analytics Dashboard</span>
+                </button>
+
+                <button
+                  onClick={() => setActiveTab('processing')}
+                  className={cn(
+                    "px-3 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer",
+                    activeTab === 'processing' 
+                      ? "bg-primary text-primary-foreground font-bold shadow-sm" 
+                      : "text-muted-foreground hover:text-foreground hover:bg-muted/80"
+                  )}
+                >
+                  <Calculator className="w-3.5 h-3.5 shrink-0" />
+                  <span>Salary Processing</span>
+                </button>
+
+                <button
+                  onClick={() => setActiveTab('attendance')}
+                  className={cn(
+                    "px-3 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer",
+                    activeTab === 'attendance' 
+                      ? "bg-primary text-primary-foreground font-bold shadow-sm" 
+                      : "text-muted-foreground hover:text-foreground hover:bg-muted/80"
+                  )}
+                >
+                  <CalendarCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span>Attendance Register</span>
+                </button>
+
+                <button
+                  onClick={() => setActiveTab('structures')}
+                  className={cn(
+                    "px-3 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer",
+                    activeTab === 'structures' 
+                      ? "bg-primary text-primary-foreground font-bold shadow-sm" 
+                      : "text-muted-foreground hover:text-foreground hover:bg-muted/80"
+                  )}
+                >
+                  <Layers className="w-3.5 h-3.5 shrink-0" />
+                  <span>Salary Structures</span>
+                </button>
+
+                <button
+                  onClick={() => setActiveTab('components')}
+                  className={cn(
+                    "px-3 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer",
+                    activeTab === 'components' 
+                      ? "bg-primary text-primary-foreground font-bold shadow-sm" 
+                      : "text-muted-foreground hover:text-foreground hover:bg-muted/80"
+                  )}
+                >
+                  <Coins className="w-3.5 h-3.5 shrink-0" />
+                  <span>Pay Components</span>
+                </button>
+
+                <button
+                  onClick={() => setActiveTab('groups')}
+                  className={cn(
+                    "px-3 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer",
+                    activeTab === 'groups' 
+                      ? "bg-primary text-primary-foreground font-bold shadow-sm" 
+                      : "text-muted-foreground hover:text-foreground hover:bg-muted/80"
+                  )}
+                >
+                  <Users className="w-3.5 h-3.5 shrink-0" />
+                  <span>Employee Groups</span>
+                </button>
+
+                <button
+                  onClick={() => setActiveTab('advances')}
+                  className={cn(
+                    "px-3 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer",
+                    activeTab === 'advances' 
+                      ? "bg-primary text-primary-foreground font-bold shadow-sm" 
+                      : "text-muted-foreground hover:text-foreground hover:bg-muted/80"
+                  )}
+                >
+                  <HandCoins className="w-3.5 h-3.5 shrink-0" />
+                  <span>Advances & Loans</span>
+                </button>
+
+                <button
+                  onClick={() => setActiveTab('bonus')}
+                  className={cn(
+                    "px-3 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer",
+                    activeTab === 'bonus' 
+                      ? "bg-primary text-primary-foreground font-bold shadow-sm" 
+                      : "text-muted-foreground hover:text-foreground hover:bg-muted/80"
+                  )}
+                >
+                  <Gift className="w-3.5 h-3.5 shrink-0" />
+                  <span>Festival Bonus</span>
+                </button>
+
+                <button
+                  onClick={() => setActiveTab('service')}
+                  className={cn(
+                    "px-3 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer",
+                    activeTab === 'service' 
+                      ? "bg-primary text-primary-foreground font-bold shadow-sm" 
+                      : "text-muted-foreground hover:text-foreground hover:bg-muted/80"
+                  )}
+                >
+                  <UserCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span>Service & Increments</span>
+                </button>
+              </div>
+
+              {/* Quick Guide & Docs Action Button */}
+              <button
+                onClick={() => navigate('/instructions?section=pay-employees')}
+                className="px-3 py-1.5 bg-muted/80 hover:bg-muted text-foreground text-xs font-semibold rounded-lg transition-colors border border-border flex items-center gap-1.5 cursor-pointer shrink-0"
+                title="Open TallyFlow Docs & Beginner Payroll Guide"
+              >
+                <BookOpen className="w-3.5 h-3.5 text-primary" />
+                <span>📖 User Guide & Help</span>
+              </button>
+            </div>
+
+            {/* Global Filter Bar (Month / Period Selector) */}
+            <div className="flex flex-wrap items-center justify-between gap-3 mt-3 pt-3 border-t border-border/60">
+              <div className="flex flex-wrap items-center gap-2">
+                {activeTab === 'analytics' ? (
+                  <div className="flex items-center gap-1 bg-muted/60 p-1 rounded-lg border border-border">
+                    <button
+                      onClick={() => setAnalyticsMonthsCount(6)}
+                      className={cn(
+                        "px-2.5 py-1 text-xs font-semibold rounded-md transition-colors",
+                        analyticsMonthsCount === 6 ? "bg-card text-foreground shadow-xs font-bold" : "text-muted-foreground hover:text-foreground"
+                      )}
+                    >
+                      Last 6 Months
+                    </button>
+                    <button
+                      onClick={() => setAnalyticsMonthsCount(12)}
+                      className={cn(
+                        "px-2.5 py-1 text-xs font-semibold rounded-md transition-colors",
+                        analyticsMonthsCount === 12 ? "bg-card text-foreground shadow-xs font-bold" : "text-muted-foreground hover:text-foreground"
+                      )}
+                    >
+                      Last 12 Months
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-1.5 bg-muted/60 px-2.5 py-1.5 rounded-lg border border-border">
+                    <Calendar className="w-3.5 h-3.5 text-muted-foreground" />
+                    <span className="text-xs font-medium text-muted-foreground">Month:</span>
+                    <input
+                      type="month"
+                      value={selectedMonth}
+                      onChange={e => setSelectedMonth(e.target.value)}
+                      className="bg-transparent text-xs font-semibold focus:outline-none cursor-pointer"
+                    />
+                  </div>
+                )}
+
+                {(activeTab === 'processing' || activeTab === 'attendance' || activeTab === 'service') && (
+                  <div className="flex items-center gap-1.5 bg-muted/60 px-2.5 py-1.5 rounded-lg border border-border">
+                    <Users className="w-3.5 h-3.5 text-muted-foreground" />
+                    <select
+                      value={selectedGroupFilter}
+                      onChange={e => setSelectedGroupFilter(e.target.value)}
+                      className="bg-transparent text-xs font-medium focus:outline-none cursor-pointer"
+                    >
+                      <option value="all">All Groups / Departments</option>
+                      {derivedEmployeeGroups.map(g => (
+                        <option key={g.id} value={g.id}>{g.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                {(activeTab === 'processing' || activeTab === 'service') && (
+                  <div className="flex items-center gap-1.5 bg-muted/60 px-2.5 py-1.5 rounded-lg border border-border">
+                    <Search className="w-3.5 h-3.5 text-muted-foreground" />
+                    <input
+                      type="text"
+                      placeholder="Search staff / role..."
+                      value={searchEmployeeQuery}
+                      onChange={e => setSearchEmployeeQuery(e.target.value)}
+                      className="bg-transparent text-xs focus:outline-none w-36"
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* Action Buttons */}
+              <div className="flex items-center gap-2">
+                {activeTab === 'analytics' && (
+                  <button
+                    onClick={() => loadInitialData(true)}
+                    disabled={loading}
+                    className="px-3 py-1.5 bg-muted hover:bg-muted/80 text-foreground text-xs font-semibold rounded-lg transition-colors border border-border flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    Refresh Data
+                  </button>
+                )}
+
+                {activeTab === 'processing' && (
+                  <>
+                    <button
+                      onClick={handleCleanDuplicates}
+                      disabled={loading || cleaningDuplicates}
+                      className="px-3 py-1.5 bg-amber-500/10 hover:bg-amber-500/20 text-amber-600 dark:text-amber-400 border border-amber-500/30 text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer"
+                      title="Remove duplicate employee rows for this month"
+                    >
+                      <Filter className="w-3.5 h-3.5" />
+                      {cleaningDuplicates ? 'Cleaning...' : 'Clean Duplicates'}
+                    </button>
+
+                    <button
+                      onClick={handleProcessMonthlySalary}
+                      disabled={loading}
+                      className="px-3 py-1.5 bg-primary text-primary-foreground hover:bg-primary/90 text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Auto-Calculate Monthly Payroll
+                    </button>
+
+                    <button
+                      onClick={handlePostJournalVoucher}
+                      disabled={loading || filteredSheets.length === 0 || isVoucherPosted}
+                      className={cn(
+                        "px-3 py-1.5 text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer",
+                        isVoucherPosted 
+                          ? "bg-emerald-600/20 text-emerald-600 border border-emerald-500/30 cursor-default"
+                          : "bg-indigo-600 hover:bg-indigo-700 text-white"
+                      )}
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      {isVoucherPosted ? 'Journal Voucher Posted' : 'Post Accounting Journal'}
+                    </button>
+
+                    <button
+                      onClick={() => setIsDisbursementModalOpen(true)}
+                      disabled={loading || filteredSheets.length === 0}
+                      className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer"
+                    >
+                      <CreditCard className="w-3.5 h-3.5" />
+                      Disburse Payment
+                    </button>
+                  </>
+                )}
+
+                {activeTab === 'attendance' && (
+                  <>
+                    <button
+                      onClick={() => handleAutoFillAttendance(Math.min(26, totalMonthDays))}
+                      className="px-3 py-1.5 bg-muted hover:bg-muted/80 text-foreground text-xs font-semibold rounded-lg transition-colors border border-border cursor-pointer"
+                    >
+                      Auto-Fill {Math.min(26, totalMonthDays)} Days
+                    </button>
+                    <button
+                      onClick={() => handleAutoFillAttendance(totalMonthDays)}
+                      className="px-3 py-1.5 bg-muted hover:bg-muted/80 text-foreground text-xs font-semibold rounded-lg transition-colors border border-border cursor-pointer"
+                    >
+                      Auto-Fill {totalMonthDays} Days
+                    </button>
+                    <button
+                      onClick={handleSaveAttendanceMatrix}
+                      disabled={loading}
+                      className="px-3 py-1.5 bg-primary text-primary-foreground text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      Save & Recalculate Payroll
+                    </button>
+                  </>
+                )}
+
+                {activeTab === 'components' && (
+                  <button
+                    onClick={() => {
+                      setEditingPayHead(null);
+                      setComponentForm({
+                        name: '',
+                        type: 'Earning',
+                        calculationType: 'Fixed',
+                        basePayHeadId: '',
+                        percentage: '',
+                        ratePerHour: '',
+                        expenseLedgerId: '',
+                        description: ''
+                      });
+                      setIsPayComponentModalOpen(true);
+                    }}
+                    className="px-3 py-1.5 bg-primary text-primary-foreground text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 shadow-xs"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add Pay Component
+                  </button>
+                )}
+
+                {activeTab === 'groups' && (
+                  <button
+                    onClick={() => setIsGroupModalOpen(true)}
+                    className="px-3 py-1.5 bg-primary text-primary-foreground text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 shadow-xs"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Create Employee Group
+                  </button>
+                )}
+
+                {activeTab === 'advances' && (
+                  <>
+                    <button
+                      onClick={() => setIsAdvanceModalOpen(true)}
+                      className="px-3 py-1.5 bg-primary text-primary-foreground text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 shadow-xs"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Issue Staff Advance
+                    </button>
+                    <button
+                      onClick={() => setIsLoanModalOpen(true)}
+                      className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 shadow-xs"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Issue Employee Loan
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {/* Processing Tab Financial KPI Summary */}
+            {activeTab === 'processing' && (
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mt-3 pt-3 border-t border-border/40">
+                <div className="bg-muted/40 p-2.5 rounded-lg border border-border/60">
+                  <span className="text-[11px] text-muted-foreground uppercase font-semibold">Employees Processed</span>
+                  <div className="text-lg font-bold tabular-nums mt-0.5">{filteredSheets.length} / {employees.length}</div>
+                </div>
+                <div className="bg-muted/40 p-2.5 rounded-lg border border-border/60">
+                  <span className="text-[11px] text-muted-foreground uppercase font-semibold">Gross Compensation</span>
+                  <div className="text-lg font-bold tabular-nums text-foreground mt-0.5">{formatCurrency(totalGross, baseCurrencySymbol)}</div>
+                </div>
+                <div className="bg-muted/40 p-2.5 rounded-lg border border-border/60">
+                  <span className="text-[11px] text-muted-foreground uppercase font-semibold">Total Deductions</span>
+                  <div className="text-lg font-bold tabular-nums text-rose-600 dark:text-rose-400 mt-0.5">{formatCurrency(totalDeductions, baseCurrencySymbol)}</div>
+                </div>
+                <div className="bg-muted/40 p-2.5 rounded-lg border border-border/60">
+                  <span className="text-[11px] text-muted-foreground uppercase font-semibold">Net Salary Payable</span>
+                  <div className="text-lg font-bold tabular-nums text-emerald-600 dark:text-emerald-400 mt-0.5">{formatCurrency(totalNet, baseCurrencySymbol)}</div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 2. SCROLLABLE DATA SECTION WITH STICKY HEADERS */}
+          <div className="flex-1 overflow-y-auto p-6 space-y-6">
+            {activeTab === 'processing' && (
+              <div className="bg-card border border-border rounded-xl shadow-xs overflow-hidden">
+                <div className="overflow-x-auto max-h-[calc(100vh-320px)]">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead className="sticky top-0 bg-muted/90 backdrop-blur-xs text-muted-foreground font-semibold uppercase tracking-wider text-[11px] border-b border-border z-10">
+                      <tr>
+                        <th className="py-3 px-4 text-center w-12" style={{ verticalAlign: 'middle' }}>#</th>
+                        <th className="py-3 px-4" style={{ verticalAlign: 'middle' }}>Staff / Employee</th>
+                        <th className="py-3 px-4" style={{ verticalAlign: 'middle' }}>Group / Role</th>
+                        <th className="py-3 px-4 text-center" style={{ verticalAlign: 'middle' }}>Days Worked</th>
+                        <th className="py-3 px-4 text-right" style={{ verticalAlign: 'middle' }}>Basic Pay</th>
+                        <th className="py-3 px-4 text-right" style={{ verticalAlign: 'middle' }}>Allowances & OT</th>
+                        <th className="py-3 px-4 text-right" style={{ verticalAlign: 'middle' }}>Deductions</th>
+                        <th className="py-3 px-4 text-right" style={{ verticalAlign: 'middle' }}>Adv / Loan</th>
+                        <th className="py-3 px-4 text-right font-bold" style={{ verticalAlign: 'middle' }}>Net Payable</th>
+                        <th className="py-3 px-4 text-center" style={{ verticalAlign: 'middle' }}>Status</th>
+                        <th className="py-3 px-4 text-center" style={{ verticalAlign: 'middle' }}>Journal Link</th>
+                        <th className="py-3 px-4 text-center w-28" style={{ verticalAlign: 'middle' }}>Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border/60">
+                      {filteredSheets.length === 0 ? (
+                        <tr>
+                          <td colSpan={12} className="py-12 text-center text-muted-foreground">
+                            <FileText className="w-8 h-8 mx-auto mb-2 opacity-40" />
+                            <p className="font-semibold text-sm">No salary records generated for {selectedMonth}</p>
+                            <p className="text-xs text-muted-foreground mt-1">Click "Auto-Calculate Monthly Payroll" to compute compensation for active staff.</p>
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredSheets.map((sheet, index) => {
+                          const emp = employees.find(e => e.id === sheet.employeeId);
+                          const group = employeeGroups.find(g => g.id === emp?.groupId);
+                          return (
+                            <tr key={sheet.id || index} className="hover:bg-muted/30 transition-colors">
+                              <td className="py-2.5 px-4 text-center text-muted-foreground tabular-nums" style={{ verticalAlign: 'middle' }}>
+                                {index + 1}
+                              </td>
+                              <td className="py-2.5 px-4 font-semibold text-foreground" style={{ verticalAlign: 'middle' }}>
+                                <div>{sheet.employeeName}</div>
+                                <div className="text-[11px] text-muted-foreground font-normal">{emp?.employee_id || emp?.id?.substring(0, 8)}</div>
+                              </td>
+                              <td className="py-2.5 px-4 text-muted-foreground" style={{ verticalAlign: 'middle' }}>
+                                <div>{group?.name || emp?.department || '—'}</div>
+                                <div className="text-[11px] text-muted-foreground">{emp?.designation || 'Staff'}</div>
+                              </td>
+                              <td className="py-2.5 px-4 text-center tabular-nums" style={{ verticalAlign: 'middle' }}>
+                                <span className="font-semibold">{sheet.presentDays ?? Math.min(26, totalMonthDays)}</span>
+                                <span className="text-muted-foreground"> / {sheet.totalDays ?? totalMonthDays}</span>
+                                {sheet.overtimeHours > 0 && (
+                                  <div className="text-[10px] text-indigo-500 font-medium">+{sheet.overtimeHours}h OT</div>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-4 text-right tabular-nums" style={{ verticalAlign: 'middle' }}>
+                                {formatCurrency(sheet.basicSalary, baseCurrencySymbol)}
+                              </td>
+                              <td className="py-2.5 px-4 text-right tabular-nums text-foreground font-medium" style={{ verticalAlign: 'middle' }}>
+                                {formatCurrency(sheet.allowances, baseCurrencySymbol)}
+                              </td>
+                              <td className="py-2.5 px-4 text-right tabular-nums text-rose-500" style={{ verticalAlign: 'middle' }}>
+                                {sheet.deductions > 0 ? `-${formatCurrency(sheet.deductions, baseCurrencySymbol)}` : '—'}
+                              </td>
+                              <td className="py-2.5 px-4 text-right tabular-nums text-rose-500" style={{ verticalAlign: 'middle' }}>
+                                {(sheet.advanceDeduction + sheet.loanDeduction) > 0 ? (
+                                  `-${formatCurrency(sheet.advanceDeduction + sheet.loanDeduction, baseCurrencySymbol)}`
+                                ) : '—'}
+                              </td>
+                              <td className="py-2.5 px-4 text-right tabular-nums font-bold text-foreground text-sm" style={{ verticalAlign: 'middle' }}>
+                                {formatCurrency(sheet.netSalary, baseCurrencySymbol)}
+                              </td>
+                              <td className="py-2.5 px-4 text-center" style={{ verticalAlign: 'middle' }}>
+                                <span className={cn(
+                                  "text-[11px] font-semibold px-2 py-0.5 rounded-md inline-block",
+                                  sheet.paymentStatus === 'Paid' 
+                                    ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                                    : "bg-amber-500/10 text-amber-600 dark:text-amber-400"
+                                )}>
+                                  {sheet.paymentStatus || 'Pending'}
+                                </span>
+                              </td>
+                              <td className="py-2.5 px-4 text-center tabular-nums" style={{ verticalAlign: 'middle' }}>
+                                {sheet.journalVoucherId ? (
+                                  <span className="text-[11px] font-mono text-indigo-500 font-semibold">
+                                    #{sheet.journalVoucherNo || sheet.journalVoucherId.substring(0, 6)}
+                                  </span>
+                                ) : (
+                                  <span className="text-[11px] text-muted-foreground">Unposted</span>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-4 text-center" style={{ verticalAlign: 'middle' }}>
+                                <div className="flex items-center justify-center gap-1.5">
+                                  <button
+                                    onClick={() => {
+                                      setPayslipData({ ...sheet, employee: emp });
+                                      setIsPayslipModalOpen(true);
+                                    }}
+                                    title="Print / View Payslip"
+                                    className="p-1 text-muted-foreground hover:text-foreground transition-colors hover:bg-muted rounded cursor-pointer"
+                                  >
+                                    <Printer className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    onClick={() => handleDeleteSalarySheetRow(sheet.id, sheet.employeeName)}
+                                    title="Delete this employee salary row"
+                                    className="p-1 text-rose-500 hover:text-rose-600 transition-colors hover:bg-rose-500/10 rounded cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+            {renderSecondaryTabViews()}
+          </div>
+        </div>
+      )}
 
       {/* 3. MODALS */}
 
@@ -3010,12 +3429,13 @@ export function PayrollManagement() {
         <form id="payroll-disbursement-form" onSubmit={handleDisbursementSubmit} className="space-y-4">
           <div>
             <label className="text-xs font-semibold text-muted-foreground block mb-1">Disbursement Date</label>
-            <input
-              type="date"
+            <DateInput
               required
               value={disbursementForm.paymentDate}
-              onChange={e => setDisbursementForm({ ...disbursementForm, paymentDate: e.target.value })}
-              className="w-full px-3 py-2 bg-background border border-border rounded-lg text-xs font-semibold focus:outline-none focus:border-primary tabular-nums"
+              onChange={(val) => setDisbursementForm({ ...disbursementForm, paymentDate: val })}
+              ariaLabel="Disbursement Date"
+              fieldSize="semi-compact"
+              inputClassName="w-full px-3 py-2 bg-background border border-border rounded-lg text-xs font-semibold focus:border-primary tabular-nums h-9"
             />
           </div>
 
@@ -3076,7 +3496,7 @@ export function PayrollManagement() {
                 <div className="text-muted-foreground mt-1">Department: <span className="font-semibold text-foreground">{payslipData.employee?.department || '—'}</span></div>
               </div>
               <div>
-                <div className="text-muted-foreground">Days Worked: <span className="font-bold text-foreground tabular-nums">{payslipData.presentDays ?? 26} / {payslipData.totalDays ?? 30} Days</span></div>
+                <div className="text-muted-foreground">Days Worked: <span className="font-bold text-foreground tabular-nums">{payslipData.presentDays ?? Math.min(26, totalMonthDays)} / {payslipData.totalDays ?? totalMonthDays} Days</span></div>
                 {payslipData.overtimeHours > 0 && (
                   <div className="text-muted-foreground mt-1">Overtime: <span className="font-semibold text-foreground tabular-nums">{payslipData.overtimeHours} Hours</span></div>
                 )}
@@ -3102,7 +3522,14 @@ export function PayrollManagement() {
                   ))}
                   <div className="pt-2 border-t border-border flex justify-between font-bold">
                     <span>Total Gross</span>
-                    <span className="tabular-nums">{formatCurrency(payslipData.basicSalary + payslipData.allowances, baseCurrencySymbol)}</span>
+                    <span className="tabular-nums">
+                      {formatCurrency(
+                        payslipData.type === 'Bonus'
+                          ? Number(payslipData.netSalary || payslipData.allowances || 0)
+                          : (Number(payslipData.basicSalary || 0) + Number(payslipData.allowances || 0)),
+                        baseCurrencySymbol
+                      )}
+                    </span>
                   </div>
                 </div>
               </div>
@@ -3219,12 +3646,13 @@ export function PayrollManagement() {
 
           <div>
             <label className="text-xs font-semibold text-muted-foreground block mb-1">Date</label>
-            <input
-              type="date"
+            <DateInput
               required
               value={advanceForm.date}
-              onChange={e => setAdvanceForm({ ...advanceForm, date: e.target.value })}
-              className="w-full px-3 py-2 bg-background border border-border rounded-lg text-xs font-semibold focus:outline-none focus:border-primary tabular-nums"
+              onChange={(val) => setAdvanceForm({ ...advanceForm, date: val })}
+              ariaLabel="Advance Date"
+              fieldSize="semi-compact"
+              inputClassName="w-full px-3 py-2 bg-background border border-border rounded-lg text-xs font-semibold focus:border-primary tabular-nums h-9"
             />
           </div>
 
@@ -3378,12 +3806,13 @@ export function PayrollManagement() {
             <form id="payroll-increment-form" onSubmit={handleSaveIncrement} className="space-y-4">
               <div>
                 <label className="text-xs font-semibold text-muted-foreground block mb-1">Effective Date</label>
-                <input
-                  type="date"
+                <DateInput
                   required
                   value={incrementForm.effectiveDate}
-                  onChange={e => setIncrementForm({ ...incrementForm, effectiveDate: e.target.value })}
-                  className="w-full px-3 py-2 bg-background border border-border rounded-lg text-xs font-semibold focus:outline-none focus:border-primary tabular-nums"
+                  onChange={(val) => setIncrementForm({ ...incrementForm, effectiveDate: val })}
+                  ariaLabel="Effective Date"
+                  fieldSize="semi-compact"
+                  inputClassName="w-full px-3 py-2 bg-background border border-border rounded-lg text-xs font-semibold focus:border-primary tabular-nums h-9"
                 />
               </div>
 
@@ -3504,12 +3933,13 @@ export function PayrollManagement() {
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                   <div>
                     <label className="text-xs font-semibold text-muted-foreground block mb-1">Joining Date</label>
-                    <input
-                      type="date"
+                    <DateInput
                       required
                       value={serviceStatusForm.joining_date}
-                      onChange={e => setServiceStatusForm({ ...serviceStatusForm, joining_date: e.target.value })}
-                      className="w-full px-3 py-2 bg-background border border-border rounded-lg text-xs font-semibold focus:outline-none focus:border-primary tabular-nums"
+                      onChange={(val) => setServiceStatusForm({ ...serviceStatusForm, joining_date: val })}
+                      ariaLabel="Joining Date"
+                      fieldSize="semi-compact"
+                      inputClassName="w-full px-3 py-2 bg-background border border-border rounded-lg text-xs font-semibold focus:border-primary tabular-nums h-9"
                     />
                   </div>
 
@@ -3529,11 +3959,12 @@ export function PayrollManagement() {
 
                   <div>
                     <label className="text-xs font-semibold text-muted-foreground block mb-1">Resignation / Exit Date</label>
-                    <input
-                      type="date"
+                    <DateInput
                       value={serviceStatusForm.resignation_date}
-                      onChange={e => setServiceStatusForm({ ...serviceStatusForm, resignation_date: e.target.value })}
-                      className="w-full px-3 py-2 bg-background border border-border rounded-lg text-xs font-semibold focus:outline-none focus:border-primary tabular-nums"
+                      onChange={(val) => setServiceStatusForm({ ...serviceStatusForm, resignation_date: val })}
+                      ariaLabel="Resignation / Exit Date"
+                      fieldSize="semi-compact"
+                      inputClassName="w-full px-3 py-2 bg-background border border-border rounded-lg text-xs font-semibold focus:border-primary tabular-nums h-9"
                     />
                   </div>
                 </div>
@@ -3626,6 +4057,62 @@ export function PayrollManagement() {
           </div>
         )}
       </EnterpriseModal>
-    </div>
+
+      <PayrollConfigModal
+        isOpen={isConfigOpen}
+        onClose={() => setIsConfigOpen(false)}
+        config={payrollUiConfig}
+        onSave={handleSavePayrollConfig}
+      />
+
+      <EnterpriseModal
+        isOpen={Boolean(confirmDialog)}
+        onClose={() => !confirming && setConfirmDialog(null)}
+        title={confirmDialog?.title || t('payWb.confirmTitle')}
+        subtitle={confirmDialog?.subtitle}
+        icon={<AlertTriangle className="w-4 h-4 text-rose-500" />}
+        size="md"
+        className="max-w-md"
+        footer={
+          <div className="flex items-center justify-between gap-2 w-full">
+            <span className="text-[11px] text-muted-foreground hidden sm:inline">{t('payWb.enterHint')}</span>
+            <div className="flex items-center gap-2 ml-auto">
+              <button
+                type="button"
+                data-confirm-cancel="true"
+                disabled={confirming}
+                onClick={() => setConfirmDialog(null)}
+                className="px-4 py-2 rounded-lg border border-border text-xs font-semibold text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {t('common.cancel')}
+              </button>
+              <button
+                ref={confirmBtnRef}
+                type="button"
+                disabled={confirming}
+                onClick={async () => {
+                  if (!confirmDialog) return;
+                  setConfirming(true);
+                  try {
+                    await confirmDialog.onConfirm();
+                    setConfirmDialog(null);
+                  } finally {
+                    setConfirming(false);
+                  }
+                }}
+                className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {confirming && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>{t('payWb.confirmButton')}</span>
+              </button>
+            </div>
+          </div>
+        }
+      >
+        <p className="text-xs sm:text-sm text-foreground leading-relaxed">
+          {confirmDialog?.message}
+        </p>
+      </EnterpriseModal>
+    </>
   );
 }

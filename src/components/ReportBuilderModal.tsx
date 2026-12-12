@@ -1,12 +1,15 @@
-import React, { useState, useEffect } from 'react';
-import { 
-  X, Check, MoveUp, MoveDown, Trash2, Plus, Layout, Type, Table, AlignLeft, 
-  AlignCenter, AlignRight, Palette, Eye, EyeOff, FileText, Settings, Download, Printer, Save, RefreshCw
+import React, { useState } from 'react';
+import {
+  Check, MoveUp, MoveDown, Trash2, Layout, Type, AlignLeft,
+  AlignCenter, AlignRight, Palette, Eye, EyeOff, FileText, Download, Printer, Save, RefreshCw
 } from 'lucide-react';
 import { ReportLayoutTemplate, ReportSectionConfig } from '../types';
 import { downloadHtmlAsPDF } from '../utils/exportUtils';
 import { executePrint } from '../utils/printUtils';
 import { useNotification } from '../contexts/NotificationContext';
+import { useLanguage } from '../contexts/LanguageContext';
+import { EnterpriseModal } from './ui/EnterpriseModal';
+import { cn } from '../lib/utils';
 
 const DEFAULT_SECTIONS: ReportSectionConfig[] = [
   {
@@ -206,21 +209,9 @@ export function ReportBuilderModal({ isOpen, onClose, onSave, sampleData }: Repo
   });
 
   const { showNotification } = useNotification();
+  const { t } = useLanguage();
   const [selectedSectionId, setSelectedSectionId] = useState<string>('header');
   const [activeTab, setActiveTab] = useState<'widgets' | 'style' | 'presets'>('widgets');
-
-  useEffect(() => {
-    if (isOpen) {
-      document.body.style.overflow = 'hidden';
-    } else {
-      document.body.style.overflow = '';
-    }
-    return () => {
-      document.body.style.overflow = '';
-    };
-  }, [isOpen]);
-
-  if (!isOpen) return null;
 
   const selectedSection = template.sections.find(s => s.id === selectedSectionId);
 
@@ -270,14 +261,14 @@ export function ReportBuilderModal({ isOpen, onClose, onSave, sampleData }: Repo
     const newSec: ReportSectionConfig = {
       id: newId,
       type: type,
-      title: type === 'custom_text' ? 'Custom Text Block' : type === 'divider' ? 'Divider Line' : 'Custom Block',
+      title: type === 'custom_text' ? t('reportBuilder.sec.customText') : type === 'divider' ? t('reportBuilder.dividerLine') : t('reportBuilder.customBlock'),
       visible: true,
       align: 'left',
       fontSize: 'sm',
       fontFamily: template.fontFamily as any,
       textColor: '#000000',
       marginBottom: 8,
-      customHtml: type === 'custom_text' ? 'Enter your custom notes or terms here...' : ''
+      customHtml: type === 'custom_text' ? t('reportBuilder.defaultCustomNotes') : ''
     };
     setTemplate(prev => ({ ...prev, sections: [...prev.sections, newSec] }));
     setSelectedSectionId(newId);
@@ -288,14 +279,14 @@ export function ReportBuilderModal({ isOpen, onClose, onSave, sampleData }: Repo
   const handleSave = () => {
     localStorage.setItem('tallyflow_custom_report_template', JSON.stringify(template));
     if (onSave) onSave(template);
-    showNotification('Report Layout Template saved successfully!', 'success');
+    showNotification(t('reportBuilder.savedSuccess'), 'success');
     onClose();
   };
 
   // Generate Sample HTML for live preview / print / PDF download
   const generatePreviewHtml = () => {
-    const company = sampleData?.company || { name: 'Sample Organization', address: 'Company Street Address', phone: '', email: '' };
-    const ledgerName = sampleData?.ledgerName || 'Sample Ledger Account';
+    const company = sampleData?.company || { name: t('reportBuilder.sampleOrg'), address: t('reportBuilder.sampleAddress'), phone: '', email: '' };
+    const ledgerName = sampleData?.ledgerName || t('reportBuilder.sampleLedger');
     const period = sampleData?.period || '01-Apr-2026 to 03-Aug-2026';
 
     let htmlSections = '';
@@ -318,23 +309,23 @@ export function ReportBuilderModal({ isOpen, onClose, onSave, sampleData }: Repo
           <div style="${styleString} padding: 10px; border-bottom: 2px solid #000; text-align: center;">
             <h1 style="font-size: 18px; font-weight: bold; margin: 0; text-transform: uppercase;">${company.name}</h1>
             <p style="font-size: 11px; margin: 3px 0; color: #334155;">${company.address}</p>
-            <p style="font-size: 10px; margin: 0; color: #475569;">Email: ${company.email} | Phone: ${company.phone}</p>
+            <p style="font-size: 10px; margin: 0; color: #475569;">${t('reportBuilder.sampleEmailLabel')}: ${company.email} | ${t('reportBuilder.samplePhoneLabel')}: ${company.phone}</p>
           </div>
         `;
       } else if (sec.type === 'title_period') {
         htmlSections += `
           <div style="${styleString} margin-top: 10px; text-align: center;">
-            <h2 style="font-size: 14px; font-weight: bold; margin: 0; text-transform: uppercase; text-decoration: underline;">LEDGER STATEMENT: ${ledgerName}</h2>
-            <p style="font-size: 11px; margin: 4px 0 0 0; color: #475569;">Period: ${period}</p>
+            <h2 style="font-size: 14px; font-weight: bold; margin: 0; text-transform: uppercase; text-decoration: underline;">${t('reportBuilder.sampleStatementTitle', { name: ledgerName })}</h2>
+            <p style="font-size: 11px; margin: 4px 0 0 0; color: #475569;">${t('reportBuilder.samplePeriodLabel', { period })}</p>
           </div>
         `;
       } else if (sec.type === 'summary_cards') {
         htmlSections += `
           <div style="${styleString} display: flex; justify-content: space-between; border: 1px solid #cbd5e1; border-radius: 4px; padding: 8px 12px; margin-top: 10px;">
-            <div><span style="font-size: 10px; color: #64748b;">Opening Balance:</span> <strong style="font-size: 12px;">৳ 25,000.00 Cr</strong></div>
-            <div><span style="font-size: 10px; color: #64748b;">Total Debit:</span> <strong style="font-size: 12px; color: #dc2626;">৳ 15,400.00</strong></div>
-            <div><span style="font-size: 10px; color: #64748b;">Total Credit:</span> <strong style="font-size: 12px; color: #16a34a;">৳ 40,400.00</strong></div>
-            <div><span style="font-size: 10px; color: #64748b;">Closing Balance:</span> <strong style="font-size: 12px; color: #2563eb;">৳ 50,000.00 Cr</strong></div>
+            <div><span style="font-size: 10px; color: #64748b;">${t('reportBuilder.sampleOpeningBalance')}</span> <strong style="font-size: 12px;">৳ 25,000.00 Cr</strong></div>
+            <div><span style="font-size: 10px; color: #64748b;">${t('reportBuilder.sampleTotalDebit')}</span> <strong style="font-size: 12px; color: #dc2626;">৳ 15,400.00</strong></div>
+            <div><span style="font-size: 10px; color: #64748b;">${t('reportBuilder.sampleTotalCredit')}</span> <strong style="font-size: 12px; color: #16a34a;">৳ 40,400.00</strong></div>
+            <div><span style="font-size: 10px; color: #64748b;">${t('reportBuilder.sampleClosingBalance')}</span> <strong style="font-size: 12px; color: #2563eb;">৳ 50,000.00 Cr</strong></div>
           </div>
         `;
       } else if (sec.type === 'data_table') {
@@ -349,39 +340,39 @@ export function ReportBuilderModal({ isOpen, onClose, onSave, sampleData }: Repo
             <table class="report-builder-table" style="width: 100%; border-collapse: collapse; font-size: 11px;">
               <thead>
                 <tr style="background-color: ${sec.tableHeaderBg || '#f1f5f9'}; color: ${sec.tableHeaderTextColor || '#000'}; border-top: 1px solid #000; border-bottom: 1px solid #000;">
-                  ${cols.date ? `<th style="padding: 6px; text-align: left; border: 1px solid ${sec.tableBorderColor || '#cbd5e1'};">${titles.date || 'Date'}</th>` : ''}
-                  ${cols.v_type ? `<th style="padding: 6px; text-align: left; border: 1px solid ${sec.tableBorderColor || '#cbd5e1'};">${titles.v_type || 'Vch Type'}</th>` : ''}
-                  ${cols.v_no ? `<th style="padding: 6px; text-align: left; border: 1px solid ${sec.tableBorderColor || '#cbd5e1'};">${titles.v_no || 'Vch No'}</th>` : ''}
-                  ${cols.particulars ? `<th style="padding: 6px; text-align: left; border: 1px solid ${sec.tableBorderColor || '#cbd5e1'};">${titles.particulars || 'Particulars'}</th>` : ''}
-                  ${cols.debit ? `<th style="padding: 6px; text-align: right; border: 1px solid ${sec.tableBorderColor || '#cbd5e1'};">${titles.debit || 'Debit'}</th>` : ''}
-                  ${cols.credit ? `<th style="padding: 6px; text-align: right; border: 1px solid ${sec.tableBorderColor || '#cbd5e1'};">${titles.credit || 'Credit'}</th>` : ''}
-                  ${cols.balance ? `<th style="padding: 6px; text-align: right; border: 1px solid ${sec.tableBorderColor || '#cbd5e1'};">${titles.balance || 'Balance'}</th>` : ''}
+                  ${cols.date ? `<th style="padding: 6px; text-align: left; border: 1px solid ${sec.tableBorderColor || '#cbd5e1'};">${titles.date || t('reportBuilder.sampleColDate')}</th>` : ''}
+                  ${cols.v_type ? `<th style="padding: 6px; text-align: left; border: 1px solid ${sec.tableBorderColor || '#cbd5e1'};">${titles.v_type || t('reportBuilder.sampleColVchType')}</th>` : ''}
+                  ${cols.v_no ? `<th style="padding: 6px; text-align: left; border: 1px solid ${sec.tableBorderColor || '#cbd5e1'};">${titles.v_no || t('reportBuilder.sampleColVchNo')}</th>` : ''}
+                  ${cols.particulars ? `<th style="padding: 6px; text-align: left; border: 1px solid ${sec.tableBorderColor || '#cbd5e1'};">${titles.particulars || t('reportBuilder.sampleColParticulars')}</th>` : ''}
+                  ${cols.debit ? `<th style="padding: 6px; text-align: right; border: 1px solid ${sec.tableBorderColor || '#cbd5e1'};">${titles.debit || t('reportBuilder.sampleColDebit')}</th>` : ''}
+                  ${cols.credit ? `<th style="padding: 6px; text-align: right; border: 1px solid ${sec.tableBorderColor || '#cbd5e1'};">${titles.credit || t('reportBuilder.sampleColCredit')}</th>` : ''}
+                  ${cols.balance ? `<th style="padding: 6px; text-align: right; border: 1px solid ${sec.tableBorderColor || '#cbd5e1'};">${titles.balance || t('reportBuilder.sampleColBalance')}</th>` : ''}
                 </tr>
               </thead>
               <tbody>
                 <tr style="background-color: #ffffff;">
                   ${cols.date ? `<td style="padding: 5px; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">01-Apr-2026</td>` : ''}
-                  ${cols.v_type ? `<td style="padding: 5px; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">Opening</td>` : ''}
+                  ${cols.v_type ? `<td style="padding: 5px; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">${t('reportBuilder.sampleOpeningType')}</td>` : ''}
                   ${cols.v_no ? `<td style="padding: 5px; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">-</td>` : ''}
-                  ${cols.particulars ? `<td style="padding: 5px; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">Opening Balance</td>` : ''}
+                  ${cols.particulars ? `<td style="padding: 5px; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">${t('reportBuilder.sampleOpeningParticular')}</td>` : ''}
                   ${cols.debit ? `<td style="padding: 5px; text-align: right; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">-</td>` : ''}
                   ${cols.credit ? `<td style="padding: 5px; text-align: right; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">-</td>` : ''}
                   ${cols.balance ? `<td style="padding: 5px; text-align: right; font-weight: bold; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">25,000.00 Cr</td>` : ''}
                 </tr>
                 <tr style="background-color: ${sec.zebraStriping ? '#f8fafc' : '#ffffff'};">
                   ${cols.date ? `<td style="padding: 5px; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">10-Apr-2026</td>` : ''}
-                  ${cols.v_type ? `<td style="padding: 5px; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">Sales</td>` : ''}
+                  ${cols.v_type ? `<td style="padding: 5px; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">${t('reportBuilder.sampleSalesType')}</td>` : ''}
                   ${cols.v_no ? `<td style="padding: 5px; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">SAL-1024</td>` : ''}
-                  ${cols.particulars ? `<td style="padding: 5px; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">To Goods Sales (Inv #1024)<br/><small style="color:#64748b;">5 Pcs Premium Cotton Shirt @ 3,080.00</small></td>` : ''}
+                  ${cols.particulars ? `<td style="padding: 5px; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">${t('reportBuilder.sampleSalesParticular')}<br/><small style="color:#64748b;">${t('reportBuilder.sampleSalesSubtext')}</small></td>` : ''}
                   ${cols.debit ? `<td style="padding: 5px; text-align: right; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">15,400.00</td>` : ''}
                   ${cols.credit ? `<td style="padding: 5px; text-align: right; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">-</td>` : ''}
                   ${cols.balance ? `<td style="padding: 5px; text-align: right; font-weight: bold; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">9,600.00 Cr</td>` : ''}
                 </tr>
                 <tr style="background-color: #ffffff;">
                   ${cols.date ? `<td style="padding: 5px; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">15-Apr-2026</td>` : ''}
-                  ${cols.v_type ? `<td style="padding: 5px; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">Receipt</td>` : ''}
+                  ${cols.v_type ? `<td style="padding: 5px; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">${t('reportBuilder.sampleReceiptType')}</td>` : ''}
                   ${cols.v_no ? `<td style="padding: 5px; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">RCT-0588</td>` : ''}
-                  ${cols.particulars ? `<td style="padding: 5px; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">By Cash Account</td>` : ''}
+                  ${cols.particulars ? `<td style="padding: 5px; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">${t('reportBuilder.sampleReceiptParticular')}</td>` : ''}
                   ${cols.debit ? `<td style="padding: 5px; text-align: right; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">-</td>` : ''}
                   ${cols.credit ? `<td style="padding: 5px; text-align: right; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">40,400.00</td>` : ''}
                   ${cols.balance ? `<td style="padding: 5px; text-align: right; font-weight: bold; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">50,000.00 Cr</td>` : ''}
@@ -389,7 +380,7 @@ export function ReportBuilderModal({ isOpen, onClose, onSave, sampleData }: Repo
               </tbody>
               <tfoot>
                 <tr style="background-color: #f1f5f9; font-weight: bold; border-top: 2px solid #000; border-bottom: 2px solid #000;">
-                  <td colspan="${(cols.date?1:0)+(cols.v_type?1:0)+(cols.v_no?1:0)+(cols.particulars?1:0)}" style="padding: 6px; text-align: right;">Total Transactions:</td>
+                  <td colspan="${(cols.date?1:0)+(cols.v_type?1:0)+(cols.v_no?1:0)+(cols.particulars?1:0)}" style="padding: 6px; text-align: right;">${t('reportBuilder.sampleTotalTransactions')}</td>
                   ${cols.debit ? `<td style="padding: 6px; text-align: right;">৳ 15,400.00</td>` : ''}
                   ${cols.credit ? `<td style="padding: 6px; text-align: right;">৳ 40,400.00</td>` : ''}
                   ${cols.balance ? `<td style="padding: 6px; text-align: right;">৳ 50,000.00 Cr</td>` : ''}
@@ -407,15 +398,15 @@ export function ReportBuilderModal({ isOpen, onClose, onSave, sampleData }: Repo
       } else if (sec.type === 'signatures') {
         htmlSections += `
           <div style="${styleString} margin-top: 35px; display: flex; justify-content: space-between; font-size: 11px;">
-            <div style="text-align: center; width: 180px; border-top: 1px solid #000; padding-top: 4px;">Prepared By</div>
-            <div style="text-align: center; width: 180px; border-top: 1px solid #000; padding-top: 4px;">Verified By Accountant</div>
-            <div style="text-align: center; width: 180px; border-top: 1px solid #000; padding-top: 4px;">Authorized Signatory & Seal</div>
+            <div style="text-align: center; width: 180px; border-top: 1px solid #000; padding-top: 4px;">${t('reportBuilder.sigPreparedBy')}</div>
+            <div style="text-align: center; width: 180px; border-top: 1px solid #000; padding-top: 4px;">${t('reportBuilder.sigVerifiedAccountant')}</div>
+            <div style="text-align: center; width: 180px; border-top: 1px solid #000; padding-top: 4px;">${t('reportBuilder.sigAuthorizedSeal')}</div>
           </div>
         `;
       } else if (sec.type === 'footer') {
         htmlSections += `
           <div style="${styleString} margin-top: 20px; text-align: center; font-size: 10px; color: #64748b; border-top: 1px solid #e2e8f0; padding-top: 6px;">
-            Generated by TallyFlow ERP | Official Report Statement
+            ${t('reportBuilder.sampleFooterText')}
           </div>
         `;
       } else if (sec.type === 'divider') {
@@ -430,7 +421,7 @@ export function ReportBuilderModal({ isOpen, onClose, onSave, sampleData }: Repo
       <html>
       <head>
         <meta charset="utf-8">
-        <title>Report Custom Template Preview</title>
+        <title>${t('reportBuilder.samplePreviewTitle')}</title>
         <style>
           @page { size: A4 portrait; margin: 10mm; }
           body { font-family: ${template.fontFamily === 'Courier' ? 'monospace' : template.fontFamily === 'Times-Roman' ? 'serif' : 'sans-serif'}; background: #ffffff; color: #000000; padding: 15px; margin: 0; }
@@ -455,25 +446,35 @@ export function ReportBuilderModal({ isOpen, onClose, onSave, sampleData }: Repo
     executePrint(html);
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-slate-950/80 backdrop-blur-md">
-      {/* Top Header Bar */}
-      <div className="flex items-center justify-between px-6 py-3 bg-slate-900 border-b border-slate-800 text-white shrink-0">
-        <div className="flex items-center gap-3">
-          <div className="p-2 bg-blue-600 rounded-lg text-white">
-            <Layout className="w-5 h-5" />
-          </div>
-          <div>
-            <h1 className="text-sm font-bold tracking-wide uppercase">Elementor Report Designer & Layout Customizer</h1>
-            <p className="text-xs text-slate-400">Drag & drop sections, customize table columns, fonts, borders, alignments & styles in real-time</p>
-          </div>
-        </div>
+  const getSectionLabel = (sec: ReportSectionConfig) => {
+    if (sec.id === 'header') return t('reportBuilder.sec.header');
+    if (sec.id === 'title_period') return t('reportBuilder.sec.titlePeriod');
+    if (sec.id === 'summary_cards') return t('reportBuilder.sec.summaryCards');
+    if (sec.id === 'data_table') return t('reportBuilder.sec.dataTable');
+    if (sec.id === 'custom_text') return t('reportBuilder.sec.customText');
+    if (sec.id === 'signatures') return t('reportBuilder.sec.signatures');
+    if (sec.id === 'footer') return t('reportBuilder.sec.footer');
+    if (sec.type === 'custom_text') return t('reportBuilder.customTextBlock');
+    if (sec.type === 'divider') return t('reportBuilder.dividerLine');
+    return sec.title;
+  };
 
-        <div className="flex items-center gap-3">
+  return (
+    <EnterpriseModal
+      isOpen={isOpen}
+      onClose={onClose}
+      size="full"
+      className="max-w-[96vw] h-[94vh]"
+      bodyClassName="p-0 flex flex-col min-h-0 overflow-hidden"
+      title={t('reportBuilder.title')}
+      subtitle={t('reportBuilder.subtitle')}
+      icon={<Layout className="w-4 h-4 text-primary" />}
+      headerExtra={
+        <div className="hidden lg:flex items-center gap-2">
           {/* Preset Selector */}
-          <div className="flex items-center gap-2 bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs">
-            <Palette className="w-3.5 h-3.5 text-blue-400" />
-            <span className="text-slate-400 font-medium">Preset:</span>
+          <div className="flex items-center gap-1.5 bg-muted/60 border border-border rounded-lg px-2.5 py-1.5 text-xs">
+            <Palette className="w-3.5 h-3.5 text-primary shrink-0" />
+            <span className="text-muted-foreground font-semibold">{t('reportBuilder.preset')}:</span>
             <select
               value={template.id}
               onChange={(e) => {
@@ -482,78 +483,141 @@ export function ReportBuilderModal({ isOpen, onClose, onSave, sampleData }: Repo
                   setTemplate(PRESET_TEMPLATES[presetKey]);
                 }
               }}
-              className="bg-transparent text-white font-bold outline-none cursor-pointer"
+              className="bg-transparent text-foreground font-bold outline-none cursor-pointer"
             >
-              <option value="tally_classic" className="bg-slate-900">Tally Classic (Monospace)</option>
-              <option value="modern_minimal" className="bg-slate-900">Modern Minimalist (Clean)</option>
-              <option value="corporate_formal" className="bg-slate-900">Corporate Formal (Audit)</option>
+              <option value="tally_classic" className="bg-card">{t('reportBuilder.presetTallyClassic')}</option>
+              <option value="modern_minimal" className="bg-card">{t('reportBuilder.presetModernMinimal')}</option>
+              <option value="corporate_formal" className="bg-card">{t('reportBuilder.presetCorporateFormal')}</option>
             </select>
           </div>
 
           <button
+            type="button"
             onClick={() => setTemplate(PRESET_TEMPLATES.tally_classic)}
-            className="px-3 py-1.5 text-xs text-slate-300 hover:text-white border border-slate-700 hover:border-slate-500 rounded-lg transition-all flex items-center gap-1.5"
-            title="Reset to default layout"
+            className="px-2.5 py-1.5 text-xs font-semibold text-foreground bg-card hover:bg-muted border border-border rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer"
+            title={t('reportBuilder.resetTitle')}
           >
-            <RefreshCw className="w-3.5 h-3.5" /> Reset
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>{t('reportBuilder.reset')}</span>
           </button>
 
           <button
+            type="button"
             onClick={handleTestPrint}
-            className="px-3 py-1.5 text-xs bg-slate-800 text-slate-200 hover:bg-slate-700 border border-slate-700 rounded-lg transition-all flex items-center gap-1.5 font-bold"
+            className="px-2.5 py-1.5 text-xs font-semibold text-foreground bg-card hover:bg-muted border border-border rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer"
           >
-            <Printer className="w-3.5 h-3.5 text-blue-400" /> Print Test
+            <Printer className="w-3.5 h-3.5 text-primary" />
+            <span>{t('reportBuilder.printTest')}</span>
           </button>
 
           <button
+            type="button"
             onClick={handleTestDownloadPDF}
-            className="px-3 py-1.5 text-xs bg-slate-800 text-slate-200 hover:bg-slate-700 border border-slate-700 rounded-lg transition-all flex items-center gap-1.5 font-bold"
+            className="px-2.5 py-1.5 text-xs font-semibold text-foreground bg-card hover:bg-muted border border-border rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer"
           >
-            <Download className="w-3.5 h-3.5 text-emerald-400" /> Download PDF
+            <Download className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+            <span>{t('reportBuilder.downloadPdf')}</span>
           </button>
 
           <button
+            type="button"
             onClick={handleSave}
-            className="px-4 py-1.5 text-xs bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg transition-all flex items-center gap-1.5 font-bold shadow-lg shadow-emerald-900/30"
+            className="px-3.5 py-1.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg transition-colors flex items-center gap-1.5 font-bold shadow-xs cursor-pointer"
           >
-            <Save className="w-4 h-4" /> Save & Apply Template
-          </button>
-
-          <button
-            onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-full transition-all"
-          >
-            <X className="w-5 h-5" />
+            <Save className="w-3.5 h-3.5" />
+            <span>{t('reportBuilder.saveApply')}</span>
           </button>
         </div>
-      </div>
-
-      {/* Main Builder Body: Left Sidebar + Center Paper Canvas */}
-      <div className="flex-1 flex overflow-hidden">
-        {/* Left Sidebar Inspector */}
-        <div className="w-96 bg-slate-900 border-r border-slate-800 flex flex-col shrink-0">
-          {/* Navigation Tabs */}
-          <div className="flex border-b border-slate-800">
+      }
+      footer={
+        <div className="flex flex-wrap items-center justify-between gap-3 w-full">
+          <span className="text-[11px] text-muted-foreground">
+            {t('reportBuilder.a4PreviewBadge')}
+          </span>
+          <div className="flex flex-wrap items-center gap-2 lg:hidden">
             <button
-              onClick={() => setActiveTab('widgets')}
-              className={`flex-1 py-2.5 text-xs font-bold uppercase tracking-wider text-center border-b-2 transition-all ${activeTab === 'widgets' ? 'border-blue-500 text-blue-400 bg-slate-800/50' : 'border-transparent text-slate-400 hover:text-white'}`}
+              type="button"
+              onClick={() => setTemplate(PRESET_TEMPLATES.tally_classic)}
+              className="px-2.5 py-1.5 text-xs font-semibold border border-border rounded-lg bg-card hover:bg-muted cursor-pointer inline-flex items-center gap-1"
             >
-              Widgets & Structure
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>{t('reportBuilder.reset')}</span>
             </button>
             <button
-              onClick={() => setActiveTab('style')}
-              className={`flex-1 py-2.5 text-xs font-bold uppercase tracking-wider text-center border-b-2 transition-all ${activeTab === 'style' ? 'border-blue-500 text-blue-400 bg-slate-800/50' : 'border-transparent text-slate-400 hover:text-white'}`}
+              type="button"
+              onClick={handleTestPrint}
+              className="px-2.5 py-1.5 text-xs font-semibold border border-border rounded-lg bg-card hover:bg-muted cursor-pointer inline-flex items-center gap-1"
             >
-              Style Inspector
+              <Printer className="w-3.5 h-3.5" />
+              <span>{t('reportBuilder.printTest')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleTestDownloadPDF}
+              className="px-2.5 py-1.5 text-xs font-semibold border border-border rounded-lg bg-card hover:bg-muted cursor-pointer inline-flex items-center gap-1"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>{t('reportBuilder.downloadPdf')}</span>
+            </button>
+          </div>
+          <div className="flex items-center gap-2 ml-auto">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-1.5 text-xs font-semibold border border-border rounded-lg bg-card hover:bg-muted text-foreground cursor-pointer"
+            >
+              {t('common.close')}
+            </button>
+            <button
+              type="button"
+              onClick={handleSave}
+              className="lg:hidden px-4 py-1.5 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg cursor-pointer inline-flex items-center gap-1.5"
+            >
+              <Check className="w-3.5 h-3.5" />
+              <span>{t('reportBuilder.saveApply')}</span>
+            </button>
+          </div>
+        </div>
+      }
+    >
+      {/* Main Builder Body: Left Sidebar + Center Paper Canvas */}
+      <div className="flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden">
+        {/* Left Sidebar Inspector */}
+        <div className="w-full md:w-96 bg-card border-b md:border-b-0 md:border-r border-border flex flex-col shrink-0 max-h-[45vh] md:max-h-none">
+          {/* Navigation Tabs */}
+          <div className="flex border-b border-border bg-muted/30 shrink-0">
+            <button
+              type="button"
+              onClick={() => setActiveTab('widgets')}
+              className={cn(
+                'flex-1 py-2.5 text-[11px] font-bold uppercase tracking-wider text-center border-b-2 transition-all cursor-pointer',
+                activeTab === 'widgets'
+                  ? 'border-primary text-primary bg-card'
+                  : 'border-transparent text-muted-foreground hover:text-foreground'
+              )}
+            >
+              {t('reportBuilder.tabWidgets')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('style')}
+              className={cn(
+                'flex-1 py-2.5 text-[11px] font-bold uppercase tracking-wider text-center border-b-2 transition-all cursor-pointer',
+                activeTab === 'style'
+                  ? 'border-primary text-primary bg-card'
+                  : 'border-transparent text-muted-foreground hover:text-foreground'
+              )}
+            >
+              {t('reportBuilder.tabStyle')}
             </button>
           </div>
 
           {/* Tab Content */}
-          <div className="flex-1 overflow-y-auto p-4 space-y-4 no-scrollbar text-white">
+          <div className="flex-1 overflow-y-auto p-4 space-y-4 no-scrollbar">
             {activeTab === 'widgets' && (
               <div className="space-y-4">
-                <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                  Active Sections ({template.sections.length})
+                <div className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
+                  {t('reportBuilder.activeSections', { count: template.sections.length })}
                 </div>
 
                 {/* Sections List */}
@@ -567,48 +631,63 @@ export function ReportBuilderModal({ isOpen, onClose, onSave, sampleData }: Repo
                           setSelectedSectionId(sec.id);
                           setActiveTab('style');
                         }}
-                        className={`p-3 rounded-lg border transition-all cursor-pointer flex items-center justify-between ${
-                          isSelected ? 'bg-blue-950/60 border-blue-500 text-white shadow-md' : 'bg-slate-800/60 border-slate-700/80 text-slate-300 hover:bg-slate-800'
-                        }`}
+                        className={cn(
+                          'p-2.5 rounded-xl border transition-all cursor-pointer flex items-center justify-between gap-2',
+                          isSelected
+                            ? 'bg-primary/10 border-primary text-foreground shadow-xs'
+                            : 'bg-muted/30 border-border text-foreground hover:bg-muted/60'
+                        )}
                       >
-                        <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="flex items-center gap-2 min-w-0">
                           <button
+                            type="button"
                             onClick={(e) => {
                               e.stopPropagation();
                               toggleVisibility(sec.id);
                             }}
-                            className={`p-1 rounded hover:bg-slate-700 ${sec.visible ? 'text-blue-400' : 'text-slate-500'}`}
-                            title={sec.visible ? 'Visible' : 'Hidden'}
+                            className={cn(
+                              'p-1 rounded hover:bg-muted cursor-pointer',
+                              sec.visible ? 'text-primary' : 'text-muted-foreground'
+                            )}
+                            title={sec.visible ? t('reportBuilder.visible') : t('reportBuilder.hidden')}
                           >
                             {sec.visible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
                           </button>
 
-                          <span className={`text-xs font-semibold truncate ${!sec.visible && 'line-through opacity-50'}`}>
-                            {sec.title}
+                          <span
+                            className={cn(
+                              'text-xs font-semibold truncate',
+                              !sec.visible && 'line-through opacity-50'
+                            )}
+                          >
+                            {getSectionLabel(sec)}
                           </span>
                         </div>
 
                         <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
                           <button
+                            type="button"
                             disabled={index === 0}
                             onClick={() => moveSection(index, 'up')}
-                            className="p-1 hover:bg-slate-700 text-slate-400 hover:text-white rounded disabled:opacity-30"
-                            title="Move Up"
+                            className="p-1 hover:bg-muted text-muted-foreground hover:text-foreground rounded disabled:opacity-30 cursor-pointer"
+                            title={t('reportBuilder.moveUp')}
                           >
                             <MoveUp className="w-3 h-3" />
                           </button>
                           <button
+                            type="button"
                             disabled={index === template.sections.length - 1}
                             onClick={() => moveSection(index, 'down')}
-                            className="p-1 hover:bg-slate-700 text-slate-400 hover:text-white rounded disabled:opacity-30"
-                            title="Move Down"
+                            className="p-1 hover:bg-muted text-muted-foreground hover:text-foreground rounded disabled:opacity-30 cursor-pointer"
+                            title={t('reportBuilder.moveDown')}
                           >
                             <MoveDown className="w-3 h-3" />
                           </button>
                           <button
+                            type="button"
                             onClick={() => deleteSection(sec.id)}
-                            className="p-1 hover:bg-red-950 text-slate-400 hover:text-red-400 rounded transition-colors"
-                            title="Delete Section"
+                            className="p-1 hover:bg-rose-500/15 text-muted-foreground hover:text-rose-600 rounded transition-colors cursor-pointer"
+                            title={t('reportBuilder.deleteSection')}
                           >
                             <Trash2 className="w-3 h-3" />
                           </button>
@@ -619,22 +698,26 @@ export function ReportBuilderModal({ isOpen, onClose, onSave, sampleData }: Repo
                 </div>
 
                 {/* Add New Widget Buttons */}
-                <div className="pt-3 border-t border-slate-800">
-                  <div className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">
-                    + Add New Block
+                <div className="pt-3 border-t border-border">
+                  <div className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider mb-2">
+                    {t('reportBuilder.addNewBlock')}
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <button
+                      type="button"
                       onClick={() => addSection('custom_text')}
-                      className="p-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg text-xs font-medium text-slate-200 flex items-center justify-center gap-1.5 transition-all"
+                      className="p-2 bg-muted/40 hover:bg-muted border border-border rounded-lg text-xs font-medium text-foreground flex items-center justify-center gap-1.5 transition-all cursor-pointer"
                     >
-                      <Type className="w-3.5 h-3.5 text-emerald-400" /> Custom Notes
+                      <Type className="w-3.5 h-3.5 text-emerald-500" />
+                      <span>{t('reportBuilder.customNotes')}</span>
                     </button>
                     <button
+                      type="button"
                       onClick={() => addSection('divider')}
-                      className="p-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg text-xs font-medium text-slate-200 flex items-center justify-center gap-1.5 transition-all"
+                      className="p-2 bg-muted/40 hover:bg-muted border border-border rounded-lg text-xs font-medium text-foreground flex items-center justify-center gap-1.5 transition-all cursor-pointer"
                     >
-                      <FileText className="w-3.5 h-3.5 text-blue-400" /> Divider Line
+                      <FileText className="w-3.5 h-3.5 text-primary" />
+                      <span>{t('reportBuilder.dividerLine')}</span>
                     </button>
                   </div>
                 </div>
@@ -642,52 +725,70 @@ export function ReportBuilderModal({ isOpen, onClose, onSave, sampleData }: Repo
             )}
 
             {activeTab === 'style' && (
-              <div className="space-y-5">
+              <div className="space-y-4">
                 {selectedSection ? (
                   <>
-                    <div className="pb-2 border-b border-slate-800 flex items-center justify-between">
-                      <span className="text-xs font-bold text-blue-400 uppercase tracking-wider">
-                        Inspector: {selectedSection.title}
+                    <div className="pb-2 border-b border-border flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-primary uppercase tracking-wider truncate">
+                        {t('reportBuilder.inspectorTitle', { title: getSectionLabel(selectedSection) })}
                       </span>
-                      <span className="text-[10px] bg-slate-800 px-2 py-0.5 rounded text-slate-400 font-mono">
+                      <span className="text-[10px] bg-muted px-2 py-0.5 rounded text-muted-foreground font-mono shrink-0">
                         {selectedSection.type}
                       </span>
                     </div>
 
                     {/* Font Family */}
                     <div className="space-y-1.5">
-                      <label className="text-xs font-medium text-slate-300">Font Family</label>
+                      <label className="text-xs font-semibold text-foreground">{t('reportBuilder.fontFamily')}</label>
                       <select
                         value={selectedSection.fontFamily || template.fontFamily}
                         onChange={(e) => updateSection(selectedSection.id, 'fontFamily', e.target.value)}
-                        className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white outline-none focus:border-blue-500"
+                        className="w-full bg-background border border-border rounded-lg px-3 py-1.5 text-xs text-foreground outline-none focus:border-primary cursor-pointer"
                       >
-                        <option value="Courier">Courier (Monospace - Tally Look)</option>
-                        <option value="Helvetica">Helvetica (Clean Sans-Serif)</option>
-                        <option value="Inter">Inter (Modern Clean)</option>
-                        <option value="Times-Roman">Times Roman (Serif)</option>
+                        <option value="Courier">{t('reportBuilder.fontCourier')}</option>
+                        <option value="Helvetica">{t('reportBuilder.fontHelvetica')}</option>
+                        <option value="Inter">{t('reportBuilder.fontInter')}</option>
+                        <option value="Times-Roman">{t('reportBuilder.fontTimes')}</option>
                       </select>
                     </div>
 
                     {/* Text Alignment */}
                     <div className="space-y-1.5">
-                      <label className="text-xs font-medium text-slate-300">Text Alignment</label>
-                      <div className="flex bg-slate-800 border border-slate-700 rounded-lg p-1 gap-1">
+                      <label className="text-xs font-semibold text-foreground">{t('reportBuilder.textAlignment')}</label>
+                      <div className="flex bg-muted/50 border border-border rounded-lg p-1 gap-1">
                         <button
+                          type="button"
                           onClick={() => updateSection(selectedSection.id, 'align', 'left')}
-                          className={`flex-1 py-1 rounded flex justify-center ${selectedSection.align === 'left' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'}`}
+                          className={cn(
+                            'flex-1 py-1.5 rounded flex justify-center cursor-pointer transition-colors',
+                            selectedSection.align === 'left'
+                              ? 'bg-primary text-primary-foreground'
+                              : 'text-muted-foreground hover:text-foreground'
+                          )}
                         >
                           <AlignLeft className="w-3.5 h-3.5" />
                         </button>
                         <button
+                          type="button"
                           onClick={() => updateSection(selectedSection.id, 'align', 'center')}
-                          className={`flex-1 py-1 rounded flex justify-center ${selectedSection.align === 'center' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'}`}
+                          className={cn(
+                            'flex-1 py-1.5 rounded flex justify-center cursor-pointer transition-colors',
+                            selectedSection.align === 'center'
+                              ? 'bg-primary text-primary-foreground'
+                              : 'text-muted-foreground hover:text-foreground'
+                          )}
                         >
                           <AlignCenter className="w-3.5 h-3.5" />
                         </button>
                         <button
+                          type="button"
                           onClick={() => updateSection(selectedSection.id, 'align', 'right')}
-                          className={`flex-1 py-1 rounded flex justify-center ${selectedSection.align === 'right' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'}`}
+                          className={cn(
+                            'flex-1 py-1.5 rounded flex justify-center cursor-pointer transition-colors',
+                            selectedSection.align === 'right'
+                              ? 'bg-primary text-primary-foreground'
+                              : 'text-muted-foreground hover:text-foreground'
+                          )}
                         >
                           <AlignRight className="w-3.5 h-3.5" />
                         </button>
@@ -696,74 +797,86 @@ export function ReportBuilderModal({ isOpen, onClose, onSave, sampleData }: Repo
 
                     {/* Border Style */}
                     <div className="space-y-1.5">
-                      <label className="text-xs font-medium text-slate-300">Border Style</label>
+                      <label className="text-xs font-semibold text-foreground">{t('reportBuilder.borderStyle')}</label>
                       <select
                         value={selectedSection.borderStyle || 'none'}
                         onChange={(e) => updateSection(selectedSection.id, 'borderStyle', e.target.value)}
-                        className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white outline-none focus:border-blue-500"
+                        className="w-full bg-background border border-border rounded-lg px-3 py-1.5 text-xs text-foreground outline-none focus:border-primary cursor-pointer"
                       >
-                        <option value="none">None</option>
-                        <option value="solid">Solid Line</option>
-                        <option value="double">Double Line</option>
-                        <option value="dashed">Dashed Line</option>
+                        <option value="none">{t('reportBuilder.borderNone')}</option>
+                        <option value="solid">{t('reportBuilder.borderSolid')}</option>
+                        <option value="double">{t('reportBuilder.borderDouble')}</option>
+                        <option value="dashed">{t('reportBuilder.borderDashed')}</option>
                       </select>
                     </div>
 
                     {/* Custom Text Content */}
                     {selectedSection.type === 'custom_text' && (
                       <div className="space-y-1.5">
-                        <label className="text-xs font-medium text-slate-300">Custom Text / Terms</label>
+                        <label className="text-xs font-semibold text-foreground">{t('reportBuilder.customTextLabel')}</label>
                         <textarea
                           value={selectedSection.customHtml || ''}
                           onChange={(e) => updateSection(selectedSection.id, 'customHtml', e.target.value)}
                           rows={3}
-                          className="w-full bg-slate-800 border border-slate-700 rounded-lg p-2 text-xs text-white outline-none focus:border-blue-500"
+                          className="w-full bg-background border border-border rounded-lg p-2.5 text-xs text-foreground outline-none focus:border-primary"
                         />
                       </div>
                     )}
 
-                    {/* Table Columns Customizer */}
+                    {/* Table Columns Customizer (Workbench Table) */}
                     {selectedSection.type === 'data_table' && (
-                      <div className="space-y-3 pt-3 border-t border-slate-800">
-                        <div className="text-xs font-bold text-blue-400 uppercase tracking-wider">
-                          Table Columns Visibility
+                      <div className="space-y-3 pt-3 border-t border-border">
+                        <div className="text-[11px] font-bold text-primary uppercase tracking-wider">
+                          {t('reportBuilder.tableColsTitle')}
                         </div>
 
-                        <div className="space-y-1.5">
-                          {Object.entries(selectedSection.visibleColumns || {}).map(([colKey, isVis]) => (
-                            <label key={colKey} className="flex items-center justify-between p-2 bg-slate-800/80 rounded border border-slate-700 text-xs cursor-pointer">
-                              <span className="capitalize text-slate-200">
-                                {selectedSection.columnTitles?.[colKey] || colKey}
-                              </span>
-                              <input
-                                type="checkbox"
-                                checked={isVis}
-                                onChange={(e) => {
-                                  const updated = { ...selectedSection.visibleColumns, [colKey]: e.target.checked };
-                                  updateSection(selectedSection.id, 'visibleColumns', updated);
-                                }}
-                                className="w-4 h-4 rounded text-blue-600 accent-blue-600"
-                              />
-                            </label>
-                          ))}
+                        <div className="border border-border rounded-xl overflow-hidden bg-background">
+                          <table className="w-full text-left border-collapse text-xs">
+                            <thead className="sticky top-0 bg-muted/70 border-b border-border text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                              <tr>
+                                <th className="py-1.5 px-3">{t('reportBuilder.colColumnName')}</th>
+                                <th className="py-1.5 px-3 text-right w-20">{t('reportBuilder.colVisible')}</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-border/70">
+                              {Object.entries(selectedSection.visibleColumns || {}).map(([colKey, isVis]) => (
+                                <tr key={colKey} className="hover:bg-muted/40 transition-colors">
+                                  <td className="py-1.5 px-3 capitalize font-medium text-foreground">
+                                    {selectedSection.columnTitles?.[colKey] || colKey}
+                                  </td>
+                                  <td className="py-1.5 px-3 text-right">
+                                    <input
+                                      type="checkbox"
+                                      checked={isVis}
+                                      onChange={(e) => {
+                                        const updated = { ...selectedSection.visibleColumns, [colKey]: e.target.checked };
+                                        updateSection(selectedSection.id, 'visibleColumns', updated);
+                                      }}
+                                      className="w-4 h-4 rounded accent-primary cursor-pointer"
+                                    />
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
                         </div>
 
                         {/* Zebra Striping Toggle */}
-                        <label className="flex items-center justify-between p-2 bg-slate-800 rounded border border-slate-700 text-xs cursor-pointer pt-2">
-                          <span className="text-slate-200">Enable Row Zebra Striping</span>
+                        <label className="flex items-center justify-between p-2.5 bg-muted/40 rounded-xl border border-border text-xs cursor-pointer">
+                          <span className="font-medium text-foreground">{t('reportBuilder.enableZebra')}</span>
                           <input
                             type="checkbox"
                             checked={selectedSection.zebraStriping ?? true}
                             onChange={(e) => updateSection(selectedSection.id, 'zebraStriping', e.target.checked)}
-                            className="w-4 h-4 rounded text-blue-600 accent-blue-600"
+                            className="w-4 h-4 rounded accent-primary cursor-pointer"
                           />
                         </label>
                       </div>
                     )}
                   </>
                 ) : (
-                  <div className="text-center py-8 text-slate-500 text-xs">
-                    Select a section from the list to edit its properties
+                  <div className="text-center py-8 text-muted-foreground text-xs">
+                    {t('reportBuilder.emptyInspector')}
                   </div>
                 )}
               </div>
@@ -772,10 +885,10 @@ export function ReportBuilderModal({ isOpen, onClose, onSave, sampleData }: Repo
         </div>
 
         {/* Center Canvas Preview Paper */}
-        <div className="flex-1 bg-slate-950 p-6 overflow-y-auto flex justify-center items-start">
-          <div className="w-[794px] min-h-[1000px] bg-white text-black shadow-2xl rounded p-8 font-mono text-xs border border-slate-200 relative select-none">
+        <div className="flex-1 bg-muted/50 p-4 sm:p-6 overflow-auto flex justify-center items-start">
+          <div className="w-[794px] min-h-[1000px] bg-white text-black shadow-2xl rounded-lg p-8 font-mono text-xs border border-border relative select-none shrink-0">
             <div className="absolute top-2 right-3 text-[9px] text-slate-400 uppercase tracking-widest font-sans font-bold">
-              A4 Live Preview (Exact Print Parity)
+              {t('reportBuilder.a4PreviewBadge')}
             </div>
 
             {/* Render Canvas Sections */}
@@ -783,6 +896,6 @@ export function ReportBuilderModal({ isOpen, onClose, onSave, sampleData }: Repo
           </div>
         </div>
       </div>
-    </div>
+    </EnterpriseModal>
   );
 }

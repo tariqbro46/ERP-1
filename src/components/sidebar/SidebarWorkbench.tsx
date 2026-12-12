@@ -367,12 +367,18 @@ export const SidebarWorkbench: React.FC<SidebarWorkbenchProps> = ({
         if (!node) return;
         // Let native buttons/links handle Enter when directly focused unless typing in filter input
         if (target !== filterInputRef.current && (tag === 'A' || tag === 'BUTTON')) {
+          if (node.kind === 'item') {
+            setIsSidebarFocused(false);
+            window.dispatchEvent(new CustomEvent('erp_transfer_page_focus'));
+          }
           return;
         }
         e.preventDefault();
         if (node.kind === 'item') {
+          setIsSidebarFocused(false);
           onNavigate(node.to);
           if (isSidebarOpen) onCloseSidebar();
+          window.dispatchEvent(new CustomEvent('erp_transfer_page_focus'));
         } else if (node.kind === 'group') {
           onToggleGroup(node.groupName);
         }
@@ -661,6 +667,8 @@ export const SidebarWorkbench: React.FC<SidebarWorkbenchProps> = ({
                       }}
                       onClick={() => {
                         if (nodeIdx >= 0) setFocusedIdx(nodeIdx);
+                        setIsSidebarFocused(false);
+                        window.dispatchEvent(new CustomEvent('erp_transfer_page_focus'));
                       }}
                       title={effectiveCollapsed ? ql.label : undefined}
                       className={cn(
@@ -715,6 +723,10 @@ export const SidebarWorkbench: React.FC<SidebarWorkbenchProps> = ({
                           <Link
                             key={item.id}
                             to={item.to}
+                            onClick={() => {
+                              setIsSidebarFocused(false);
+                              window.dispatchEvent(new CustomEvent('erp_transfer_page_focus'));
+                            }}
                             title={`${group.groupTitle} › ${item.resolvedLabel}`}
                             className={cn(
                               'w-10 h-9 mx-auto rounded-lg flex items-center justify-center transition-colors relative group',
@@ -787,6 +799,8 @@ export const SidebarWorkbench: React.FC<SidebarWorkbenchProps> = ({
                               }}
                               onClick={() => {
                                 if (itemNodeIdx >= 0) setFocusedIdx(itemNodeIdx);
+                                setIsSidebarFocused(false);
+                                window.dispatchEvent(new CustomEvent('erp_transfer_page_focus'));
                               }}
                               className={cn(
                                 'flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition-colors border-l-2 group',

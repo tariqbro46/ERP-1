@@ -1,7 +1,8 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { cn } from '../../lib/utils';
+import { getVisibleTabbableElements } from '../voucher/types';
 
 export type EnterpriseModalSize = 'md' | 'lg' | 'xl' | '2xl' | 'full';
 
@@ -35,6 +36,7 @@ const SIZE_CLASSES: Record<EnterpriseModalSize, string> = {
 };
 
 let activeEnterpriseModals = 0;
+let initialBodyOverflow: string | null = null;
 
 export function EnterpriseModal({
   isOpen,
@@ -56,22 +58,55 @@ export function EnterpriseModal({
   hideCloseButton = false,
   id,
 }: EnterpriseModalProps) {
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const modalRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     if (!isOpen) return;
+    const previousActiveElement =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
+    if (activeEnterpriseModals === 0) {
+      initialBodyOverflow = document.body.style.overflow;
+      document.body.classList.add('erp-modal-open');
+      document.body.style.overflow = 'hidden';
+    }
     activeEnterpriseModals += 1;
-    document.body.classList.add('erp-modal-open');
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+
+    const rafId = requestAnimationFrame(() => {
+      const dialogEl = modalRef.current;
+      if (!dialogEl) return;
+      if (document.activeElement && dialogEl.contains(document.activeElement)) return;
+      const tabbables = getVisibleTabbableElements(dialogEl);
+      const firstFormControl = tabbables.find(
+        (el) => !el.closest('.modal-header') && el.getAttribute('aria-label') !== 'Close modal'
+      );
+      (firstFormControl || tabbables[0])?.focus({ preventScroll: true });
+    });
 
     return () => {
+      cancelAnimationFrame(rafId);
       activeEnterpriseModals = Math.max(0, activeEnterpriseModals - 1);
       if (activeEnterpriseModals === 0) {
-        document.body.style.overflow = prevOverflow;
+        document.body.style.overflow = initialBodyOverflow ?? '';
+        initialBodyOverflow = null;
         const hasOtherModal = !!document.querySelector('[data-enterprise-modal="true"]');
         if (!hasOtherModal) {
           document.body.classList.remove('erp-modal-open');
         }
       }
+      requestAnimationFrame(() => {
+        if (
+          previousActiveElement &&
+          previousActiveElement !== document.body &&
+          document.contains(previousActiveElement)
+        ) {
+          const activeEl = document.activeElement;
+          if (!activeEl || activeEl === document.body || activeEl === document.documentElement) {
+            previousActiveElement.focus({ preventScroll: true });
+          }
+        }
+      });
     };
   }, [isOpen]);
 
@@ -79,6 +114,14 @@ export function EnterpriseModal({
     if (!isOpen || !closeOnEsc) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        const modals = document.querySelectorAll('[data-enterprise-modal="true"]');
+        if (modals.length > 0 && modals[modals.length - 1] !== overlayRef.current) {
+          return;
+        }
+        const targetEl = e.target as HTMLElement | null;
+        if (targetEl?.closest('[data-searchable-select-open="true"]')) {
+          return;
+        }
         e.stopPropagation();
         onClose();
       }
@@ -87,10 +130,35 @@ export function EnterpriseModal({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, closeOnEsc, onClose]);
 
+  const handleModalKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'Tab' || e.defaultPrevented || !modalRef.current) return;
+    const modals = document.querySelectorAll('[data-enterprise-modal="true"]');
+    if (modals.length > 0 && modals[modals.length - 1] !== overlayRef.current) {
+      return;
+    }
+    const visibleTabbables = getVisibleTabbableElements(modalRef.current);
+    if (visibleTabbables.length === 0) return;
+
+    const activeEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const currentIdx = activeEl ? visibleTabbables.indexOf(activeEl) : -1;
+    let nextIdx: number;
+    if (currentIdx === -1) {
+      nextIdx = e.shiftKey ? visibleTabbables.length - 1 : 0;
+    } else if (e.shiftKey) {
+      nextIdx = (currentIdx - 1 + visibleTabbables.length) % visibleTabbables.length;
+    } else {
+      nextIdx = (currentIdx + 1) % visibleTabbables.length;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    visibleTabbables[nextIdx].focus();
+  };
+
   if (!isOpen || typeof document === 'undefined') return null;
 
   return createPortal(
     <div
+      ref={overlayRef}
       id={id}
       data-enterprise-modal="true"
       role="dialog"
@@ -106,6 +174,8 @@ export function EnterpriseModal({
       )}
     >
       <div
+        ref={modalRef}
+        onKeyDown={handleModalKeyDown}
         onClick={(e) => e.stopPropagation()}
         className={cn(
           'relative z-10 w-full bg-card text-card-foreground border border-border rounded-2xl shadow-[var(--shadow-modal)] flex flex-col max-h-[92vh] overflow-hidden animate-in zoom-in-95 duration-150',

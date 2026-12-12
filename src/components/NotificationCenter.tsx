@@ -1,9 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
-import { Bell, X, Info, AlertTriangle, CheckCircle, AlertCircle, Clock, Trash2, Activity } from 'lucide-react';
+import { Bell, X, Info, AlertTriangle, CheckCircle, AlertCircle, Clock, Trash2, RefreshCw, Loader2, Activity } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { erpService } from '../services/erpService';
 import { useAuth } from '../contexts/AuthContext';
+import { useLanguage } from '../contexts/LanguageContext';
+import { useNotification } from '../contexts/NotificationContext';
 import { AppNotification } from '../types';
 import { format } from 'date-fns';
 import { cn } from '../lib/utils';
@@ -11,22 +13,27 @@ import { EnterpriseModal } from './ui/EnterpriseModal';
 
 export default function NotificationCenter({ position = 'top' }: { position?: 'top' | 'bottom' }) {
   const { user } = useAuth();
+  const { t } = useLanguage();
+  const { showNotification } = useNotification();
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [isOpen, setIsOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [hasNew, setHasNew] = useState(false);
   const [selectedNotification, setSelectedNotification] = useState<AppNotification | null>(null);
+  const [pendingDeleteNotif, setPendingDeleteNotif] = useState<AppNotification | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const triggerBtnRef = useRef<HTMLButtonElement>(null);
   const isSuperAdmin = user?.role === 'Founder' || user?.email === 'sapientman46@gmail.com';
 
   useEffect(() => {
     if (!user) return;
-    
+
     const loadInitial = async () => {
       setLoading(true);
       try {
         const data = await erpService.getNotifications(
-          user.uid, 
-          user.companyId, 
+          user.uid,
+          user.companyId,
           isSuperAdmin
         );
         setNotifications(data);
@@ -38,20 +45,48 @@ export default function NotificationCenter({ position = 'top' }: { position?: 't
     };
 
     loadInitial();
-    
+
     // Auto-refresh every 10 minutes instead of real-time listener to save quota
     const interval = setInterval(loadInitial, 600000);
     return () => clearInterval(interval);
   }, [user?.uid, user?.companyId, isSuperAdmin]);
 
-  const handleDelete = async (e: React.MouseEvent, id: string) => {
+  useEffect(() => {
+    if (!isOpen || selectedNotification || pendingDeleteNotif) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (document.querySelector('[data-enterprise-modal="true"]')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setIsOpen(false);
+        requestAnimationFrame(() => {
+          triggerBtnRef.current?.focus({ preventScroll: true });
+        });
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, selectedNotification, pendingDeleteNotif]);
+
+  const requestDelete = (e: React.MouseEvent, notification: AppNotification) => {
     e.stopPropagation();
-    if (!window.confirm('Delete this notification?')) return;
+    setPendingDeleteNotif(notification);
+  };
+
+  const confirmDelete = async () => {
+    if (!pendingDeleteNotif) return;
+    const targetId = pendingDeleteNotif.id;
+    setIsDeleting(true);
     try {
-      await erpService.deleteNotification(id);
-      if (selectedNotification?.id === id) setSelectedNotification(null);
+      await erpService.deleteNotification(targetId);
+      setNotifications((prev) => prev.filter((n) => n.id !== targetId));
+      if (selectedNotification?.id === targetId) setSelectedNotification(null);
+      setPendingDeleteNotif(null);
     } catch (error) {
       console.error('Error deleting notification:', error);
+      showNotification(t('notifWb.deleteError'), 'error');
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -60,6 +95,11 @@ export default function NotificationCenter({ position = 'top' }: { position?: 't
     if (!user) return;
     try {
       await erpService.markNotificationAsRead(id, user.uid);
+      setNotifications((prev) =>
+        prev.map((n) =>
+          n.id === id ? { ...n, readBy: Array.from(new Set([...(n.readBy || []), user.uid])) } : n
+        )
+      );
     } catch (error) {
       console.error('Error marking as read:', error);
     }
@@ -70,23 +110,30 @@ export default function NotificationCenter({ position = 'top' }: { position?: 't
     if (!user) return;
     try {
       await erpService.markNotificationAsUnread(id, user.uid);
+      setNotifications((prev) =>
+        prev.map((n) =>
+          n.id === id ? { ...n, readBy: (n.readBy || []).filter((uid) => uid !== user.uid) } : n
+        )
+      );
     } catch (error) {
       console.error('Error marking as unread:', error);
     }
   };
 
-  const fetchNotifications = async () => {
+  const fetchNotifications = async (forceRefresh = true) => {
     if (!user) return;
     setLoading(true);
     try {
       const data = await erpService.getNotifications(
-        user.uid, 
-        user.companyId, 
-        isSuperAdmin
+        user.uid,
+        user.companyId,
+        isSuperAdmin,
+        forceRefresh
       );
       setNotifications(data);
     } catch (error) {
       console.error('Error fetching notifications:', error);
+      showNotification(t('notifWb.loadError'), 'error');
     } finally {
       setLoading(false);
     }
@@ -94,155 +141,181 @@ export default function NotificationCenter({ position = 'top' }: { position?: 't
 
   const getIcon = (type: string) => {
     switch (type) {
-      case 'success': return <CheckCircle className="w-4 h-4 text-emerald-500" />;
-      case 'warning': return <AlertTriangle className="w-4 h-4 text-amber-500" />;
-      case 'error': return <AlertCircle className="w-4 h-4 text-rose-500" />;
-      case 'system_update': return <Activity className="w-4 h-4 text-indigo-500" />;
-      default: return <Info className="w-4 h-4 text-blue-500" />;
+      case 'success':
+        return <CheckCircle className="w-4 h-4 text-emerald-500" />;
+      case 'warning':
+        return <AlertTriangle className="w-4 h-4 text-amber-500" />;
+      case 'error':
+        return <AlertCircle className="w-4 h-4 text-rose-500" />;
+      case 'system_update':
+        return <Activity className="w-4 h-4 text-indigo-500" />;
+      default:
+        return <Info className="w-4 h-4 text-blue-500" />;
     }
   };
 
-  const unreadCount = notifications.filter(n => !n.readBy?.includes(user?.uid || '')).length;
+  const unreadCount = notifications.filter((n) => !n.readBy?.includes(user?.uid || '')).length;
 
   return (
     <div className="relative">
-      <motion.button
+      <button
+        ref={triggerBtnRef}
+        type="button"
         onClick={() => {
           setIsOpen(!isOpen);
           setHasNew(false);
         }}
-        animate={hasNew ? { rotate: [0, -10, 10, -10, 10, 0] } : {}}
-        transition={{ duration: 0.5, repeat: hasNew ? Infinity : 0, repeatDelay: 2 }}
-        className="relative p-2 text-muted-foreground hover:text-foreground hover:bg-foreground/5 rounded-lg transition-all"
+        aria-expanded={isOpen}
+        aria-label={t('notifCenter.title')}
+        className="relative p-2 text-muted-foreground hover:text-foreground hover:bg-foreground/5 rounded-lg transition-colors cursor-pointer"
       >
-        <Bell className={cn("w-5 h-5", hasNew && "text-primary")} />
+        <Bell className={cn('w-5 h-5', hasNew && 'text-primary')} />
         {unreadCount > 0 && (
-          <span className={cn(
-            "absolute top-1.5 right-1.5 w-2 h-2 rounded-full border-2 border-background",
-            hasNew ? "bg-primary" : "bg-rose-500"
-          )} />
+          <span
+            className={cn(
+              'absolute top-1.5 right-1.5 w-2 h-2 rounded-full border-2 border-background',
+              hasNew ? 'bg-primary' : 'bg-rose-500'
+            )}
+          />
         )}
-      </motion.button>
+      </button>
 
       <AnimatePresence>
         {isOpen && (
           <>
-            <div 
+            <div
               data-modal-ignore="true"
-              className="fixed inset-0 z-[505]" 
-              onClick={() => setIsOpen(false)} 
+              className="fixed inset-0 z-[505]"
+              onClick={() => setIsOpen(false)}
             />
             <motion.div
-              initial={{ opacity: 0, y: position === 'top' ? 10 : -10, scale: 0.95 }}
+              initial={{ opacity: 0, y: position === 'top' ? 8 : -8, scale: 0.97 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: position === 'top' ? 10 : -10, scale: 0.95 }}
+              exit={{ opacity: 0, y: position === 'top' ? 8 : -8, scale: 0.97 }}
               className={cn(
-                "absolute right-0 w-[calc(100vw-32px)] sm:w-[450px] z-[520] filter drop-shadow-2xl",
-                position === 'top' ? "top-[calc(100%+8px)] origin-top-right" : "bottom-[calc(100%+8px)] origin-bottom-right"
+                'absolute right-0 w-[calc(100vw-32px)] sm:w-[440px] z-[520]',
+                position === 'top' ? 'top-[calc(100%+8px)] origin-top-right' : 'bottom-[calc(100%+8px)] origin-bottom-right'
               )}
             >
-              <div className={cn(
-                "absolute right-3.5 w-3 h-3 bg-card border-border rotate-45 z-[111] hidden sm:block",
-                position === 'top' 
-                  ? "top-0 -mt-1.5 border-l border-t shadow-[-1px_-1px_1px_rgba(0,0,0,0.02)]" 
-                  : "bottom-0 -mb-1.5 border-r border-b shadow-[1px_1px_1px_rgba(0,0,0,0.02)]"
-              )} />
-              
-              <div className="relative z-[110] flex flex-col h-full bg-card/95 backdrop-blur-md border border-border rounded-2xl overflow-hidden shadow-2xl ring-1 ring-black/5">
-                <div className="px-5 py-4 border-b border-border flex items-center justify-between bg-muted/20">
-                  <div className="flex items-center gap-3">
-                    <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center">
+              <div className="relative z-[110] flex flex-col bg-card border border-border rounded-xl overflow-hidden shadow-[var(--shadow-modal)] ring-1 ring-black/5 dark:ring-white/5">
+                <div className="px-4 py-3 border-b border-border flex items-center justify-between bg-muted/40">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-8 h-8 rounded-lg bg-primary/10 border border-primary/15 flex items-center justify-center shrink-0">
                       <Bell className="w-4 h-4 text-primary" />
                     </div>
-                    <div>
-                      <h3 className="text-xs font-bold text-foreground uppercase tracking-widest font-mono">Notifications</h3>
-                      <p className="text-[9px] text-muted-foreground uppercase tracking-tighter">System Updates & Alerts</p>
+                    <div className="min-w-0">
+                      <h3 className="text-xs font-bold text-foreground uppercase tracking-wider truncate">
+                        {t('notifCenter.title')}
+                      </h3>
+                      <p className="text-[10px] text-muted-foreground truncate">
+                        {t('notifCenter.subtitle')}
+                      </p>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 shrink-0">
                     {unreadCount > 0 && (
-                      <span className="px-2 py-0.5 text-[9px] bg-primary text-white rounded-full font-bold font-mono">
-                        {unreadCount} New
+                      <span className="px-2 py-0.5 text-[10px] bg-primary/10 text-primary border border-primary/20 rounded font-bold font-mono tabular-nums">
+                        {t('notifCenter.newBadge').replace('{count}', String(unreadCount))}
                       </span>
                     )}
-                    <button 
+                    <button
+                      type="button"
                       onClick={() => setIsOpen(false)}
-                      className="p-1.5 hover:bg-foreground/5 rounded-full transition-colors text-muted-foreground hover:text-foreground"
+                      aria-label={t('common.close')}
+                      className="p-1.5 hover:bg-muted rounded-lg transition-colors text-muted-foreground hover:text-foreground border border-transparent hover:border-border cursor-pointer"
                     >
                       <X className="w-4 h-4" />
                     </button>
                   </div>
                 </div>
 
-                <div className="max-h-[500px] overflow-y-auto divide-y divide-border/30 scrollbar-thin scrollbar-thumb-border scrollbar-track-transparent">
+                <div className="max-h-[460px] overflow-y-auto divide-y divide-border/50 no-scrollbar">
                   {loading ? (
-                    <div className="p-20 text-center">
-                      <Activity className="w-6 h-6 animate-spin text-primary/30 mx-auto mb-4" />
-                      <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-mono">Fetching Updates...</p>
+                    <div className="p-16 text-center">
+                      <Loader2 className="w-6 h-6 animate-spin text-primary/50 mx-auto mb-3" />
+                      <p className="text-[11px] text-muted-foreground font-mono">
+                        {t('notifWb.loading')}
+                      </p>
                     </div>
                   ) : notifications.length > 0 ? (
                     notifications.map((n) => {
                       const isRead = n.readBy?.includes(user?.uid || '');
                       return (
-                        <div 
-                          key={n.id} 
+                        <div
+                          key={n.id}
                           onClick={() => setSelectedNotification(n)}
                           className={cn(
-                            "group p-4 hover:bg-muted/30 transition-all cursor-pointer relative",
-                            !isRead ? "bg-primary/[0.02]" : "opacity-80"
+                            'group px-4 py-3 hover:bg-muted/40 transition-colors cursor-pointer relative',
+                            !isRead ? 'bg-primary/[0.03]' : 'opacity-85'
                           )}
                         >
                           {!isRead && (
-                            <div className="absolute left-0 top-1.5 bottom-1.5 w-1 bg-primary rounded-r-full shadow-[0_0_8px_rgba(var(--primary),0.5)]" />
+                            <div className="absolute left-0 top-2 bottom-2 w-1 bg-primary rounded-r" />
                           )}
-                          <div className="flex gap-4">
-                            <div className={cn(
-                              "w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border border-border/40 transition-transform group-hover:scale-105",
-                              !isRead ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground"
-                            )}>
+                          <div className="flex gap-3">
+                            <div
+                              className={cn(
+                                'w-9 h-9 rounded-lg flex items-center justify-center shrink-0 border',
+                                !isRead
+                                  ? 'bg-primary/10 text-primary border-primary/20'
+                                  : 'bg-muted/60 text-muted-foreground border-border'
+                              )}
+                            >
                               {getIcon(n.type)}
                             </div>
                             <div className="flex-1 min-w-0">
-                              <div className="flex items-start justify-between gap-2 mb-1.5">
-                                <h4 className={cn(
-                                  "text-[12px] font-bold tracking-tight line-clamp-1",
-                                  !isRead ? "text-foreground" : "text-muted-foreground"
-                                )}>
+                              <div className="flex items-start justify-between gap-2 mb-1">
+                                <h4
+                                  className={cn(
+                                    'text-xs font-bold tracking-tight line-clamp-1',
+                                    !isRead ? 'text-foreground' : 'text-muted-foreground'
+                                  )}
+                                >
                                   {n.title}
                                 </h4>
                                 {isSuperAdmin && (
-                                  <button 
-                                    onClick={(e) => handleDelete(e, n.id)}
-                                    className="opacity-0 group-hover:opacity-100 p-1 text-rose-500/40 hover:text-rose-500 hover:bg-rose-500/10 rounded-md transition-all"
+                                  <button
+                                    type="button"
+                                    onClick={(e) => requestDelete(e, n)}
+                                    title={t('notifWb.deleteBtn')}
+                                    className="opacity-0 group-hover:opacity-100 p-1 text-rose-500/60 hover:text-rose-500 hover:bg-rose-500/10 rounded transition-all cursor-pointer"
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
                                   </button>
                                 )}
                               </div>
-                              <p className="text-[11px] text-muted-foreground leading-relaxed line-clamp-2 mb-3">
+                              <p className="text-[11px] text-muted-foreground leading-relaxed line-clamp-2 mb-2.5">
                                 {n.message}
                               </p>
-                              <div className="flex items-center justify-between">
-                                <div className="flex items-center gap-2 text-[10px] font-mono text-muted-foreground/50 font-medium">
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-1.5 text-[10px] font-mono text-muted-foreground tabular-nums">
                                   <Clock className="w-3 h-3" />
                                   {n.sentAt ? format(n.sentAt, 'dd MMM, HH:mm') : format(n.createdAt, 'dd MMM, HH:mm')}
                                 </div>
-                                <div className="flex items-center gap-4">
+                                <div className="flex items-center gap-3">
                                   <button
+                                    type="button"
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      isRead ? handleMarkAsUnread(e, n.id) : handleMarkAsRead(e, n.id);
+                                      if (isRead) {
+                                        handleMarkAsUnread(e, n.id);
+                                      } else {
+                                        handleMarkAsRead(e, n.id);
+                                      }
                                     }}
-                                    className="text-[10px] font-bold text-primary hover:text-primary/70 transition-colors uppercase tracking-widest font-mono"
+                                    className="text-[10px] font-bold text-primary hover:underline cursor-pointer"
                                   >
-                                    {isRead ? 'Mark Unread' : 'Mark Read'}
+                                    {isRead ? t('notifWb.markUnread') : t('notifWb.markRead')}
                                   </button>
-                                  <Link 
-                                    to="/notifications" 
-                                    onClick={() => setIsOpen(false)}
-                                    className="text-[10px] font-bold text-muted-foreground hover:text-foreground uppercase tracking-widest font-mono"
+                                  <Link
+                                    to="/notifications"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setIsOpen(false);
+                                    }}
+                                    className="text-[10px] font-bold text-muted-foreground hover:text-foreground"
                                   >
-                                    Details
+                                    {t('notifCenter.details')}
                                   </Link>
                                 </div>
                               </div>
@@ -252,30 +325,36 @@ export default function NotificationCenter({ position = 'top' }: { position?: 't
                       );
                     })
                   ) : (
-                    <div className="p-24 text-center">
-                      <div className="w-16 h-16 rounded-full bg-muted/20 flex items-center justify-center mx-auto mb-6 border border-border/40">
-                        <Bell className="w-8 h-8 text-muted-foreground/10" />
+                    <div className="p-16 text-center">
+                      <div className="w-12 h-12 rounded-xl bg-muted/40 flex items-center justify-center mx-auto mb-4 border border-border">
+                        <Bell className="w-6 h-6 text-muted-foreground/40" />
                       </div>
-                      <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold font-mono">Inbox is Empty</p>
-                      <p className="text-[9px] text-muted-foreground/60 mt-1 uppercase tracking-tighter">Everything looks good!</p>
+                      <p className="text-xs text-foreground font-semibold">
+                        {t('notifCenter.emptyTitle')}
+                      </p>
+                      <p className="text-[11px] text-muted-foreground mt-1">
+                        {t('notifCenter.emptySubtitle')}
+                      </p>
                     </div>
                   )}
                 </div>
 
-                <div className="p-4 border-t border-border bg-muted/20 flex gap-2">
-                  <button 
-                    onClick={fetchNotifications}
-                    className="flex-1 h-10 flex items-center justify-center gap-2 text-[10px] font-bold text-foreground hover:bg-foreground/[0.03] rounded-lg border border-border transition-all font-mono uppercase tracking-widest active:scale-95"
+                <div className="px-4 py-3 border-t border-border bg-muted/40 flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => fetchNotifications(true)}
+                    className="flex-1 h-9 flex items-center justify-center gap-2 text-xs font-semibold text-foreground bg-card hover:bg-muted rounded-lg border border-border transition-colors cursor-pointer disabled:opacity-60"
                   >
-                    <Activity className={cn("w-3.5 h-3.5", loading && "animate-spin")} />
-                    Refresh
+                    <RefreshCw className={cn('w-3.5 h-3.5', loading && 'animate-spin')} />
+                    <span>{t('notifCenter.refresh')}</span>
                   </button>
-                  <Link 
+                  <Link
                     to="/notifications"
                     onClick={() => setIsOpen(false)}
-                    className="px-4 h-10 flex items-center justify-center gap-2 text-[10px] font-bold text-primary bg-primary/5 hover:bg-primary/10 rounded-lg border border-primary/20 transition-all font-mono uppercase tracking-widest"
+                    className="px-4 h-9 flex items-center justify-center gap-2 text-xs font-semibold text-primary-foreground bg-primary hover:opacity-90 rounded-lg transition-opacity"
                   >
-                    All
+                    {t('notifCenter.viewAll')}
                   </Link>
                 </div>
               </div>
@@ -288,12 +367,12 @@ export default function NotificationCenter({ position = 'top' }: { position?: 't
       <EnterpriseModal
         isOpen={!!selectedNotification}
         onClose={() => setSelectedNotification(null)}
-        title={selectedNotification?.title || 'Notification Details'}
+        title={selectedNotification?.title || t('notifWb.detailTitle')}
         subtitle={
           selectedNotification
-            ? (selectedNotification.sentAt
-                ? format(selectedNotification.sentAt, 'PPPP p')
-                : format(selectedNotification.createdAt, 'PPPP p'))
+            ? selectedNotification.sentAt
+              ? format(selectedNotification.sentAt, 'PPPP p')
+              : format(selectedNotification.createdAt, 'PPPP p')
             : undefined
         }
         icon={selectedNotification ? getIcon(selectedNotification.type) : <Bell className="w-5 h-5" />}
@@ -309,12 +388,12 @@ export default function NotificationCenter({ position = 'top' }: { position?: 't
                       handleMarkAsUnread(null, selectedNotification.id);
                       setSelectedNotification({
                         ...selectedNotification,
-                        readBy: selectedNotification.readBy?.filter(id => id !== user?.uid)
+                        readBy: selectedNotification.readBy?.filter((id) => id !== user?.uid),
                       });
                     }}
-                    className="px-4 py-2 text-xs font-semibold text-muted-foreground hover:text-foreground border border-border rounded-lg transition-colors whitespace-nowrap"
+                    className="px-4 py-2 text-xs font-semibold text-muted-foreground hover:text-foreground border border-border rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                   >
-                    Mark as unread
+                    {t('notifWb.markUnread')}
                   </button>
                 ) : (
                   <button
@@ -323,12 +402,12 @@ export default function NotificationCenter({ position = 'top' }: { position?: 't
                       handleMarkAsRead(null, selectedNotification.id);
                       setSelectedNotification({
                         ...selectedNotification,
-                        readBy: [...(selectedNotification.readBy || []), user?.uid || '']
+                        readBy: [...(selectedNotification.readBy || []), user?.uid || ''],
                       });
                     }}
-                    className="px-4 py-2 text-xs font-semibold bg-primary text-primary-foreground rounded-lg hover:opacity-90 transition-opacity whitespace-nowrap"
+                    className="px-4 py-2 text-xs font-semibold bg-primary text-primary-foreground rounded-lg hover:opacity-90 transition-opacity whitespace-nowrap cursor-pointer"
                   >
-                    Mark as read
+                    {t('notifWb.markRead')}
                   </button>
                 )}
               </div>
@@ -336,10 +415,10 @@ export default function NotificationCenter({ position = 'top' }: { position?: 't
               {isSuperAdmin && (
                 <button
                   type="button"
-                  onClick={(e) => handleDelete(e, selectedNotification.id)}
-                  className="px-4 py-2 text-xs font-semibold text-rose-500 hover:bg-rose-500/10 rounded-lg transition-colors whitespace-nowrap"
+                  onClick={(e) => requestDelete(e, selectedNotification)}
+                  className="px-4 py-2 text-xs font-semibold text-rose-500 hover:bg-rose-500/10 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                 >
-                  Delete
+                  {t('notifWb.deleteBtn')}
                 </button>
               )}
             </div>
@@ -354,6 +433,49 @@ export default function NotificationCenter({ position = 'top' }: { position?: 't
           </div>
         )}
       </EnterpriseModal>
+
+      {/* Delete Confirmation Modal */}
+      <EnterpriseModal
+        isOpen={Boolean(pendingDeleteNotif)}
+        onClose={() => {
+          if (!isDeleting) setPendingDeleteNotif(null);
+        }}
+        title={t('notifWb.deleteConfirmTitle')}
+        subtitle={pendingDeleteNotif?.title}
+        icon={<Trash2 className="w-5 h-5 text-rose-500" />}
+        size="md"
+        className="max-w-md"
+        closeOnEsc={!isDeleting}
+        closeOnBackdropClick={!isDeleting}
+        footer={
+          <div className="flex items-center justify-end gap-2.5 w-full">
+            <button
+              type="button"
+              disabled={isDeleting}
+              onClick={() => setPendingDeleteNotif(null)}
+              className="px-4 py-2 text-xs font-semibold border border-border rounded-lg text-foreground hover:bg-muted transition-colors disabled:opacity-50 cursor-pointer"
+            >
+              {t('common.cancel')}
+            </button>
+            <button
+              type="button"
+              disabled={isDeleting}
+              onClick={confirmDelete}
+              className="px-4 py-2 text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white rounded-lg transition-colors flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
+            >
+              {isDeleting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              <span>{t('notifWb.deleteBtn')}</span>
+            </button>
+          </div>
+        }
+      >
+        {pendingDeleteNotif && (
+          <p className="text-sm text-foreground leading-relaxed">
+            {t('notifWb.deleteConfirmBody').replace('{title}', pendingDeleteNotif.title)}
+          </p>
+        )}
+      </EnterpriseModal>
     </div>
   );
 }
+

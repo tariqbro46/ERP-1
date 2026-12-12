@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Save, Loader2, BookOpen } from 'lucide-react';
 import { erpService } from '../services/erpService';
 import { useAuth } from '../contexts/AuthContext';
 import { useNotification } from '../contexts/NotificationContext';
+import { useCacheSync } from '../hooks/useCacheSync';
 import { EnterpriseModal } from './ui/EnterpriseModal';
 
 interface QuickLedgerModalProps {
@@ -27,7 +28,18 @@ export function QuickLedgerModal({ isOpen, onClose, onSuccess, initialGroup }: Q
     if (isOpen) {
       fetchGroups();
     }
-  }, [isOpen]);
+  }, [isOpen, user?.companyId]);
+
+  const syncGroupsFromCache = useCallback(() => {
+    if (!user?.companyId) return;
+    const snap = erpService.getCachedCollectionSnapshot('ledger_groups', user.companyId);
+    if (snap) {
+      const unique = Array.from(new Map<string, any>(snap.map((g: any) => [String(g.name || '').trim().toLowerCase(), g])).values());
+      setGroups(unique);
+    }
+  }, [user?.companyId]);
+
+  useCacheSync(user?.companyId, ['ledger_groups'], syncGroupsFromCache);
 
   async function fetchGroups() {
     if (!user?.companyId) return;

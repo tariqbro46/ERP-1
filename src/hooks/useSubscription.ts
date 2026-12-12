@@ -12,7 +12,7 @@ export function useSubscription() {
 
     const activePlan = subscriptionPlans.find(p => p.id === company?.planId);
   
-    const checkLimit = React.useCallback((type: 'vouchers' | 'items' | 'ledgers' | 'users' | 'godowns' | 'multiCurrency' | 'rolePermissions', currentCount?: number) => {
+    const checkLimit = React.useCallback((type: 'vouchers' | 'items' | 'ledgers' | 'users' | 'godowns' | 'employees' | 'multiCurrency' | 'rolePermissions', currentCount?: number) => {
       // 1. Check Custom Limits first (Extra Features & Custom Limits)
       const customLimit = company?.customLimits?.[type];
       
@@ -35,10 +35,16 @@ export function useSubscription() {
       }
 
       // For numeric limits
-      const limit = (customLimit as number) ?? (activePlan?.limits as any)?.[type];
-      
-      if (limit === undefined) return true;
-      if (limit === -1) return true;
+      const rawLimit = customLimit ?? (activePlan?.limits as any)?.[type];
+      if (rawLimit === undefined || rawLimit === null) return true;
+
+      const limit = Number(rawLimit);
+      if (Number.isNaN(limit) || limit === -1) return true;
+      if (limit <= 0) {
+        const limitSource = customLimit !== undefined ? 'custom limit' : 'current plan';
+        showNotification(`Limit reached: Your ${limitSource} allows up to ${limit} ${type}. Please upgrade your plan.`, 'error');
+        return false;
+      }
 
       if (currentCount !== undefined && currentCount >= limit) {
         const limitSource = customLimit !== undefined ? 'custom limit' : 'current plan';
@@ -57,7 +63,8 @@ export function useSubscription() {
         enableSupplyChain, 
         enableInventory, 
         enableDataExport, 
-        enableAI 
+        enableAI,
+        appFeatures
       } = settings;
   
       const settingsMap: Record<string, boolean> = {
@@ -81,16 +88,24 @@ export function useSubscription() {
       
       // 1. Direct match (e.g., 'pay' or 'pay_masters')
       if (planFeatures.includes(featureId)) return true;
+
+      const dynamicFeatures = (appFeatures && appFeatures.length > 0)
+        ? appFeatures.flatMap(cat => cat.features || [])
+        : [];
+      const mergedFeaturesMap = new Map<string, { id: string; subscriptionFeatureId?: string }>();
+      AVAILABLE_FEATURES.forEach(f => mergedFeaturesMap.set(f.id, f));
+      dynamicFeatures.forEach(f => mergedFeaturesMap.set(f.id, f));
+      const allFeatures = Array.from(mergedFeaturesMap.values());
       
       // 2. If featureId is a broad ID (like 'pay'), check if any granular ID that maps to this broad ID is enabled in the plan
-      const granularIdsForBroadId = AVAILABLE_FEATURES
+      const granularIdsForBroadId = allFeatures
         .filter(f => f.subscriptionFeatureId === featureId)
         .map(f => f.id);
         
       if (granularIdsForBroadId.some(gid => planFeatures.includes(gid))) return true;
   
       // 3. If featureId is a granular ID (like 'pay_masters'), check if its broad ID ('pay') is enabled in the plan
-      const featureProfile = AVAILABLE_FEATURES.find(f => f.id === featureId);
+      const featureProfile = allFeatures.find(f => f.id === featureId);
       if (featureProfile?.subscriptionFeatureId && planFeatures.includes(featureProfile.subscriptionFeatureId)) return true;
   
       // 4. Special case: If it's a Gold or Platinum plan, grant broad access to modules if they aren't explicitly excluded

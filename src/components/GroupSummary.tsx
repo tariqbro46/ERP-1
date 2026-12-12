@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { 
   Search, 
   Printer, 
@@ -19,23 +19,48 @@ import { SkeletonLoader } from './SkeletonLoader';
 import { erpService } from '../services/erpService';
 import { useAuth } from '../contexts/AuthContext';
 import { useLanguage } from '../contexts/LanguageContext';
-import { formatCurrency, cn } from '../lib/utils';
+import { useSettings } from '../contexts/SettingsContext';
+import { formatCurrency, formatNumber, cn } from '../lib/utils';
 import { EditableHeader } from './EditableHeader';
 import { ReportPrintHeader, ReportPrintFooter } from './ReportPrintHeader';
 import { printUtils } from '../utils/printUtils';
-import { exportUtils } from '../utils/exportUtils';
+import { exportUtils, exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
 import { DateInput } from './DateInput';
+import { GroupSummaryWorkbench } from './reports/GroupSummaryWorkbench';
 
 export function GroupSummary() {
-  const { user } = useAuth();
-  const { t, language } = useLanguage();
-  const isBn = language === 'bn';
+  const { user, company } = useAuth();
+  const { t } = useLanguage();
+  const settings = useSettings();
+  const isWorkbenchMode =
+    settings.reportsPageUiStyle !== 'classic' &&
+    settings.reportsPageUiStyle !== 'modern' &&
+    settings.reportsPageUiStyle !== 'grid';
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams] = useSearchParams();
+  const [stripeView, setStripeView] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('wb_stripe_group_summary') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const toggleStripeView = () => {
+    setStripeView((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('wb_stripe_group_summary', String(next));
+      } catch {}
+      return next;
+    });
+  };
   
   const [loading, setLoading] = useState(true);
   const [groups, setGroups] = useState<any[]>([]);
-  const [selectedGroup, setSelectedGroup] = useState<string>(searchParams.get('groupId') || '');
+  const [selectedGroup, setSelectedGroup] = useState<string>(
+    searchParams.get('groupId') || (location.state as any)?.groupId || ''
+  );
   const [searchTerm, setSearchTerm] = useState('');
   
   // Toggles requested by user:
@@ -62,17 +87,14 @@ export function GroupSummary() {
         const unique = Array.from(new Map<string, any>(data.map((g: any) => [g.name.trim().toLowerCase(), g])).values());
         setGroups(unique);
         
-        const paramGroupId = searchParams.get('groupId');
-        const paramGroupName = searchParams.get('groupName');
+        const paramGroupId = searchParams.get('groupId') || (location.state as any)?.groupId;
+        const paramGroupName = searchParams.get('groupName') || (location.state as any)?.groupName;
         
         if (paramGroupId && unique.some(g => g.id === paramGroupId)) {
           setSelectedGroup(paramGroupId);
         } else if (paramGroupName) {
-          const group = unique.find(g => g.name.toLowerCase() === paramGroupName.toLowerCase());
+          const group = unique.find(g => g.name.toLowerCase() === String(paramGroupName).toLowerCase());
           if (group) setSelectedGroup(group.id);
-          else if (unique.length > 0) setSelectedGroup(unique[0].id);
-        } else if (unique.length > 0 && !selectedGroup) {
-          setSelectedGroup(unique[0].id);
         }
       } catch (err) {
         console.error('Error fetching groups:', err);
@@ -83,20 +105,25 @@ export function GroupSummary() {
     fetchGroups();
   }, [user?.companyId]);
 
-  useEffect(() => {
-    async function fetchLedgers() {
-      if (!user?.companyId || !selectedGroup) return;
-      setLoading(true);
-      try {
-        const data = await erpService.getGroupSummary(user.companyId, selectedGroup, startDate, endDate);
-        setLedgers(data);
-      } catch (err) {
-        console.error('Error fetching ledgers:', err);
-      } finally {
-        setLoading(false);
-      }
+  const fetchGroupLedgers = async () => {
+    if (!user?.companyId || !selectedGroup) {
+      setLedgers([]);
+      setLoading(false);
+      return;
     }
-    fetchLedgers();
+    setLoading(true);
+    try {
+      const data = await erpService.getGroupSummary(user.companyId, selectedGroup, startDate, endDate);
+      setLedgers(data);
+    } catch (err) {
+      console.error('Error fetching ledgers:', err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchGroupLedgers();
   }, [user?.companyId, selectedGroup, startDate, endDate]);
 
   const selectedGroupObj = useMemo(() => {
@@ -211,12 +238,101 @@ export function GroupSummary() {
   }, [filteredLedgers]);
 
   const handlePrint = () => {
-    printUtils.printElement('group-summary-report', `Group Summary Report - ${selectedGroupObj?.name || 'Report'}`);
+    printUtils.printElement('group-summary-report', `${selectedGroupObj?.name || t('grpSum.title')}`, settings);
   };
 
   const handleDownload = () => {
     exportUtils.exportToPDF('group-summary-report', `Group_Summary_${selectedGroupObj?.name?.replace(/\s+/g, '_') || 'Report'}`);
   };
+
+  const handleDownloadExcel = () => {
+    const rows = filteredLedgers.map((l) => {
+      const op = Number(l.openingBalance || 0);
+      const cl = Number(l.closingBalance ?? l.current_balance ?? 0);
+      return {
+        ledger: l.name,
+        opening: `${formatNumber(Math.abs(op))} ${op >= 0 ? 'Dr' : 'Cr'}`,
+        debit: Number(Number(l.debit || 0).toFixed(2)),
+        credit: Number(Number(l.credit || 0).toFixed(2)),
+        closing: `${formatNumber(Math.abs(cl))} ${cl >= 0 ? 'Dr' : 'Cr'}`,
+      };
+    });
+
+    exportStructuredExcel({
+      fileName: `Group_Summary_${selectedGroupObj?.name?.replace(/\s+/g, '_') || 'Report'}_${startDate}_to_${endDate}`,
+      sheetName: 'Group Summary',
+      title: `${selectedGroupObj?.name || t('grpSum.title')}`,
+      subtitle: `${startDate} to ${endDate}`,
+      headers: [t('ledger.ledgerName'), t('grpSum.opening'), t('reports.debit'), t('reports.credit'), t('grpSum.closing')],
+      rows,
+      footerRow: {
+        ledger: t('grpSum.grandTotal'),
+        opening: `${formatNumber(Math.abs(totalOpening))} ${totalOpening >= 0 ? 'Dr' : 'Cr'}`,
+        debit: Number(totalDebit.toFixed(2)),
+        credit: Number(totalCredit.toFixed(2)),
+        closing: `${formatNumber(Math.abs(totalClosing))} ${totalClosing >= 0 ? 'Dr' : 'Cr'}`,
+      },
+      settings,
+      company,
+    });
+  };
+
+  const handleEmailReport = () => {
+    shareReportViaEmail({
+      title: `${selectedGroupObj?.name || t('grpSum.title')}`,
+      subtitle: `${startDate} to ${endDate}`,
+      settings,
+      company,
+      summaryLines: [
+        `${t('grpSum.opening')}: ${formatNumber(Math.abs(totalOpening))} ${totalOpening >= 0 ? 'Dr' : 'Cr'}`,
+        `${t('reports.debit')}: ${formatNumber(totalDebit)}`,
+        `${t('reports.credit')}: ${formatNumber(totalCredit)}`,
+        `${t('grpSum.closing')}: ${formatNumber(Math.abs(totalClosing))} ${totalClosing >= 0 ? 'Dr' : 'Cr'}`,
+      ],
+    });
+  };
+
+  const handleOpenLedger = (ledgerId: string) => {
+    navigate(`/reports/ledger?ledgerId=${ledgerId}&from=${startDate}&to=${endDate}`);
+  };
+
+  if (isWorkbenchMode) {
+    return (
+      <GroupSummaryWorkbench
+        loading={loading}
+        groups={groups}
+        selectedGroup={selectedGroup}
+        onSelectGroup={setSelectedGroup}
+        selectedGroupObj={selectedGroupObj}
+        startDate={startDate}
+        endDate={endDate}
+        onStartDateChange={setStartDate}
+        onEndDateChange={setEndDate}
+        searchTerm={searchTerm}
+        onSearchTermChange={setSearchTerm}
+        showZeroBalance={showZeroBalance}
+        onShowZeroBalanceChange={setShowZeroBalance}
+        showNegativeOnly={showNegativeOnly}
+        onShowNegativeOnlyChange={setShowNegativeOnly}
+        filteredLedgers={filteredLedgers}
+        metrics={metrics}
+        checkIsNegative={checkIsNegative}
+        isLiabilityOrIncomeGroup={isLiabilityOrIncomeGroup}
+        totalOpening={totalOpening}
+        totalDebit={totalDebit}
+        totalCredit={totalCredit}
+        totalClosing={totalClosing}
+        stripeView={stripeView}
+        onToggleStripeView={toggleStripeView}
+        onRefresh={fetchGroupLedgers}
+        onPrint={handlePrint}
+        onDownloadPDF={handleDownload}
+        onDownloadExcel={handleDownloadExcel}
+        onEmailReport={handleEmailReport}
+        onOpenLedger={handleOpenLedger}
+      />
+    );
+  }
 
   if (loading && groups.length === 0) {
     return <SkeletonLoader type="table" />;
@@ -231,7 +347,7 @@ export function GroupSummary() {
             <button 
               onClick={() => navigate(-1)}
               className="p-2 hover:bg-muted rounded-xl transition-colors cursor-pointer text-muted-foreground hover:text-foreground"
-              title={isBn ? "পূর্বের পেজে ফিরে যান" : "Go Back"}
+              title={t('common.back')}
             >
               <ArrowLeft className="w-5 h-5" />
             </button>
@@ -239,7 +355,7 @@ export function GroupSummary() {
               <div className="flex items-center gap-2">
                 <EditableHeader 
                   pageId="group_summary"
-                  defaultTitle={isBn ? "গ্রুপ সামারি রিপোর্ট" : "Group Summary"}
+                  defaultTitle={t('grpSum.title')}
                   className="text-base sm:text-lg font-bold tracking-tight text-foreground uppercase"
                 />
                 {selectedGroupObj && (
@@ -249,7 +365,7 @@ export function GroupSummary() {
                 )}
               </div>
               <p className="text-[11px] text-muted-foreground font-mono mt-0.5">
-                {selectedGroupObj?.name || ''} ({startDate} {isBn ? "থেকে" : "to"} {endDate})
+                {selectedGroupObj?.name || ''} ({startDate} {t('common.to')} {endDate})
               </p>
             </div>
           </div>
@@ -257,13 +373,13 @@ export function GroupSummary() {
           <div className="flex flex-col sm:flex-row items-center gap-2.5">
             <div className="flex items-center gap-2">
               <DateInput
-                label={isBn ? "শুরু" : "From"}
+                label={t('common.from')}
                 value={startDate}
                 onChange={setStartDate}
                 className="w-28 sm:w-32"
               />
               <DateInput
-                label={isBn ? "শেষ" : "To"}
+                label={t('common.to')}
                 value={endDate}
                 onChange={setEndDate}
                 className="w-28 sm:w-32"
@@ -280,7 +396,7 @@ export function GroupSummary() {
               </button>
               <button 
                 onClick={handleDownload}
-                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold uppercase rounded-lg text-white bg-primary hover:opacity-90 transition-all grow sm:grow-0 justify-center shadow-2xs cursor-pointer"
+                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold uppercase rounded-lg text-primary-foreground bg-primary hover:opacity-90 transition-all grow sm:grow-0 justify-center shadow-2xs cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>{t('common.downloadPdf')}</span>
@@ -306,7 +422,7 @@ export function GroupSummary() {
                   : "bg-muted/40 text-muted-foreground border-border hover:bg-muted"
               )}
             >
-              <span>{isBn ? "অ্যাক্টিভ লেজার" : "Active Ledgers"}</span>
+              <span>{t('grpSum.activeLedgers')}</span>
               <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-background/20 font-mono font-bold">
                 {metrics.activeCount}
               </span>
@@ -325,7 +441,7 @@ export function GroupSummary() {
                   : "bg-muted/40 text-muted-foreground border-border hover:bg-muted"
               )}
             >
-              <span>{isBn ? "সকল লেজার (মোট)" : "All Ledgers"}</span>
+              <span>{t('grpSum.allLedgers')}</span>
               <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-background/20 font-mono font-bold">
                 {metrics.totalCount}
               </span>
@@ -342,11 +458,14 @@ export function GroupSummary() {
                   ? "bg-amber-600 text-white border-amber-600 shadow-2xs animate-pulse"
                   : "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30 hover:bg-amber-500/20"
               )}
-              title={isBn ? "শুধু নেগেটিভ ও অস্বাভাবিক ব্যালেন্স লেজার দেখুন" : "View abnormal/negative balance ledgers only"}
+              title={t('grpSum.negativeFilterToggle')}
             >
               <AlertTriangle className="w-3.5 h-3.5" />
-              <span>{isBn ? "নেগেটিভ লেজার" : "Negative Ledgers"}</span>
-              <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-black/20 text-white font-mono font-bold">
+              <span>{t('grpSum.negativeLedgers')}</span>
+              <span className={cn(
+                "px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold",
+                showNegativeOnly ? "bg-black/20 text-white" : "bg-amber-500/20 text-amber-700 dark:text-amber-300"
+              )}>
                 {metrics.negativeCount}
               </span>
             </button>
@@ -354,7 +473,6 @@ export function GroupSummary() {
 
           {/* Interactive Checkbox Options */}
           <div className="flex flex-wrap items-center gap-4 text-xs">
-            {/* 1. Show Reports with 0.00 Balance Ledgers Option */}
             <label className="flex items-center gap-2 cursor-pointer select-none font-semibold text-foreground hover:text-primary transition-colors">
               <input
                 type="checkbox"
@@ -368,14 +486,13 @@ export function GroupSummary() {
                 className="w-4 h-4 rounded border-border text-primary focus:ring-primary cursor-pointer accent-primary"
               />
               <span className="text-[11px] font-bold">
-                {isBn ? "0.00 ব্যালেন্স সহ লেজার দেখুন" : "Show Reports with 0.00 Balance Ledgers"}
+                {t('grpSum.zeroFilterToggle')}
               </span>
               <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-muted text-muted-foreground border border-border">
                 {metrics.zeroCount}
               </span>
             </label>
 
-            {/* 2. Show Negative Ledgers Only Option */}
             <label className="flex items-center gap-2 cursor-pointer select-none font-semibold text-foreground hover:text-amber-600 transition-colors">
               <input
                 type="checkbox"
@@ -384,7 +501,7 @@ export function GroupSummary() {
                 className="w-4 h-4 rounded border-border text-amber-600 focus:ring-amber-500 cursor-pointer accent-amber-600"
               />
               <span className="text-[11px] font-bold text-amber-600 dark:text-amber-400">
-                {isBn ? "শুধু নেগেটিভ লেজার দেখুন (Negative Only)" : "Show Negative Ledgers Only"}
+                {t('grpSum.negativeFilterToggle')}
               </span>
               {metrics.negativeCount > 0 && (
                 <span className="text-[10px] font-mono font-bold px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30">
@@ -402,14 +519,17 @@ export function GroupSummary() {
           <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
             {/* Left Column: Select Group Sidebar */}
             <div className="lg:col-span-1">
-              <div className="bg-card rounded-xl border border-border shadow-xs overflow-hidden sticky top-4">
+              <div className={cn(
+                "bg-card rounded-xl border shadow-xs overflow-hidden sticky top-4 transition-all",
+                !selectedGroup ? "ring-2 ring-primary/50 border-primary" : "border-border"
+              )}>
                 <div className="px-4 py-3 border-b border-border bg-muted/40 font-bold uppercase tracking-widest text-[10px] text-foreground flex items-center justify-between">
                   <span className="flex items-center gap-1.5">
                     <Layers className="w-3.5 h-3.5 text-primary" />
-                    <span>{isBn ? "গ্রুপ নির্বাচন করুন" : "Select Group"}</span>
+                    <span>{t('grpSum.selectGroup')}</span>
                   </span>
                   <span className="text-[9px] font-mono text-muted-foreground">
-                    {groups.length} {isBn ? "টি" : "groups"}
+                    {groups.length} {t('grpSum.groupsCount')}
                   </span>
                 </div>
                 
@@ -450,7 +570,7 @@ export function GroupSummary() {
                   <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
                   <input
                     type="text"
-                    placeholder={isBn ? "লেজারের নাম দিয়ে ফিল্টার করুন..." : "Search ledgers by name..."}
+                    placeholder={t('grpSum.searchPlaceholder')}
                     value={searchTerm}
                     onChange={e => setSearchTerm(e.target.value)}
                     className="w-full pl-9 pr-4 py-1.5 bg-background border border-border rounded-lg text-foreground text-xs outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all uppercase tracking-wider font-mono"
@@ -468,9 +588,7 @@ export function GroupSummary() {
 
                 <div className="flex items-center gap-2 shrink-0">
                   <span className="text-xs font-mono text-muted-foreground font-semibold">
-                    {isBn ? "প্রদর্শিত:" : "Showing:"}{' '}
-                    <strong className="text-foreground">{filteredLedgers.length}</strong>{' '}
-                    {isBn ? "টি লেজার" : "ledgers"}
+                    {t('grpSum.recordsCount', { count: filteredLedgers.length })}
                   </span>
                   {(showZeroBalance || showNegativeOnly || searchTerm) && (
                     <button
@@ -481,23 +599,20 @@ export function GroupSummary() {
                         setSearchTerm('');
                       }}
                       className="px-2 py-1 text-[10px] font-bold uppercase rounded bg-muted hover:bg-muted/80 text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
-                      title={isBn ? "সব ফিল্টার রিসেট করুন" : "Reset all filters"}
+                      title={t('wb.resetFilters')}
                     >
-                      {isBn ? "রিসেট" : "Reset"}
+                      {t('wb.resetFilters')}
                     </button>
                   )}
                 </div>
               </div>
 
-              {/* Status Note When Filter is Active */}
               {showNegativeOnly && (
                 <div className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl flex items-center justify-between text-xs text-amber-800 dark:text-amber-300 animate-fadeIn">
                   <div className="flex items-center gap-2">
                     <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
                     <span>
-                      {isBn 
-                        ? `নেগেটিভ লেজার ফিল্টার সক্রিয়: এখানে শুধুমাত্র ${selectedGroupObj?.name || 'গ্রুপের'} অস্বাভাবিক বা নেগেটিভ ব্যালেন্সের লেজার দেখানো হচ্ছে।`
-                        : `Negative Ledgers Filter Active: Showing only ledgers with abnormal / negative balances for ${selectedGroupObj?.name || 'this group'}.`}
+                      {t('grpSum.negativeBanner', { group: selectedGroupObj?.name || '' })}
                     </span>
                   </div>
                   <button
@@ -505,7 +620,7 @@ export function GroupSummary() {
                     onClick={() => setShowNegativeOnly(false)}
                     className="underline text-[11px] font-bold ml-2 hover:text-amber-950 dark:hover:text-amber-100 cursor-pointer shrink-0"
                   >
-                    {isBn ? "সব দেখুন" : "View All"}
+                    {t('grpSum.viewAll')}
                   </button>
                 </div>
               )}
@@ -513,8 +628,8 @@ export function GroupSummary() {
               {/* Table Report Container */}
               <div id="group-summary-report" className="bg-card rounded-xl border border-border shadow-xs overflow-hidden print:p-8 print:border-none print:shadow-none min-h-[400px]">
                 <ReportPrintHeader 
-                  title={`${selectedGroupObj?.name || 'Group'} Summary Report`} 
-                  subtitle={`${startDate} to ${endDate} ${showNegativeOnly ? '(Negative Ledgers Only)' : showZeroBalance ? '(Including 0.00 Balances)' : ''}`} 
+                  title={`${selectedGroupObj?.name || t('grpSum.title')}`} 
+                  subtitle={`${startDate} to ${endDate}`} 
                 />
                 
                 <div className="overflow-x-auto">
@@ -522,37 +637,22 @@ export function GroupSummary() {
                     {/* Sticky Table Header */}
                     <thead className="sticky top-0 z-10 bg-card/95 backdrop-blur-xs">
                       <tr className="bg-muted/50 border-b border-border">
-                        <th 
-                          className="px-5 py-3 text-[10px] font-bold uppercase tracking-widest text-foreground border-b border-border"
-                          style={{ verticalAlign: 'middle' }}
-                        >
+                        <th className="px-5 py-3 text-[10px] font-bold uppercase tracking-widest text-foreground border-b border-border align-middle">
                           <div className="flex items-center gap-1.5">
-                            <span>{isBn ? "লেজারের নাম" : "Ledger Name"}</span>
+                            <span>{t('ledger.ledgerName')}</span>
                           </div>
                         </th>
-                        <th 
-                          className="px-4 py-3 text-[10px] font-bold uppercase tracking-widest text-foreground text-right border-b border-border"
-                          style={{ verticalAlign: 'middle' }}
-                        >
-                          {isBn ? "প্রারম্ভিক (Opening)" : "Opening"}
+                        <th className="px-4 py-3 text-[10px] font-bold uppercase tracking-widest text-foreground text-right border-b border-border align-middle">
+                          {t('grpSum.opening')}
                         </th>
-                        <th 
-                          className="px-4 py-3 text-[10px] font-bold uppercase tracking-widest text-emerald-600 dark:text-emerald-400 text-right border-b border-border"
-                          style={{ verticalAlign: 'middle' }}
-                        >
-                          {isBn ? "ডেবিট (Debit)" : "Debit"}
+                        <th className="px-4 py-3 text-[10px] font-bold uppercase tracking-widest text-emerald-600 dark:text-emerald-400 text-right border-b border-border align-middle">
+                          {t('reports.debit')}
                         </th>
-                        <th 
-                          className="px-4 py-3 text-[10px] font-bold uppercase tracking-widest text-rose-600 dark:text-rose-400 text-right border-b border-border"
-                          style={{ verticalAlign: 'middle' }}
-                        >
-                          {isBn ? "ক্রেডিট (Credit)" : "Credit"}
+                        <th className="px-4 py-3 text-[10px] font-bold uppercase tracking-widest text-rose-600 dark:text-rose-400 text-right border-b border-border align-middle">
+                          {t('reports.credit')}
                         </th>
-                        <th 
-                          className="px-5 py-3 text-[10px] font-bold uppercase tracking-widest text-foreground text-right border-b border-border"
-                          style={{ verticalAlign: 'middle' }}
-                        >
-                          {isBn ? "সমাপনী (Closing)" : "Closing"}
+                        <th className="px-5 py-3 text-[10px] font-bold uppercase tracking-widest text-foreground text-right border-b border-border align-middle">
+                          {t('grpSum.closing')}
                         </th>
                       </tr>
                     </thead>
@@ -560,13 +660,19 @@ export function GroupSummary() {
                     <tbody className="divide-y divide-border/50 text-foreground">
                       {loading ? (
                         <tr>
-                          <td colSpan={5} className="px-6 py-12 text-center" style={{ verticalAlign: 'middle' }}>
+                          <td colSpan={5} className="px-6 py-12 text-center align-middle">
                             <div className="flex flex-col items-center justify-center gap-2">
                               <Loader2 className="w-6 h-6 animate-spin text-primary" />
                               <span className="text-xs text-muted-foreground">
-                                {isBn ? "লেজার তথ্য লোড হচ্ছে..." : "Loading group ledger summary..."}
+                                {t('grpSum.loading')}
                               </span>
                             </div>
+                          </td>
+                        </tr>
+                      ) : !selectedGroup ? (
+                        <tr>
+                          <td colSpan={5} className="px-6 py-14 text-center text-muted-foreground text-xs align-middle">
+                            <p className="font-semibold text-foreground">{t('grpSum.pleaseSelectGroup')}</p>
                           </td>
                         </tr>
                       ) : filteredLedgers.length > 0 ? (
@@ -590,10 +696,9 @@ export function GroupSummary() {
                                 isNeg && "bg-amber-500/5 hover:bg-amber-500/10",
                                 clIsZero && "opacity-80"
                               )}
-                              onClick={() => navigate(`/reports/ledger?ledgerId=${l.id}`)}
+                              onClick={() => handleOpenLedger(l.id)}
                             >
-                              {/* Ledger Name & Tags */}
-                              <td className="px-5 py-3.5 text-xs text-foreground font-bold tracking-tight" style={{ verticalAlign: 'middle' }}>
+                              <td className="px-5 py-3.5 text-xs text-foreground font-bold tracking-tight align-middle">
                                 <div className="flex items-center justify-between gap-2">
                                   <div className="flex items-center gap-2 min-w-0">
                                     <span className="truncate group-hover:text-primary transition-colors font-medium">
@@ -604,12 +709,12 @@ export function GroupSummary() {
                                         className="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase font-mono tracking-wider bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30 flex items-center gap-0.5 shrink-0"
                                         title={
                                           isLiabilityOrIncomeGroup
-                                            ? (isBn ? "অস্বাভাবিক ব্যালেন্স: পাওনাদারের নিকট ডেবিট ব্যালেন্স (অগ্রিম প্রদান)" : "Abnormal balance: Debit balance for vendor / creditor")
-                                            : (isBn ? "অস্বাভাবিক ব্যালেন্স: দেনাদারের ক্রেডিট ব্যালেন্স (অগ্রিম গ্রহণ)" : "Abnormal balance: Credit balance for customer / debtor")
+                                            ? t('grpSum.negativeCreditorTip')
+                                            : t('grpSum.negativeDebtorTip')
                                         }
                                       >
                                         <AlertTriangle className="w-2.5 h-2.5" />
-                                        <span>{isBn ? "নেগেটিভ" : "Negative"}</span>
+                                        <span>{t('grpSum.negativeBadge')}</span>
                                       </span>
                                     )}
                                     {clIsZero && (
@@ -673,18 +778,14 @@ export function GroupSummary() {
                         })
                       ) : (
                         <tr>
-                          <td colSpan={5} className="px-6 py-12 text-center text-muted-foreground text-xs" style={{ verticalAlign: 'middle' }}>
+                          <td colSpan={5} className="px-6 py-12 text-center text-muted-foreground text-xs align-middle">
                             <div className="max-w-md mx-auto space-y-2">
                               <p className="font-semibold text-foreground">
-                                {showNegativeOnly 
-                                  ? (isBn ? "এই গ্রুপে কোনো নেগেটিভ লেজার নেই।" : "No negative ledgers found in this group.")
-                                  : (isBn ? "কোনো লেজার পাওয়া যায়নি।" : "No ledgers found for the selected criteria.")}
+                                {showNegativeOnly ? t('grpSum.noNegativeLedgers') : t('grpSum.noLedgersFound')}
                               </p>
                               {!showZeroBalance && metrics.zeroCount > 0 && !showNegativeOnly && (
                                 <p className="text-[11px] text-muted-foreground">
-                                  {isBn
-                                    ? `এই গ্রুপে ${metrics.zeroCount}টি লেজারের ব্যালেন্স 0.00 রয়েছে। সেগুলো দেখতে উপরের "0.00 ব্যালেন্স সহ লেজার দেখুন" অপশনটি চালু করুন।`
-                                    : `There are ${metrics.zeroCount} ledgers with 0.00 balance in this group. Turn on "Show Reports with 0.00 Balance Ledgers" above to view them.`}
+                                  {t('grpSum.zeroBalanceHint', { count: metrics.zeroCount })}
                                 </p>
                               )}
                               {(showZeroBalance || showNegativeOnly) && (
@@ -696,7 +797,7 @@ export function GroupSummary() {
                                   }}
                                   className="mt-2 px-3 py-1 bg-primary text-primary-foreground text-xs font-bold rounded-lg cursor-pointer"
                                 >
-                                  {isBn ? "সকল লেজার প্রদর্শন করুন" : "Show All Ledgers"}
+                                  {t('grpSum.showAllLedgers')}
                                 </button>
                               )}
                             </div>
@@ -709,12 +810,12 @@ export function GroupSummary() {
                     {filteredLedgers.length > 0 && (
                       <tfoot className="sticky bottom-0 bg-card/95 backdrop-blur-xs border-t-2 border-border shadow-xs">
                         <tr className="bg-muted/60 font-bold">
-                          <td className="px-5 py-3.5 text-right text-[11px] uppercase tracking-wider text-foreground" style={{ verticalAlign: 'middle' }}>
+                          <td className="px-5 py-3.5 text-right text-[11px] uppercase tracking-wider text-foreground align-middle">
                             <div className="flex items-center justify-between">
                               <span className="text-[10px] text-muted-foreground font-mono font-normal">
-                                {filteredLedgers.length} {isBn ? "টি লেজার" : "records"}
+                                {t('grpSum.recordsCount', { count: filteredLedgers.length })}
                               </span>
-                              <span>{isBn ? "সর্বমোট (Grand Total)" : "Grand Total"}</span>
+                              <span>{t('grpSum.grandTotal')}</span>
                             </div>
                           </td>
                           

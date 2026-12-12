@@ -61,6 +61,7 @@ import { LedgerStatement } from './components/LedgerStatement';
 import { DuePaymentAlerts } from './components/DuePaymentAlerts';
 import { AuditTrail } from './components/AuditTrail';
 import { ChartOfAccounts } from './components/ChartOfAccounts';
+import { getCoaMasterDef } from './components/accounts/coaMasters';
 import { Settings } from './components/Settings';
 import { GoToSearch } from './components/GoToSearch';
 import { TrialBalance } from './components/TrialBalance';
@@ -139,6 +140,7 @@ import { MenuConfig } from './types';
 import { useSubscription } from './hooks/useSubscription';
 import { SkeletonLoader } from './components/SkeletonLoader';
 import { SidebarWorkbench } from './components/sidebar/SidebarWorkbench';
+import { focusFirstInContainer, isVisibleFocusableElement } from './components/voucher/types';
 
 import { Home } from './pages/landing/Home';
 import { Features } from './pages/landing/Features';
@@ -389,6 +391,7 @@ const SidebarGroup = ({ title, children, isOpen, onToggle, to }: { title: string
 
 function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenSearch: () => void }) {
   const location = useLocation();
+  const [coaSubviewTitle, setCoaSubviewTitle] = React.useState<string | null>(null);
   const { theme, setTheme } = useTheme();
   const { language, setLanguage, t } = useLanguage();
   const { user, company, logout, isAdmin, isSuperAdmin, hasPermission } = useAuth();
@@ -408,9 +411,10 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
     uiStyle = 'UI/UX 1',
     reportsPageUiStyle = 'modern',
     glassBackground = 'default',
+    colourSystemMode = 'current',
     englishFont = 'Inter',
     banglaFont = 'Hind Siliguri',
-    appVersion = LATEST_VERSION || 'v1.8.5',
+    appVersion = LATEST_VERSION || 'v1.9.9.50',
     statusOnlineText = 'Status: Online',
     showGoToShortcut = true,
     showTopbarSearch = true,
@@ -508,8 +512,50 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
     }));
   }, [dynamicMenu, getIcon]);
 
+  React.useEffect(() => {
+    setCoaSubviewTitle(null);
+  }, [location.pathname, location.search]);
+
+  React.useEffect(() => {
+    const handleCoaSubview = (e: Event) => {
+      const detail = (e as CustomEvent<string | null>).detail;
+      setCoaSubviewTitle(detail || null);
+    };
+    window.addEventListener('coa_active_subview', handleCoaSubview);
+    return () => window.removeEventListener('coa_active_subview', handleCoaSubview);
+  }, []);
+
   const getPageTitle = (): string => {
-    // 1. Exact match for reports page Create / Alter
+    // 1. Chart of Accounts & active master sub-view / alteration modal
+    if (location.pathname === '/accounts') {
+      if (coaSubviewTitle) {
+        return coaSubviewTitle;
+      }
+      const masterParam = new URLSearchParams(location.search).get('master');
+      const coaDef = getCoaMasterDef(masterParam);
+      if (coaDef) {
+        return t(coaDef.listTitleKey);
+      }
+      return t('coa.listOfMasters');
+    }
+
+    if (location.pathname === '/accounts/ledgers/create') {
+      return t('nav.createLedger');
+    }
+
+    if (location.pathname.startsWith('/accounts/ledgers/edit/')) {
+      return t('ledger.edit');
+    }
+
+    if (location.pathname.startsWith('/inventory/items/edit/')) {
+      return t('item.edit');
+    }
+
+    if (location.pathname === '/reports/ledger-statement') {
+      return t('nav.ledgerStatement');
+    }
+
+    // 1a. Exact match for reports page Create / Alter
     if (location.pathname === '/reports') {
       return t('nav.reports') || 'Reports';
     }
@@ -862,7 +908,87 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
     };
   }, []);
 
-  // Close sidebar and scroll to top on navigation
+  const hasNavigatedPathRef = React.useRef(false);
+
+  const transferFocusToActivePage = React.useCallback((forceTransfer = false) => {
+    const timers: number[] = [];
+    let cancelled = false;
+    let rafId = 0;
+
+    const isModalActive = () =>
+      document.body.classList.contains('erp-modal-open') ||
+      Boolean(document.querySelector('[role="dialog"], [data-enterprise-modal="true"]'));
+
+    const attemptFocus = (allowContainerFallback: boolean) => {
+      if (cancelled || isModalActive()) return true;
+      const container = scrollRef.current;
+      if (!container) return false;
+
+      const activeEl =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
+      // Preserve focus if the newly mounted page already focused an inner control (e.g., SearchWorkbench autoFocus)
+      if (
+        activeEl &&
+        activeEl !== container &&
+        container.contains(activeEl) &&
+        isVisibleFocusableElement(activeEl)
+      ) {
+        return true;
+      }
+
+      if (
+        !forceTransfer &&
+        activeEl &&
+        activeEl !== document.body &&
+        activeEl !== container &&
+        !activeEl.closest('.app-sidebar') &&
+        !container.contains(activeEl)
+      ) {
+        return true;
+      }
+
+      if (focusFirstInContainer(container)) {
+        return true;
+      }
+
+      if (allowContainerFallback) {
+        container.focus({ preventScroll: true });
+      }
+      return false;
+    };
+
+    rafId = window.requestAnimationFrame(() => {
+      if (attemptFocus(true)) return;
+      timers.push(
+        window.setTimeout(() => {
+          if (attemptFocus(false)) return;
+          timers.push(window.setTimeout(() => attemptFocus(true), 140));
+        }, 60)
+      );
+    });
+
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(rafId);
+      timers.forEach((id) => window.clearTimeout(id));
+    };
+  }, []);
+
+  React.useEffect(() => {
+    let cleanupTransfer: (() => void) | undefined;
+    const handleTransferEvent = () => {
+      cleanupTransfer?.();
+      cleanupTransfer = transferFocusToActivePage(true);
+    };
+    window.addEventListener('erp_transfer_page_focus', handleTransferEvent);
+    return () => {
+      cleanupTransfer?.();
+      window.removeEventListener('erp_transfer_page_focus', handleTransferEvent);
+    };
+  }, [transferFocusToActivePage]);
+
+  // Close sidebar, scroll to top, and move focus into the active page on navigation
   React.useEffect(() => {
     setIsSidebarOpen(false);
     setIsProfileDropdownOpen(false);
@@ -870,7 +996,15 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
       scrollRef.current.scrollTo(0, 0);
     }
     soundService.play('navigation');
-  }, [location.pathname]);
+
+    if (!hasNavigatedPathRef.current) {
+      hasNavigatedPathRef.current = true;
+      if (!document.activeElement?.closest('.app-sidebar')) {
+        return;
+      }
+    }
+    return transferFocusToActivePage(false);
+  }, [location.pathname, transferFocusToActivePage]);
 
   // Handle click outside for profile dropdown
   React.useEffect(() => {
@@ -2303,6 +2437,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
       data-ui-style={uiStyle}
       data-glass-bg={glassBackground}
       data-reports-style={reportsPageUiStyle}
+      data-colour-system={colourSystemMode}
     >
       {/* Placeholder Warning Banner */}
       {user?.companyId === 'placeholder' && (
@@ -2662,9 +2797,10 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
         )}
 
         <div ref={scrollRef} 
+        tabIndex={-1}
         data-scrolling-tables={showScrollingBar}
         className={cn(
-          "flex-1 pb-16 lg:pb-0 flex flex-col min-h-0 overflow-y-auto scroll-smooth",
+          "flex-1 pb-16 lg:pb-0 flex flex-col min-h-0 overflow-y-auto scroll-smooth outline-none",
           !showScrollingBar && "no-scrollbar",
           menuBarStyle === 'macos' && "pt-10"
         )}>
@@ -2839,10 +2975,11 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
 
 function AppContent() {
   const { user, loading, isSuperAdmin, isFounder, logout, firebaseUser } = useAuth();
-  const { language } = useLanguage();
+  const { language, t } = useLanguage();
   const { 
     englishFont = 'Inter', 
     banglaFont = 'Hind Siliguri',
+    colourSystemMode = 'current',
     loaderBlurStyle = 'md',
     loaderIconStyle = 'spinner',
     loaderPhrases,
@@ -2856,8 +2993,16 @@ function AppContent() {
   // Apply fonts globally
   React.useEffect(() => {
     const font = language === 'en' ? englishFont : banglaFont;
-    document.documentElement.style.setProperty('--app-font', `"${font}", sans-serif`);
+    document.documentElement.style.setProperty(
+      '--app-font',
+      font === 'system-ui' ? 'system-ui, sans-serif' : `"${font}", sans-serif`
+    );
   }, [language, englishFont, banglaFont]);
+
+  // Apply selectable colour system globally on <html> so themes, Layout, and portals stay synced
+  React.useEffect(() => {
+    document.documentElement.setAttribute('data-colour-system', colourSystemMode);
+  }, [colourSystemMode]);
   
   if (loading || settingsLoading) {
     const renderLoaderIcon = () => {
@@ -2879,11 +3024,11 @@ function AppContent() {
     };
 
     return (
-      <div className="h-screen flex items-center justify-center bg-background text-foreground">
-        <div className="flex flex-col items-center gap-3 px-6 py-5 rounded-2xl border border-border bg-card shadow-[var(--shadow-surface)]">
+      <div className="h-screen flex items-center justify-center bg-background text-foreground p-4">
+        <div className="flex flex-col items-center gap-3 px-6 py-5 rounded-xl border border-border bg-card shadow-sm">
           {renderLoaderIcon()}
           <span className="text-xs font-medium text-muted-foreground tracking-wide">
-            {language === 'bn' ? 'প্রস্তুত হচ্ছে...' : 'Preparing workspace...'}
+            {t('appShell.preparingWorkspace')}
           </span>
         </div>
       </div>
@@ -2975,24 +3120,30 @@ function ProtectedRoute() {
 
   if (firebaseUser && !user) {
     return (
-      <div className="h-screen flex items-center justify-center bg-gray-50 p-4">
-        <div className="max-w-md w-full bg-white p-8 rounded-2xl shadow-xl border border-gray-100 text-center">
-          <div className="w-16 h-16 bg-amber-50 rounded-full flex items-center justify-center mx-auto mb-6">
-            <AlertCircle className="w-8 h-8 text-amber-600" />
+      <div className="min-h-screen flex items-center justify-center bg-background text-foreground p-4">
+        <div className="max-w-md w-full bg-card p-7 sm:p-8 rounded-xl shadow-sm border border-border text-center space-y-5">
+          <div className="w-14 h-14 bg-amber-500/10 border border-amber-500/20 rounded-xl flex items-center justify-center mx-auto">
+            <AlertCircle className="w-7 h-7 text-amber-600 dark:text-amber-400" />
           </div>
-          <h2 className="text-2xl font-bold text-gray-900 mb-4">{t('common.profileNotFound')}</h2>
-          <p className="text-gray-600 mb-8">
-            {t('common.profileNotFoundDesc')}
-          </p>
-          <div className="space-y-4">
-            <button 
+          <div className="space-y-2">
+            <h2 className="text-xl font-bold text-foreground tracking-tight">
+              {t('common.profileNotFound')}
+            </h2>
+            <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
+              {t('common.profileNotFoundDesc')}
+            </p>
+          </div>
+          <div className="space-y-3 pt-1">
+            <button
+              type="button"
               onClick={() => logout()}
-              className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-xl transition-colors"
+              className="w-full py-2.5 px-4 bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold rounded-lg transition-colors cursor-pointer"
             >
               {t('common.signOutTryAgain')}
             </button>
-            <p className="text-sm text-gray-500">
-              {t('common.loggedInAs')} <span className="font-medium text-gray-700">{firebaseUser.email}</span>
+            <p className="text-xs text-muted-foreground font-mono">
+              {t('common.loggedInAs')}{' '}
+              <span className="font-semibold text-foreground">{firebaseUser.email}</span>
             </p>
           </div>
         </div>
@@ -3006,17 +3157,23 @@ function ProtectedRoute() {
 
   if (!user.companyId && !isSuperAdmin) {
     return (
-      <div className="h-screen bg-background flex flex-col">
-        <header className="h-14 border-b border-border bg-background flex items-center justify-between px-6">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 bg-foreground rounded-sm flex items-center justify-center">
-              <span className="text-background font-bold">E</span>
+      <div className="h-screen bg-background text-foreground flex flex-col overflow-hidden">
+        <header className="h-14 shrink-0 border-b border-border bg-card flex items-center justify-between px-4 sm:px-6">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 bg-primary text-primary-foreground rounded-lg flex items-center justify-center font-bold text-sm">
+              E
             </div>
-            <span className="text-sm font-bold uppercase tracking-tighter">{t('common.erpSystem')}</span>
+            <span className="text-sm font-bold tracking-tight text-foreground">
+              {t('common.erpSystem')}
+            </span>
           </div>
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-3">
             <PageHelp />
-            <button onClick={() => logout()} className="text-[10px] uppercase font-bold tracking-widest text-rose-500 hover:text-rose-600">
+            <button
+              type="button"
+              onClick={() => logout()}
+              className="px-3 py-1.5 rounded-lg border border-border bg-background hover:bg-muted text-xs font-semibold text-rose-600 dark:text-rose-400 transition-colors cursor-pointer"
+            >
               {t('common.logout')}
             </button>
           </div>
@@ -3043,8 +3200,10 @@ function ProtectedRoute() {
           <Route path="/vouchers/edit/:id" element={<FeatureGuard permission="acc_vouchers_alter"><VoucherEntry /></FeatureGuard>} />
           <Route path="/vouchers/view/:id" element={<FeatureGuard permission="acc_reports_view"><VoucherDetail /></FeatureGuard>} />
           <Route path="/accounts/ledgers/new" element={<FeatureGuard permission="acc_masters_create"><LedgerCreation /></FeatureGuard>} />
+          <Route path="/accounts/ledgers/create" element={<FeatureGuard permission="acc_masters_create"><LedgerCreation /></FeatureGuard>} />
           <Route path="/accounts/ledgers/edit/:id" element={<FeatureGuard permission="acc_masters_alter"><LedgerCreation /></FeatureGuard>} />
           <Route path="/inventory" element={<FeatureGuard feature="inv" permission="inv_masters_view"><ItemMaster /></FeatureGuard>} />
+          <Route path="/inventory/overview" element={<FeatureGuard feature="inv" permission="inv_masters_view"><InventoryOverview /></FeatureGuard>} />
           <Route path="/inventory/items" element={<FeatureGuard feature="inv" permission="inv_masters_view"><ItemMaster /></FeatureGuard>} />
           <Route path="/inventory/items/new" element={<FeatureGuard feature="inv" permission="inv_masters_create"><ItemCreation /></FeatureGuard>} />
           <Route path="/inventory/items/edit/:id" element={<FeatureGuard feature="inv" permission="inv_masters_alter"><ItemCreation /></FeatureGuard>} />
@@ -3066,6 +3225,7 @@ function ProtectedRoute() {
           <Route path="/production/orders/edit/:id" element={<FeatureGuard feature="ord" permission="ord_alter"><OrderEntry /></FeatureGuard>} />
           <Route path="/production/reports" element={<FeatureGuard feature="ord" permission="ord_reports"><OrderReports /></FeatureGuard>} />
           <Route path="/reports/ledger" element={<FeatureGuard permission="acc_reports_view"><LedgerStatement /></FeatureGuard>} />
+          <Route path="/reports/ledger-statement" element={<FeatureGuard permission="acc_reports_view"><LedgerStatement /></FeatureGuard>} />
           <Route path="/reports/due-payments" element={<FeatureGuard permission="acc_reports_view"><DuePaymentAlerts /></FeatureGuard>} />
           <Route path="/due-payments" element={<Navigate to="/reports/due-payments" replace />} />
           <Route path="/reports/audit-trail" element={<FeatureGuard permission="acc_reports_view"><AuditTrail /></FeatureGuard>} />
@@ -3112,16 +3272,16 @@ function ProtectedRoute() {
           <Route path="/notes" element={<Notes />} />
           <Route path="/subscription" element={<SubscriptionPage />} />
           <Route path="/accounts" element={<ChartOfAccounts />} />
-          <Route path="/settings" element={<Settings />} />
-          <Route path="/settings/company" element={<Settings activeTab="company" />} />
-          <Route path="/settings/ui" element={<Settings activeTab="ui" />} />
-          <Route path="/settings/vouchers" element={<Settings activeTab="voucher" />} />
-          <Route path="/settings/print" element={<Settings activeTab="print" />} />
-          <Route path="/settings/features" element={<Settings activeTab="features" />} />
-          <Route path="/settings/security" element={<Settings activeTab="security" />} />
-          <Route path="/settings/notifications" element={<Settings activeTab="notifications" />} />
-          <Route path="/settings/whatsapp" element={<Settings activeTab="whatsapp" />} />
-          <Route path="/companies" element={<CompanyManagement />} />
+          <Route path="/settings" element={<SettingsRouteGuard><Settings /></SettingsRouteGuard>} />
+          <Route path="/settings/company" element={<SettingsRouteGuard><Settings activeTab="company" /></SettingsRouteGuard>} />
+          <Route path="/settings/ui" element={<SettingsRouteGuard><Settings activeTab="ui" /></SettingsRouteGuard>} />
+          <Route path="/settings/vouchers" element={<SettingsRouteGuard><Settings activeTab="voucher" /></SettingsRouteGuard>} />
+          <Route path="/settings/print" element={<SettingsRouteGuard><Settings activeTab="print" /></SettingsRouteGuard>} />
+          <Route path="/settings/features" element={<SettingsRouteGuard><Settings activeTab="features" /></SettingsRouteGuard>} />
+          <Route path="/settings/security" element={<SettingsRouteGuard><Settings activeTab="security" /></SettingsRouteGuard>} />
+          <Route path="/settings/notifications" element={<SettingsRouteGuard><Settings activeTab="notifications" /></SettingsRouteGuard>} />
+          <Route path="/settings/whatsapp" element={<SettingsRouteGuard><Settings activeTab="whatsapp" /></SettingsRouteGuard>} />
+          <Route path="/companies" element={<AdminRouteGuard><CompanyManagement /></AdminRouteGuard>} />
           <Route path="/users" element={<UserManagement />} />
           <Route path="/founder" element={isFounder ? <FounderPanel /> : <Navigate to="/" replace />} />
           <Route path="/founder/:category" element={isFounder ? <FounderPanel /> : <Navigate to="/" replace />} />
@@ -3134,19 +3294,29 @@ function ProtectedRoute() {
           <Route path="/profile" element={<UserProfile />} />
           <Route path="*" element={
             <div className="flex flex-col items-center justify-center min-h-[60vh] p-6 text-center">
-              <div className="w-24 h-24 bg-rose-500/10 rounded-3xl flex items-center justify-center mb-8">
-                <AlertCircle className="w-12 h-12 text-rose-500" />
+              <div className="max-w-md w-full bg-card border border-border rounded-xl p-8 space-y-5 shadow-sm">
+                <div className="w-14 h-14 bg-rose-500/10 border border-rose-500/20 rounded-xl flex items-center justify-center mx-auto">
+                  <AlertCircle className="w-7 h-7 text-rose-600 dark:text-rose-400" />
+                </div>
+                <div className="space-y-2">
+                  <h1 className="text-2xl font-bold text-foreground tracking-tight">
+                    {t('appShell.notFoundTitle')}
+                  </h1>
+                  <p className="text-xs sm:text-sm text-muted-foreground">
+                    {t('appShell.notFoundPath')}{' '}
+                    <code className="bg-muted border border-border px-2 py-0.5 rounded font-mono text-xs text-foreground">
+                      {window.location.pathname}
+                    </code>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => navigate('/dashboard')}
+                  className="px-6 py-2.5 bg-primary text-primary-foreground rounded-lg font-semibold text-xs hover:bg-primary/90 transition-colors cursor-pointer"
+                >
+                  {t('appShell.backToHome')}
+                </button>
               </div>
-              <h1 className="text-4xl font-black text-foreground uppercase tracking-tighter mb-4">404 - Not Found</h1>
-              <p className="text-muted-foreground max-w-md mb-8 italic">
-                Path: <code className="bg-muted px-2 py-1 rounded">{window.location.pathname}</code>
-              </p>
-              <button 
-                onClick={() => window.location.href = '/'}
-                className="px-8 py-3 bg-primary text-primary-foreground rounded-xl font-bold uppercase tracking-widest text-xs shadow-lg shadow-primary/20 hover:opacity-90 transition-all"
-              >
-                Back to Home
-              </button>
             </div>
           } />
         </Routes>
@@ -3154,6 +3324,78 @@ function ProtectedRoute() {
       <GlobalSearch isOpen={isSearchOpen} onClose={() => setIsSearchOpen(false)} />
     </Layout>
   );
+}
+
+function SettingsRouteGuard({ children, feature }: { children: React.ReactNode; feature?: string }) {
+  const { user, isFounder, isSuperAdmin, isAdmin, loading } = useAuth();
+  const { t } = useLanguage();
+  const navigate = useNavigate();
+
+  if (loading) return null;
+
+  const canAccess = Boolean(
+    isFounder || isSuperAdmin || isAdmin || user?.role === 'Admin' || user?.role === 'Manager'
+  );
+
+  if (!canAccess) {
+    return (
+      <div className="min-h-[60vh] flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-card border border-border rounded-2xl p-8 text-center space-y-4 shadow-sm">
+          <div className="w-12 h-12 rounded-xl bg-rose-500/10 text-rose-500 flex items-center justify-center mx-auto">
+            <LucideIcons.ShieldAlert className="w-6 h-6" />
+          </div>
+          <h2 className="text-base font-bold text-foreground">{t('settingsWb.accessDeniedTitle')}</h2>
+          <p className="text-xs text-muted-foreground leading-relaxed">{t('settingsWb.accessDeniedDesc')}</p>
+          <button
+            type="button"
+            onClick={() => navigate('/dashboard')}
+            className="px-5 py-2 rounded-lg bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary/90 transition-colors cursor-pointer"
+          >
+            {t('settingsWb.backToDashboard')}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (feature) {
+    return <FeatureGuard feature={feature}>{children}</FeatureGuard>;
+  }
+
+  return <>{children}</>;
+}
+
+function AdminRouteGuard({ children }: { children: React.ReactNode }) {
+  const { isFounder, isSuperAdmin, isAdmin, loading } = useAuth();
+  const { t } = useLanguage();
+  const navigate = useNavigate();
+
+  if (loading) return null;
+
+  const canAccess = Boolean(isFounder || isSuperAdmin || isAdmin);
+
+  if (!canAccess) {
+    return (
+      <div className="min-h-[60vh] flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-card border border-border rounded-2xl p-8 text-center space-y-4 shadow-sm">
+          <div className="w-12 h-12 rounded-xl bg-rose-500/10 text-rose-500 flex items-center justify-center mx-auto">
+            <LucideIcons.ShieldAlert className="w-6 h-6" />
+          </div>
+          <h2 className="text-base font-bold text-foreground">{t('companyWb.accessDeniedTitle')}</h2>
+          <p className="text-xs text-muted-foreground leading-relaxed">{t('companyWb.accessDeniedDesc')}</p>
+          <button
+            type="button"
+            onClick={() => navigate('/dashboard')}
+            className="px-5 py-2 rounded-lg bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary/90 transition-colors cursor-pointer"
+          >
+            {t('settingsWb.backToDashboard')}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return <>{children}</>;
 }
 
 export default function App() {

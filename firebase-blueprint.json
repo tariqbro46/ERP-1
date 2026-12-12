@@ -325,6 +325,40 @@
       "properties": {
         "id": { "type": "string" },
         "name": { "type": "string" },
+        "category_id": { "type": "string" },
+        "category_name": { "type": "string" },
+        "parent_group_id": { "type": "string" },
+        "parent_group": { "type": "string" },
+        "description": { "type": "string" },
+        "companyId": { "type": "string" }
+      },
+      "required": ["name", "companyId"]
+    },
+    "EmployeeCategory": {
+      "title": "Employee Category",
+      "description": "Cost/department categories for employees.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "allocate_revenue": { "type": "boolean" },
+        "allocate_non_revenue": { "type": "boolean" },
+        "description": { "type": "string" },
+        "companyId": { "type": "string" }
+      },
+      "required": ["name", "companyId"]
+    },
+    "AttendanceType": {
+      "title": "Attendance Type",
+      "description": "Attendance and production leave types for payroll.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "attendance_type": { "type": "string" },
+        "period_type": { "type": "string" },
+        "parent_id": { "type": "string" },
+        "description": { "type": "string" },
         "companyId": { "type": "string" }
       },
       "required": ["name", "companyId"]
@@ -624,6 +658,26 @@
         "threatDetails": { "type": "object" }
       },
       "required": ["timestamp", "eventType", "action", "status"]
+    },
+    "Note": {
+      "title": "Note",
+      "description": "Company and user-scoped memo/note document.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "companyId": { "type": "string" },
+        "userId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "scopeKey": { "type": "string" },
+        "title": { "type": "string" },
+        "content": { "type": "string" },
+        "category": { "type": "string" },
+        "pinned": { "type": "boolean" },
+        "date": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["companyId", "userId", "scopeKey", "title"]
     }
   },
   "firestore": {
@@ -735,6 +789,14 @@
       "schema": "EmployeeGroup",
       "description": "Collection of employee groups."
     },
+    "/employee_categories/{id}": {
+      "schema": "EmployeeCategory",
+      "description": "Collection of employee categories."
+    },
+    "/attendance_types/{id}": {
+      "schema": "AttendanceType",
+      "description": "Collection of attendance and production types."
+    },
     "/notifications/{id}": {
       "schema": "Notification",
       "description": "Global notifications collection."
@@ -786,6 +848,10 @@
     "/system_audit_logs/{id}": {
       "schema": "SystemAuditLog",
       "description": "System-level security audit logs and unauthorized access monitoring."
+    },
+    "/notes/{id}": {
+      "schema": "Note",
+      "description": "Company and user-scoped memos and notes."
     }
   }
 }

@@ -561,6 +561,20 @@ service cloud.firestore {
       allow delete: if canDeleteCompanyDoc();
     }
 
+    match /employee_categories/{id} {
+      allow read: if canReadCompanyDoc();
+      allow create: if canCreateCompanyDoc();
+      allow update: if canUpdateCompanyDoc();
+      allow delete: if canDeleteCompanyDoc();
+    }
+
+    match /attendance_types/{id} {
+      allow read: if canReadCompanyDoc();
+      allow create: if canCreateCompanyDoc();
+      allow update: if canUpdateCompanyDoc();
+      allow delete: if canDeleteCompanyDoc();
+    }
+
     match /pay_heads/{id} {
       allow read: if canReadCompanyDoc();
       allow create: if canCreateCompanyAdminDoc();
@@ -638,6 +652,43 @@ service cloud.firestore {
       allow delete: if canDeleteCompanyDoc();
     }
 
+    match /notes/{id} {
+      allow get: if isAuthenticated() && (
+        isFounder() ||
+        (resource != null &&
+         getCompanyId(resource.data) != '' &&
+         isCompanyMember(getCompanyId(resource.data)) &&
+         resource.data.get('userId', '') == request.auth.uid)
+      );
+      allow list: if isAuthenticated() && (
+        isFounder() ||
+        (getUserCompanyId() != '' &&
+         resource.data.get('scopeKey', '') == getUserCompanyId() + '_' + request.auth.uid)
+      );
+      allow create: if isAuthenticated() && (
+        isFounder() ||
+        (getCompanyId(request.resource.data) != '' &&
+         isCompanyMember(getCompanyId(request.resource.data)) &&
+         request.resource.data.get('userId', '') == request.auth.uid &&
+         request.resource.data.get('scopeKey', '') == getCompanyId(request.resource.data) + '_' + request.auth.uid)
+      );
+      allow update: if isAuthenticated() && resource != null && (
+        isFounder() ||
+        (getCompanyId(resource.data) != '' &&
+         getCompanyId(request.resource.data) == getCompanyId(resource.data) &&
+         isCompanyMember(getCompanyId(resource.data)) &&
+         resource.data.get('userId', '') == request.auth.uid &&
+         request.resource.data.get('userId', '') == request.auth.uid &&
+         request.resource.data.get('scopeKey', '') == getCompanyId(resource.data) + '_' + request.auth.uid)
+      );
+      allow delete: if isAuthenticated() && resource != null && (
+        isFounder() ||
+        (getCompanyId(resource.data) != '' &&
+         isCompanyMember(getCompanyId(resource.data)) &&
+         resource.data.get('userId', '') == request.auth.uid)
+      );
+    }
+
     match /activity_log/{id} {
       allow read: if canReadCompanyDoc();
       allow create: if canCreateCompanyDoc();
@@ -713,7 +764,17 @@ service cloud.firestore {
          getCompanyId(request.resource.data) != '' &&
          isCompanyMember(getCompanyId(request.resource.data)))
       );
-      allow update, delete: if isFounder();
+      allow update: if isFounder();
+      allow delete: if isFounder() || (
+        isAuthenticated() &&
+        resource != null &&
+        resource.data.get('status', '') == 'pending' &&
+        (
+          resource.data.get('requestedBy', '') == request.auth.uid ||
+          resource.data.get('userId', '') == request.auth.uid ||
+          (getCompanyId(resource.data) != '' && isCompanyAdmin(getCompanyId(resource.data)))
+        )
+      );
     }
 
     match /quota_reset_requests/{requestId} {

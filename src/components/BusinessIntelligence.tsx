@@ -21,8 +21,12 @@ import { cn, formatNumber, formatQuantity, getMovementType, parseEntryDate, form
 import { SkeletonLoader } from './SkeletonLoader';
 import { executePrint } from '../utils/printUtils';
 import { printToPDF } from '../utils/pdfExportService';
+import { exportStructuredExcel } from '../utils/exportUtils';
 import { resolveCompanyLegalIdentity } from '../constants/appIdentity';
 import { jsPDF } from 'jspdf';
+import { DateInput } from './DateInput';
+import { EnterpriseModal } from './ui/EnterpriseModal';
+import { BusinessIntelligenceWorkbench } from './reports/BusinessIntelligenceWorkbench';
 
 type ActiveTab = 'accounting' | 'inventory' | 'banking';
 type StockSortOption = 'valuation' | 'quantity';
@@ -63,12 +67,13 @@ export interface DetailedLedgerReportItem {
 }
 
 export function BusinessIntelligence() {
-  const { user } = useAuth();
+  const { user, company } = useAuth();
   const { theme } = useTheme();
   const settings = useSettings();
   const { t } = useLanguage();
   const { baseCurrencySymbol } = settings;
   const navigate = useNavigate();
+  const isWorkbenchMode = settings.businessIntelligencePageUiStyle !== 'classic';
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('accounting');
   const [stockSortBy, setStockSortBy] = useState<StockSortOption>('valuation');
@@ -140,6 +145,18 @@ export function BusinessIntelligence() {
   const categoryModalSearch = graphModalSearch;
   const setCategoryModalSearch = setGraphModalSearch;
 
+  const effectiveRange = useMemo(() => {
+    const startYear = Math.min(
+      Number(periodStart.slice(0, 4)) || new Date().getFullYear(),
+      Number(periodEnd.slice(0, 4)) || new Date().getFullYear()
+    );
+    const todayStr = formatToYMD(new Date());
+    return {
+      start: `${startYear}-01-01`,
+      end: periodEnd > todayStr ? periodEnd : todayStr,
+    };
+  }, [periodStart, periodEnd]);
+
   useEffect(() => {
     let isMounted = true;
     async function loadData() {
@@ -147,34 +164,63 @@ export function BusinessIntelligence() {
       setLoading(true);
       try {
         const shouldForceRefresh = refreshKey > 0;
+        const cachedVouchers = !shouldForceRefresh
+          ? erpService.getCachedCollectionSnapshot('vouchers', user.companyId)
+          : null;
+        const cachedVoucherEntries = !shouldForceRefresh
+          ? erpService.getCachedCollectionSnapshot('voucher_entries', user.companyId)
+          : null;
+        const cachedInventoryEntries = !shouldForceRefresh
+          ? erpService.getCachedCollectionSnapshot('inventory_entries', user.companyId)
+          : null;
+
         const [
-          ledgersRes, 
-          itemsRes, 
-          vouchersRes, 
-          voucherEntriesRes, 
-          inventoryEntriesRes,
-          stockGroupsRes, 
+          ledgersRes,
+          itemsRes,
+          vouchersRes,
+          stockGroupsRes,
           stockCategoriesRes,
           godownsRes,
           ledgerGroupsRes
         ] = await Promise.all([
-          erpService.getLedgers(user.companyId, true).catch(() => []),
+          erpService.getLedgers(user.companyId, shouldForceRefresh).catch(() => []),
           erpService.getItems(user.companyId, shouldForceRefresh).catch(() => []),
-          erpService.getCollection('vouchers', user.companyId, 5000, shouldForceRefresh).catch(() => []),
-          erpService.getCollection('voucher_entries', user.companyId, 5000, shouldForceRefresh).catch(() => []),
-          erpService.getCollection('inventory_entries', user.companyId, 5000, shouldForceRefresh).catch(() => []),
-          erpService.getCollection('stock_groups', user.companyId, 5000).catch(() => []),
-          erpService.getCollection('stock_categories', user.companyId, 5000).catch(() => []),
-          erpService.getCollection('godowns', user.companyId, 5000).catch(() => []),
+          cachedVouchers
+            ? Promise.resolve(cachedVouchers)
+            : erpService
+                .getVouchersByDateRange(
+                  user.companyId,
+                  effectiveRange.start,
+                  effectiveRange.end,
+                  shouldForceRefresh
+                )
+                .catch(() => []),
+          erpService.getStockGroups(user.companyId).catch(() => []),
+          erpService.getStockCategories(user.companyId).catch(() => []),
+          erpService.getGodowns(user.companyId, shouldForceRefresh).catch(() => []),
           erpService.getLedgerGroups(user.companyId).catch(() => [])
         ]);
+
+        const resolvedVouchers = Array.isArray(vouchersRes) ? vouchersRes : [];
+        const derivedEntries =
+          Array.isArray(cachedVoucherEntries) && cachedVoucherEntries.length > 0
+            ? cachedVoucherEntries
+            : resolvedVouchers.flatMap((v: any) =>
+                Array.isArray(v.entries) ? v.entries : []
+              );
+        const derivedInventory =
+          Array.isArray(cachedInventoryEntries) && cachedInventoryEntries.length > 0
+            ? cachedInventoryEntries
+            : resolvedVouchers.flatMap((v: any) =>
+                Array.isArray(v.inventory) ? v.inventory : []
+              );
 
         if (isMounted) {
           setLedgers(Array.isArray(ledgersRes) ? ledgersRes : []);
           setItems(Array.isArray(itemsRes) ? itemsRes : []);
-          setVouchers(Array.isArray(vouchersRes) ? vouchersRes : []);
-          setVoucherEntries(Array.isArray(voucherEntriesRes) ? voucherEntriesRes : []);
-          setInventoryEntries(Array.isArray(inventoryEntriesRes) ? inventoryEntriesRes : []);
+          setVouchers(resolvedVouchers);
+          setVoucherEntries(derivedEntries);
+          setInventoryEntries(derivedInventory);
           setStockGroups(Array.isArray(stockGroupsRes) ? stockGroupsRes : []);
           setStockCategories(Array.isArray(stockCategoriesRes) ? stockCategoriesRes : []);
           setGodowns(Array.isArray(godownsRes) ? godownsRes : []);
@@ -188,19 +234,7 @@ export function BusinessIntelligence() {
     }
     loadData();
     return () => { isMounted = false; };
-  }, [user?.companyId, refreshKey]);
-
-  // Escape key dismiss for open modals
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (activeGraphModal) setActiveGraphModal(null);
-        if (ledgerModalType) setLedgerModalType(null);
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [activeGraphModal, ledgerModalType]);
+  }, [user?.companyId, refreshKey, effectiveRange.start, effectiveRange.end]);
 
   // ==========================================
   // 1. LOOKUP MAPS & INVENTORY TELEMETRY (Client-side Computed from Real Data & Period)
@@ -1195,8 +1229,8 @@ export function BusinessIntelligence() {
     ].sort((a, b) => b.balance - a.balance);
 
     const liquidityBreakdown = [
-      { name: 'Cash in Hand', value: Math.max(0, totalCash), color: '#10b981' },
-      { name: 'Bank Accounts', value: Math.max(0, totalBank), color: '#3b82f6' }
+      { name: t('bi.cashInHand'), value: Math.max(0, totalCash), color: '#10b981' },
+      { name: t('bi.bankAccounts'), value: Math.max(0, totalBank), color: '#3b82f6' }
     ];
 
     // Cash flow dynamics in selected period
@@ -1210,8 +1244,8 @@ export function BusinessIntelligence() {
     });
 
     const flowData = [
-      { name: 'Cash Inflow', amount: periodInflow, color: '#10b981' },
-      { name: 'Cash Outflow', amount: periodOutflow, color: '#ef4444' }
+      { key: 'inflow', name: t('bi.totalInflow'), amount: periodInflow, color: '#10b981' },
+      { key: 'outflow', name: t('bi.totalOutflow'), amount: periodOutflow, color: '#ef4444' }
     ];
 
     return {
@@ -1225,7 +1259,7 @@ export function BusinessIntelligence() {
       flowData,
       recentActivities
     };
-  }, [ledgers, vouchers, voucherEntries, voucherMap, periodVouchers, periodEnd]);
+  }, [ledgers, vouchers, voucherEntries, voucherMap, periodVouchers, periodEnd, t]);
 
   // Targeted verification function: queries raw source vouchers for top debtors & creditors
   const runTargetedVerification = async (silent = false) => {
@@ -1268,9 +1302,9 @@ export function BusinessIntelligence() {
         onChange={e => onChange(e.target.value as ChartRangeOption)}
         className="bg-muted/70 hover:bg-muted text-foreground border border-border text-[9px] font-bold uppercase rounded px-2.5 py-1 pr-6 cursor-pointer outline-none focus:ring-1 focus:ring-primary appearance-none transition-colors"
       >
-        <option value="12 MONTHS">12 MONTHS</option>
-        <option value="JAN-JUN">JAN-JUN</option>
-        <option value="JUL-DEC">JUL-DEC</option>
+        <option value="12 MONTHS">{t('biWb.range12Months')}</option>
+        <option value="JAN-JUN">{t('biWb.rangeJanJun')}</option>
+        <option value="JUL-DEC">{t('biWb.rangeJulDec')}</option>
       </select>
       <ChevronDown className="w-3 h-3 text-muted-foreground absolute right-1.5 pointer-events-none" />
     </div>
@@ -1306,7 +1340,7 @@ export function BusinessIntelligence() {
 
     try {
       const isDebtors = ledgerModalType === 'debtors';
-      const reportTitle = isDebtors ? 'SUNDRY DEBTORS REPORT' : 'SUNDRY CREDITORS REPORT';
+      const reportTitle = isDebtors ? t('bi.debtorsReportTitle') : t('bi.creditorsReportTitle');
       const fileName = `${isDebtors ? 'Sundry_Debtors' : 'Sundry_Creditors'}_Report_${periodStart}_to_${periodEnd}.pdf`;
       const legal = resolveCompanyLegalIdentity(settings);
       const companyTitle = (legal.companyName || '').toUpperCase();
@@ -1378,7 +1412,7 @@ export function BusinessIntelligence() {
             <div style="position: relative; border-bottom: ${isFirstPage ? '2px solid #0f172a' : '1px solid #cbd5e1'}; padding-bottom: ${isFirstPage ? '8px' : '5px'}; margin-bottom: 8px; text-align: center;">
               <!-- Page Number strictly at top-right corner as per persistent instructions -->
               <div style="position: absolute; top: 0; right: 0; font-size: 9.5px; font-weight: 700; font-family: monospace; color: #475569;">
-                Page ${pageNum}
+                ${t('bi.pageLabel')} ${pageNum}
               </div>
 
               ${isFirstPage ? `
@@ -1386,12 +1420,12 @@ export function BusinessIntelligence() {
                   ${companyTitle}
                 </div>
                 ${companyAddress ? `<div style="font-size: 9px; color: #475569; margin-top: 2px; line-height: 1.3;">${companyAddress}</div>` : ''}
-                ${(companyPhone || companyEmail) ? `<div style="font-size: 8.5px; color: #475569; margin-top: 2px;">${[companyPhone && `Tel: ${companyPhone}`, companyEmail && `Email: ${companyEmail}`].filter(Boolean).join(' | ')}</div>` : ''}
+                ${(companyPhone || companyEmail) ? `<div style="font-size: 8.5px; color: #475569; margin-top: 2px;">${[companyPhone && `${t('bi.telLabel')}: ${companyPhone}`, companyEmail && `${t('bi.emailLabel')}: ${companyEmail}`].filter(Boolean).join(' | ')}</div>` : ''}
                 <div style="font-size: 13px; font-weight: 800; margin-top: 6px; letter-spacing: 0.5px; text-transform: uppercase; color: #0f172a;">
                   ${reportTitle}
                 </div>
                 <div style="font-size: 9.5px; font-weight: 600; color: #475569; margin-top: 3px;">
-                  Period: ${periodStart} to ${periodEnd}
+                  ${t('bi.periodLabel')}: ${periodStart} - ${periodEnd}
                 </div>
               ` : `
                 <div style="display: flex; justify-content: space-between; align-items: baseline; padding-right: 50px;">
@@ -1399,7 +1433,7 @@ export function BusinessIntelligence() {
                     ${companyTitle} &mdash; ${reportTitle}
                   </span>
                   <span style="font-size: 9px; font-weight: 600; color: #64748b;">
-                    Period: ${periodStart} to ${periodEnd}
+                    ${t('bi.periodLabel')}: ${periodStart} - ${periodEnd}
                   </span>
                 </div>
               `}
@@ -1410,11 +1444,11 @@ export function BusinessIntelligence() {
               <thead>
                 <tr>
                   <th style="width: 32px; text-align: center; vertical-align: middle; padding: 6px 5px; border-top: 1.5px solid #0f172a; border-bottom: 1.5px solid #0f172a; font-size: 8.5px; font-weight: 800; text-transform: uppercase; background-color: #f8fafc; color: #0f172a;">#</th>
-                  <th style="text-align: left; vertical-align: middle; padding: 6px 5px; border-top: 1.5px solid #0f172a; border-bottom: 1.5px solid #0f172a; font-size: 8.5px; font-weight: 800; text-transform: uppercase; background-color: #f8fafc; color: #0f172a;">${isDebtors ? 'CUSTOMER / DEBTOR' : 'SUPPLIER / CREDITOR'}</th>
-                  ${includeAddress ? '<th style="text-align: left; vertical-align: middle; padding: 6px 5px; border-top: 1.5px solid #0f172a; border-bottom: 1.5px solid #0f172a; font-size: 8.5px; font-weight: 800; text-transform: uppercase; background-color: #f8fafc; color: #0f172a;">ADDRESS</th>' : ''}
-                  ${includePhone ? '<th style="text-align: left; vertical-align: middle; padding: 6px 5px; border-top: 1.5px solid #0f172a; border-bottom: 1.5px solid #0f172a; font-size: 8.5px; font-weight: 800; text-transform: uppercase; background-color: #f8fafc; color: #0f172a;">PHONE NUMBER</th>' : ''}
-                  ${includeEmail ? '<th style="text-align: left; vertical-align: middle; padding: 6px 5px; border-top: 1.5px solid #0f172a; border-bottom: 1.5px solid #0f172a; font-size: 8.5px; font-weight: 800; text-transform: uppercase; background-color: #f8fafc; color: #0f172a;">EMAIL</th>' : ''}
-                  <th style="text-align: right; vertical-align: middle; padding: 6px 5px; border-top: 1.5px solid #0f172a; border-bottom: 1.5px solid #0f172a; font-size: 8.5px; font-weight: 800; text-transform: uppercase; background-color: #f8fafc; color: #0f172a;">CLOSING BALANCE</th>
+                  <th style="text-align: left; vertical-align: middle; padding: 6px 5px; border-top: 1.5px solid #0f172a; border-bottom: 1.5px solid #0f172a; font-size: 8.5px; font-weight: 800; text-transform: uppercase; background-color: #f8fafc; color: #0f172a;">${isDebtors ? t('bi.customerDebtor') : t('bi.supplierCreditor')}</th>
+                  ${includeAddress ? `<th style="text-align: left; vertical-align: middle; padding: 6px 5px; border-top: 1.5px solid #0f172a; border-bottom: 1.5px solid #0f172a; font-size: 8.5px; font-weight: 800; text-transform: uppercase; background-color: #f8fafc; color: #0f172a;">${t('bi.colAddress')}</th>` : ''}
+                  ${includePhone ? `<th style="text-align: left; vertical-align: middle; padding: 6px 5px; border-top: 1.5px solid #0f172a; border-bottom: 1.5px solid #0f172a; font-size: 8.5px; font-weight: 800; text-transform: uppercase; background-color: #f8fafc; color: #0f172a;">${t('bi.colPhone')}</th>` : ''}
+                  ${includeEmail ? `<th style="text-align: left; vertical-align: middle; padding: 6px 5px; border-top: 1.5px solid #0f172a; border-bottom: 1.5px solid #0f172a; font-size: 8.5px; font-weight: 800; text-transform: uppercase; background-color: #f8fafc; color: #0f172a;">${t('bi.colEmail')}</th>` : ''}
+                  <th style="text-align: right; vertical-align: middle; padding: 6px 5px; border-top: 1.5px solid #0f172a; border-bottom: 1.5px solid #0f172a; font-size: 8.5px; font-weight: 800; text-transform: uppercase; background-color: #f8fafc; color: #0f172a;">${t('reports.closingBalance')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -1566,15 +1600,15 @@ export function BusinessIntelligence() {
       let tableRows: { cols: (string | number)[]; isRightAligned: boolean[] }[] = [];
 
       if (activeGraphModal === 'sales_purchase') {
-        reportTitle = 'SALES & PURCHASE MONTHLY TREND REPORT';
+        reportTitle = t('bi.pdfTitle.sales_purchase');
         filePrefix = 'Sales_Purchase_Trend';
         kpiBoxes = [
-          { label: 'TOTAL SALES', value: `${currencySymbol} ${formatNumber(accountingAnalytics.salesTotal)}` },
-          { label: 'TOTAL PURCHASES', value: `${currencySymbol} ${formatNumber(accountingAnalytics.purchaseTotal)}` },
-          { label: 'NET TRADING MARGIN', value: `${currencySymbol} ${formatNumber(accountingAnalytics.salesTotal - accountingAnalytics.purchaseTotal)}` },
-          { label: 'TOTAL TURNOVER', value: `${currencySymbol} ${formatNumber(accountingAnalytics.salesTotal + accountingAnalytics.purchaseTotal)}` }
+          { label: t('bi.grossSales'), value: `${currencySymbol} ${formatNumber(accountingAnalytics.salesTotal)}` },
+          { label: t('bi.grossPurchases'), value: `${currencySymbol} ${formatNumber(accountingAnalytics.purchaseTotal)}` },
+          { label: t('bi.tradeMargin'), value: `${currencySymbol} ${formatNumber(accountingAnalytics.salesTotal - accountingAnalytics.purchaseTotal)}` },
+          { label: t('bi.totalTurnoverVolume'), value: `${currencySymbol} ${formatNumber(accountingAnalytics.salesTotal + accountingAnalytics.purchaseTotal)}` }
         ];
-        tableHeaders = ['#', 'MONTH', 'SALES TURNOVER', 'PURCHASE VOLUME', 'TRADE MARGIN'];
+        tableHeaders = ['#', t('bi.month'), t('biWb.salesTurnover'), t('biWb.purchaseVolume'), t('bi.tradeMargin')];
         tableRows = getFilteredMonthlyData(accountingAnalytics.monthlyTrends, graphModalRange).map((m, idx) => ({
           cols: [
             idx + 1,
@@ -1586,15 +1620,15 @@ export function BusinessIntelligence() {
           isRightAligned: [false, false, true, true, true]
         }));
       } else if (activeGraphModal === 'profit_trend') {
-        reportTitle = 'GROSS & NET PROFITABILITY TREND REPORT';
+        reportTitle = t('bi.pdfTitle.profit_trend');
         filePrefix = 'Profitability_Trend';
         kpiBoxes = [
-          { label: 'GROSS PROFIT', value: `${currencySymbol} ${formatNumber(accountingAnalytics.grossProfit)}` },
-          { label: 'NET PROFIT', value: `${currencySymbol} ${formatNumber(accountingAnalytics.netProfit)}` },
-          { label: 'GROSS MARGIN %', value: `${accountingAnalytics.grossProfitMargin.toFixed(1)}%` },
-          { label: 'NET MARGIN %', value: `${accountingAnalytics.netProfitMargin.toFixed(1)}%` }
+          { label: t('bi.grossProfit'), value: `${currencySymbol} ${formatNumber(accountingAnalytics.grossProfit)}` },
+          { label: t('bi.netProfit'), value: `${currencySymbol} ${formatNumber(accountingAnalytics.netProfit)}` },
+          { label: t('bi.grossMarginPct'), value: `${accountingAnalytics.grossProfitMargin.toFixed(1)}%` },
+          { label: t('bi.netMarginPct'), value: `${accountingAnalytics.netProfitMargin.toFixed(1)}%` }
         ];
-        tableHeaders = ['#', 'MONTH', 'GROSS PROFIT', 'NET PROFIT', 'MARGIN %'];
+        tableHeaders = ['#', t('bi.month'), t('bi.grossProfit'), t('bi.netProfit'), t('bi.grossMarginPct')];
         tableRows = getFilteredMonthlyData(accountingAnalytics.monthlyTrends, graphModalRange).map((m, idx) => {
           const marginPct = m.sales > 0 ? (m.grossProfit / m.sales) * 100 : 0;
           return {
@@ -1609,15 +1643,15 @@ export function BusinessIntelligence() {
           };
         });
       } else if (activeGraphModal === 'cash_flow_volume') {
-        reportTitle = 'MONTHLY CASH FLOW & VOLUME REPORT';
+        reportTitle = t('bi.pdfTitle.cash_flow_volume');
         filePrefix = 'Cash_Flow_Volume';
         kpiBoxes = [
-          { label: 'TOTAL INFLOWS', value: `${currencySymbol} ${formatNumber(bankingAnalytics.flowData[0]?.amount || 0)}` },
-          { label: 'TOTAL OUTFLOWS', value: `${currencySymbol} ${formatNumber(bankingAnalytics.flowData[1]?.amount || 0)}` },
-          { label: 'NET CASH FLOW', value: `${currencySymbol} ${formatNumber((bankingAnalytics.flowData[0]?.amount || 0) - (bankingAnalytics.flowData[1]?.amount || 0))}` },
-          { label: 'TOTAL LIQUIDITY', value: `${currencySymbol} ${formatNumber(bankingAnalytics.totalLiquidity)}` }
+          { label: t('biWb.totalInflows'), value: `${currencySymbol} ${formatNumber(bankingAnalytics.flowData[0]?.amount || 0)}` },
+          { label: t('biWb.totalOutflows'), value: `${currencySymbol} ${formatNumber(bankingAnalytics.flowData[1]?.amount || 0)}` },
+          { label: t('bi.netFlow'), value: `${currencySymbol} ${formatNumber((bankingAnalytics.flowData[0]?.amount || 0) - (bankingAnalytics.flowData[1]?.amount || 0))}` },
+          { label: t('bi.totalLiquidFunds'), value: `${currencySymbol} ${formatNumber(bankingAnalytics.totalLiquidity)}` }
         ];
-        tableHeaders = ['#', 'MONTH', 'TOTAL INFLOWS', 'TOTAL OUTFLOWS', 'NET CASH FLOW'];
+        tableHeaders = ['#', t('bi.month'), t('bi.inflows'), t('bi.outflows'), t('bi.netFlow')];
         tableRows = getFilteredMonthlyData(accountingAnalytics.monthlyTrends, graphModalRange).map((m, idx) => ({
           cols: [
             idx + 1,
@@ -1629,16 +1663,16 @@ export function BusinessIntelligence() {
           isRightAligned: [false, false, true, true, true]
         }));
       } else if (activeGraphModal === 'cost_centres') {
-        reportTitle = 'COST CENTRE ALLOCATION & EXPENSE DISTRIBUTION REPORT';
+        reportTitle = t('bi.pdfTitle.cost_centres');
         filePrefix = 'Cost_Centre_Allocation';
         const totalAllocated = accountingAnalytics.allCostCentres?.reduce((s, c) => s + c.amount, 0) || 0;
         kpiBoxes = [
-          { label: 'TOTAL ALLOCATED EXPENSES', value: `${currencySymbol} ${formatNumber(totalAllocated)}` },
-          { label: 'EXPENSE HEADS RECORDED', value: `${accountingAnalytics.allCostCentres?.length || 0}` },
-          { label: 'TOP EXPENSE HEAD', value: accountingAnalytics.topCostCentres[0]?.name || 'N/A' },
-          { label: 'TOP HEAD AMOUNT', value: `${currencySymbol} ${formatNumber(accountingAnalytics.topCostCentres[0]?.amount || 0)}` }
+          { label: t('bi.allocatedExpenses'), value: `${currencySymbol} ${formatNumber(totalAllocated)}` },
+          { label: t('bi.activeCostHeads'), value: `${accountingAnalytics.allCostCentres?.length || 0}` },
+          { label: t('bi.topCostHead'), value: accountingAnalytics.topCostCentres[0]?.name || t('bi.noneLabel') },
+          { label: t('bi.topHeadAmount'), value: `${currencySymbol} ${formatNumber(accountingAnalytics.topCostCentres[0]?.amount || 0)}` }
         ];
-        tableHeaders = ['#', 'COST HEAD / EXPENSE LEDGER', 'ALLOCATED AMOUNT', 'SHARE %'];
+        tableHeaders = ['#', t('bi.costHeadLedger'), t('bi.allocatedAmount'), t('bi.sharePct')];
         const filtered = (accountingAnalytics.allCostCentres || []).filter(c => 
           !graphModalSearch.trim() || c.name.toLowerCase().includes(graphModalSearch.toLowerCase().trim())
         );
@@ -1652,15 +1686,15 @@ export function BusinessIntelligence() {
           isRightAligned: [false, false, true, true]
         }));
       } else if (activeGraphModal === 'stock_movement') {
-        reportTitle = 'STOCK ITEM & INVENTORY MOVEMENT REPORT';
+        reportTitle = t('bi.pdfTitle.stock_movement');
         filePrefix = 'Stock_Movement_Report';
         kpiBoxes = [
-          { label: 'CLOSING VALUATION', value: `${currencySymbol} ${formatNumber(inventoryAnalytics.closingStockValuation)}` },
-          { label: 'OPENING VALUATION', value: `${currencySymbol} ${formatNumber(inventoryAnalytics.openingStockValuation)}` },
-          { label: 'TOTAL ITEMS', value: `${inventoryAnalytics.totalItemsCount}` },
-          { label: 'TOTAL STOCK QTY', value: formatQuantity(inventoryAnalytics.totalStockQty, 'Pcs') }
+          { label: t('bi.closingValuation'), value: `${currencySymbol} ${formatNumber(inventoryAnalytics.closingStockValuation)}` },
+          { label: t('bi.openingValuation'), value: `${currencySymbol} ${formatNumber(inventoryAnalytics.openingStockValuation)}` },
+          { label: t('bi.catalogItems'), value: `${inventoryAnalytics.totalItemsCount}` },
+          { label: t('bi.totalInStockUnits'), value: formatQuantity(inventoryAnalytics.totalStockQty, 'Pcs') }
         ];
-        tableHeaders = ['#', 'MONTH', 'VALUATION', 'INWARD QTY', 'OUTWARD QTY', 'NET MOVEMENT'];
+        tableHeaders = ['#', t('bi.month'), t('bi.valuation'), t('bi.inwardQty'), t('bi.outwardQty'), t('bi.netMovement')];
         tableRows = getFilteredMonthlyData(inventoryAnalytics.stockMonthlyTrends, graphModalRange).map((m, idx) => {
           const netM = m.inward - m.outward;
           return {
@@ -1676,15 +1710,15 @@ export function BusinessIntelligence() {
           };
         });
       } else if (activeGraphModal === 'stock_groups') {
-        reportTitle = 'STOCK GROUPS VALUATION & DISTRIBUTION REPORT';
+        reportTitle = t('bi.pdfTitle.stock_groups');
         filePrefix = 'Stock_Groups_Report';
         kpiBoxes = [
-          { label: 'TOTAL STOCK VALUE', value: `${currencySymbol} ${formatNumber(inventoryAnalytics.totalStockValue)}` },
-          { label: 'TOTAL GROUPS', value: `${inventoryAnalytics.allStockGroups?.length || 0}` },
-          { label: 'TOTAL ITEMS', value: `${inventoryAnalytics.totalItemsCount}` },
-          { label: 'TOTAL STOCK QTY', value: formatQuantity(inventoryAnalytics.totalStockQty, 'Pcs') }
+          { label: t('bi.totalStockValue'), value: `${currencySymbol} ${formatNumber(inventoryAnalytics.totalStockValue)}` },
+          { label: t('bi.stockGroups'), value: `${inventoryAnalytics.allStockGroups?.length || 0}` },
+          { label: t('bi.catalogItems'), value: `${inventoryAnalytics.totalItemsCount}` },
+          { label: t('bi.totalInStockUnits'), value: formatQuantity(inventoryAnalytics.totalStockQty, 'Pcs') }
         ];
-        tableHeaders = ['#', 'STOCK GROUP', 'ITEMS', 'IN-STOCK QTY', 'VALUATION', 'SHARE %'];
+        tableHeaders = ['#', t('bi.stockGroup'), t('bi.itemsCountCol'), t('bi.inStockQty'), t('bi.valuation'), t('bi.sharePct')];
         const filtered = (inventoryAnalytics.allStockGroups || []).filter(g =>
           !graphModalSearch.trim() || g.name.toLowerCase().includes(graphModalSearch.toLowerCase().trim())
         );
@@ -1700,15 +1734,15 @@ export function BusinessIntelligence() {
           isRightAligned: [false, false, true, true, true, true]
         }));
       } else if (activeGraphModal === 'stock_categories') {
-        reportTitle = 'STOCK CATEGORIES VALUATION & RATIO REPORT';
+        reportTitle = t('bi.pdfTitle.stock_categories');
         filePrefix = 'Stock_Categories_Report';
         kpiBoxes = [
-          { label: 'TOTAL STOCK VALUE', value: `${currencySymbol} ${formatNumber(inventoryAnalytics.totalStockValue)}` },
-          { label: 'TOTAL CATEGORIES', value: `${inventoryAnalytics.allStockCategories?.length || 0}` },
-          { label: 'TOTAL ITEMS', value: `${inventoryAnalytics.totalItemsCount}` },
-          { label: 'TOTAL STOCK QTY', value: formatQuantity(inventoryAnalytics.totalStockQty, 'Pcs') }
+          { label: t('bi.totalStockValue'), value: `${currencySymbol} ${formatNumber(inventoryAnalytics.totalStockValue)}` },
+          { label: t('bi.categoriesRegistered'), value: `${inventoryAnalytics.allStockCategories?.length || 0}` },
+          { label: t('bi.catalogItems'), value: `${inventoryAnalytics.totalItemsCount}` },
+          { label: t('bi.totalInStockUnits'), value: formatQuantity(inventoryAnalytics.totalStockQty, 'Pcs') }
         ];
-        tableHeaders = ['#', 'CATEGORY NAME', 'IN-STOCK QTY', 'VALUATION', 'SHARE %'];
+        tableHeaders = ['#', t('bi.categoryName'), t('bi.inStockQty'), t('bi.valuation'), t('bi.sharePct')];
         tableRows = modalFilteredCategories.map((c, idx) => ({
           cols: [
             idx + 1,
@@ -1720,15 +1754,15 @@ export function BusinessIntelligence() {
           isRightAligned: [false, false, true, true, true]
         }));
       } else if (activeGraphModal === 'liquidity_composition') {
-        reportTitle = 'LIQUIDITY COMPOSITION & CASH/BANK REPORT';
+        reportTitle = t('bi.pdfTitle.liquidity_composition');
         filePrefix = 'Liquidity_Composition_Report';
         kpiBoxes = [
-          { label: 'TOTAL LIQUIDITY', value: `${currencySymbol} ${formatNumber(bankingAnalytics.totalLiquidity)}` },
-          { label: 'CASH IN HAND', value: `${currencySymbol} ${formatNumber(bankingAnalytics.totalCash)}` },
-          { label: 'BANK & MFS ACCOUNTS', value: `${currencySymbol} ${formatNumber(bankingAnalytics.totalBank)}` },
-          { label: 'ACTIVE ACCOUNTS', value: `${bankingAnalytics.allLiquidAccounts?.length || 0}` }
+          { label: t('bi.totalLiquidFunds'), value: `${currencySymbol} ${formatNumber(bankingAnalytics.totalLiquidity)}` },
+          { label: t('bi.cashInHand'), value: `${currencySymbol} ${formatNumber(bankingAnalytics.totalCash)}` },
+          { label: t('bi.bankAccounts'), value: `${currencySymbol} ${formatNumber(bankingAnalytics.totalBank)}` },
+          { label: t('bi.activeAccounts'), value: `${bankingAnalytics.allLiquidAccounts?.length || 0}` }
         ];
-        tableHeaders = ['#', 'ACCOUNT / HEAD', 'CATEGORY', 'CURRENT BALANCE', 'SHARE %'];
+        tableHeaders = ['#', t('bi.accountName'), t('common.type'), t('bi.closingBalance'), t('bi.sharePct')];
         const filtered = (bankingAnalytics.allLiquidAccounts || []).filter(a =>
           !graphModalSearch.trim() || a.name.toLowerCase().includes(graphModalSearch.toLowerCase().trim())
         );
@@ -1736,23 +1770,23 @@ export function BusinessIntelligence() {
           cols: [
             idx + 1,
             a.name,
-            a.type === 'cash' ? 'Cash-in-Hand' : 'Bank / MFS',
+            a.type === 'Cash in Hand' ? t('bi.cashInHand') : t('bi.bankAccounts'),
             `${currencySymbol} ${formatNumber(a.balance)}`,
             `${((Math.max(0, a.balance) / (bankingAnalytics.totalLiquidity || 1)) * 100).toFixed(1)}%`
           ],
           isRightAligned: [false, false, false, true, true]
         }));
       } else if (activeGraphModal === 'cash_flow_dynamics') {
-        reportTitle = 'CASH FLOW DYNAMICS & LIQUIDITY ANALYSIS REPORT';
+        reportTitle = t('bi.pdfTitle.cash_flow_dynamics');
         filePrefix = 'Cash_Flow_Dynamics_Report';
         const totalFlow = (bankingAnalytics.flowData[0]?.amount || 0) + (bankingAnalytics.flowData[1]?.amount || 0);
         kpiBoxes = [
-          { label: 'TOTAL INFLOW', value: `${currencySymbol} ${formatNumber(bankingAnalytics.flowData[0]?.amount || 0)}` },
-          { label: 'TOTAL OUTFLOW', value: `${currencySymbol} ${formatNumber(bankingAnalytics.flowData[1]?.amount || 0)}` },
-          { label: 'NET FLOW POSITION', value: `${currencySymbol} ${formatNumber((bankingAnalytics.flowData[0]?.amount || 0) - (bankingAnalytics.flowData[1]?.amount || 0))}` },
-          { label: 'FLOW RATIO', value: `${((bankingAnalytics.flowData[0]?.amount || 0) / Math.max(1, bankingAnalytics.flowData[1]?.amount || 0)).toFixed(2)} : 1` }
+          { label: t('bi.totalInflow'), value: `${currencySymbol} ${formatNumber(bankingAnalytics.flowData[0]?.amount || 0)}` },
+          { label: t('bi.totalOutflow'), value: `${currencySymbol} ${formatNumber(bankingAnalytics.flowData[1]?.amount || 0)}` },
+          { label: t('bi.netFlowPosition'), value: `${currencySymbol} ${formatNumber((bankingAnalytics.flowData[0]?.amount || 0) - (bankingAnalytics.flowData[1]?.amount || 0))}` },
+          { label: t('bi.flowRatio'), value: `${((bankingAnalytics.flowData[0]?.amount || 0) / Math.max(1, bankingAnalytics.flowData[1]?.amount || 0)).toFixed(2)} : 1` }
         ];
-        tableHeaders = ['#', 'CASH FLOW CATEGORY', 'AMOUNT', 'PROPORTION %'];
+        tableHeaders = ['#', t('bi.flowStream'), t('common.amount'), t('bi.sharePct')];
         tableRows = (bankingAnalytics.flowData || []).map((f, idx) => ({
           cols: [
             idx + 1,
@@ -1807,7 +1841,7 @@ export function BusinessIntelligence() {
         }).join('') : `
           <tr>
             <td colspan="${tableHeaders.length}" style="text-align: center; padding: 20px; color: #64748b; font-size: 9px; font-style: italic;">
-              No records recorded in selected period
+              ${t('common.noData')}
             </td>
           </tr>
         `;
@@ -1818,7 +1852,7 @@ export function BusinessIntelligence() {
             <div style="position: relative; border-bottom: ${isFirstPage ? '2px solid #0f172a' : '1px solid #cbd5e1'}; padding-bottom: ${isFirstPage ? '8px' : '5px'}; margin-bottom: 8px; text-align: center;">
               <!-- Single Page Number strictly at top-right corner as per persistent instructions -->
               <div style="position: absolute; top: 0; right: 0; font-size: 9.5px; font-weight: 700; font-family: monospace; color: #475569;">
-                Page ${pageNum}
+                ${t('bi.pageLabel')} ${pageNum}
               </div>
 
               ${isFirstPage ? `
@@ -1826,12 +1860,12 @@ export function BusinessIntelligence() {
                   ${companyTitle}
                 </div>
                 ${companyAddress ? `<div style="font-size: 9px; color: #475569; margin-top: 2px; line-height: 1.3;">${companyAddress}</div>` : ''}
-                ${(companyPhone || companyEmail) ? `<div style="font-size: 8.5px; color: #475569; margin-top: 2px;">${[companyPhone && `Tel: ${companyPhone}`, companyEmail && `Email: ${companyEmail}`].filter(Boolean).join(' | ')}</div>` : ''}
+                ${(companyPhone || companyEmail) ? `<div style="font-size: 8.5px; color: #475569; margin-top: 2px;">${[companyPhone && `${t('bi.telLabel')}: ${companyPhone}`, companyEmail && `${t('bi.emailLabel')}: ${companyEmail}`].filter(Boolean).join(' | ')}</div>` : ''}
                 <div style="font-size: 13px; font-weight: 800; margin-top: 6px; letter-spacing: 0.5px; text-transform: uppercase; color: #0f172a;">
                   ${reportTitle}
                 </div>
                 <div style="font-size: 9.5px; font-weight: 600; color: #475569; margin-top: 3px;">
-                  Period: ${periodStart} to ${periodEnd}
+                  ${t('bi.periodLabel')}: ${periodStart} - ${periodEnd}
                 </div>
               ` : `
                 <div style="display: flex; justify-content: space-between; align-items: baseline; padding-right: 50px;">
@@ -1839,7 +1873,7 @@ export function BusinessIntelligence() {
                     ${companyTitle} &mdash; ${reportTitle}
                   </span>
                   <span style="font-size: 9px; font-weight: 600; color: #64748b;">
-                    Period: ${periodStart} to ${periodEnd}
+                    ${t('bi.periodLabel')}: ${periodStart} - ${periodEnd}
                   </span>
                 </div>
               `}
@@ -1984,23 +2018,120 @@ export function BusinessIntelligence() {
     return inventoryAnalytics.allStockCategories.filter(c => c.name.toLowerCase().includes(q));
   }, [inventoryAnalytics.allStockCategories, categoryModalSearch]);
 
-  useEffect(() => {
-    const isModalVisible = Boolean(ledgerModalType || activeGraphModal);
-    if (!isModalVisible) return;
-    document.body.classList.add('erp-modal-open');
-    return () => {
-      if (!document.querySelector('[data-enterprise-modal="true"]')) {
-        document.body.classList.remove('erp-modal-open');
-      }
-    };
-  }, [ledgerModalType, activeGraphModal]);
+  const handleExportActiveTabExcel = () => {
+    const subtitle = `${t('bi.period')}: ${periodStart} - ${periodEnd}`;
+    if (activeTab === 'accounting') {
+      exportStructuredExcel({
+        fileName: `BI_Accounting_${periodStart}_to_${periodEnd}`,
+        sheetName: 'Accounting BI',
+        title: t('bi.accounting'),
+        subtitle,
+        headers: ['#', t('bi.customerDebtor'), t('common.group'), t('reports.closingBalance'), 'Dr/Cr'],
+        rows: accountingAnalytics.allDebtors.map((d, idx) => ({
+          '#': idx + 1,
+          [t('bi.customerDebtor')]: d.name,
+          [t('common.group')]: d.group,
+          [t('reports.closingBalance')]: d.balance,
+          'Dr/Cr': d.isDr ? 'Dr' : 'Cr',
+        })),
+        settings,
+        company,
+      });
+    } else if (activeTab === 'inventory') {
+      exportStructuredExcel({
+        fileName: `BI_Inventory_${periodStart}_to_${periodEnd}`,
+        sheetName: 'Inventory BI',
+        title: t('bi.inventory'),
+        subtitle,
+        headers: ['#', t('common.itemName'), t('bi.inStockQty'), t('bi.valuation')],
+        rows: inventoryAnalytics.sortedStockItems.map((it, idx) => ({
+          '#': idx + 1,
+          [t('common.itemName')]: it.name,
+          [t('bi.inStockQty')]: it.stock,
+          [t('bi.valuation')]: it.value,
+        })),
+        settings,
+        company,
+      });
+    } else {
+      exportStructuredExcel({
+        fileName: `BI_Banking_${periodStart}_to_${periodEnd}`,
+        sheetName: 'Banking BI',
+        title: t('bi.bankAndCash'),
+        subtitle,
+        headers: ['#', t('common.date'), t('biWb.colVoucherType'), t('biWb.colParticulars'), t('common.amount')],
+        rows: bankingAnalytics.recentActivities.map((v, idx) => ({
+          '#': idx + 1,
+          [t('common.date')]: v.v_date || v.date || 'N/A',
+          [t('biWb.colVoucherType')]: v.v_type || 'Voucher',
+          [t('biWb.colParticulars')]: v.party_ledger_name || v.particulars || '',
+          [t('common.amount')]: Number(v.total_amount) || 0,
+        })),
+        settings,
+        company,
+      });
+    }
+  };
 
-  if (loading) {
+  const handleResetFilters = () => {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    setPeriodStart(`${year}-${month}-01`);
+    setPeriodEnd(formatToYMD(now));
+  };
+
+  if (loading && !isWorkbenchMode) {
     return <SkeletonLoader type="cards" pageKey="analytics" />;
   }
 
   return (
-    <div className="flex flex-col h-full bg-background transition-colors font-mono tracking-tight overflow-hidden">
+    <>
+      {isWorkbenchMode ? (
+        <BusinessIntelligenceWorkbench
+          activeTab={activeTab}
+          onTabChange={setActiveTab}
+          periodStart={periodStart}
+          periodEnd={periodEnd}
+          onPeriodStartChange={setPeriodStart}
+          onPeriodEndChange={setPeriodEnd}
+          currencySymbol={currencySymbol}
+          loading={loading}
+          theme={theme}
+          accountingAnalytics={accountingAnalytics}
+          inventoryAnalytics={inventoryAnalytics}
+          bankingAnalytics={bankingAnalytics}
+          salesTrendRange={salesTrendRange}
+          onSalesTrendRangeChange={setSalesTrendRange}
+          profitTrendRange={profitTrendRange}
+          onProfitTrendRangeChange={setProfitTrendRange}
+          volumeTrendRange={volumeTrendRange}
+          onVolumeTrendRangeChange={setVolumeTrendRange}
+          stockTrendRange={stockTrendRange}
+          onStockTrendRangeChange={setStockTrendRange}
+          stockSortBy={stockSortBy}
+          onStockSortByChange={setStockSortBy}
+          isVerifying={isVerifying}
+          verificationStats={verificationStats}
+          onRunTargetedVerification={() => runTargetedVerification(false)}
+          onRefresh={() => setRefreshKey((prev) => prev + 1)}
+          onResetFilters={handleResetFilters}
+          onOpenLedgerModal={(type) => {
+            setLedgerModalType(type);
+            setModalSearchQuery('');
+          }}
+          onOpenGraphModal={(modal, defaultRange) => {
+            setActiveGraphModal(modal);
+            if (defaultRange) setGraphModalRange(defaultRange);
+            setGraphModalSearch('');
+          }}
+          onExportActiveTabExcel={handleExportActiveTabExcel}
+          onNavigate={navigate}
+          isModalOpen={Boolean(ledgerModalType || activeGraphModal)}
+          categoryColors={CATEGORY_COLORS}
+        />
+      ) : (
+        <div className="flex flex-col h-full bg-background transition-colors font-mono tracking-tight overflow-hidden">
       {/* 1. Permanent/Fixed Header: Tabs on Left & Period on Right */}
       <div className="shrink-0 bg-background/95 backdrop-blur-md border-b border-border shadow-xs px-4 lg:px-6 py-2.5 z-30">
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
@@ -2051,18 +2182,24 @@ export function BusinessIntelligence() {
             <div className="flex items-center gap-1.5 bg-muted/40 border border-border px-2.5 py-1 rounded">
               <Calendar className="w-3.5 h-3.5 text-muted-foreground" />
               <span className="text-[10px] font-bold text-muted-foreground uppercase">{t('bi.period')}</span>
-              <input 
-                type="date" 
-                value={periodStart} 
-                onChange={e => setPeriodStart(e.target.value)} 
-                className="bg-transparent text-[11px] border-none focus:ring-0 p-0 font-mono text-foreground outline-none cursor-pointer" 
+              <DateInput
+                value={periodStart}
+                onChange={setPeriodStart}
+                ariaLabel={t('bi.period')}
+                compact
+                hideCalendarIcon
+                className="w-[88px] shrink-0"
+                inputClassName="bg-transparent text-[11px] border-0 focus:ring-0 p-0 h-5 font-mono text-foreground"
               />
               <span className="text-muted-foreground text-xs font-bold">-</span>
-              <input 
-                type="date" 
-                value={periodEnd} 
-                onChange={e => setPeriodEnd(e.target.value)} 
-                className="bg-transparent text-[11px] border-none focus:ring-0 p-0 font-mono text-foreground outline-none cursor-pointer" 
+              <DateInput
+                value={periodEnd}
+                onChange={setPeriodEnd}
+                ariaLabel={t('bi.period')}
+                compact
+                hideCalendarIcon
+                className="w-[88px] shrink-0"
+                inputClassName="bg-transparent text-[11px] border-0 focus:ring-0 p-0 h-5 font-mono text-foreground"
               />
             </div>
 
@@ -2124,7 +2261,7 @@ export function BusinessIntelligence() {
                     {currencySymbol} {formatNumber(accountingAnalytics.grossProfit)}
                   </p>
                   <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-mono mt-1">
-                    Margin: {accountingAnalytics.grossProfitMargin.toFixed(1)}%
+                    {t('bi.marginValue', { value: accountingAnalytics.grossProfitMargin.toFixed(1) })}
                   </span>
                 </div>
 
@@ -2136,7 +2273,7 @@ export function BusinessIntelligence() {
                     {currencySymbol} {formatNumber(accountingAnalytics.netProfit)}
                   </p>
                   <span className="text-[10px] text-blue-600 dark:text-blue-400 font-mono mt-1">
-                    Margin: {accountingAnalytics.netProfitMargin.toFixed(1)}%
+                    {t('bi.marginValue', { value: accountingAnalytics.netProfitMargin.toFixed(1) })}
                   </span>
                 </div>
 
@@ -2148,7 +2285,10 @@ export function BusinessIntelligence() {
                     {currencySymbol} {formatNumber(accountingAnalytics.totalAssets)}
                   </p>
                   <span className="text-[10px] text-muted-foreground font-mono mt-1">
-                    Liab: {currencySymbol} {formatNumber(accountingAnalytics.totalLiabilities)} • Net Worth: {currencySymbol} {formatNumber(accountingAnalytics.netWorth)}
+                    {t('bi.liabNetWorth', {
+                      liab: `${currencySymbol} ${formatNumber(accountingAnalytics.totalLiabilities)}`,
+                      worth: `${currencySymbol} ${formatNumber(accountingAnalytics.netWorth)}`
+                    })}
                   </span>
                 </div>
 
@@ -2160,7 +2300,10 @@ export function BusinessIntelligence() {
                     {accountingAnalytics.currentRatio.toFixed(2)} : 1
                   </p>
                   <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-mono mt-1">
-                    Quick: {accountingAnalytics.quickRatio.toFixed(2)} : 1 • Working Cap: {currencySymbol} {formatNumber(accountingAnalytics.workingCapital)}
+                    {t('bi.quickWorkingCap', {
+                      quick: accountingAnalytics.quickRatio.toFixed(2),
+                      wc: `${currencySymbol} ${formatNumber(accountingAnalytics.workingCapital)}`
+                    })}
                   </span>
                 </div>
               </div>
@@ -2214,20 +2357,20 @@ export function BusinessIntelligence() {
                     setGraphModalRange(salesTrendRange);
                   }}
                   className="bg-card border border-border p-5 rounded-sm flex flex-col justify-between shadow-xs bi-chart-card relative select-none cursor-pointer hover:border-primary/50 transition-all group"
-                  title="Click to view enlarged chart and full monthly breakdown"
+                  title={t('bi.clickEnlargeHint')}
                 >
                   <div className="flex items-center justify-between border-b border-border/50 pb-3 mb-4">
                     <div>
                       <h3 className="text-xs font-bold uppercase tracking-wider text-foreground group-hover:text-primary transition-colors flex items-center gap-1.5">
-                        Sales & Purchase Monthly Trend
+                        {t('biWb.salesPurchaseChartTitle')}
                         <Maximize2 className="w-3 h-3 text-muted-foreground group-hover:text-primary transition-colors" />
                       </h3>
-                      <p className="text-[9px] text-muted-foreground font-mono">Full-year turnover and procurement dynamics</p>
+                      <p className="text-[9px] text-muted-foreground font-mono">{t('bi.salesPurchaseSub')}</p>
                     </div>
                     <div className="flex items-center gap-2">
                       {renderRangeDropdown(salesTrendRange, setSalesTrendRange)}
                       <span className="text-[9px] text-primary bg-primary/10 border border-primary/20 px-1.5 py-0.5 rounded font-bold">
-                        Enlarge ↗
+                        {t('bi.enlarge')} ↗
                       </span>
                     </div>
                   </div>
@@ -2243,15 +2386,15 @@ export function BusinessIntelligence() {
                           contentStyle={{ backgroundColor: theme === 'dark' ? '#141414' : '#fff', border: '1px solid #333', fontSize: '11px', fontFamily: 'monospace' }}
                           formatter={(val: any) => [`${currencySymbol} ${formatNumber(val)}`]}
                         />
-                        <Area type="monotone" dataKey="sales" name="Sales Turnover" stroke="#3b82f6" fill="#3b82f6" fillOpacity={0.15} />
-                        <Area type="monotone" dataKey="purchase" name="Purchase Volume" stroke="#f59e0b" fill="#f59e0b" fillOpacity={0.15} />
+                        <Area type="monotone" dataKey="sales" name={t('biWb.salesTurnover')} stroke="#3b82f6" fill="#3b82f6" fillOpacity={0.15} />
+                        <Area type="monotone" dataKey="purchase" name={t('biWb.purchaseVolume')} stroke="#f59e0b" fill="#f59e0b" fillOpacity={0.15} />
                         <Legend verticalAlign="bottom" iconType="circle" />
                       </AreaChart>
                     </ResponsiveContainer>
                   </div>
                   <div className="text-center mt-2 pt-2 border-t border-border/40">
                     <span className="text-[9px] text-primary/80 group-hover:text-primary font-bold tracking-tight">
-                      Click graph to open full detailed popup &rarr;
+                      {t('bi.clickFullPopup')}
                     </span>
                   </div>
                 </div>
@@ -2262,20 +2405,20 @@ export function BusinessIntelligence() {
                     setGraphModalRange(profitTrendRange);
                   }}
                   className="bg-card border border-border p-5 rounded-sm flex flex-col justify-between shadow-xs bi-chart-card relative select-none cursor-pointer hover:border-primary/50 transition-all group"
-                  title="Click to view enlarged chart and profit margin breakdown"
+                  title={t('bi.clickEnlargeHint')}
                 >
                   <div className="flex items-center justify-between border-b border-border/50 pb-3 mb-4">
                     <div>
                       <h3 className="text-xs font-bold uppercase tracking-wider text-foreground group-hover:text-primary transition-colors flex items-center gap-1.5">
-                        Gross vs. Net Profit Trend
+                        {t('biWb.profitTrendChartTitle')}
                         <Maximize2 className="w-3 h-3 text-muted-foreground group-hover:text-primary transition-colors" />
                       </h3>
-                      <p className="text-[9px] text-muted-foreground font-mono">Profit margin sustainability across all months</p>
+                      <p className="text-[9px] text-muted-foreground font-mono">{t('bi.profitTrendSub')}</p>
                     </div>
                     <div className="flex items-center gap-2">
                       {renderRangeDropdown(profitTrendRange, setProfitTrendRange)}
                       <span className="text-[9px] text-primary bg-primary/10 border border-primary/20 px-1.5 py-0.5 rounded font-bold">
-                        Enlarge ↗
+                        {t('bi.enlarge')} ↗
                       </span>
                     </div>
                   </div>
@@ -2291,15 +2434,15 @@ export function BusinessIntelligence() {
                           contentStyle={{ backgroundColor: theme === 'dark' ? '#141414' : '#fff', border: '1px solid #333', fontSize: '11px', fontFamily: 'monospace' }}
                           formatter={(val: any) => [`${currencySymbol} ${formatNumber(val)}`]}
                         />
-                        <Line type="monotone" dataKey="grossProfit" name="Gross Profit" stroke="#10b981" strokeWidth={2.5} dot={{ r: 3 }} />
-                        <Line type="monotone" dataKey="netProfit" name="Net Profit" stroke="#6366f1" strokeWidth={2.5} dot={{ r: 3 }} />
+                        <Line type="monotone" dataKey="grossProfit" name={t('bi.grossProfit')} stroke="#10b981" strokeWidth={2.5} dot={{ r: 3 }} />
+                        <Line type="monotone" dataKey="netProfit" name={t('bi.netProfit')} stroke="#6366f1" strokeWidth={2.5} dot={{ r: 3 }} />
                         <Legend verticalAlign="bottom" iconType="circle" />
                       </LineChart>
                     </ResponsiveContainer>
                   </div>
                   <div className="text-center mt-2 pt-2 border-t border-border/40">
                     <span className="text-[9px] text-primary/80 group-hover:text-primary font-bold tracking-tight">
-                      Click graph to open full detailed popup &rarr;
+                      {t('bi.clickFullPopup')}
                     </span>
                   </div>
                 </div>
@@ -2314,20 +2457,20 @@ export function BusinessIntelligence() {
                     setGraphModalRange(volumeTrendRange);
                   }}
                   className="bg-card border border-border p-5 rounded-sm flex flex-col justify-between shadow-xs bi-chart-card relative select-none cursor-pointer hover:border-primary/50 transition-all group"
-                  title="Click to view enlarged cash flow and volume breakdown"
+                  title={t('bi.clickEnlargeHint')}
                 >
                   <div className="flex items-center justify-between border-b border-border/50 pb-3 mb-4">
                     <div>
                       <h3 className="text-xs font-bold uppercase tracking-wider text-foreground group-hover:text-primary transition-colors flex items-center gap-1.5">
-                        Monthly Transaction Volume & Cash Flow Trend
+                        {t('biWb.volumeFlowChartTitle')}
                         <Maximize2 className="w-3 h-3 text-muted-foreground group-hover:text-primary transition-colors" />
                       </h3>
-                      <p className="text-[9px] text-muted-foreground font-mono">Monthly inflows (Receipts & Sales) vs. outflows (Payments & Purchases)</p>
+                      <p className="text-[9px] text-muted-foreground font-mono">{t('bi.volumeFlowSub')}</p>
                     </div>
                     <div className="flex items-center gap-2">
                       {renderRangeDropdown(volumeTrendRange, setVolumeTrendRange)}
                       <span className="text-[9px] text-primary bg-primary/10 border border-primary/20 px-1.5 py-0.5 rounded font-bold">
-                        Enlarge ↗
+                        {t('bi.enlarge')} ↗
                       </span>
                     </div>
                   </div>
@@ -2343,15 +2486,15 @@ export function BusinessIntelligence() {
                           contentStyle={{ backgroundColor: theme === 'dark' ? '#141414' : '#fff', border: '1px solid #333', fontSize: '11px', fontFamily: 'monospace' }}
                           formatter={(val: any) => [`${currencySymbol} ${formatNumber(val)}`]}
                         />
-                        <Bar dataKey="inflows" name="Total Inflows" fill="#10b981" radius={[3, 3, 0, 0]} />
-                        <Bar dataKey="outflows" name="Total Outflows" fill="#ef4444" radius={[3, 3, 0, 0]} />
+                        <Bar dataKey="inflows" name={t('biWb.totalInflows')} fill="#10b981" radius={[3, 3, 0, 0]} />
+                        <Bar dataKey="outflows" name={t('biWb.totalOutflows')} fill="#ef4444" radius={[3, 3, 0, 0]} />
                         <Legend verticalAlign="bottom" iconType="circle" />
                       </BarChart>
                     </ResponsiveContainer>
                   </div>
                   <div className="text-center mt-2 pt-2 border-t border-border/40">
                     <span className="text-[9px] text-primary/80 group-hover:text-primary font-bold tracking-tight">
-                      Click graph to open full detailed popup &rarr;
+                      {t('bi.clickFullPopup')}
                     </span>
                   </div>
                 </div>
@@ -2363,22 +2506,22 @@ export function BusinessIntelligence() {
                     setGraphModalSearch('');
                   }}
                   className="bg-card border border-border p-5 rounded-sm flex flex-col justify-between shadow-xs bi-chart-card relative select-none cursor-pointer hover:border-primary/50 transition-all group"
-                  title="Click to view all cost centres and expense breakdown"
+                  title={t('bi.clickEnlargeHint')}
                 >
                   <div className="flex items-center justify-between border-b border-border/50 pb-3 mb-4">
                     <div>
                       <h3 className="text-xs font-bold uppercase tracking-wider text-foreground group-hover:text-primary transition-colors flex items-center gap-1.5">
-                        Cost Centre Trend & Top Cost Centres
+                        {t('biWb.costCentreChartTitle')}
                         <Maximize2 className="w-3 h-3 text-muted-foreground group-hover:text-primary transition-colors" />
                       </h3>
-                      <p className="text-[9px] text-muted-foreground font-mono">Operational & departmental expense allocations</p>
+                      <p className="text-[9px] text-muted-foreground font-mono">{t('bi.costCentresSub')}</p>
                     </div>
                     <div className="flex items-center gap-1.5">
                       <span className="text-[9px] bg-rose-500/10 text-rose-500 border border-rose-500/20 px-2 py-0.5 rounded font-bold">
-                        Cost Allocation
+                        {t('bi.costAllocationBadge')}
                       </span>
                       <span className="text-[9px] text-primary bg-primary/10 border border-primary/20 px-1.5 py-0.5 rounded font-bold">
-                        Enlarge ↗
+                        {t('bi.enlarge')} ↗
                       </span>
                     </div>
                   </div>
@@ -2395,20 +2538,20 @@ export function BusinessIntelligence() {
                           <YAxis dataKey="name" type="category" width={115} fontSize={9} stroke="#888" axisLine={false} tickLine={false} />
                           <Tooltip 
                             contentStyle={{ backgroundColor: theme === 'dark' ? '#141414' : '#fff', border: '1px solid #333', fontSize: '11px', fontFamily: 'monospace' }}
-                            formatter={(val: any) => [`${currencySymbol} ${formatNumber(val)}`, 'Cost Allocated']}
+                            formatter={(val: any) => [`${currencySymbol} ${formatNumber(val)}`, t('biWb.allocatedExpense')]}
                           />
-                          <Bar dataKey="amount" name="Allocated Expense" fill="#e11d48" radius={[0, 4, 4, 0]} />
+                          <Bar dataKey="amount" name={t('biWb.allocatedExpense')} fill="#e11d48" radius={[0, 4, 4, 0]} />
                         </BarChart>
                       </ResponsiveContainer>
                     ) : (
                       <div className="h-full flex items-center justify-center text-xs text-muted-foreground italic">
-                        No expense heads recorded in selected period
+                        {t('bi.noExpensesInPeriod')}
                       </div>
                     )}
                   </div>
                   <div className="text-center mt-2 pt-2 border-t border-border/40">
                     <span className="text-[9px] text-primary/80 group-hover:text-primary font-bold tracking-tight">
-                      Click graph to open full detailed popup &rarr;
+                      {t('bi.clickFullPopup')}
                     </span>
                   </div>
                 </div>
@@ -2483,7 +2626,7 @@ export function BusinessIntelligence() {
                         ) : (
                           <tr>
                             <td colSpan={3} className="p-4 text-center text-muted-foreground text-xs italic align-middle">
-                              No sundry debtors recorded yet
+                              {t('bi.noDebtorsRecorded')}
                             </td>
                           </tr>
                         )}
@@ -2559,7 +2702,7 @@ export function BusinessIntelligence() {
                         ) : (
                           <tr>
                             <td colSpan={3} className="p-4 text-center text-muted-foreground text-xs italic align-middle">
-                              No sundry creditors recorded yet
+                              {t('bi.noCreditorsRecorded')}
                             </td>
                           </tr>
                         )}
@@ -2591,7 +2734,10 @@ export function BusinessIntelligence() {
                     {currencySymbol} {formatNumber(inventoryAnalytics.totalStockValue)}
                   </p>
                   <span className="text-[10px] text-muted-foreground font-mono mt-1">
-                    Units: {formatQuantity(inventoryAnalytics.totalStockQty, 'Pcs')} • Avg Item: {currencySymbol}{formatNumber(inventoryAnalytics.avgItemValue)}
+                    {t('bi.unitsAvgItem', {
+                      qty: formatQuantity(inventoryAnalytics.totalStockQty, 'Pcs'),
+                      avg: `${currencySymbol}${formatNumber(inventoryAnalytics.avgItemValue)}`
+                    })}
                   </span>
                 </div>
 
@@ -2603,7 +2749,7 @@ export function BusinessIntelligence() {
                     {inventoryAnalytics.totalItemsCount}
                   </p>
                   <span className="text-[10px] text-blue-600 dark:text-blue-400 font-mono mt-1">
-                    Active Product Catalog
+                    {t('bi.activeProductCatalog')}
                   </span>
                 </div>
 
@@ -2615,7 +2761,7 @@ export function BusinessIntelligence() {
                     {inventoryAnalytics.lowStockCount}
                   </p>
                   <span className="text-[10px] text-amber-600 dark:text-amber-400 font-mono mt-1">
-                    Reorder Threshold Triggered
+                    {t('bi.reorderTriggered')}
                   </span>
                 </div>
 
@@ -2627,7 +2773,7 @@ export function BusinessIntelligence() {
                     {inventoryAnalytics.outOfStockCount}
                   </p>
                   <span className="text-[10px] text-rose-500 font-mono mt-1">
-                    Zero Balance Items
+                    {t('bi.zeroBalanceItems')}
                   </span>
                 </div>
               </div>
@@ -2640,20 +2786,20 @@ export function BusinessIntelligence() {
                     setGraphModalRange(stockTrendRange);
                   }}
                   className="bg-card border border-border p-5 rounded-sm flex flex-col justify-between shadow-xs bi-chart-card relative select-none cursor-pointer hover:border-primary/50 transition-all group"
-                  title="Click to view detailed stock movement and valuation trend"
+                  title={t('bi.clickEnlargeHint')}
                 >
                   <div className="flex items-center justify-between border-b border-border/50 pb-3 mb-4">
                     <div>
                       <h3 className="text-xs font-bold uppercase tracking-wider text-foreground group-hover:text-primary transition-colors flex items-center gap-1.5">
-                        Stock Item & Movement Trend
+                        {t('biWb.stockMovementChartTitle')}
                         <Maximize2 className="w-3 h-3 text-muted-foreground group-hover:text-primary transition-colors" />
                       </h3>
-                      <p className="text-[9px] text-muted-foreground font-mono">Monthly inventory turnover and valuation trajectory</p>
+                      <p className="text-[9px] text-muted-foreground font-mono">{t('bi.stockMovementSub')}</p>
                     </div>
                     <div className="flex items-center gap-2">
                       {renderRangeDropdown(stockTrendRange, setStockTrendRange)}
                       <span className="text-[9px] text-primary bg-primary/10 border border-primary/20 px-1.5 py-0.5 rounded font-bold">
-                        Enlarge ↗
+                        {t('bi.enlarge')} ↗
                       </span>
                     </div>
                   </div>
@@ -2669,14 +2815,14 @@ export function BusinessIntelligence() {
                           contentStyle={{ backgroundColor: theme === 'dark' ? '#141414' : '#fff', border: '1px solid #333', fontSize: '11px', fontFamily: 'monospace' }}
                           formatter={(val: any) => [`${currencySymbol} ${formatNumber(val)}`]}
                         />
-                        <Area type="monotone" dataKey="valuation" name="Valuation Trend" stroke="#f59e0b" fill="#f59e0b" fillOpacity={0.15} />
+                        <Area type="monotone" dataKey="valuation" name={t('bi.valuation')} stroke="#f59e0b" fill="#f59e0b" fillOpacity={0.15} />
                         <Legend verticalAlign="bottom" iconType="circle" />
                       </AreaChart>
                     </ResponsiveContainer>
                   </div>
                   <div className="text-center mt-2 pt-2 border-t border-border/40">
                     <span className="text-[9px] text-primary/80 group-hover:text-primary font-bold tracking-tight">
-                      Click graph to open full detailed popup &rarr;
+                      {t('bi.clickFullPopup')}
                     </span>
                   </div>
                 </div>
@@ -2688,22 +2834,22 @@ export function BusinessIntelligence() {
                     setGraphModalSearch('');
                   }}
                   className="bg-card border border-border p-5 rounded-sm flex flex-col justify-between shadow-xs bi-chart-card relative select-none cursor-pointer hover:border-primary/50 transition-all group"
-                  title="Click to view all stock groups and full inventory breakdown"
+                  title={t('bi.clickEnlargeHint')}
                 >
                   <div className="flex items-center justify-between border-b border-border/50 pb-3 mb-4">
                     <div>
                       <h3 className="text-xs font-bold uppercase tracking-wider text-foreground group-hover:text-primary transition-colors flex items-center gap-1.5">
-                        Top Stock Groups Valuation
+                        {t('biWb.stockGroupsChartTitle')}
                         <Maximize2 className="w-3 h-3 text-muted-foreground group-hover:text-primary transition-colors" />
                       </h3>
-                      <p className="text-[9px] text-muted-foreground font-mono">Total valuation breakdown for inventory groups</p>
+                      <p className="text-[9px] text-muted-foreground font-mono">{t('bi.stockGroupsSub')}</p>
                     </div>
                     <div className="flex items-center gap-1.5">
                       <span className="text-[9px] bg-blue-500/10 text-blue-500 border border-blue-500/20 px-2 py-0.5 rounded font-bold">
-                        {inventoryAnalytics.allStockGroups?.length || inventoryAnalytics.topStockGroups.length} Groups
+                        {t('bi.groupsCountBadge', { count: inventoryAnalytics.allStockGroups?.length || inventoryAnalytics.topStockGroups.length })}
                       </span>
                       <span className="text-[9px] text-primary bg-primary/10 border border-primary/20 px-1.5 py-0.5 rounded font-bold">
-                        Enlarge ↗
+                        {t('bi.enlarge')} ↗
                       </span>
                     </div>
                   </div>
@@ -2718,21 +2864,21 @@ export function BusinessIntelligence() {
                           <YAxis tickFormatter={v => `${currencySymbol}${formatNumber(v)}`} fontSize={8} stroke="#888" axisLine={false} tickLine={false} />
                           <Tooltip 
                             contentStyle={{ backgroundColor: theme === 'dark' ? '#141414' : '#fff', border: '1px solid #333', fontSize: '11px', fontFamily: 'monospace' }}
-                            formatter={(val: any) => [`${currencySymbol} ${formatNumber(val)}`, 'Stock Value']}
+                            formatter={(val: any) => [`${currencySymbol} ${formatNumber(val)}`, t('bi.valuation')]}
                           />
-                          <Bar dataKey="value" name="Valuation" fill="#3b82f6" radius={[4, 4, 0, 0]} />
+                          <Bar dataKey="value" name={t('bi.valuation')} fill="#3b82f6" radius={[4, 4, 0, 0]} />
                           <Legend verticalAlign="bottom" iconType="circle" />
                         </BarChart>
                       </ResponsiveContainer>
                     ) : (
                       <div className="h-full flex items-center justify-center text-xs text-muted-foreground italic">
-                        No stock groups recorded
+                        {t('bi.noStockGroups')}
                       </div>
                     )}
                   </div>
                   <div className="text-center mt-2 pt-2 border-t border-border/40">
                     <span className="text-[9px] text-primary/80 group-hover:text-primary font-bold tracking-tight">
-                      Click graph to open full detailed popup &rarr;
+                      {t('bi.clickFullPopup')}
                     </span>
                   </div>
                 </div>
@@ -2746,22 +2892,22 @@ export function BusinessIntelligence() {
                     setGraphModalSearch('');
                   }}
                   className="bg-card border border-border p-5 rounded-sm flex flex-col justify-between shadow-xs bi-chart-card relative select-none cursor-pointer hover:border-primary/50 transition-all group"
-                  title="Click to view large popup with all categories"
+                  title={t('bi.clickEnlargeHint')}
                 >
                   <div className="flex items-center justify-between border-b border-border/50 pb-3 mb-2">
                     <div>
                       <h3 className="text-xs font-bold uppercase tracking-wider text-foreground group-hover:text-primary transition-colors flex items-center gap-1.5">
-                        Stock Category Trend & Ratio
+                        {t('biWb.stockCategoryChartTitle')}
                         <Maximize2 className="w-3 h-3 text-muted-foreground group-hover:text-primary transition-colors" />
                       </h3>
-                      <p className="text-[9px] text-muted-foreground font-mono">All registered product categories valuation & ratio</p>
+                      <p className="text-[9px] text-muted-foreground font-mono">{t('bi.stockCategorySub')}</p>
                     </div>
                     <div className="flex items-center gap-1.5">
                       <span className="text-[9px] bg-emerald-500/10 text-emerald-500 border border-emerald-500/20 px-2 py-0.5 rounded font-bold">
-                        {inventoryAnalytics.allStockCategories.length} Categories
+                        {t('bi.categoriesCountBadge', { count: inventoryAnalytics.allStockCategories.length })}
                       </span>
                       <span className="text-[9px] text-primary bg-primary/10 border border-primary/20 px-1.5 py-0.5 rounded font-bold flex items-center gap-0.5">
-                        Enlarge ↗
+                        {t('bi.enlarge')} ↗
                       </span>
                     </div>
                   </div>
@@ -2786,13 +2932,13 @@ export function BusinessIntelligence() {
                           </Pie>
                           <Tooltip 
                             contentStyle={{ backgroundColor: theme === 'dark' ? '#141414' : '#fff', border: '1px solid #333', fontSize: '11px', fontFamily: 'monospace' }}
-                            formatter={(val: any, name: any) => [`${currencySymbol} ${formatNumber(val)}`, name || 'Valuation']}
+                            formatter={(val: any, name: any) => [`${currencySymbol} ${formatNumber(val)}`, name || t('bi.valuation')]}
                           />
                         </PieChart>
                       </ResponsiveContainer>
                     ) : (
                       <div className="h-full flex items-center justify-center text-xs text-muted-foreground italic">
-                        No product categories recorded
+                        {t('bi.noProductCategories')}
                       </div>
                     )}
                   </div>
@@ -2805,7 +2951,7 @@ export function BusinessIntelligence() {
                           <div 
                             key={cat.name} 
                             className="flex items-center gap-1 whitespace-nowrap" 
-                            title={`${cat.name}: ${currencySymbol} ${formatNumber(cat.value)} (${cat.qty} in-stock)`}
+                            title={`${cat.name}: ${currencySymbol} ${formatNumber(cat.value)} (${cat.qty})`}
                           >
                             <span 
                               className="w-2 h-2 rounded-full inline-block shrink-0 shadow-2xs" 
@@ -2819,7 +2965,7 @@ export function BusinessIntelligence() {
                       </div>
                       <div className="text-center mt-1">
                         <span className="text-[9px] text-primary/80 group-hover:text-primary font-bold tracking-tight">
-                          Click graph to open full detailed popup &rarr;
+                          {t('bi.clickFullPopup')}
                         </span>
                       </div>
                     </div>
@@ -2898,7 +3044,7 @@ export function BusinessIntelligence() {
                         ) : (
                           <tr>
                             <td colSpan={3} className="p-4 text-center text-muted-foreground text-xs italic align-middle">
-                              No inventory items found
+                              {t('bi.noInventoryItems')}
                             </td>
                           </tr>
                         )}
@@ -2930,7 +3076,7 @@ export function BusinessIntelligence() {
                     {currencySymbol} {formatNumber(bankingAnalytics.totalLiquidity)}
                   </p>
                   <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-mono mt-1">
-                    Cash in Hand & Bank Accounts Collective
+                    {t('bi.liquidCollective')}
                   </span>
                 </div>
 
@@ -2942,7 +3088,7 @@ export function BusinessIntelligence() {
                     {currencySymbol} {formatNumber(bankingAnalytics.totalCash)}
                   </p>
                   <span className="text-[10px] text-muted-foreground font-mono mt-1">
-                    {bankingAnalytics.cashAccounts.length} Cash Head(s) Active
+                    {t('bi.cashHeadsActive', { count: bankingAnalytics.cashAccounts.length })}
                   </span>
                 </div>
 
@@ -2954,7 +3100,7 @@ export function BusinessIntelligence() {
                     {currencySymbol} {formatNumber(bankingAnalytics.totalBank)}
                   </p>
                   <span className="text-[10px] text-muted-foreground font-mono mt-1">
-                    {bankingAnalytics.bankAccounts.length} Bank & MFS Account(s)
+                    {t('bi.bankAccountsActive', { count: bankingAnalytics.bankAccounts.length })}
                   </span>
                 </div>
               </div>
@@ -2967,7 +3113,7 @@ export function BusinessIntelligence() {
                     setGraphModalSearch('');
                   }}
                   className="bg-card border border-border p-5 rounded-sm flex flex-col justify-between shadow-xs bi-chart-card relative select-none cursor-pointer hover:border-primary/50 transition-all group"
-                  title="Click to view all liquid accounts and composition breakdown"
+                  title={t('bi.clickEnlargeHint')}
                 >
                   <div className="flex items-center justify-between border-b border-border/50 pb-3 mb-4">
                     <div>
@@ -2975,14 +3121,14 @@ export function BusinessIntelligence() {
                         {t('bi.liquidityComposition')}
                         <Maximize2 className="w-3 h-3 text-muted-foreground group-hover:text-primary transition-colors" />
                       </h3>
-                      <p className="text-[9px] text-muted-foreground font-mono">Liquid funds breakdown by storage medium</p>
+                      <p className="text-[9px] text-muted-foreground font-mono">{t('bi.liquiditySub')}</p>
                     </div>
                     <div className="flex items-center gap-1.5">
                       <span className="text-[9px] bg-emerald-500/10 text-emerald-500 border border-emerald-500/20 px-2 py-0.5 rounded font-bold">
-                        Composition
+                        {t('bi.compositionBadge')}
                       </span>
                       <span className="text-[9px] text-primary bg-primary/10 border border-primary/20 px-1.5 py-0.5 rounded font-bold">
-                        Enlarge ↗
+                        {t('bi.enlarge')} ↗
                       </span>
                     </div>
                   </div>
@@ -3004,7 +3150,7 @@ export function BusinessIntelligence() {
                         </Pie>
                         <Tooltip 
                           contentStyle={{ backgroundColor: theme === 'dark' ? '#141414' : '#fff', border: '1px solid #333', fontSize: '11px', fontFamily: 'monospace' }}
-                          formatter={(val: any) => [`${currencySymbol} ${formatNumber(val)}`, 'Total']}
+                          formatter={(val: any) => [`${currencySymbol} ${formatNumber(val)}`, t('common.total')]}
                         />
                         <Legend verticalAlign="bottom" iconType="circle" />
                       </PieChart>
@@ -3012,7 +3158,7 @@ export function BusinessIntelligence() {
                   </div>
                   <div className="text-center mt-2 pt-2 border-t border-border/40">
                     <span className="text-[9px] text-primary/80 group-hover:text-primary font-bold tracking-tight">
-                      Click graph to open full detailed popup &rarr;
+                      {t('bi.clickFullPopup')}
                     </span>
                   </div>
                 </div>
@@ -3023,7 +3169,7 @@ export function BusinessIntelligence() {
                     setGraphModalSearch('');
                   }}
                   className="bg-card border border-border p-5 rounded-sm flex flex-col justify-between shadow-xs bi-chart-card relative select-none cursor-pointer hover:border-primary/50 transition-all group"
-                  title="Click to view detailed cash inflow vs outflow dynamics"
+                  title={t('bi.clickEnlargeHint')}
                 >
                   <div className="flex items-center justify-between border-b border-border/50 pb-3 mb-4">
                     <div>
@@ -3031,11 +3177,11 @@ export function BusinessIntelligence() {
                         {t('bi.cashFlowDynamics')}
                         <Maximize2 className="w-3 h-3 text-muted-foreground group-hover:text-primary transition-colors" />
                       </h3>
-                      <p className="text-[9px] text-muted-foreground font-mono">Collective cash inflows vs. cash outflows</p>
+                      <p className="text-[9px] text-muted-foreground font-mono">{t('bi.cashFlowSub')}</p>
                     </div>
                     <div className="flex items-center gap-1.5">
                       <span className="text-[9px] bg-blue-500/10 text-blue-500 border border-blue-500/20 px-2 py-0.5 rounded font-bold">
-                        Flow Dynamics
+                        {t('bi.flowDynamicsBadge')}
                       </span>
                       <span className="text-[9px] text-primary bg-primary/10 border border-primary/20 px-1.5 py-0.5 rounded font-bold">
                         {t('bi.enlarge')} ↗
@@ -3052,7 +3198,7 @@ export function BusinessIntelligence() {
                         <YAxis tickFormatter={v => `${currencySymbol}${formatNumber(v)}`} fontSize={8} stroke="#888" axisLine={false} tickLine={false} />
                         <Tooltip 
                           contentStyle={{ backgroundColor: theme === 'dark' ? '#141414' : '#fff', border: '1px solid #333', fontSize: '11px', fontFamily: 'monospace' }}
-                          formatter={(val: any) => [`${currencySymbol} ${formatNumber(val)}`, 'Amount']}
+                          formatter={(val: any) => [`${currencySymbol} ${formatNumber(val)}`, t('common.amount')]}
                         />
                         <Bar dataKey="amount" radius={[4, 4, 0, 0]}>
                           {bankingAnalytics.flowData.map((entry, index) => (
@@ -3064,7 +3210,7 @@ export function BusinessIntelligence() {
                   </div>
                   <div className="text-center mt-2 pt-2 border-t border-border/40">
                     <span className="text-[9px] text-primary/80 group-hover:text-primary font-bold tracking-tight">
-                      Click graph to open full detailed popup &rarr;
+                      {t('bi.clickFullPopup')}
                     </span>
                   </div>
                 </div>
@@ -3096,7 +3242,7 @@ export function BusinessIntelligence() {
                       ))
                     ) : (
                       <div className="p-4 text-center text-xs text-muted-foreground">
-                        No cash heads recorded
+                        {t('bi.noCashHeads')}
                       </div>
                     )}
                   </div>
@@ -3126,7 +3272,7 @@ export function BusinessIntelligence() {
                       ))
                     ) : (
                       <div className="p-4 text-center text-xs text-muted-foreground">
-                        No bank accounts recorded
+                        {t('bi.noBankAccounts')}
                       </div>
                     )}
                   </div>
@@ -3139,24 +3285,24 @@ export function BusinessIntelligence() {
                   <div className="flex items-center gap-2">
                     <CreditCard className="w-4 h-4 text-primary" />
                     <h4 className="text-xs font-bold uppercase tracking-wider text-foreground">
-                      Recent Banking Activities
+                      {t('bi.recentBankingActivities')}
                     </h4>
                   </div>
                   <button 
                     onClick={() => navigate('/reports/cash-flow')}
                     className="text-[10px] text-primary font-bold uppercase hover:underline cursor-pointer"
                   >
-                    View All Registers &rarr;
+                    {t('bi.viewAllRegisters')}
                   </button>
                 </div>
                 <div className="overflow-x-auto max-h-[280px]">
                   <table className="w-full text-left text-xs font-mono">
                     <thead className="sticky top-0 bg-card text-[10px] uppercase text-muted-foreground border-b border-border shadow-xs z-10">
                       <tr>
-                        <th className="p-2.5 align-middle">Date</th>
-                        <th className="p-2.5 align-middle">Voucher Type</th>
-                        <th className="p-2.5 align-middle">Party / Particulars</th>
-                        <th className="p-2.5 text-right align-middle">Amount</th>
+                        <th className="p-2.5 align-middle">{t('common.date')}</th>
+                        <th className="p-2.5 align-middle">{t('biWb.colVoucherType')}</th>
+                        <th className="p-2.5 align-middle">{t('biWb.colParticulars')}</th>
+                        <th className="p-2.5 text-right align-middle">{t('common.amount')}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border/40">
@@ -3171,11 +3317,11 @@ export function BusinessIntelligence() {
                                 v.v_type?.toLowerCase() === 'payment' ? "bg-rose-500/10 text-rose-500 border border-rose-500/20" :
                                 "bg-blue-500/10 text-blue-500 border border-blue-500/20"
                               )}>
-                                {v.v_type || 'Voucher'}
+                                {v.v_type || t('biWb.voucherFallback')}
                               </span>
                             </td>
                             <td className="p-2.5 font-bold text-foreground align-middle">
-                              {v.party_ledger_name || v.particulars || 'Banking Transfer'}
+                              {v.party_ledger_name || v.particulars || t('bi.bankingTransfer')}
                             </td>
                             <td className="p-2.5 text-right font-bold text-foreground align-middle">
                               {currencySymbol} {formatNumber(v.total_amount || 0)}
@@ -3185,7 +3331,7 @@ export function BusinessIntelligence() {
                       ) : (
                         <tr>
                           <td colSpan={4} className="p-4 text-center text-muted-foreground text-xs italic align-middle">
-                            No recent banking vouchers recorded
+                            {t('bi.noRecentBanking')}
                           </td>
                         </tr>
                       )}
@@ -3197,75 +3343,62 @@ export function BusinessIntelligence() {
           )}
         </AnimatePresence>
       </div>
+    </div>
+      )}
 
       {/* 3. Detailed Top Ledgers Modal (Sundry Debtors / Sundry Creditors) */}
-      <AnimatePresence>
-        {ledgerModalType && (
-          <div
-            data-enterprise-modal="true"
-            className="fixed inset-0 z-[99999] flex items-center justify-center p-2 sm:p-4 bg-slate-950/60 backdrop-blur-md"
-          >
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className="bg-card border border-border rounded-lg shadow-2xl w-full max-w-[96vw] xl:max-w-7xl max-h-[92vh] flex flex-col overflow-hidden font-mono"
+      <EnterpriseModal
+        isOpen={Boolean(ledgerModalType)}
+        onClose={() => setLedgerModalType(null)}
+        title={ledgerModalType === 'debtors' ? t('bi.modalTitle.debtors') : t('bi.modalTitle.creditors')}
+        subtitle={
+          <span className="font-mono text-[10px]">
+            {t('bi.periodLabel')}: <span className="font-bold text-foreground">{periodStart}</span> - <span className="font-bold text-foreground">{periodEnd}</span>
+          </span>
+        }
+        icon={
+          ledgerModalType === 'debtors' ? (
+            <Users className="w-5 h-5 text-emerald-500" />
+          ) : (
+            <Truck className="w-5 h-5 text-rose-500" />
+          )
+        }
+        size="full"
+        className="max-w-[96vw] xl:max-w-7xl font-mono"
+        bodyClassName="p-0 flex flex-col min-h-0 overflow-hidden"
+        headerExtra={
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={isExportingPdf}
+              onClick={() => generateAndExportPdf('print')}
+              className="px-3 py-1.5 rounded bg-muted hover:bg-muted/80 text-foreground border border-border text-xs font-bold uppercase flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+              title={t('bi.print')}
             >
-              {/* Modal Header */}
-              <div className="p-4 border-b border-border bg-muted/30 flex items-center justify-between shrink-0">
-                <div className="flex items-center gap-2.5">
-                  {ledgerModalType === 'debtors' ? (
-                    <Users className="w-5 h-5 text-emerald-500" />
-                  ) : (
-                    <Truck className="w-5 h-5 text-rose-500" />
-                  )}
-                  <div>
-                    <h3 className="text-sm font-bold uppercase tracking-wider text-foreground">
-                      {ledgerModalType === 'debtors' ? 'Top Ledgers (Sundry Debtors) Report' : 'Top Ledgers (Sundry Creditors) Report'}
-                    </h3>
-                    <p className="text-[10px] text-muted-foreground font-mono mt-0.5">
-                      Period: <span className="font-bold text-foreground">{periodStart}</span> to <span className="font-bold text-foreground">{periodEnd}</span>
-                    </p>
-                  </div>
-                </div>
+              <Printer className="w-3.5 h-3.5 text-primary" />
+              <span>{isExportingPdf ? t('bi.preparing') : t('bi.print')}</span>
+            </button>
 
-                <div className="flex items-center gap-2">
-                  <button
-                    disabled={isExportingPdf}
-                    onClick={() => generateAndExportPdf('print')}
-                    className="px-3 py-1.5 rounded bg-muted hover:bg-muted/80 text-foreground border border-border text-xs font-bold uppercase flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
-                    title="Print Formal Report"
-                  >
-                    <Printer className="w-3.5 h-3.5 text-primary" />
-                    <span>{isExportingPdf ? 'Preparing...' : 'Print'}</span>
-                  </button>
-
-                  <button
-                    disabled={isExportingPdf}
-                    onClick={() => generateAndExportPdf('download')}
-                    className="px-3 py-1.5 rounded bg-primary text-primary-foreground hover:bg-primary/90 text-xs font-bold uppercase flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs disabled:opacity-50"
-                    title="Save Report as PDF"
-                  >
-                    <FileDown className="w-3.5 h-3.5" />
-                    <span>{isExportingPdf ? 'Generating...' : 'Save PDF'}</span>
-                  </button>
-
-                  <button
-                    onClick={() => setLedgerModalType(null)}
-                    className="p-1.5 rounded hover:bg-muted text-muted-foreground hover:text-foreground border border-border transition-colors cursor-pointer ml-1"
-                    title="Close"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
+            <button
+              type="button"
+              disabled={isExportingPdf}
+              onClick={() => generateAndExportPdf('download')}
+              className="px-3 py-1.5 rounded bg-primary text-primary-foreground hover:bg-primary/90 text-xs font-bold uppercase flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs disabled:opacity-50"
+              title={t('bi.savePdf')}
+            >
+              <FileDown className="w-3.5 h-3.5" />
+              <span>{isExportingPdf ? t('bi.generating') : t('bi.savePdf')}</span>
+            </button>
+          </div>
+        }
+      >
 
               {/* Controls Toolbar: Count Selector, Field Toggles, Search */}
               <div className="p-3 border-b border-border bg-card/60 flex flex-wrap items-center justify-between gap-3 shrink-0">
                 {/* Left: Ledger Count Selector Buttons */}
                 <div className="flex items-center gap-1.5 flex-wrap">
                   <span className="text-[10px] uppercase font-bold text-muted-foreground mr-1 flex items-center gap-1">
-                    <SlidersHorizontal className="w-3 h-3" /> Show:
+                    <SlidersHorizontal className="w-3 h-3" /> {t('bi.showLabel')}
                   </span>
                   {(['10', '20', '30', '40'] as const).map(cnt => (
                     <button
@@ -3278,7 +3411,7 @@ export function BusinessIntelligence() {
                           : "bg-muted/40 hover:bg-muted text-foreground border-border"
                       )}
                     >
-                      {cnt} Ledgers
+                      {t('bi.nLedgers', { count: cnt })}
                     </button>
                   ))}
                   <button
@@ -3290,12 +3423,12 @@ export function BusinessIntelligence() {
                         : "bg-muted/40 hover:bg-muted text-foreground border-border"
                     )}
                   >
-                    Custom
+                    {t('bi.custom')}
                   </button>
 
                   {ledgerLimitOption === 'custom' && (
                     <div className="flex items-center gap-1 bg-muted/60 px-2 py-0.5 rounded border border-border">
-                      <span className="text-[10px] text-muted-foreground font-bold">Qty:</span>
+                      <span className="text-[10px] text-muted-foreground font-bold">{t('bi.qtyLabel')}</span>
                       <input
                         type="number"
                         min="1"
@@ -3321,7 +3454,7 @@ export function BusinessIntelligence() {
                         }}
                         className="rounded border-border text-primary focus:ring-primary w-3.5 h-3.5 cursor-pointer"
                       />
-                      <span>Address</span>
+                      <span>{t('bi.address')}</span>
                     </label>
 
                     {includeAddress && (
@@ -3332,7 +3465,7 @@ export function BusinessIntelligence() {
                           onChange={e => setIncludeCountry(e.target.checked)}
                           className="rounded border-border text-primary focus:ring-primary w-3 h-3 cursor-pointer"
                         />
-                        <span>With Country</span>
+                        <span>{t('bi.withCountry')}</span>
                       </label>
                     )}
 
@@ -3343,7 +3476,7 @@ export function BusinessIntelligence() {
                         onChange={e => setIncludePhone(e.target.checked)}
                         className="rounded border-border text-primary focus:ring-primary w-3.5 h-3.5 cursor-pointer"
                       />
-                      <span>Phone</span>
+                      <span>{t('bi.phone')}</span>
                     </label>
 
                     <label className="flex items-center gap-1.5 text-[11px] cursor-pointer text-foreground font-bold select-none">
@@ -3353,7 +3486,7 @@ export function BusinessIntelligence() {
                         onChange={e => setIncludeEmail(e.target.checked)}
                         className="rounded border-border text-primary focus:ring-primary w-3.5 h-3.5 cursor-pointer"
                       />
-                      <span>Email</span>
+                      <span>{t('bi.email')}</span>
                     </label>
                   </div>
 
@@ -3364,7 +3497,7 @@ export function BusinessIntelligence() {
                       type="text"
                       value={modalSearchQuery}
                       onChange={e => setModalSearchQuery(e.target.value)}
-                      placeholder="Search ledger or contact..."
+                      placeholder={t('bi.searchModalPlaceholder')}
                       className="w-full bg-muted/40 hover:bg-muted/60 text-foreground text-xs rounded border border-border pl-8 pr-2.5 py-1 outline-none focus:ring-1 focus:ring-primary placeholder:text-muted-foreground"
                     />
                   </div>
@@ -3378,12 +3511,12 @@ export function BusinessIntelligence() {
                     <tr>
                       <th className="p-2.5 text-center w-12 align-middle">#</th>
                       <th className="p-2.5 text-left align-middle">
-                        {ledgerModalType === 'debtors' ? 'Customer / Debtor' : 'Supplier / Creditor'}
+                        {ledgerModalType === 'debtors' ? t('bi.customerDebtor') : t('bi.supplierCreditor')}
                       </th>
-                      {includeAddress && <th className="p-2.5 text-left align-middle">Address</th>}
-                      {includePhone && <th className="p-2.5 text-left align-middle">Phone Number</th>}
-                      {includeEmail && <th className="p-2.5 text-left align-middle">Email</th>}
-                      <th className="p-2.5 text-right align-middle">Closing Balance</th>
+                      {includeAddress && <th className="p-2.5 text-left align-middle">{t('bi.colAddress')}</th>}
+                      {includePhone && <th className="p-2.5 text-left align-middle">{t('bi.colPhone')}</th>}
+                      {includeEmail && <th className="p-2.5 text-left align-middle">{t('bi.colEmail')}</th>}
+                      <th className="p-2.5 text-right align-middle">{t('reports.closingBalance')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/40">
@@ -3398,7 +3531,6 @@ export function BusinessIntelligence() {
                               navigate(`/reports/ledger?ledgerId=${item.id}`);
                             }}
                             className="hover:bg-primary/10 transition-colors cursor-pointer group"
-                            title="Click to view full Ledger Statement"
                           >
                             <td className="p-2.5 text-center text-[10px] text-muted-foreground font-bold align-middle">
                               {index + 1}
@@ -3442,7 +3574,7 @@ export function BusinessIntelligence() {
                           colSpan={2 + (includeAddress ? 1 : 0) + (includePhone ? 1 : 0) + (includeEmail ? 1 : 0)}
                           className="p-8 text-center text-muted-foreground text-xs italic align-middle"
                         >
-                          No matching ledgers found for this period
+                          {t('bi.noMatchingLedgers')}
                         </td>
                       </tr>
                     )}
@@ -3453,7 +3585,9 @@ export function BusinessIntelligence() {
               {/* Modal Footer Summary */}
               <div className="p-3 border-t border-border bg-muted/20 flex flex-wrap items-center justify-between text-xs font-mono shrink-0 gap-2">
                 <span className="text-[11px] text-muted-foreground font-bold">
-                  Showing {modalFilteredList.length} of {modalBaseList.length} registered {ledgerModalType === 'debtors' ? 'debtors' : 'creditors'}
+                  {ledgerModalType === 'debtors'
+                    ? t('bi.showingRegisteredDebtors', { shown: modalFilteredList.length, total: modalBaseList.length })
+                    : t('bi.showingRegisteredCreditors', { shown: modalFilteredList.length, total: modalBaseList.length })}
                 </span>
                 <div className="flex items-center gap-4 text-xs font-bold">
                   <span className="text-emerald-600 dark:text-emerald-400">
@@ -3464,129 +3598,115 @@ export function BusinessIntelligence() {
                   </span>
                 </div>
               </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
+      </EnterpriseModal>
 
       {/* 4. Unified Large Graph Detail Popup Modal (Supports all 9 charts) */}
-      <AnimatePresence>
-        {activeGraphModal && (
-          <div 
-            data-enterprise-modal="true"
-            onClick={() => {
-              setActiveGraphModal(null);
-              setGraphModalSearch('');
-            }}
-            className="fixed inset-0 z-[99999] flex items-center justify-center p-2 sm:p-4 md:p-6 bg-slate-950/65 backdrop-blur-md"
-          >
-            <motion.div
-              onClick={e => e.stopPropagation()}
-              initial={{ opacity: 0, scale: 0.95, y: 15 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 15 }}
-              className="bg-card border border-border rounded-lg shadow-2xl w-full max-w-6xl max-h-[92vh] flex flex-col overflow-hidden font-mono"
-            >
-              {/* Modal Header */}
-              <div className="p-4 border-b border-border bg-muted/30 flex items-center justify-between shrink-0 flex-wrap gap-2">
-                <div className="flex items-center gap-2.5">
-                  <div className="p-2 rounded bg-primary/10 text-primary border border-primary/20">
-                    {activeGraphModal === 'sales_purchase' && <TrendingUp className="w-5 h-5 text-blue-500" />}
-                    {activeGraphModal === 'profit_trend' && <Activity className="w-5 h-5 text-emerald-500" />}
-                    {activeGraphModal === 'cash_flow_volume' && <Activity className="w-5 h-5 text-teal-500" />}
-                    {activeGraphModal === 'cost_centres' && <Building2 className="w-5 h-5 text-rose-500" />}
-                    {activeGraphModal === 'stock_movement' && <Package className="w-5 h-5 text-amber-500" />}
-                    {activeGraphModal === 'stock_groups' && <Boxes className="w-5 h-5 text-blue-500" />}
-                    {activeGraphModal === 'stock_categories' && <PieChartIcon className="w-5 h-5 text-emerald-500" />}
-                    {activeGraphModal === 'liquidity_composition' && <Wallet className="w-5 h-5 text-emerald-500" />}
-                    {activeGraphModal === 'cash_flow_dynamics' && <Landmark className="w-5 h-5 text-blue-500" />}
-                  </div>
-                  <div>
-                    <h3 className="text-sm sm:text-base font-bold uppercase tracking-wider text-foreground">
-                      {activeGraphModal === 'sales_purchase' && 'Sales & Purchase Monthly Trend (Full View)'}
-                      {activeGraphModal === 'profit_trend' && 'Gross vs. Net Profit Trend (Full View)'}
-                      {activeGraphModal === 'cash_flow_volume' && 'Monthly Transaction Volume & Cash Flow Trend (Full View)'}
-                      {activeGraphModal === 'cost_centres' && 'Cost Centre Allocation & Expense Distribution (Full View)'}
-                      {activeGraphModal === 'stock_movement' && 'Stock Item & Movement Trend (Full View)'}
-                      {activeGraphModal === 'stock_groups' && 'Stock Groups Valuation Breakdown (Full View)'}
-                      {activeGraphModal === 'stock_categories' && 'Stock Category Trend & Ratio (Full View)'}
-                      {activeGraphModal === 'liquidity_composition' && 'Liquidity Composition (Cash vs. Bank Breakdown)'}
-                      {activeGraphModal === 'cash_flow_dynamics' && 'Cash Flow Dynamics (Inflow vs. Outflow Analysis)'}
-                    </h3>
-                    <p className="text-[10px] sm:text-[11px] text-muted-foreground font-mono">
-                      Period: <span className="font-bold text-foreground">{periodStart}</span> to <span className="font-bold text-foreground">{periodEnd}</span>
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  {/* Range filter buttons for time-series charts */}
-                  {['sales_purchase', 'profit_trend', 'cash_flow_volume', 'stock_movement'].includes(activeGraphModal) && (
-                    <div className="flex items-center gap-1 bg-muted/60 p-0.5 rounded border border-border">
-                      {(['12 MONTHS', 'JAN-JUN', 'JUL-DEC'] as ChartRangeOption[]).map(r => (
-                        <button
-                          key={r}
-                          onClick={() => setGraphModalRange(r)}
-                          className={cn(
-                            "px-2.5 py-1 text-[10px] font-bold uppercase rounded transition-all cursor-pointer",
-                            graphModalRange === r
-                              ? "bg-primary text-primary-foreground shadow-xs"
-                              : "text-muted-foreground hover:text-foreground"
-                          )}
-                        >
-                          {r}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-
+      <EnterpriseModal
+        isOpen={Boolean(activeGraphModal)}
+        onClose={() => {
+          setActiveGraphModal(null);
+          setGraphModalSearch('');
+        }}
+        title={activeGraphModal ? t(`bi.graphTitle.${activeGraphModal}`) : ''}
+        subtitle={
+          <span className="font-mono text-[10px] sm:text-[11px]">
+            {t('bi.periodLabel')}: <span className="font-bold text-foreground">{periodStart}</span> - <span className="font-bold text-foreground">{periodEnd}</span>
+          </span>
+        }
+        icon={
+          <>
+            {activeGraphModal === 'sales_purchase' && <TrendingUp className="w-5 h-5 text-blue-500" />}
+            {activeGraphModal === 'profit_trend' && <Activity className="w-5 h-5 text-emerald-500" />}
+            {activeGraphModal === 'cash_flow_volume' && <Activity className="w-5 h-5 text-teal-500" />}
+            {activeGraphModal === 'cost_centres' && <Building2 className="w-5 h-5 text-rose-500" />}
+            {activeGraphModal === 'stock_movement' && <Package className="w-5 h-5 text-amber-500" />}
+            {activeGraphModal === 'stock_groups' && <Boxes className="w-5 h-5 text-blue-500" />}
+            {activeGraphModal === 'stock_categories' && <PieChartIcon className="w-5 h-5 text-emerald-500" />}
+            {activeGraphModal === 'liquidity_composition' && <Wallet className="w-5 h-5 text-emerald-500" />}
+            {activeGraphModal === 'cash_flow_dynamics' && <Landmark className="w-5 h-5 text-blue-500" />}
+          </>
+        }
+        size="full"
+        className="font-mono"
+        bodyClassName="p-0 flex flex-col min-h-0 overflow-hidden"
+        headerExtra={
+          <div className="flex items-center gap-2 flex-wrap">
+            {activeGraphModal && ['sales_purchase', 'profit_trend', 'cash_flow_volume', 'stock_movement'].includes(activeGraphModal) && (
+              <div className="flex items-center gap-1 bg-muted/60 p-0.5 rounded border border-border">
+                {(['12 MONTHS', 'JAN-JUN', 'JUL-DEC'] as ChartRangeOption[]).map(r => (
                   <button
-                    disabled={isExportingGraphPdf}
-                    onClick={() => exportGraphModalPdf('print')}
-                    className="px-3 py-1.5 rounded bg-muted hover:bg-muted/80 text-foreground border border-border text-xs font-bold uppercase flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
-                    title="Print Formal Report with Graph"
+                    key={r}
+                    type="button"
+                    onClick={() => setGraphModalRange(r)}
+                    className={cn(
+                      "px-2.5 py-1 text-[10px] font-bold uppercase rounded transition-all cursor-pointer",
+                      graphModalRange === r
+                        ? "bg-primary text-primary-foreground shadow-xs"
+                        : "text-muted-foreground hover:text-foreground"
+                    )}
                   >
-                    <Printer className="w-3.5 h-3.5 text-primary" />
-                    <span>{isExportingGraphPdf ? 'Preparing...' : 'Print'}</span>
+                    {r === '12 MONTHS' ? t('biWb.range12Months') : r === 'JAN-JUN' ? t('biWb.rangeJanJun') : t('biWb.rangeJulDec')}
                   </button>
-
-                  <button
-                    disabled={isExportingGraphPdf}
-                    onClick={() => exportGraphModalPdf('download')}
-                    className="px-3 py-1.5 rounded bg-primary text-primary-foreground hover:bg-primary/90 text-xs font-bold uppercase flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs disabled:opacity-50"
-                    title="Save Formal Report as PDF with Graph"
-                  >
-                    <FileDown className="w-3.5 h-3.5" />
-                    <span>{isExportingGraphPdf ? 'Generating...' : 'Save PDF'}</span>
-                  </button>
-
-                  <button
-                    onClick={() => {
-                      setActiveGraphModal(null);
-                      setGraphModalSearch('');
-                    }}
-                    className="p-1.5 rounded hover:bg-muted text-muted-foreground hover:text-foreground border border-border transition-colors cursor-pointer ml-1"
-                    title="Close (Esc)"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
+                ))}
               </div>
+            )}
+
+            <button
+              type="button"
+              disabled={isExportingGraphPdf}
+              onClick={() => exportGraphModalPdf('print')}
+              className="px-3 py-1.5 rounded bg-muted hover:bg-muted/80 text-foreground border border-border text-xs font-bold uppercase flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+              title={t('bi.print')}
+            >
+              <Printer className="w-3.5 h-3.5 text-primary" />
+              <span>{isExportingGraphPdf ? t('bi.preparing') : t('bi.print')}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={isExportingGraphPdf}
+              onClick={() => exportGraphModalPdf('download')}
+              className="px-3 py-1.5 rounded bg-primary text-primary-foreground hover:bg-primary/90 text-xs font-bold uppercase flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs disabled:opacity-50"
+              title={t('bi.savePdf')}
+            >
+              <FileDown className="w-3.5 h-3.5" />
+              <span>{isExportingGraphPdf ? t('bi.generating') : t('bi.savePdf')}</span>
+            </button>
+          </div>
+        }
+        footer={
+          <div className="flex justify-between items-center w-full">
+            <span className="text-[10px] text-muted-foreground font-mono">
+              {t('bi.pressEscToDismiss')}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveGraphModal(null);
+                setGraphModalSearch('');
+              }}
+              className="px-4 py-1.5 rounded bg-muted hover:bg-muted/80 text-foreground border border-border text-xs font-bold uppercase transition-colors cursor-pointer"
+            >
+              {t('bi.close')}
+            </button>
+          </div>
+        }
+      >
 
               {/* Modal Top KPI Metric Strip */}
               <div className="px-4 py-3 bg-muted/15 border-b border-border grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs font-mono shrink-0">
                 {activeGraphModal === 'sales_purchase' && (
                   <>
                     <div className="p-2.5 bg-card border border-border rounded">
-                      <span className="text-[9px] uppercase font-bold text-blue-500 block">Total Sales</span>
+                      <span className="text-[9px] uppercase font-bold text-blue-500 block">{t('bi.grossSales')}</span>
                       <span className="text-base font-bold text-foreground">{currencySymbol} {formatNumber(accountingAnalytics.salesTotal)}</span>
                     </div>
                     <div className="p-2.5 bg-card border border-border rounded">
-                      <span className="text-[9px] uppercase font-bold text-amber-500 block">Total Purchases</span>
+                      <span className="text-[9px] uppercase font-bold text-amber-500 block">{t('bi.grossPurchases')}</span>
                       <span className="text-base font-bold text-foreground">{currencySymbol} {formatNumber(accountingAnalytics.purchaseTotal)}</span>
                     </div>
                     <div className="p-2.5 bg-card border border-border rounded">
-                      <span className="text-[9px] uppercase font-bold text-emerald-500 block">Net Trading Margin</span>
+                      <span className="text-[9px] uppercase font-bold text-emerald-500 block">{t('bi.tradeMargin')}</span>
                       <span className={cn(
                         "text-base font-bold",
                         (accountingAnalytics.salesTotal - accountingAnalytics.purchaseTotal) >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"
@@ -3595,7 +3715,7 @@ export function BusinessIntelligence() {
                       </span>
                     </div>
                     <div className="p-2.5 bg-card border border-border rounded">
-                      <span className="text-[9px] uppercase font-bold text-purple-500 block">Total Turnover</span>
+                      <span className="text-[9px] uppercase font-bold text-purple-500 block">{t('bi.totalTurnoverVolume')}</span>
                       <span className="text-base font-bold text-foreground">{currencySymbol} {formatNumber(accountingAnalytics.salesTotal + accountingAnalytics.purchaseTotal)}</span>
                     </div>
                   </>
@@ -3604,19 +3724,19 @@ export function BusinessIntelligence() {
                 {activeGraphModal === 'profit_trend' && (
                   <>
                     <div className="p-2.5 bg-card border border-border rounded">
-                      <span className="text-[9px] uppercase font-bold text-emerald-500 block">Gross Profit</span>
+                      <span className="text-[9px] uppercase font-bold text-emerald-500 block">{t('bi.grossProfit')}</span>
                       <span className="text-base font-bold text-emerald-600 dark:text-emerald-400">{currencySymbol} {formatNumber(accountingAnalytics.grossProfit)}</span>
                     </div>
                     <div className="p-2.5 bg-card border border-border rounded">
-                      <span className="text-[9px] uppercase font-bold text-indigo-500 block">Net Profit</span>
+                      <span className="text-[9px] uppercase font-bold text-indigo-500 block">{t('bi.netProfit')}</span>
                       <span className="text-base font-bold text-indigo-600 dark:text-indigo-400">{currencySymbol} {formatNumber(accountingAnalytics.netProfit)}</span>
                     </div>
                     <div className="p-2.5 bg-card border border-border rounded">
-                      <span className="text-[9px] uppercase font-bold text-teal-500 block">Gross Margin %</span>
+                      <span className="text-[9px] uppercase font-bold text-teal-500 block">{t('bi.grossMarginPct')}</span>
                       <span className="text-base font-bold text-foreground">{accountingAnalytics.grossProfitMargin.toFixed(1)}%</span>
                     </div>
                     <div className="p-2.5 bg-card border border-border rounded">
-                      <span className="text-[9px] uppercase font-bold text-blue-500 block">Net Margin %</span>
+                      <span className="text-[9px] uppercase font-bold text-blue-500 block">{t('bi.netMarginPct')}</span>
                       <span className="text-base font-bold text-foreground">{accountingAnalytics.netProfitMargin.toFixed(1)}%</span>
                     </div>
                   </>
@@ -3625,25 +3745,25 @@ export function BusinessIntelligence() {
                 {activeGraphModal === 'cash_flow_volume' && (
                   <>
                     <div className="p-2.5 bg-card border border-border rounded">
-                      <span className="text-[9px] uppercase font-bold text-emerald-500 block">Total Inflows</span>
+                      <span className="text-[9px] uppercase font-bold text-emerald-500 block">{t('biWb.totalInflows')}</span>
                       <span className="text-base font-bold text-emerald-600 dark:text-emerald-400">
                         {currencySymbol} {formatNumber(accountingAnalytics.monthlyTrends.reduce((s, m) => s + m.inflows, 0))}
                       </span>
                     </div>
                     <div className="p-2.5 bg-card border border-border rounded">
-                      <span className="text-[9px] uppercase font-bold text-rose-500 block">Total Outflows</span>
+                      <span className="text-[9px] uppercase font-bold text-rose-500 block">{t('biWb.totalOutflows')}</span>
                       <span className="text-base font-bold text-rose-600 dark:text-rose-400">
                         {currencySymbol} {formatNumber(accountingAnalytics.monthlyTrends.reduce((s, m) => s + m.outflows, 0))}
                       </span>
                     </div>
                     <div className="p-2.5 bg-card border border-border rounded">
-                      <span className="text-[9px] uppercase font-bold text-teal-500 block">Net Cash Generation</span>
+                      <span className="text-[9px] uppercase font-bold text-teal-500 block">{t('bi.netCashGeneration')}</span>
                       <span className="text-base font-bold text-foreground">
                         {currencySymbol} {formatNumber(accountingAnalytics.monthlyTrends.reduce((s, m) => s + (m.inflows - m.outflows), 0))}
                       </span>
                     </div>
                     <div className="p-2.5 bg-card border border-border rounded">
-                      <span className="text-[9px] uppercase font-bold text-purple-500 block">Collective Volume</span>
+                      <span className="text-[9px] uppercase font-bold text-purple-500 block">{t('bi.collectiveVolume')}</span>
                       <span className="text-base font-bold text-foreground">
                         {currencySymbol} {formatNumber(accountingAnalytics.monthlyTrends.reduce((s, m) => s + m.totalVolume, 0))}
                       </span>
@@ -3654,23 +3774,23 @@ export function BusinessIntelligence() {
                 {activeGraphModal === 'cost_centres' && (
                   <>
                     <div className="p-2.5 bg-card border border-border rounded">
-                      <span className="text-[9px] uppercase font-bold text-rose-500 block">Allocated Expenses</span>
+                      <span className="text-[9px] uppercase font-bold text-rose-500 block">{t('bi.allocatedExpenses')}</span>
                       <span className="text-base font-bold text-rose-600 dark:text-rose-400">
                         {currencySymbol} {formatNumber(accountingAnalytics.allCostCentres?.reduce((s, c) => s + c.amount, 0) || 0)}
                       </span>
                     </div>
                     <div className="p-2.5 bg-card border border-border rounded">
-                      <span className="text-[9px] uppercase font-bold text-blue-500 block">Active Cost Heads</span>
+                      <span className="text-[9px] uppercase font-bold text-blue-500 block">{t('bi.activeCostHeads')}</span>
                       <span className="text-base font-bold text-foreground">{accountingAnalytics.allCostCentres?.length || 0}</span>
                     </div>
                     <div className="p-2.5 bg-card border border-border rounded">
-                      <span className="text-[9px] uppercase font-bold text-amber-500 block">Top Cost Head</span>
-                      <span className="text-sm font-bold text-foreground truncate block" title={accountingAnalytics.topCostCentres[0]?.name || 'None'}>
-                        {accountingAnalytics.topCostCentres[0]?.name || 'None'}
+                      <span className="text-[9px] uppercase font-bold text-amber-500 block">{t('bi.topCostHead')}</span>
+                      <span className="text-sm font-bold text-foreground truncate block" title={accountingAnalytics.topCostCentres[0]?.name || t('bi.noneLabel')}>
+                        {accountingAnalytics.topCostCentres[0]?.name || t('bi.noneLabel')}
                       </span>
                     </div>
                     <div className="p-2.5 bg-card border border-border rounded">
-                      <span className="text-[9px] uppercase font-bold text-purple-500 block">Top Head Amount</span>
+                      <span className="text-[9px] uppercase font-bold text-purple-500 block">{t('bi.topHeadAmount')}</span>
                       <span className="text-base font-bold text-foreground">
                         {currencySymbol} {formatNumber(accountingAnalytics.topCostCentres[0]?.amount || 0)}
                       </span>
@@ -3681,19 +3801,19 @@ export function BusinessIntelligence() {
                 {activeGraphModal === 'stock_movement' && (
                   <>
                     <div className="p-2.5 bg-card border border-border rounded">
-                      <span className="text-[9px] uppercase font-bold text-amber-500 block">Closing Valuation</span>
+                      <span className="text-[9px] uppercase font-bold text-amber-500 block">{t('bi.closingValuation')}</span>
                       <span className="text-base font-bold text-foreground">{currencySymbol} {formatNumber(inventoryAnalytics.closingStockValuation)}</span>
                     </div>
                     <div className="p-2.5 bg-card border border-border rounded">
-                      <span className="text-[9px] uppercase font-bold text-blue-500 block">Opening Valuation</span>
+                      <span className="text-[9px] uppercase font-bold text-blue-500 block">{t('bi.openingValuation')}</span>
                       <span className="text-base font-bold text-foreground">{currencySymbol} {formatNumber(inventoryAnalytics.openingStockValuation)}</span>
                     </div>
                     <div className="p-2.5 bg-card border border-border rounded">
-                      <span className="text-[9px] uppercase font-bold text-emerald-500 block">Total In-Stock Units</span>
+                      <span className="text-[9px] uppercase font-bold text-emerald-500 block">{t('bi.totalInStockUnits')}</span>
                       <span className="text-base font-bold text-foreground">{formatQuantity(inventoryAnalytics.totalStockQty, 'Pcs')}</span>
                     </div>
                     <div className="p-2.5 bg-card border border-border rounded">
-                      <span className="text-[9px] uppercase font-bold text-purple-500 block">Catalog Items</span>
+                      <span className="text-[9px] uppercase font-bold text-purple-500 block">{t('bi.catalogItems')}</span>
                       <span className="text-base font-bold text-foreground">{inventoryAnalytics.totalItemsCount}</span>
                     </div>
                   </>
@@ -3702,21 +3822,21 @@ export function BusinessIntelligence() {
                 {activeGraphModal === 'stock_groups' && (
                   <>
                     <div className="p-2.5 bg-card border border-border rounded">
-                      <span className="text-[9px] uppercase font-bold text-blue-500 block">Stock Groups</span>
+                      <span className="text-[9px] uppercase font-bold text-blue-500 block">{t('bi.stockGroups')}</span>
                       <span className="text-base font-bold text-foreground">{inventoryAnalytics.allStockGroups?.length || 0}</span>
                     </div>
                     <div className="p-2.5 bg-card border border-border rounded">
-                      <span className="text-[9px] uppercase font-bold text-amber-500 block">Total Inventory Value</span>
+                      <span className="text-[9px] uppercase font-bold text-amber-500 block">{t('bi.totalInventoryValue')}</span>
                       <span className="text-base font-bold text-amber-600 dark:text-amber-400">{currencySymbol} {formatNumber(inventoryAnalytics.totalStockValue)}</span>
                     </div>
                     <div className="p-2.5 bg-card border border-border rounded">
-                      <span className="text-[9px] uppercase font-bold text-emerald-500 block">Total In-Stock Units</span>
+                      <span className="text-[9px] uppercase font-bold text-emerald-500 block">{t('bi.totalInStockUnits')}</span>
                       <span className="text-base font-bold text-foreground">{formatQuantity(inventoryAnalytics.totalStockQty, 'Pcs')}</span>
                     </div>
                     <div className="p-2.5 bg-card border border-border rounded">
-                      <span className="text-[9px] uppercase font-bold text-purple-500 block">Top Group</span>
-                      <span className="text-sm font-bold text-foreground truncate block" title={inventoryAnalytics.topStockGroups[0]?.name || 'N/A'}>
-                        {inventoryAnalytics.topStockGroups[0]?.name || 'N/A'}
+                      <span className="text-[9px] uppercase font-bold text-purple-500 block">{t('bi.topGroup')}</span>
+                      <span className="text-sm font-bold text-foreground truncate block" title={inventoryAnalytics.topStockGroups[0]?.name || t('bi.noneLabel')}>
+                        {inventoryAnalytics.topStockGroups[0]?.name || t('bi.noneLabel')}
                       </span>
                     </div>
                   </>
@@ -3725,21 +3845,21 @@ export function BusinessIntelligence() {
                 {activeGraphModal === 'stock_categories' && (
                   <>
                     <div className="p-2.5 bg-card border border-border rounded">
-                      <span className="text-[9px] uppercase font-bold text-emerald-500 block">Categories Registered</span>
+                      <span className="text-[9px] uppercase font-bold text-emerald-500 block">{t('bi.categoriesRegistered')}</span>
                       <span className="text-base font-bold text-foreground">{inventoryAnalytics.allStockCategories.length}</span>
                     </div>
                     <div className="p-2.5 bg-card border border-border rounded">
-                      <span className="text-[9px] uppercase font-bold text-amber-500 block">Total Valuation</span>
+                      <span className="text-[9px] uppercase font-bold text-amber-500 block">{t('bi.totalValuation')}</span>
                       <span className="text-base font-bold text-foreground">{currencySymbol} {formatNumber(inventoryAnalytics.totalStockValue)}</span>
                     </div>
                     <div className="p-2.5 bg-card border border-border rounded">
-                      <span className="text-[9px] uppercase font-bold text-blue-500 block">Total In-Stock Units</span>
+                      <span className="text-[9px] uppercase font-bold text-blue-500 block">{t('bi.totalInStockUnits')}</span>
                       <span className="text-base font-bold text-foreground">{formatQuantity(inventoryAnalytics.totalStockQty, 'Pcs')}</span>
                     </div>
                     <div className="p-2.5 bg-card border border-border rounded">
-                      <span className="text-[9px] uppercase font-bold text-purple-500 block">Top Category</span>
-                      <span className="text-sm font-bold text-foreground truncate block" title={inventoryAnalytics.allStockCategories[0]?.name || 'N/A'}>
-                        {inventoryAnalytics.allStockCategories[0]?.name || 'N/A'}
+                      <span className="text-[9px] uppercase font-bold text-purple-500 block">{t('bi.topCategory')}</span>
+                      <span className="text-sm font-bold text-foreground truncate block" title={inventoryAnalytics.allStockCategories[0]?.name || t('bi.noneLabel')}>
+                        {inventoryAnalytics.allStockCategories[0]?.name || t('bi.noneLabel')}
                       </span>
                     </div>
                   </>
@@ -3748,19 +3868,19 @@ export function BusinessIntelligence() {
                 {activeGraphModal === 'liquidity_composition' && (
                   <>
                     <div className="p-2.5 bg-card border border-border rounded">
-                      <span className="text-[9px] uppercase font-bold text-emerald-500 block">Total Liquid Funds</span>
+                      <span className="text-[9px] uppercase font-bold text-emerald-500 block">{t('bi.totalLiquidFunds')}</span>
                       <span className="text-base font-bold text-emerald-600 dark:text-emerald-400">{currencySymbol} {formatNumber(bankingAnalytics.totalLiquidity)}</span>
                     </div>
                     <div className="p-2.5 bg-card border border-border rounded">
-                      <span className="text-[9px] uppercase font-bold text-blue-500 block">Cash in Hand</span>
+                      <span className="text-[9px] uppercase font-bold text-blue-500 block">{t('bi.cashInHand')}</span>
                       <span className="text-base font-bold text-foreground">{currencySymbol} {formatNumber(bankingAnalytics.totalCash)}</span>
                     </div>
                     <div className="p-2.5 bg-card border border-border rounded">
-                      <span className="text-[9px] uppercase font-bold text-indigo-500 block">Bank Accounts & MFS</span>
+                      <span className="text-[9px] uppercase font-bold text-indigo-500 block">{t('bi.bankAccounts')}</span>
                       <span className="text-base font-bold text-foreground">{currencySymbol} {formatNumber(bankingAnalytics.totalBank)}</span>
                     </div>
                     <div className="p-2.5 bg-card border border-border rounded">
-                      <span className="text-[9px] uppercase font-bold text-purple-500 block">Active Accounts</span>
+                      <span className="text-[9px] uppercase font-bold text-purple-500 block">{t('bi.activeAccounts')}</span>
                       <span className="text-base font-bold text-foreground">{bankingAnalytics.allLiquidAccounts?.length || 0}</span>
                     </div>
                   </>
@@ -3769,19 +3889,19 @@ export function BusinessIntelligence() {
                 {activeGraphModal === 'cash_flow_dynamics' && (
                   <>
                     <div className="p-2.5 bg-card border border-border rounded">
-                      <span className="text-[9px] uppercase font-bold text-emerald-500 block">Total Inflow</span>
+                      <span className="text-[9px] uppercase font-bold text-emerald-500 block">{t('bi.totalInflow')}</span>
                       <span className="text-base font-bold text-emerald-600 dark:text-emerald-400">
                         {currencySymbol} {formatNumber(bankingAnalytics.flowData[0]?.amount || 0)}
                       </span>
                     </div>
                     <div className="p-2.5 bg-card border border-border rounded">
-                      <span className="text-[9px] uppercase font-bold text-rose-500 block">Total Outflow</span>
+                      <span className="text-[9px] uppercase font-bold text-rose-500 block">{t('bi.totalOutflow')}</span>
                       <span className="text-base font-bold text-rose-600 dark:text-rose-400">
                         {currencySymbol} {formatNumber(bankingAnalytics.flowData[1]?.amount || 0)}
                       </span>
                     </div>
                     <div className="p-2.5 bg-card border border-border rounded">
-                      <span className="text-[9px] uppercase font-bold text-teal-500 block">Net Flow Position</span>
+                      <span className="text-[9px] uppercase font-bold text-teal-500 block">{t('bi.netFlowPosition')}</span>
                       <span className={cn(
                         "text-base font-bold",
                         ((bankingAnalytics.flowData[0]?.amount || 0) - (bankingAnalytics.flowData[1]?.amount || 0)) >= 0 
@@ -3792,7 +3912,7 @@ export function BusinessIntelligence() {
                       </span>
                     </div>
                     <div className="p-2.5 bg-card border border-border rounded">
-                      <span className="text-[9px] uppercase font-bold text-blue-500 block">Flow Ratio</span>
+                      <span className="text-[9px] uppercase font-bold text-blue-500 block">{t('bi.flowRatio')}</span>
                       <span className="text-base font-bold text-foreground">
                         {((bankingAnalytics.flowData[0]?.amount || 0) / Math.max(1, bankingAnalytics.flowData[1]?.amount || 0)).toFixed(2)} : 1
                       </span>
@@ -3807,10 +3927,10 @@ export function BusinessIntelligence() {
                 <div className="lg:col-span-6 bg-muted/10 border border-border/70 rounded-md p-4 flex flex-col justify-between relative select-none min-h-[350px]">
                   <div className="w-full flex items-center justify-between border-b border-border/40 pb-2 mb-2">
                     <span className="text-[11px] uppercase font-bold text-muted-foreground tracking-wider">
-                      Interactive Visual Telemetry
+                      {t('bi.interactiveTelemetry')}
                     </span>
                     <span className="text-[10px] text-muted-foreground">
-                      Hover to view exact amounts
+                      {t('bi.hoverToViewAmounts')}
                     </span>
                   </div>
 
@@ -3830,8 +3950,8 @@ export function BusinessIntelligence() {
                             contentStyle={{ backgroundColor: theme === 'dark' ? '#141414' : '#fff', border: '1px solid #333', fontSize: '11px', fontFamily: 'monospace' }}
                             formatter={(val: any) => [`${currencySymbol} ${formatNumber(val)}`]}
                           />
-                          <Area type="monotone" dataKey="sales" name="Sales Turnover" stroke="#3b82f6" fill="#3b82f6" fillOpacity={0.2} strokeWidth={2} />
-                          <Area type="monotone" dataKey="purchase" name="Purchase Volume" stroke="#f59e0b" fill="#f59e0b" fillOpacity={0.2} strokeWidth={2} />
+                          <Area type="monotone" dataKey="sales" name={t('biWb.salesTurnover')} stroke="#3b82f6" fill="#3b82f6" fillOpacity={0.2} strokeWidth={2} />
+                          <Area type="monotone" dataKey="purchase" name={t('biWb.purchaseVolume')} stroke="#f59e0b" fill="#f59e0b" fillOpacity={0.2} strokeWidth={2} />
                           <Legend verticalAlign="bottom" iconType="circle" />
                         </AreaChart>
                       </ResponsiveContainer>
@@ -3848,8 +3968,8 @@ export function BusinessIntelligence() {
                             contentStyle={{ backgroundColor: theme === 'dark' ? '#141414' : '#fff', border: '1px solid #333', fontSize: '11px', fontFamily: 'monospace' }}
                             formatter={(val: any) => [`${currencySymbol} ${formatNumber(val)}`]}
                           />
-                          <Line type="monotone" dataKey="grossProfit" name="Gross Profit" stroke="#10b981" strokeWidth={3} dot={{ r: 4 }} />
-                          <Line type="monotone" dataKey="netProfit" name="Net Profit" stroke="#6366f1" strokeWidth={3} dot={{ r: 4 }} />
+                          <Line type="monotone" dataKey="grossProfit" name={t('bi.grossProfit')} stroke="#10b981" strokeWidth={3} dot={{ r: 4 }} />
+                          <Line type="monotone" dataKey="netProfit" name={t('bi.netProfit')} stroke="#6366f1" strokeWidth={3} dot={{ r: 4 }} />
                           <Legend verticalAlign="bottom" iconType="circle" />
                         </LineChart>
                       </ResponsiveContainer>
@@ -3866,8 +3986,8 @@ export function BusinessIntelligence() {
                             contentStyle={{ backgroundColor: theme === 'dark' ? '#141414' : '#fff', border: '1px solid #333', fontSize: '11px', fontFamily: 'monospace' }}
                             formatter={(val: any) => [`${currencySymbol} ${formatNumber(val)}`]}
                           />
-                          <Bar dataKey="inflows" name="Total Inflows" fill="#10b981" radius={[4, 4, 0, 0]} />
-                          <Bar dataKey="outflows" name="Total Outflows" fill="#ef4444" radius={[4, 4, 0, 0]} />
+                          <Bar dataKey="inflows" name={t('biWb.totalInflows')} fill="#10b981" radius={[4, 4, 0, 0]} />
+                          <Bar dataKey="outflows" name={t('biWb.totalOutflows')} fill="#ef4444" radius={[4, 4, 0, 0]} />
                           <Legend verticalAlign="bottom" iconType="circle" />
                         </BarChart>
                       </ResponsiveContainer>
@@ -3887,14 +4007,14 @@ export function BusinessIntelligence() {
                             <YAxis dataKey="name" type="category" width={120} fontSize={9} stroke="#888" axisLine={false} tickLine={false} />
                             <Tooltip 
                               contentStyle={{ backgroundColor: theme === 'dark' ? '#141414' : '#fff', border: '1px solid #333', fontSize: '11px', fontFamily: 'monospace' }}
-                              formatter={(val: any) => [`${currencySymbol} ${formatNumber(val)}`, 'Cost Allocated']}
+                              formatter={(val: any) => [`${currencySymbol} ${formatNumber(val)}`, t('biWb.allocatedExpense')]}
                             />
-                            <Bar dataKey="amount" name="Allocated Expense" fill="#e11d48" radius={[0, 4, 4, 0]} />
+                            <Bar dataKey="amount" name={t('biWb.allocatedExpense')} fill="#e11d48" radius={[0, 4, 4, 0]} />
                           </BarChart>
                         </ResponsiveContainer>
                       ) : (
                         <div className="h-full flex items-center justify-center text-xs text-muted-foreground italic">
-                          No expense heads recorded in selected period
+                          {t('bi.noExpensesInPeriod')}
                         </div>
                       )
                     )}
@@ -3910,7 +4030,7 @@ export function BusinessIntelligence() {
                             contentStyle={{ backgroundColor: theme === 'dark' ? '#141414' : '#fff', border: '1px solid #333', fontSize: '11px', fontFamily: 'monospace' }}
                             formatter={(val: any) => [`${currencySymbol} ${formatNumber(val)}`]}
                           />
-                          <Area type="monotone" dataKey="valuation" name="Valuation Trend" stroke="#f59e0b" fill="#f59e0b" fillOpacity={0.25} strokeWidth={2} />
+                          <Area type="monotone" dataKey="valuation" name={t('bi.valuation')} stroke="#f59e0b" fill="#f59e0b" fillOpacity={0.25} strokeWidth={2} />
                           <Legend verticalAlign="bottom" iconType="circle" />
                         </AreaChart>
                       </ResponsiveContainer>
@@ -3926,15 +4046,15 @@ export function BusinessIntelligence() {
                             <YAxis tickFormatter={v => `${currencySymbol}${formatNumber(v)}`} fontSize={8} stroke="#888" axisLine={false} tickLine={false} />
                             <Tooltip 
                               contentStyle={{ backgroundColor: theme === 'dark' ? '#141414' : '#fff', border: '1px solid #333', fontSize: '11px', fontFamily: 'monospace' }}
-                              formatter={(val: any) => [`${currencySymbol} ${formatNumber(val)}`, 'Stock Value']}
+                              formatter={(val: any) => [`${currencySymbol} ${formatNumber(val)}`, t('bi.valuation')]}
                             />
-                            <Bar dataKey="value" name="Valuation" fill="#3b82f6" radius={[4, 4, 0, 0]} />
+                            <Bar dataKey="value" name={t('bi.valuation')} fill="#3b82f6" radius={[4, 4, 0, 0]} />
                             <Legend verticalAlign="bottom" iconType="circle" />
                           </BarChart>
                         </ResponsiveContainer>
                       ) : (
                         <div className="h-full flex items-center justify-center text-xs text-muted-foreground italic">
-                          No stock groups recorded
+                          {t('bi.noStockGroups')}
                         </div>
                       )
                     )}
@@ -3959,7 +4079,7 @@ export function BusinessIntelligence() {
                             </Pie>
                             <Tooltip 
                               contentStyle={{ backgroundColor: theme === 'dark' ? '#141414' : '#fff', border: '1px solid #333', fontSize: '11px', fontFamily: 'monospace' }}
-                              formatter={(val: any, name: any) => [`${currencySymbol} ${formatNumber(val)}`, name || 'Valuation']}
+                              formatter={(val: any, name: any) => [`${currencySymbol} ${formatNumber(val)}`, name || t('bi.valuation')]}
                             />
                           </PieChart>
                         </ResponsiveContainer>
@@ -3967,13 +4087,13 @@ export function BusinessIntelligence() {
                         {/* Donut Center Summary */}
                         <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none text-center">
                           <span className="text-[9px] uppercase font-bold text-muted-foreground tracking-widest">
-                            Total Valuation
+                            {t('bi.totalValuation')}
                           </span>
                           <span className="text-base sm:text-lg font-bold text-foreground font-mono mt-0.5">
                             {currencySymbol} {formatNumber(inventoryAnalytics.totalStockValue)}
                           </span>
                           <span className="text-[10px] text-muted-foreground font-mono mt-0.5">
-                            {formatQuantity(inventoryAnalytics.totalStockQty, 'Pcs')} Total Qty
+                            {formatQuantity(inventoryAnalytics.totalStockQty, 'Pcs')} {t('bi.totalQtySuffix')}
                           </span>
                         </div>
                       </>
@@ -3999,7 +4119,7 @@ export function BusinessIntelligence() {
                             </Pie>
                             <Tooltip 
                               contentStyle={{ backgroundColor: theme === 'dark' ? '#141414' : '#fff', border: '1px solid #333', fontSize: '11px', fontFamily: 'monospace' }}
-                              formatter={(val: any) => [`${currencySymbol} ${formatNumber(val)}`, 'Total']}
+                              formatter={(val: any) => [`${currencySymbol} ${formatNumber(val)}`, t('common.total')]}
                             />
                             <Legend verticalAlign="bottom" iconType="circle" />
                           </PieChart>
@@ -4007,7 +4127,7 @@ export function BusinessIntelligence() {
 
                         <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none text-center">
                           <span className="text-[9px] uppercase font-bold text-muted-foreground tracking-widest">
-                            Liquid Reserves
+                            {t('bi.liquidReserves')}
                           </span>
                           <span className="text-base sm:text-lg font-bold text-emerald-600 dark:text-emerald-400 font-mono mt-0.5">
                             {currencySymbol} {formatNumber(bankingAnalytics.totalLiquidity)}
@@ -4025,7 +4145,7 @@ export function BusinessIntelligence() {
                           <YAxis tickFormatter={v => `${currencySymbol}${formatNumber(v)}`} fontSize={8} stroke="#888" axisLine={false} tickLine={false} />
                           <Tooltip 
                             contentStyle={{ backgroundColor: theme === 'dark' ? '#141414' : '#fff', border: '1px solid #333', fontSize: '11px', fontFamily: 'monospace' }}
-                            formatter={(val: any) => [`${currencySymbol} ${formatNumber(val)}`, 'Amount']}
+                            formatter={(val: any) => [`${currencySymbol} ${formatNumber(val)}`, t('common.amount')]}
                           />
                           <Bar dataKey="amount" radius={[4, 4, 0, 0]}>
                             {bankingAnalytics.flowData.map((entry, index) => (
@@ -4038,7 +4158,7 @@ export function BusinessIntelligence() {
                   </div>
 
                   <div className="w-full text-center text-[10px] text-muted-foreground border-t border-border/40 pt-2 font-mono">
-                    High precision client-side telemetry calculated directly from primary ledger & voucher registers
+                    {t('bi.telemetryNote')}
                   </div>
                 </div>
 
@@ -4051,7 +4171,7 @@ export function BusinessIntelligence() {
                         <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
                         <input
                           type="text"
-                          placeholder="Search records..."
+                          placeholder={t('bi.searchRecordsPlaceholder')}
                           value={graphModalSearch}
                           onChange={e => setGraphModalSearch(e.target.value)}
                           className="w-full pl-8 pr-3 py-1.5 bg-muted/40 border border-border rounded text-xs font-mono text-foreground placeholder:text-muted-foreground/60 outline-none focus:border-primary"
@@ -4062,7 +4182,7 @@ export function BusinessIntelligence() {
                           onClick={() => setGraphModalSearch('')}
                           className="text-[10px] text-muted-foreground hover:text-foreground underline font-mono"
                         >
-                          Clear
+                          {t('bi.clear')}
                         </button>
                       )}
                     </div>
@@ -4075,26 +4195,26 @@ export function BusinessIntelligence() {
                       <table className="w-full text-left text-xs font-mono">
                         <thead className="sticky top-0 bg-muted/80 backdrop-blur-xs text-[10px] uppercase text-muted-foreground border-b border-border shadow-2xs z-10">
                           <tr>
-                            <th className="p-2.5 align-middle">Month</th>
+                            <th className="p-2.5 align-middle">{t('bi.month')}</th>
                             {activeGraphModal === 'sales_purchase' && (
                               <>
-                                <th className="p-2.5 text-right align-middle">Sales Turnover</th>
-                                <th className="p-2.5 text-right align-middle">Purchases</th>
-                                <th className="p-2.5 text-right align-middle">Trade Margin</th>
+                                <th className="p-2.5 text-right align-middle">{t('biWb.salesTurnover')}</th>
+                                <th className="p-2.5 text-right align-middle">{t('bi.grossPurchases')}</th>
+                                <th className="p-2.5 text-right align-middle">{t('bi.tradeMargin')}</th>
                               </>
                             )}
                             {activeGraphModal === 'profit_trend' && (
                               <>
-                                <th className="p-2.5 text-right align-middle">Gross Profit</th>
-                                <th className="p-2.5 text-right align-middle">Net Profit</th>
-                                <th className="p-2.5 text-right align-middle">Margin %</th>
+                                <th className="p-2.5 text-right align-middle">{t('bi.grossProfit')}</th>
+                                <th className="p-2.5 text-right align-middle">{t('bi.netProfit')}</th>
+                                <th className="p-2.5 text-right align-middle">{t('bi.grossMarginPct')}</th>
                               </>
                             )}
                             {activeGraphModal === 'cash_flow_volume' && (
                               <>
-                                <th className="p-2.5 text-right align-middle">Inflows</th>
-                                <th className="p-2.5 text-right align-middle">Outflows</th>
-                                <th className="p-2.5 text-right align-middle">Net Flow</th>
+                                <th className="p-2.5 text-right align-middle">{t('bi.inflows')}</th>
+                                <th className="p-2.5 text-right align-middle">{t('bi.outflows')}</th>
+                                <th className="p-2.5 text-right align-middle">{t('bi.netFlow')}</th>
                               </>
                             )}
                           </tr>
@@ -4160,9 +4280,9 @@ export function BusinessIntelligence() {
                         <thead className="sticky top-0 bg-muted/80 backdrop-blur-xs text-[10px] uppercase text-muted-foreground border-b border-border shadow-2xs z-10">
                           <tr>
                             <th className="p-2.5 align-middle">#</th>
-                            <th className="p-2.5 align-middle">Cost Head / Expense Ledger</th>
-                            <th className="p-2.5 text-right align-middle">Allocated Amount</th>
-                            <th className="p-2.5 text-right align-middle">Share %</th>
+                            <th className="p-2.5 align-middle">{t('bi.costHeadLedger')}</th>
+                            <th className="p-2.5 text-right align-middle">{t('bi.allocatedAmount')}</th>
+                            <th className="p-2.5 text-right align-middle">{t('bi.sharePct')}</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-border/40">
@@ -4176,7 +4296,7 @@ export function BusinessIntelligence() {
                               return (
                                 <tr>
                                   <td colSpan={4} className="p-6 text-center text-muted-foreground text-xs italic align-middle">
-                                    No matching cost centres found
+                                    {t('bi.noMatchingCostCentres')}
                                   </td>
                                 </tr>
                               );
@@ -4204,11 +4324,11 @@ export function BusinessIntelligence() {
                       <table className="w-full text-left text-xs font-mono">
                         <thead className="sticky top-0 bg-muted/80 backdrop-blur-xs text-[10px] uppercase text-muted-foreground border-b border-border shadow-2xs z-10">
                           <tr>
-                            <th className="p-2.5 align-middle">Month</th>
-                            <th className="p-2.5 text-right align-middle">Valuation</th>
-                            <th className="p-2.5 text-right align-middle">Inward Qty</th>
-                            <th className="p-2.5 text-right align-middle">Outward Qty</th>
-                            <th className="p-2.5 text-right align-middle">Net Movement</th>
+                            <th className="p-2.5 align-middle">{t('bi.month')}</th>
+                            <th className="p-2.5 text-right align-middle">{t('bi.valuation')}</th>
+                            <th className="p-2.5 text-right align-middle">{t('bi.inwardQty')}</th>
+                            <th className="p-2.5 text-right align-middle">{t('bi.outwardQty')}</th>
+                            <th className="p-2.5 text-right align-middle">{t('bi.netMovement')}</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-border/40">
@@ -4242,11 +4362,11 @@ export function BusinessIntelligence() {
                         <thead className="sticky top-0 bg-muted/80 backdrop-blur-xs text-[10px] uppercase text-muted-foreground border-b border-border shadow-2xs z-10">
                           <tr>
                             <th className="p-2.5 align-middle">#</th>
-                            <th className="p-2.5 align-middle">Stock Group</th>
-                            <th className="p-2.5 text-right align-middle">Items</th>
-                            <th className="p-2.5 text-right align-middle">In-Stock Qty</th>
-                            <th className="p-2.5 text-right align-middle">Valuation</th>
-                            <th className="p-2.5 text-right align-middle">Share %</th>
+                            <th className="p-2.5 align-middle">{t('bi.stockGroup')}</th>
+                            <th className="p-2.5 text-right align-middle">{t('bi.itemsCountCol')}</th>
+                            <th className="p-2.5 text-right align-middle">{t('bi.inStockQty')}</th>
+                            <th className="p-2.5 text-right align-middle">{t('bi.valuation')}</th>
+                            <th className="p-2.5 text-right align-middle">{t('bi.sharePct')}</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-border/40">
@@ -4260,7 +4380,7 @@ export function BusinessIntelligence() {
                               return (
                                 <tr>
                                   <td colSpan={6} className="p-6 text-center text-muted-foreground text-xs italic align-middle">
-                                    No matching stock groups found
+                                    {t('bi.noMatchingStockGroups')}
                                   </td>
                                 </tr>
                               );
@@ -4290,10 +4410,10 @@ export function BusinessIntelligence() {
                       <table className="w-full text-left text-xs font-mono">
                         <thead className="sticky top-0 bg-muted/80 backdrop-blur-xs text-[10px] uppercase text-muted-foreground border-b border-border shadow-2xs z-10">
                           <tr>
-                            <th className="p-2.5 align-middle">Category Name</th>
-                            <th className="p-2.5 text-right align-middle">In-Stock Qty</th>
-                            <th className="p-2.5 text-right align-middle">Valuation</th>
-                            <th className="p-2.5 text-right align-middle">Share %</th>
+                            <th className="p-2.5 align-middle">{t('bi.categoryName')}</th>
+                            <th className="p-2.5 text-right align-middle">{t('bi.inStockQty')}</th>
+                            <th className="p-2.5 text-right align-middle">{t('bi.valuation')}</th>
+                            <th className="p-2.5 text-right align-middle">{t('bi.sharePct')}</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-border/40">
@@ -4303,7 +4423,7 @@ export function BusinessIntelligence() {
                               return (
                                 <tr>
                                   <td colSpan={4} className="p-6 text-center text-muted-foreground text-xs italic align-middle">
-                                    No matching categories found
+                                    {t('bi.noMatchingCategories')}
                                   </td>
                                 </tr>
                               );
@@ -4351,10 +4471,10 @@ export function BusinessIntelligence() {
                         <thead className="sticky top-0 bg-muted/80 backdrop-blur-xs text-[10px] uppercase text-muted-foreground border-b border-border shadow-2xs z-10">
                           <tr>
                             <th className="p-2.5 align-middle">#</th>
-                            <th className="p-2.5 align-middle">Account Name</th>
-                            <th className="p-2.5 align-middle">Type</th>
-                            <th className="p-2.5 text-right align-middle">Closing Balance</th>
-                            <th className="p-2.5 text-right align-middle">Share %</th>
+                            <th className="p-2.5 align-middle">{t('bi.accountName')}</th>
+                            <th className="p-2.5 align-middle">{t('common.type')}</th>
+                            <th className="p-2.5 text-right align-middle">{t('bi.closingBalance')}</th>
+                            <th className="p-2.5 text-right align-middle">{t('bi.sharePct')}</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-border/40">
@@ -4368,7 +4488,7 @@ export function BusinessIntelligence() {
                               return (
                                 <tr>
                                   <td colSpan={5} className="p-6 text-center text-muted-foreground text-xs italic align-middle">
-                                    No matching liquid accounts found
+                                    {t('bi.noMatchingLiquidAccounts')}
                                   </td>
                                 </tr>
                               );
@@ -4385,7 +4505,7 @@ export function BusinessIntelligence() {
                                       ? "bg-emerald-500/10 text-emerald-500 border border-emerald-500/20" 
                                       : "bg-blue-500/10 text-blue-500 border border-blue-500/20"
                                   )}>
-                                    {acc.type}
+                                    {acc.type === 'Cash in Hand' ? t('bi.cashInHand') : t('bi.bankAccounts')}
                                   </span>
                                 </td>
                                 <td className="p-2.5 text-right font-bold text-foreground font-mono align-middle">
@@ -4406,37 +4526,40 @@ export function BusinessIntelligence() {
                       <table className="w-full text-left text-xs font-mono">
                         <thead className="sticky top-0 bg-muted/80 backdrop-blur-xs text-[10px] uppercase text-muted-foreground border-b border-border shadow-2xs z-10">
                           <tr>
-                            <th className="p-2.5 align-middle">Flow Stream</th>
-                            <th className="p-2.5 align-middle">Classification</th>
-                            <th className="p-2.5 text-right align-middle">Amount</th>
-                            <th className="p-2.5 text-right align-middle">Status</th>
+                            <th className="p-2.5 align-middle">{t('bi.flowStream')}</th>
+                            <th className="p-2.5 align-middle">{t('bi.classification')}</th>
+                            <th className="p-2.5 text-right align-middle">{t('common.amount')}</th>
+                            <th className="p-2.5 text-right align-middle">{t('common.status')}</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-border/40">
-                          {bankingAnalytics.flowData.map(item => (
-                            <tr key={item.name} className="hover:bg-muted/15 transition-colors">
-                              <td className="p-2.5 font-bold text-foreground align-middle">{item.name}</td>
-                              <td className="p-2.5 text-muted-foreground align-middle">
-                                {item.name === 'Cash Inflow' ? 'Receipts & Sales Realization' : 'Payments & Procurement Disbursements'}
-                              </td>
-                              <td className={cn(
-                                "p-2.5 text-right font-bold font-mono align-middle",
-                                item.name === 'Cash Inflow' ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"
-                              )}>
-                                {currencySymbol} {formatNumber(item.amount)}
-                              </td>
-                              <td className="p-2.5 text-right font-bold align-middle">
-                                <span className={cn(
-                                  "px-2 py-0.5 rounded text-[9px] uppercase font-bold",
-                                  item.name === 'Cash Inflow' 
-                                    ? "bg-emerald-500/10 text-emerald-500 border border-emerald-500/20" 
-                                    : "bg-rose-500/10 text-rose-500 border border-rose-500/20"
+                          {bankingAnalytics.flowData.map((item: any, idx: number) => {
+                            const isInflow = item.key ? item.key === 'inflow' : idx === 0;
+                            return (
+                              <tr key={item.key || item.name} className="hover:bg-muted/15 transition-colors">
+                                <td className="p-2.5 font-bold text-foreground align-middle">{item.name}</td>
+                                <td className="p-2.5 text-muted-foreground align-middle">
+                                  {isInflow ? t('bi.inflowDesc') : t('bi.outflowDesc')}
+                                </td>
+                                <td className={cn(
+                                  "p-2.5 text-right font-bold font-mono align-middle",
+                                  isInflow ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"
                                 )}>
-                                  {item.name === 'Cash Inflow' ? 'Incoming' : 'Outgoing'}
-                                </span>
-                              </td>
-                            </tr>
-                          ))}
+                                  {currencySymbol} {formatNumber(item.amount)}
+                                </td>
+                                <td className="p-2.5 text-right font-bold align-middle">
+                                  <span className={cn(
+                                    "px-2 py-0.5 rounded text-[9px] uppercase font-bold",
+                                    isInflow
+                                      ? "bg-emerald-500/10 text-emerald-500 border border-emerald-500/20" 
+                                      : "bg-rose-500/10 text-rose-500 border border-rose-500/20"
+                                  )}>
+                                    {isInflow ? t('bi.incoming') : t('bi.outgoing')}
+                                  </span>
+                                </td>
+                              </tr>
+                            );
+                          })}
                         </tbody>
                       </table>
                     )}
@@ -4445,15 +4568,15 @@ export function BusinessIntelligence() {
                   {/* Summary Footer Bar for Data Table */}
                   <div className="p-3 bg-muted/40 border border-border rounded flex items-center justify-between text-xs font-mono">
                     <span className="font-bold text-muted-foreground uppercase text-[10px]">
-                      {activeGraphModal === 'sales_purchase' && 'Total Turnover Volume'}
-                      {activeGraphModal === 'profit_trend' && 'Cumulative Net Profit'}
-                      {activeGraphModal === 'cash_flow_volume' && 'Total Turnover Volume'}
-                      {activeGraphModal === 'cost_centres' && 'Total Allocated Expenses'}
-                      {activeGraphModal === 'stock_movement' && 'Closing Inventory Valuation'}
-                      {activeGraphModal === 'stock_groups' && 'Total Inventory Valuation'}
-                      {activeGraphModal === 'stock_categories' && 'Total Inventory Valuation'}
-                      {activeGraphModal === 'liquidity_composition' && 'Total Liquid Funds'}
-                      {activeGraphModal === 'cash_flow_dynamics' && 'Net Cash Generation'}
+                      {activeGraphModal === 'sales_purchase' && t('bi.totalTurnoverVolume')}
+                      {activeGraphModal === 'profit_trend' && t('bi.cumulativeNetProfit')}
+                      {activeGraphModal === 'cash_flow_volume' && t('bi.totalTurnoverVolume')}
+                      {activeGraphModal === 'cost_centres' && t('bi.allocatedExpenses')}
+                      {activeGraphModal === 'stock_movement' && t('bi.closingValuation')}
+                      {activeGraphModal === 'stock_groups' && t('bi.totalInventoryValue')}
+                      {activeGraphModal === 'stock_categories' && t('bi.totalInventoryValue')}
+                      {activeGraphModal === 'liquidity_composition' && t('bi.totalLiquidFunds')}
+                      {activeGraphModal === 'cash_flow_dynamics' && t('bi.netCashGeneration')}
                     </span>
                     <span className="text-sm font-bold text-foreground font-mono">
                       {activeGraphModal === 'sales_purchase' && `${currencySymbol} ${formatNumber(accountingAnalytics.salesTotal + accountingAnalytics.purchaseTotal)}`}
@@ -4469,26 +4592,7 @@ export function BusinessIntelligence() {
                   </div>
                 </div>
               </div>
-
-              {/* Modal Footer */}
-              <div className="p-3 border-t border-border bg-muted/20 flex justify-between items-center shrink-0">
-                <span className="text-[10px] text-muted-foreground font-mono">
-                  Press <kbd className="px-1.5 py-0.5 rounded bg-muted border border-border text-[9px]">Esc</kbd> or click outside to dismiss
-                </span>
-                <button
-                  onClick={() => {
-                    setActiveGraphModal(null);
-                    setGraphModalSearch('');
-                  }}
-                  className="px-4 py-1.5 rounded bg-muted hover:bg-muted/80 text-foreground border border-border text-xs font-bold uppercase transition-colors cursor-pointer"
-                >
-                  Close
-                </button>
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
-    </div>
+            </EnterpriseModal>
+    </>
   );
 }

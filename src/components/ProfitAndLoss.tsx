@@ -19,6 +19,12 @@ import { formatDate as formatReportDate } from '../utils/dateUtils';
 import { formatNumber, cn, ensureDate, parseEntryDate, getMovementType } from '../lib/utils';
 import { EditableHeader } from './EditableHeader';
 import { useNavigate } from 'react-router-dom';
+import { EnterpriseModal } from './ui/EnterpriseModal';
+import { ProfitAndLossWorkbench } from './reports/ProfitAndLossWorkbench';
+import {
+  FinancialReportConfigModal,
+  type FinancialReportUiConfig,
+} from './reports/FinancialReportConfigModal';
 
 export function ProfitAndLoss() {
   const navigate = useNavigate();
@@ -47,12 +53,45 @@ export function ProfitAndLoss() {
     indirectIncomeGroups: []
   });
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
+  const [isConfigOpen, setIsConfigOpen] = useState(false);
+  const [fullPageHtml, setFullPageHtml] = useState<string | null>(null);
+  const [uiConfig, setUiConfig] = useState<FinancialReportUiConfig>(() => {
+    try {
+      const savedStripe = localStorage.getItem('wb_stripe_profit_loss');
+      const savedPct = localStorage.getItem('wb_pl_show_pct');
+      const savedHideZero = localStorage.getItem('wb_pl_hide_zero');
+      return {
+        enableStripeView: savedStripe === 'true',
+        showSubGroups: true,
+        showPercentages: savedPct === 'true',
+        hideZeroRows: savedHideZero === 'true',
+      };
+    } catch {
+      return {
+        enableStripeView: false,
+        showSubGroups: true,
+        showPercentages: false,
+        hideZeroRows: false,
+      };
+    }
+  });
 
-  useEffect(() => {
-    async function fetchPL() {
-      if (!user?.companyId) return;
-      
-      const cacheKey = `profitloss_${startDate}_${endDate}`;
+  const saveUiConfig = (next: FinancialReportUiConfig) => {
+    setUiConfig(next);
+    try {
+      localStorage.setItem('wb_stripe_profit_loss', String(next.enableStripeView));
+      localStorage.setItem('wb_pl_show_pct', String(next.showPercentages));
+      localStorage.setItem('wb_pl_hide_zero', String(next.hideZeroRows));
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const fetchPL = async (forceRefresh = false) => {
+    if (!user?.companyId) return;
+
+    const cacheKey = `profitloss_${startDate}_${endDate}`;
+    if (!forceRefresh) {
       const cached = erpService.getCachedData(cacheKey, user.companyId);
       if (cached) {
         setTradingData(cached.tradingData);
@@ -61,21 +100,41 @@ export function ProfitAndLoss() {
       } else {
         setLoading(true);
       }
+    } else {
+      setLoading(true);
+    }
 
       try {
-        const [ledgers, allItems, invEntries, vEntries, allVoucherEntries, allVouchers] = await Promise.all([
+        const [ledgers, allItems, invEntries, vEntries] = await Promise.all([
           erpService.getLedgers(user.companyId),
           erpService.getItems(user.companyId),
           erpService.getInventoryEntriesByDate(user.companyId, '1900-01-01', endDate),
           erpService.getVouchersByDateRange(user.companyId, startDate, endDate),
-          erpService.getCollection('voucher_entries', user.companyId),
-          erpService.getCollection('vouchers', user.companyId)
         ]);
-        
-        const voucherMap = (allVouchers || []).reduce((acc: any, v: any) => {
-          acc[v.id] = v;
-          return acc;
-        }, {});
+
+        const cachedVouchers = erpService.getCachedCollectionSnapshot('vouchers', user.companyId) || [];
+        const voucherMap: Record<string, any> = {};
+        cachedVouchers.forEach((v: any) => {
+          if (v?.id) voucherMap[v.id] = v;
+        });
+        (vEntries || []).forEach((v: any) => {
+          if (v?.id) voucherMap[v.id] = v;
+        });
+
+        const missingVoucherIds = Array.from(
+          new Set(
+            (invEntries || [])
+              .filter((e: any) => !e.v_type && e.voucher_id && !voucherMap[e.voucher_id])
+              .map((e: any) => String(e.voucher_id).trim())
+              .filter(Boolean)
+          )
+        );
+        if (missingVoucherIds.length > 0) {
+          const resolvedVouchers = await erpService.getVouchersByIds(user.companyId, missingVoucherIds);
+          Object.entries(resolvedVouchers || {}).forEach(([id, v]) => {
+            if (v) voucherMap[id] = v;
+          });
+        }
 
         // Enrich inventory entries with voucher data
         const enrichedInv = (invEntries || []).map((e: any) => {
@@ -160,9 +219,18 @@ export function ProfitAndLoss() {
         const openingStockValue = calculateStockValue(new Date(new Date(startDate).getTime() - 86400000).toISOString().split('T')[0]);
         const closingStockValue = calculateStockValue(endDate);
 
-        // 2. Fetch and Filter Voucher Entries
-        const voucherIdSet = new Set(vEntries.map((v: any) => v.id));
-        const filteredVEntries = allVoucherEntries.filter((e: any) => voucherIdSet.has(e.voucher_id));
+        // 2. Extract Period Voucher Entries directly from getVouchersByDateRange (with cached fallback if legacy entry lacks embedded array)
+        const embeddedEntries = (vEntries || []).flatMap((v: any) =>
+          Array.isArray(v.entries) ? v.entries : Array.isArray(v.voucher_entries) ? v.voucher_entries : []
+        );
+        const filteredVEntries =
+          embeddedEntries.length > 0 || (vEntries || []).length === 0
+            ? embeddedEntries
+            : (() => {
+                const voucherIdSet = new Set((vEntries || []).map((v: any) => v.id));
+                const cachedEntries = erpService.getCachedCollectionSnapshot('voucher_entries', user.companyId) || [];
+                return cachedEntries.filter((e: any) => voucherIdSet.has(e.voucher_id));
+              })();
 
         const groups: Record<string, any> = {};
         ledgers.forEach(l => {
@@ -233,7 +301,9 @@ export function ProfitAndLoss() {
       } finally {
         setLoading(false);
       }
-    }
+  };
+
+  useEffect(() => {
     fetchPL();
   }, [startDate, endDate, user?.companyId]);
 
@@ -598,6 +668,84 @@ export function ProfitAndLoss() {
 
   const finalTotal = Math.max(debitTotal + (netProfit > 0 ? netProfit : 0), creditTotal + (netProfit < 0 ? Math.abs(netProfit) : 0));
 
+  if (settings.profitAndLossPageUiStyle === 'workbench') {
+    return (
+      <>
+        <ProfitAndLossWorkbench
+          startDate={startDate}
+          endDate={endDate}
+          onStartDateChange={setStartDate}
+          onEndDateChange={setEndDate}
+          loading={loading}
+          tradingData={tradingData}
+          plData={plData}
+          netProfit={netProfit}
+          finalTotal={finalTotal}
+          uiConfig={uiConfig}
+          isModalOpen={isConfigOpen || !!fullPageHtml}
+          onToggleStripeView={() =>
+            saveUiConfig({ ...uiConfig, enableStripeView: !uiConfig.enableStripeView })
+          }
+          onOpenConfig={() => setIsConfigOpen(true)}
+          onRefresh={() => fetchPL(true)}
+          onFullPageView={() => setFullPageHtml(buildProfitAndLossHtml())}
+          onPrint={handlePrint}
+          onDownloadPDF={handleDownloadPDF}
+          onDownloadExcel={handleDownloadExcel}
+          onEmailReport={handleEmailReport}
+          onNavigate={navigate}
+        />
+
+        <FinancialReportConfigModal
+          isOpen={isConfigOpen}
+          onClose={() => setIsConfigOpen(false)}
+          config={uiConfig}
+          onSave={saveUiConfig}
+          title={t('finWb.configProfitLoss')}
+          supportsSubGroups={false}
+        />
+
+        <EnterpriseModal
+          isOpen={!!fullPageHtml}
+          onClose={() => setFullPageHtml(null)}
+          title={t('repWb.fullPagePreviewTitle', {
+            report: t('nav.profitAndLoss'),
+            period: plPeriodSubtitle,
+          })}
+          size="full"
+          className="h-[90vh]"
+          bodyClassName="p-0 overflow-hidden bg-white"
+          headerExtra={
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handlePrint}
+                className="px-3 py-1.5 text-xs font-bold uppercase border border-border bg-card text-foreground hover:bg-muted rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" /> {t('common.print')}
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadPDF}
+                className="px-3 py-1.5 text-xs font-bold uppercase bg-primary text-primary-foreground hover:opacity-90 rounded-lg flex items-center gap-1.5 transition-opacity cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" /> {t('common.pdf')}
+              </button>
+            </div>
+          }
+        >
+          {fullPageHtml && (
+            <iframe
+              title="Profit & Loss Full Page Preview"
+              srcDoc={fullPageHtml}
+              className="w-full h-full border-0 bg-white"
+            />
+          )}
+        </EnterpriseModal>
+      </>
+    );
+  }
+
   return (
     <div className="flex flex-col h-screen bg-background transition-colors overflow-hidden">
       <div className="flex-none bg-card/90 backdrop-blur-sm border-b border-border shadow-xs px-4 lg:px-6 py-4 sticky top-0 z-30">
@@ -627,19 +775,19 @@ export function ProfitAndLoss() {
               onClick={handleDownloadExcel}
               disabled={loading}
               className="flex items-center gap-1.5 px-3 py-2 text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 hover:bg-emerald-600 hover:text-white rounded-lg transition-colors text-xs font-semibold disabled:opacity-50"
-              title="Export Excel (.xlsx)"
+              title={t('repWb.exportExcelTooltip')}
             >
               <FileSpreadsheet className="w-4 h-4" />
-              Excel
+              {t('common.excel')}
             </button>
             <button
               onClick={handleDownload}
               disabled={loading}
               className="flex items-center gap-1.5 px-3 py-2 bg-card hover:bg-muted text-foreground rounded-lg transition-colors border border-border text-xs font-semibold disabled:opacity-50"
-              title="Export CSV"
+              title={t('common.downloadCsv')}
             >
               <Download className="w-3.5 h-3.5 text-muted-foreground" />
-              CSV
+              {t('common.csv')}
             </button>
             <button 
               onClick={handlePrint}
@@ -654,19 +802,19 @@ export function ProfitAndLoss() {
               onClick={handleDownloadPDF}
               disabled={loading}
               className="flex items-center gap-2 px-4 py-2 bg-primary text-primary-foreground hover:bg-primary/90 rounded-lg transition-all font-semibold text-xs shadow-xs active:scale-95 disabled:opacity-50"
-              title="Print to PDF (Save professional financial statement offline)"
+              title={t('repWb.printPdfTooltip')}
             >
               <Download className="w-4 h-4" />
-              Print to PDF
+              {t('repWb.printToPdfLabel')}
             </button>
             <button
               onClick={handleEmailReport}
               disabled={loading}
               className="flex items-center gap-1.5 px-3 py-2 bg-card hover:bg-muted text-foreground rounded-lg transition-colors border border-border text-xs font-semibold disabled:opacity-50"
-              title="Share Summary via Email"
+              title={t('repWb.emailShareTooltip')}
             >
               <Mail className="w-4 h-4 text-muted-foreground" />
-              Email
+              {t('common.email')}
             </button>
           </div>
         </div>
@@ -735,7 +883,7 @@ export function ProfitAndLoss() {
                     {/* Nett Profit */}
                     {netProfit > 0 && (
                       <div className="px-4 py-3 flex justify-between items-center bg-emerald-500/5 hover:bg-emerald-500/10 transition-colors cursor-pointer border-l-4 border-emerald-500">
-                        <span className="text-sm font-bold italic text-emerald-600 dark:text-emerald-400">Nett Profit</span>
+                        <span className="text-sm font-bold italic text-emerald-600 dark:text-emerald-400">{t('reports.netProfit')}</span>
                         <span className="text-sm font-bold text-emerald-600 dark:text-emerald-400 tabular-nums underline decoration-emerald-500/30 underline-offset-4">{formatNumber(netProfit)}</span>
                       </div>
                     )}
@@ -743,7 +891,7 @@ export function ProfitAndLoss() {
 
                   {/* Total Left */}
                   <div className="px-4 py-3 border-t border-border bg-muted/30 flex justify-between items-center mt-auto">
-                    <span className="text-sm font-black uppercase tracking-tight text-foreground">Total</span>
+                    <span className="text-sm font-black uppercase tracking-tight text-foreground">{t('common.total')}</span>
                     <span className="text-sm font-black text-foreground tabular-nums border-b-2 border-double border-foreground py-0.5">{formatNumber(finalTotal)}</span>
                   </div>
                 </div>
@@ -785,14 +933,14 @@ export function ProfitAndLoss() {
                       onClick={() => navigate(`/reports/stock?from=${startDate}&to=${endDate}`)}
                       className="px-4 py-3 flex justify-between items-center transition-colors border-l-4 border-transparent cursor-pointer hover:bg-muted/70 hover:border-primary"
                     >
-                      <span className="text-sm font-medium text-foreground">Closing Stock</span>
+                      <span className="text-sm font-medium text-foreground">{t('reports.closingStock')}</span>
                       <span className="text-sm font-bold text-foreground tabular-nums">{formatNumber(tradingData.closingStock)}</span>
                     </div>
 
                     {/* Nett Loss */}
                     {netProfit < 0 && (
                       <div className="px-4 py-3 flex justify-between items-center bg-rose-500/5 hover:bg-rose-500/10 transition-colors cursor-pointer border-l-4 border-rose-500">
-                        <span className="text-sm font-bold italic text-rose-600 dark:text-rose-400">Nett Loss</span>
+                        <span className="text-sm font-bold italic text-rose-600 dark:text-rose-400">{t('reports.netLoss')}</span>
                         <span className="text-sm font-bold text-rose-600 dark:text-rose-400 tabular-nums underline decoration-rose-500/30 underline-offset-4">{formatNumber(Math.abs(netProfit))}</span>
                       </div>
                     )}
@@ -800,7 +948,7 @@ export function ProfitAndLoss() {
 
                   {/* Total Right */}
                   <div className="px-4 py-3 border-t border-border bg-muted/30 flex justify-between items-center mt-auto">
-                    <span className="text-sm font-black uppercase tracking-tight text-foreground">Total</span>
+                    <span className="text-sm font-black uppercase tracking-tight text-foreground">{t('common.total')}</span>
                     <span className="text-sm font-black text-foreground tabular-nums border-b-2 border-double border-foreground py-0.5">{formatNumber(finalTotal)}</span>
                   </div>
                 </div>

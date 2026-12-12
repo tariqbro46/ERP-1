@@ -271,18 +271,37 @@ export const VoucherWorkbenchGrid: React.FC<VoucherWorkbenchProps> = ({
               {entries.map((e, idx) => (
                 <tr key={idx} data-valign="top" className="hover:bg-muted/30 transition-colors align-top">
                   <td data-valign="top" className={tdTopClass}>
-                    <SearchableSelect
-                      options={items}
-                      value={e.item_id}
-                      onChange={(val) => {
-                        const next = [...entries];
-                        next[idx].item_id = val;
-                        setEntries(next);
-                      }}
-                      tabIndex={tabBase + idx * 10}
-                      compact={compactSelect}
-                      fieldSize={fieldSize}
-                    />
+                    {(() => {
+                      const normalizedId = String(e.item_id || '').trim();
+                      const matchedMaster = normalizedId
+                        ? items.find((it) => String(it.id || '').trim() === normalizedId)
+                        : undefined;
+                      const isMatched = Boolean(matchedMaster);
+                      const cleanName = e.item_name && String(e.item_name).trim().toLowerCase() !== 'unknown item'
+                        ? String(e.item_name).trim()
+                        : '';
+                      const hasLegacyContent = Boolean(e.isLegacyRow || normalizedId || cleanName);
+                      const rowFallback = !isMatched && hasLegacyContent ? (cleanName || t('voucher.unmatchedItemFallback')) : undefined;
+                      const rowOptions = rowFallback && normalizedId ? [{ id: normalizedId, name: rowFallback }, ...items] : items;
+                      return (
+                        <SearchableSelect
+                          options={rowOptions}
+                          value={matchedMaster?.id || e.item_id}
+                          fallbackLabel={rowFallback}
+                          onChange={(val) => {
+                            const next = [...entries];
+                            const item = items.find((i) => i.id === val);
+                            next[idx].item_id = val;
+                            next[idx].item_name = item?.name || '';
+                            next[idx].isLegacyRow = false;
+                            setEntries(next);
+                          }}
+                          tabIndex={tabBase + idx * 10}
+                          compact={compactSelect}
+                          fieldSize={fieldSize}
+                        />
+                      );
+                    })()}
                   </td>
                   {isGodownEnabled && (
                     <td data-valign="top" className={tdTopClass}>
@@ -382,19 +401,38 @@ export const VoucherWorkbenchGrid: React.FC<VoucherWorkbenchProps> = ({
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
               </div>
-              <SearchableSelect
-                options={items}
-                value={e.item_id}
-                onChange={(val) => {
-                  const next = [...entries];
-                  next[idx].item_id = val;
-                  setEntries(next);
-                }}
-                tabIndex={tabBase + idx * 10}
-                placeholder={t('voucher.selectItem')}
-                compact={compactSelect}
-                fieldSize={fieldSize}
-              />
+              {(() => {
+                const normalizedId = String(e.item_id || '').trim();
+                const matchedMaster = normalizedId
+                  ? items.find((it) => String(it.id || '').trim() === normalizedId)
+                  : undefined;
+                const isMatched = Boolean(matchedMaster);
+                const cleanName = e.item_name && String(e.item_name).trim().toLowerCase() !== 'unknown item'
+                  ? String(e.item_name).trim()
+                  : '';
+                const hasLegacyContent = Boolean(e.isLegacyRow || normalizedId || cleanName);
+                const rowFallback = !isMatched && hasLegacyContent ? (cleanName || t('voucher.unmatchedItemFallback')) : undefined;
+                const rowOptions = rowFallback && normalizedId ? [{ id: normalizedId, name: rowFallback }, ...items] : items;
+                return (
+                  <SearchableSelect
+                    options={rowOptions}
+                    value={matchedMaster?.id || e.item_id}
+                    fallbackLabel={rowFallback}
+                    onChange={(val) => {
+                      const next = [...entries];
+                      const item = items.find((i) => i.id === val);
+                      next[idx].item_id = val;
+                      next[idx].item_name = item?.name || '';
+                      next[idx].isLegacyRow = false;
+                      setEntries(next);
+                    }}
+                    tabIndex={tabBase + idx * 10}
+                    placeholder={t('voucher.selectItem')}
+                    compact={compactSelect}
+                    fieldSize={fieldSize}
+                  />
+                );
+              })()}
               {isGodownEnabled && (
                 <SearchableSelect
                   options={godowns}
@@ -582,29 +620,47 @@ export const VoucherWorkbenchGrid: React.FC<VoucherWorkbenchProps> = ({
                     </div>
                   </td>
                   <td data-valign="top" className={cn(tdTopClass, 'min-w-[22ch]')}>
-                    <SearchableSelect
-                      options={items}
-                      value={entry.item_id}
-                      onChange={(val) => {
-                        const next = [...invEntries];
-                        const item = items.find((i) => i.id === val);
-                        const unitFromMaster = units.find(
-                          (u) => u.id === item?.unit_id
-                        )?.name;
-                        next[idx].item_id = val;
-                        next[idx].unit =
-                          item?.unit_name || unitFromMaster || 'pcs';
-                        setInvEntries(next);
-                        fetchItemStock(val, entry.godown_id);
-                        setFocusedItemId(val);
-                      }}
-                      onFocus={() => setFocusedItemId(entry.item_id)}
-                      placeholder={t('voucher.selectItem')}
-                      onQuickCreate={() => openQuickItem(idx)}
-                      tabIndex={20 + idx * 15}
-                      compact={compactSelect}
-                      fieldSize={fieldSize}
-                    />
+                    {(() => {
+                      const normalizedId = String(entry.item_id || '').trim();
+                      const matchedMaster = normalizedId
+                        ? items.find((it) => String(it.id || '').trim() === normalizedId)
+                        : undefined;
+                      const isMatched = Boolean(matchedMaster);
+                      const cleanName = entry.item_name && String(entry.item_name).trim().toLowerCase() !== 'unknown item'
+                        ? String(entry.item_name).trim()
+                        : '';
+                      const hasLegacyContent = Boolean(entry.isLegacyRow || normalizedId || cleanName);
+                      const rowFallback = !isMatched && hasLegacyContent ? (cleanName || t('voucher.unmatchedItemFallback')) : undefined;
+                      const rowOptions = rowFallback && normalizedId ? [{ id: normalizedId, name: rowFallback }, ...items] : items;
+                      return (
+                        <SearchableSelect
+                          options={rowOptions}
+                          value={matchedMaster?.id || entry.item_id}
+                          fallbackLabel={rowFallback}
+                          onChange={(val) => {
+                            const next = [...invEntries];
+                            const item = items.find((i) => i.id === val);
+                            const unitFromMaster = units.find(
+                              (u) => u.id === item?.unit_id
+                            )?.name;
+                            next[idx].item_id = val;
+                            next[idx].item_name = item?.name || '';
+                            next[idx].isLegacyRow = false;
+                            next[idx].unit =
+                              item?.unit_name || unitFromMaster || 'pcs';
+                            setInvEntries(next);
+                            fetchItemStock(val, entry.godown_id);
+                            setFocusedItemId(val);
+                          }}
+                          onFocus={() => setFocusedItemId(entry.item_id)}
+                          placeholder={t('voucher.selectItem')}
+                          onQuickCreate={() => openQuickItem(idx)}
+                          tabIndex={20 + idx * 15}
+                          compact={compactSelect}
+                          fieldSize={fieldSize}
+                        />
+                      );
+                    })()}
                     {renderOnDemandStockStatus(
                       `desktop-inv-${idx}`,
                       entry.item_id,
@@ -903,29 +959,47 @@ export const VoucherWorkbenchGrid: React.FC<VoucherWorkbenchProps> = ({
                 <label className="text-[11px] text-muted-foreground font-semibold">
                   {t('common.nameOfItem')}
                 </label>
-                <SearchableSelect
-                  options={items}
-                  value={entry.item_id}
-                  onChange={(val) => {
-                    const next = [...invEntries];
-                    const item = items.find((i) => i.id === val);
-                    const unitFromMaster = units.find(
-                      (u) => u.id === item?.unit_id
-                    )?.name;
-                    next[idx].item_id = val;
-                    next[idx].unit =
-                      item?.unit_name || unitFromMaster || 'pcs';
-                    setInvEntries(next);
-                    fetchItemStock(val, entry.godown_id);
-                    setFocusedItemId(val);
-                  }}
-                  onFocus={() => setFocusedItemId(entry.item_id)}
-                  placeholder={t('voucher.selectItem')}
-                  onQuickCreate={() => openQuickItem(idx)}
-                  tabIndex={20 + idx * 15}
-                  compact={isFieldCompact}
-                  fieldSize={fieldSize}
-                />
+                {(() => {
+                  const normalizedId = String(entry.item_id || '').trim();
+                  const matchedMaster = normalizedId
+                    ? items.find((it) => String(it.id || '').trim() === normalizedId)
+                    : undefined;
+                  const isMatched = Boolean(matchedMaster);
+                  const cleanName = entry.item_name && String(entry.item_name).trim().toLowerCase() !== 'unknown item'
+                    ? String(entry.item_name).trim()
+                    : '';
+                  const hasLegacyContent = Boolean(entry.isLegacyRow || normalizedId || cleanName);
+                  const rowFallback = !isMatched && hasLegacyContent ? (cleanName || t('voucher.unmatchedItemFallback')) : undefined;
+                  const rowOptions = rowFallback && normalizedId ? [{ id: normalizedId, name: rowFallback }, ...items] : items;
+                  return (
+                    <SearchableSelect
+                      options={rowOptions}
+                      value={matchedMaster?.id || entry.item_id}
+                      fallbackLabel={rowFallback}
+                      onChange={(val) => {
+                        const next = [...invEntries];
+                        const item = items.find((i) => i.id === val);
+                        const unitFromMaster = units.find(
+                          (u) => u.id === item?.unit_id
+                        )?.name;
+                        next[idx].item_id = val;
+                        next[idx].item_name = item?.name || '';
+                        next[idx].isLegacyRow = false;
+                        next[idx].unit =
+                          item?.unit_name || unitFromMaster || 'pcs';
+                        setInvEntries(next);
+                        fetchItemStock(val, entry.godown_id);
+                        setFocusedItemId(val);
+                      }}
+                      onFocus={() => setFocusedItemId(entry.item_id)}
+                      placeholder={t('voucher.selectItem')}
+                      onQuickCreate={() => openQuickItem(idx)}
+                      tabIndex={20 + idx * 15}
+                      compact={isFieldCompact}
+                      fieldSize={fieldSize}
+                    />
+                  );
+                })()}
                 {renderOnDemandStockStatus(
                   `mobile-inv-${idx}`,
                   entry.item_id,

@@ -1,136 +1,328 @@
-import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, Loader2, BarChart2, Book, Users, Package, FileText, Database } from 'lucide-react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { BarChart2, Book, Users, Package, FileText } from 'lucide-react';
 import { SkeletonLoader } from './SkeletonLoader';
 import { erpService } from '../services/erpService';
 import { useAuth } from '../contexts/AuthContext';
 import { useLanguage } from '../contexts/LanguageContext';
+import { useSettings } from '../contexts/SettingsContext';
+import { formatNumber } from '../lib/utils';
+import { buildReportPrintHtml, executePrint } from '../utils/printUtils';
+import { printToPDF } from '../utils/pdfExportService';
+import { exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
+import { StatisticsWorkbench, StatSection } from './reports/StatisticsWorkbench';
 
 export function Statistics() {
-  const { user } = useAuth();
-  const navigate = useNavigate();
+  const { user, company } = useAuth();
   const { t } = useLanguage();
+  const settings = useSettings();
+  const isWorkbenchMode =
+    settings.reportsPageUiStyle !== 'classic' &&
+    settings.reportsPageUiStyle !== 'modern' &&
+    settings.reportsPageUiStyle !== 'grid';
+
   const [loading, setLoading] = useState(true);
   const [stats, setStats] = useState<any>(null);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [stripeView, setStripeView] = useState(false);
+
+  const fetchStats = useCallback(async () => {
+    if (!user?.companyId) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    try {
+      const [
+        ledgers,
+        groups,
+        items,
+        vTypes,
+        godowns,
+        units,
+        employees,
+        voucherCount,
+        vEntryCount,
+        invEntryCount,
+      ] = await Promise.all([
+        erpService.getLedgers(user.companyId),
+        erpService.getLedgerGroups(user.companyId),
+        erpService.getItems(user.companyId),
+        erpService.getVoucherTypes(user.companyId),
+        erpService.getGodowns(user.companyId),
+        erpService.getUnits(user.companyId),
+        erpService.getEmployees(user.companyId),
+        erpService.getCollectionCount('vouchers', user.companyId),
+        erpService.getCollectionCount('voucher_entries', user.companyId),
+        erpService.getCollectionCount('inventory_entries', user.companyId),
+      ]);
+
+      // Get recent vouchers for the sample breakdown (protects read quota)
+      const vouchers = await erpService.getRecentVouchers(user.companyId, 50);
+
+      // Count vouchers by type
+      const vouchersByType: Record<string, number> = {};
+      (vouchers || []).forEach((v: any) => {
+        const vType = v.v_type || t('statWb.others');
+        vouchersByType[vType] = (vouchersByType[vType] || 0) + 1;
+      });
+
+      setStats({
+        counts: {
+          ledgers: (ledgers || []).length,
+          groups: (groups || []).length,
+          items: (items || []).length,
+          vouchers: Number(voucherCount) || 0,
+          vTypes: (vTypes || []).length,
+          vEntries: Number(vEntryCount) || 0,
+          invEntries: Number(invEntryCount) || 0,
+          godowns: (godowns || []).length,
+          units: (units || []).length,
+          employees: (employees || []).length,
+        },
+        vouchersByType,
+      });
+    } catch (err) {
+      console.error('Error fetching statistics:', err);
+    } finally {
+      setLoading(false);
+    }
+  }, [t, user?.companyId]);
 
   useEffect(() => {
-    async function fetchStats() {
-      if (!user?.companyId) return;
-      setLoading(true);
-      try {
-        const [
-          ledgers,
-          groups,
-          items,
-          vTypes,
-          godowns,
-          units,
-          employees,
-          voucherCount,
-          vEntryCount,
-          invEntryCount
-        ] = await Promise.all([
-          erpService.getLedgers(user.companyId),
-          erpService.getLedgerGroups(user.companyId),
-          erpService.getItems(user.companyId),
-          erpService.getVoucherTypes(user.companyId),
-          erpService.getGodowns(user.companyId),
-          erpService.getUnits(user.companyId),
-          erpService.getEmployees(user.companyId),
-          erpService.getCollectionCount('vouchers', user.companyId),
-          erpService.getCollectionCount('voucher_entries', user.companyId),
-          erpService.getCollectionCount('inventory_entries', user.companyId)
-        ]);
-
-        // Get recent vouchers for the sample breakdown (protects read quota)
-        const vouchers = await erpService.getRecentVouchers(user.companyId, 50);
-
-        // Count vouchers by type
-        const vouchersByType: Record<string, number> = {};
-        vouchers.forEach((v: any) => {
-          vouchersByType[v.v_type] = (vouchersByType[v.v_type] || 0) + 1;
-        });
-
-        setStats({
-          counts: {
-            ledgers: ledgers.length,
-            groups: groups.length,
-            items: items.length,
-            vouchers: voucherCount,
-            vTypes: vTypes.length,
-            vEntries: vEntryCount,
-            invEntries: invEntryCount,
-            godowns: godowns.length,
-            units: units.length,
-            employees: employees.length
-          },
-          vouchersByType
-        });
-      } catch (err) {
-        console.error('Error fetching statistics:', err);
-      } finally {
-        setLoading(false);
-      }
-    }
-
     fetchStats();
-  }, [user?.companyId]);
+  }, [fetchStats]);
+
+  const counts = stats?.counts || {
+    ledgers: 0,
+    groups: 0,
+    items: 0,
+    vouchers: 0,
+    vTypes: 0,
+    vEntries: 0,
+    invEntries: 0,
+    godowns: 0,
+    units: 0,
+    employees: 0,
+  };
+
+  const classicSections = useMemo(
+    () => [
+      {
+        title: t('statWb.accountsMasters'),
+        icon: Book,
+        items: [
+          { label: t('statWb.ledgerGroups'), value: counts.groups },
+          { label: t('statWb.ledgers'), value: counts.ledgers },
+          { label: t('statWb.voucherTypes'), value: counts.vTypes },
+        ],
+      },
+      {
+        title: t('statWb.inventoryMasters'),
+        icon: Package,
+        items: [
+          { label: t('statWb.stockItems'), value: counts.items },
+          { label: t('statWb.godowns'), value: counts.godowns },
+          { label: t('statWb.units'), value: counts.units },
+        ],
+      },
+      {
+        title: t('statWb.transactions'),
+        icon: FileText,
+        items: [
+          { label: t('statWb.totalVouchers'), value: counts.vouchers },
+          { label: t('statWb.accountingEntries'), value: counts.vEntries },
+          { label: t('statWb.inventoryEntries'), value: counts.invEntries },
+        ],
+      },
+      {
+        title: t('statWb.others'),
+        icon: Users,
+        items: [{ label: t('statWb.employees'), value: counts.employees }],
+      },
+    ],
+    [counts, t]
+  );
+
+  const filteredSections: StatSection[] = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    return classicSections
+      .map((sec) => {
+        if (!q) {
+          return { title: sec.title, items: sec.items };
+        }
+        const sectionMatches = sec.title.toLowerCase().includes(q);
+        const items = sectionMatches
+          ? sec.items
+          : sec.items.filter((item) => item.label.toLowerCase().includes(q));
+        return { title: sec.title, items };
+      })
+      .filter((sec) => sec.items.length > 0);
+  }, [classicSections, searchTerm]);
+
+  const filteredVouchersByType = useMemo<[string, number][]>(() => {
+    const entries = Object.entries(stats?.vouchersByType || {}) as [string, number][];
+    const q = searchTerm.trim().toLowerCase();
+    if (!q) return entries;
+    return entries.filter(([type]) => type.toLowerCase().includes(q));
+  }, [searchTerm, stats?.vouchersByType]);
+
+  const totalMastersCount =
+    counts.groups +
+    counts.ledgers +
+    counts.vTypes +
+    counts.items +
+    counts.godowns +
+    counts.units +
+    counts.employees;
+
+  const buildStatsPrintHtml = () => {
+    return buildReportPrintHtml({
+      title: t('statWb.title'),
+      subtitle: t('statWb.subtitle'),
+      settings,
+      company,
+      summaryCards: [
+        { label: t('statWb.totalMasters'), value: formatNumber(totalMastersCount) },
+        { label: t('statWb.totalVouchers'), value: formatNumber(counts.vouchers) },
+      ],
+      sections: [
+        {
+          columns: [
+            { label: t('statWb.metricLabel'), align: 'left' },
+            { label: t('statWb.countLabel'), align: 'right' },
+          ],
+          rows: filteredSections.flatMap((sec) =>
+            sec.items.map((item) => ({
+              cells: [`${sec.title} — ${item.label}`, formatNumber(item.value)],
+            }))
+          ),
+          emptyMessage: t('common.noData'),
+        },
+        {
+          heading: t('statWb.vouchersCount'),
+          columns: [
+            { label: t('statWb.voucherTypes'), align: 'left' },
+            { label: t('statWb.countLabel'), align: 'right' },
+          ],
+          rows: [
+            ...filteredVouchersByType.map(([type, count]) => ({
+              cells: [type, formatNumber(count)],
+            })),
+            {
+              isTotal: true,
+              cells: [t('common.total'), formatNumber(counts.vouchers)],
+            },
+          ],
+          emptyMessage: t('statWb.noVouchers'),
+        },
+      ],
+    });
+  };
+
+  const handlePrint = () => {
+    executePrint(buildStatsPrintHtml());
+  };
+
+  const handleDownloadPDF = () => {
+    printToPDF({
+      title: t('statWb.title'),
+      subtitle: t('statWb.subtitle'),
+      fileName: 'System_Statistics_Summary',
+      htmlContent: buildStatsPrintHtml(),
+      settings,
+      company,
+    });
+  };
+
+  const handleDownloadExcel = () => {
+    const rows = [
+      ...filteredSections.flatMap((sec) =>
+        sec.items.map((item) => ({
+          section: sec.title,
+          metric: item.label,
+          count: item.value,
+        }))
+      ),
+      ...filteredVouchersByType.map(([type, count]) => ({
+        section: t('statWb.vouchersCount'),
+        metric: type,
+        count,
+      })),
+    ];
+
+    exportStructuredExcel({
+      fileName: 'System_Statistics_Summary',
+      sheetName: 'Statistics',
+      title: t('statWb.title'),
+      subtitle: t('statWb.subtitle'),
+      headers: [t('statWb.metricLabel'), t('statWb.voucherTypes'), t('statWb.countLabel')],
+      rows,
+      settings,
+      company,
+    });
+  };
+
+  const handleEmailReport = () => {
+    shareReportViaEmail({
+      title: t('statWb.title'),
+      subtitle: t('statWb.subtitle'),
+      settings,
+      company,
+      summaryLines: [
+        `${t('statWb.totalMasters')}: ${formatNumber(totalMastersCount)}`,
+        `${t('statWb.totalVouchers')}: ${formatNumber(counts.vouchers)}`,
+        ...filteredSections.flatMap((sec) =>
+          sec.items.map((item) => `${sec.title} - ${item.label}: ${formatNumber(item.value)}`)
+        ),
+      ],
+    });
+  };
+
+  if (isWorkbenchMode) {
+    return (
+      <StatisticsWorkbench
+        loading={loading}
+        sections={filteredSections}
+        vouchersByType={filteredVouchersByType}
+        totalVouchersCount={counts.vouchers}
+        totalMastersCount={totalMastersCount}
+        searchTerm={searchTerm}
+        onSearchTermChange={setSearchTerm}
+        stripeView={stripeView}
+        onToggleStripeView={() => setStripeView((p) => !p)}
+        onRefresh={fetchStats}
+        onResetFilters={() => setSearchTerm('')}
+        onPrint={handlePrint}
+        onDownloadPDF={handleDownloadPDF}
+        onDownloadExcel={handleDownloadExcel}
+        onEmailReport={handleEmailReport}
+      />
+    );
+  }
 
   if (loading) {
     return <SkeletonLoader type="cards" />;
   }
-
-  const sections = [
-    {
-      title: 'Accounts Masters',
-      icon: Book,
-      items: [
-        { label: 'Ledger Groups', value: stats.counts.groups },
-        { label: 'Ledgers', value: stats.counts.ledgers },
-        { label: 'Voucher Types', value: stats.counts.vTypes }
-      ]
-    },
-    {
-      title: 'Inventory Masters',
-      icon: Package,
-      items: [
-        { label: 'Stock Items', value: stats.counts.items },
-        { label: 'Godowns', value: stats.counts.godowns },
-        { label: 'Units', value: stats.counts.units }
-      ]
-    },
-    {
-      title: 'Transactions',
-      icon: FileText,
-      items: [
-        { label: 'Total Vouchers', value: stats.counts.vouchers },
-        { label: 'Accounting Entries', value: stats.counts.vEntries },
-        { label: 'Inventory Entries', value: stats.counts.invEntries }
-      ]
-    },
-    {
-      title: 'Others',
-      icon: Users,
-      items: [
-        { label: 'Employees', value: stats.counts.employees }
-      ]
-    }
-  ];
 
   return (
     <div className="h-full flex flex-col overflow-hidden pt-4 bg-background">
       <div className="flex-1 overflow-y-auto p-4 lg:p-6">
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-8">
           <div className="space-y-6">
-            {sections.map((section, idx) => (
+            {classicSections.map((section, idx) => (
               <div key={idx} className="bg-background rounded-xl border border-border overflow-hidden shadow-sm">
                 <div className="px-6 py-4 border-b border-border bg-background flex items-center gap-2 sticky top-0 z-10 shadow-sm">
                   <section.icon className="w-5 h-5 text-primary" />
-                  <h3 className="font-semibold text-foreground uppercase tracking-widest text-[10px]">{section.title}</h3>
+                  <h3 className="font-semibold text-foreground uppercase tracking-widest text-[10px]">
+                    {section.title}
+                  </h3>
                 </div>
                 <div className="divide-y divide-border">
                   {section.items.map((item, iidx) => (
-                    <div key={iidx} className="px-6 py-3 flex justify-between items-center hover:bg-foreground/5 transition-colors">
+                    <div
+                      key={iidx}
+                      className="px-6 py-3 flex justify-between items-center hover:bg-foreground/5 transition-colors"
+                    >
                       <span className="text-foreground/70">{item.label}</span>
                       <span className="font-bold text-foreground">{item.value}</span>
                     </div>
@@ -143,20 +335,27 @@ export function Statistics() {
           <div className="bg-background rounded-xl border border-border overflow-hidden shadow-sm h-fit">
             <div className="px-6 py-4 border-b border-border bg-background flex items-center gap-2 sticky top-0 z-10 shadow-sm">
               <BarChart2 className="w-5 h-5 text-primary" />
-              <h3 className="font-semibold text-foreground uppercase tracking-widest text-[10px]">Vouchers Count</h3>
+              <h3 className="font-semibold text-foreground uppercase tracking-widest text-[10px]">
+                {t('statWb.vouchersCount')}
+              </h3>
             </div>
             <div className="divide-y divide-border">
-              {Object.keys(stats.vouchersByType).length > 0 ? Object.entries(stats.vouchersByType).map(([type, count]) => (
-                <div key={type} className="px-6 py-3 flex justify-between items-center hover:bg-foreground/5 transition-colors">
-                  <span className="text-foreground/70">{type}</span>
-                  <span className="font-bold text-foreground">{count as number}</span>
-                </div>
-              )) : (
-                <div className="px-6 py-8 text-center text-gray-500">No vouchers recorded</div>
+              {Object.keys(stats?.vouchersByType || {}).length > 0 ? (
+                Object.entries(stats.vouchersByType).map(([type, count]) => (
+                  <div
+                    key={type}
+                    className="px-6 py-3 flex justify-between items-center hover:bg-foreground/5 transition-colors"
+                  >
+                    <span className="text-foreground/70">{type}</span>
+                    <span className="font-bold text-foreground">{count as number}</span>
+                  </div>
+                ))
+              ) : (
+                <div className="px-6 py-8 text-center text-muted-foreground">{t('statWb.noVouchers')}</div>
               )}
               <div className="px-6 py-4 bg-background flex justify-between items-center font-bold sticky bottom-0 z-10 border-t border-border shadow-[0_-1px_2px_rgba(0,0,0,0.05)]">
-                <span className="uppercase tracking-widest text-[10px] font-mono">Total</span>
-                <span className="text-primary text-xl font-black">{stats.counts.vouchers}</span>
+                <span className="uppercase tracking-widest text-[10px] font-mono">{t('common.total')}</span>
+                <span className="text-primary text-xl font-black">{counts.vouchers}</span>
               </div>
             </div>
           </div>

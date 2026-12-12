@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Save, Loader2, Package } from 'lucide-react';
 import { erpService } from '../services/erpService';
 import { useAuth } from '../contexts/AuthContext';
 import { useNotification } from '../contexts/NotificationContext';
+import { useCacheSync } from '../hooks/useCacheSync';
 import { EnterpriseModal } from './ui/EnterpriseModal';
 
 interface QuickItemModalProps {
@@ -11,16 +12,46 @@ interface QuickItemModalProps {
   onSuccess: (item: any) => void;
 }
 
+interface CategoryOption {
+  id?: string;
+  name: string;
+}
+
+function buildCategoryOptions(stockCats: any[] = [], items: any[] = []): CategoryOption[] {
+  const byName = new Map<string, CategoryOption>();
+  for (const sc of stockCats) {
+    const rawName = String(sc?.name || '').trim();
+    if (!rawName) continue;
+    const key = rawName.toLowerCase();
+    if (!byName.has(key)) {
+      byName.set(key, { id: sc.id, name: rawName });
+    }
+  }
+  for (const it of items) {
+    const rawName = String(it?.category || '').trim();
+    if (!rawName) continue;
+    const key = rawName.toLowerCase();
+    if (!byName.has(key)) {
+      byName.set(key, { id: it.category_id || undefined, name: rawName });
+    }
+  }
+  if (!byName.has('general items')) {
+    byName.set('general items', { name: 'General Items' });
+  }
+  return Array.from(byName.values()).sort((a, b) => a.name.localeCompare(b.name));
+}
+
 export function QuickItemModal({ isOpen, onClose, onSuccess }: QuickItemModalProps) {
   const { user } = useAuth();
   const { showNotification } = useNotification();
   const [loading, setLoading] = useState(false);
   const [units, setUnits] = useState<any[]>([]);
-  const [categories, setCategories] = useState<string[]>([]);
+  const [categoryOptions, setCategoryOptions] = useState<CategoryOption[]>([{ name: 'General Items' }]);
   const [showNewCategory, setShowNewCategory] = useState(false);
   const [formData, setFormData] = useState({
     name: '',
     category: 'General Items',
+    category_id: '',
     unit_id: '',
     opening_qty: 0,
     opening_rate: 0,
@@ -31,23 +62,47 @@ export function QuickItemModal({ isOpen, onClose, onSuccess }: QuickItemModalPro
     if (isOpen) {
       fetchData();
     }
-  }, [isOpen]);
+  }, [isOpen, user?.companyId]);
+
+  const syncFromCache = useCallback(() => {
+    if (!user?.companyId) return;
+    const uSnap = erpService.getCachedCollectionSnapshot('units', user.companyId);
+    const scSnap = erpService.getCachedCollectionSnapshot('stock_categories', user.companyId);
+    const iSnap = erpService.getCachedCollectionSnapshot('items', user.companyId);
+
+    if (uSnap && uSnap.length > 0) {
+      setUnits(uSnap);
+      setFormData(prev => {
+        if (prev.unit_id && uSnap.some((u: any) => u.id === prev.unit_id)) return prev;
+        const pcs = uSnap.find((u: any) => (u.name || '').toLowerCase() === 'pcs');
+        return { ...prev, unit_id: pcs?.id || uSnap[0]?.id || '' };
+      });
+    }
+    if (scSnap || iSnap) {
+      setCategoryOptions(buildCategoryOptions(scSnap || [], iSnap || []));
+    }
+  }, [user?.companyId]);
+
+  useCacheSync(user?.companyId, ['units', 'stock_categories', 'items'], syncFromCache);
 
   async function fetchData() {
     if (!user?.companyId) return;
     try {
-      const uData = await erpService.getUnits(user.companyId);
-      if (uData) {
+      const [uData, scData, iData] = await Promise.all([
+        erpService.getUnits(user.companyId),
+        erpService.getStockCategories(user.companyId),
+        erpService.getItems(user.companyId)
+      ]);
+      if (uData && uData.length > 0) {
         setUnits(uData);
-        const pcs = uData.find((u: any) => u.name.toLowerCase() === 'pcs');
-        setFormData(prev => ({ ...prev, unit_id: pcs?.id || uData[0].id }));
+        const pcs = uData.find((u: any) => (u.name || '').toLowerCase() === 'pcs');
+        setFormData(prev => ({
+          ...prev,
+          unit_id: prev.unit_id && uData.some((u: any) => u.id === prev.unit_id) ? prev.unit_id : (pcs?.id || uData[0]?.id || '')
+        }));
       }
 
-      const iData = await erpService.getItems(user.companyId);
-      if (iData) {
-        const cats = Array.from(new Set(iData.map((i: any) => i.category).filter(Boolean)));
-        setCategories(cats as string[]);
-      }
+      setCategoryOptions(buildCategoryOptions(scData || [], iData || []));
     } catch (err) {
       console.error('Error fetching quick item data:', err);
     }
@@ -55,28 +110,62 @@ export function QuickItemModal({ isOpen, onClose, onSuccess }: QuickItemModalPro
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.name || !formData.unit_id) return;
+    if (!formData.name || !formData.unit_id || !user?.companyId) return;
 
     setLoading(true);
     try {
       const selectedUnit = units.find(u => u.id === formData.unit_id);
-      const payload = {
+      let resolvedCategory = formData.category || 'General Items';
+      let resolvedCategoryId = formData.category_id || '';
+
+      if (showNewCategory) {
+        const trimmedName = formData.newCategoryName.trim();
+        if (!trimmedName) {
+          setLoading(false);
+          return;
+        }
+        const existingCat = categoryOptions.find(
+          c => c.name.toLowerCase() === trimmedName.toLowerCase() && Boolean(c.id)
+        );
+        if (existingCat && existingCat.id) {
+          resolvedCategory = existingCat.name;
+          resolvedCategoryId = existingCat.id;
+        } else {
+          const createdCat = await erpService.createStockCategory(user.companyId, { name: trimmedName });
+          resolvedCategory = createdCat?.name || trimmedName;
+          resolvedCategoryId = createdCat?.id || '';
+          setCategoryOptions(prev => buildCategoryOptions([...prev, { id: resolvedCategoryId, name: resolvedCategory }], []));
+        }
+      } else {
+        const matchedCat = categoryOptions.find(
+          c => c.name.toLowerCase() === resolvedCategory.toLowerCase()
+        );
+        if (matchedCat) {
+          resolvedCategory = matchedCat.name;
+          resolvedCategoryId = matchedCat.id || '';
+        }
+      }
+
+      const payload: any = {
         name: formData.name,
-        category: showNewCategory ? formData.newCategoryName : formData.category,
+        category: resolvedCategory,
+        ...(resolvedCategoryId ? { category_id: resolvedCategoryId } : {}),
         unit_id: formData.unit_id,
         unit_name: selectedUnit?.name || 'pcs',
         opening_qty: formData.opening_qty,
         opening_rate: formData.opening_rate
       };
 
-      const newItem = await erpService.createItem(user!.companyId, payload);
+      const newItem = await erpService.createItem(user.companyId, payload);
       onSuccess(newItem);
       showNotification('Item created successfully!', 'success');
       onClose();
+      const pcs = units.find((u: any) => (u.name || '').toLowerCase() === 'pcs');
       setFormData({
         name: '',
         category: 'General Items',
-        unit_id: units[0]?.id || '',
+        category_id: '',
+        unit_id: pcs?.id || units[0]?.id || '',
         opening_qty: 0,
         opening_rate: 0,
         newCategoryName: ''
@@ -141,11 +230,20 @@ export function QuickItemModal({ isOpen, onClose, onSuccess }: QuickItemModalPro
             ) : (
               <select
                 value={formData.category}
-                onChange={e => setFormData({ ...formData, category: e.target.value })}
+                onChange={e => {
+                  const selectedName = e.target.value;
+                  const matched = categoryOptions.find(c => c.name === selectedName);
+                  setFormData({
+                    ...formData,
+                    category: selectedName,
+                    category_id: matched?.id || ''
+                  });
+                }}
                 className="w-full bg-background border border-border rounded-lg text-foreground px-3.5 py-2.5 text-sm outline-none focus:border-primary transition-colors"
               >
-                {categories.map(c => <option key={c} value={c}>{c}</option>)}
-                {!categories.includes('General Items') && <option value="General Items">General Items</option>}
+                {categoryOptions.map(c => (
+                  <option key={c.id || c.name} value={c.name}>{c.name}</option>
+                ))}
               </select>
             )}
           </div>

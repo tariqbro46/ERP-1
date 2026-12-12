@@ -357,6 +357,8 @@ export interface OrderItem {
   isDoubleSided?: boolean;
   machineId?: string;
   machineName?: string;
+  finishedItemId?: string;
+  finishedItemName?: string;
 }
 
 export interface PrintingOrder {
@@ -376,11 +378,15 @@ export interface PrintingOrder {
   isDoubleSided?: boolean;
   machineId?: string;
   machineName?: string;
+  finishedItemId?: string;
+  finishedItemName?: string;
   
   deliveryDate: string;
   deliveryTime?: string;
   deliveryLocation: string;
   receivedBy?: string;
+  orderNumber?: string;
+  shift?: string;
   totalAmount: number;
   status: OrderStatus;
   notes?: string;
@@ -416,13 +422,18 @@ export interface CompanySettings {
   ledgerConfig?: ReportConfig;
 }
 
+export type MachineStatus = 'Idle' | 'Busy' | 'Maintenance';
+
 export interface PrintingMachine {
   id: string;
   companyId: string;
   name: string;
   type: 'Analog' | 'Digital' | 'Both';
-  status: 'Idle' | 'Busy' | 'Maintenance';
+  status: MachineStatus;
   location?: string; // room/godown/factory
+  capacityPerHour?: number;
+  capacityUnit?: string;
+  shift?: string;
   inChargeId?: string;
   inChargeName?: string;
   operatorId?: string;
@@ -542,6 +553,7 @@ export interface TaxRate {
   description?: string;
   isActive: boolean;
   createdAt: any;
+  updatedAt?: any;
 }
 
 export interface Lead {
@@ -552,6 +564,10 @@ export interface Lead {
   phone?: string;
   source?: string;
   status: 'New' | 'Qualified' | 'Proposal' | 'Negotiation' | 'Won' | 'Lost';
+  estimatedValue?: number;
+  convertedLedgerId?: string;
+  convertedLedgerName?: string;
+  convertedOrderId?: string;
   assignedTo?: string;
   assignedToName?: string;
   notes?: string;
@@ -590,6 +606,7 @@ export interface PurchaseOrder {
   status: 'Pending' | 'Ordered' | 'Partial' | 'Received' | 'Cancelled';
   notes?: string;
   expectedDeliveryDate?: string;
+  linkedVoucherId?: string;
   createdAt: any;
   updatedAt: any;
 }
@@ -598,20 +615,31 @@ export interface Batch {
   id: string;
   batch_no: string;
   item_id: string;
+  item_name?: string;
+  godown_id?: string;
+  godown_name?: string;
+  notes?: string;
   companyId: string;
   expiry_date?: string;
   mfg_date?: string;
   current_qty: number;
   createdAt: any;
+  updatedAt?: any;
 }
 
 export interface SerialNumber {
   id: string;
+  serial_no?: string;
   item_id: string;
+  item_name?: string;
+  godown_id?: string;
+  godown_name?: string;
+  notes?: string;
   companyId: string;
   status: 'Available' | 'Sold' | 'Damaged' | 'Returned';
   soldVoucherId?: string;
   createdAt: any;
+  updatedAt?: any;
 }
 
 export interface ReportSectionConfig {
@@ -714,4 +742,20 @@ export interface SystemAuditLog {
     mitigationTaken: string;
   };
   metadata?: Record<string, any>;
+}
+
+export type AIByokProvider = 'gemini' | 'openai_compatible';
+
+export interface AIByokConfig {
+  provider: AIByokProvider;
+  apiKey: string;
+  model: string;
+  baseUrl?: string;
+}
+
+export interface AIByokTestResult {
+  ok: boolean;
+  latencyMs: number;
+  model: string;
+  message: string;
 }

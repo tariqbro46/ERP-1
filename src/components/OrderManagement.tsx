@@ -1,73 +1,102 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { erpService } from '../services/erpService';
 import { useAuth } from '../contexts/AuthContext';
 import { useNotification } from '../contexts/NotificationContext';
 import { useLanguage } from '../contexts/LanguageContext';
+import { useSettings } from '../contexts/SettingsContext';
 import { 
-  ClipboardList, 
   Plus, 
   Search, 
-  Filter, 
   Clock, 
-  CheckCircle2, 
   Truck, 
   Printer, 
-  MoreVertical,
   Edit2,
   Trash2,
-  AlertCircle,
   Cpu,
-  ChevronRight,
-  ChevronDown,
   LayoutGrid,
   List,
-  ExternalLink
+  AlertTriangle,
+  Loader2
 } from 'lucide-react';
-import { PrintingOrder, PrintingMachine, OrderStatus, PrintType, Ledger, Item } from '../types';
+import { PrintingOrder, PrintingMachine, OrderStatus } from '../types';
 import { format } from 'date-fns';
-import { motion, AnimatePresence } from 'motion/react';
-import { cn } from '../lib/utils';
-import { SearchableSelect } from './SearchableSelect';
+import { cn, formatNumber } from '../lib/utils';
 import { SkeletonLoader } from './SkeletonLoader';
+import { EnterpriseModal } from './ui/EnterpriseModal';
+import { buildReportPrintHtml, executePrint } from '../utils/printUtils';
+import { printToPDF } from '../utils/pdfExportService';
+import { exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
+import { ProductionOrdersWorkbench } from './production/ProductionOrdersWorkbench';
+import {
+  DEFAULT_PRODUCTION_ORDERS_CONFIG,
+  ProductionOrdersConfigModal,
+  ProductionOrdersUiConfig,
+} from './production/ProductionOrdersConfigModal';
 
 export function OrderManagement() {
-  const { user } = useAuth();
+  const { user, company } = useAuth();
   const { t } = useLanguage();
+  const settings = useSettings();
   const navigate = useNavigate();
   const { showNotification } = useNotification();
+  const isWorkbenchMode = settings.productionOrdersPageUiStyle === 'workbench';
+
   const [orders, setOrders] = useState<PrintingOrder[]>([]);
   const [machines, setMachines] = useState<PrintingMachine[]>([]);
-  const [ledgers, setLedgers] = useState<Ledger[]>([]);
-  const [items, setItems] = useState<Item[]>([]);
-  const [uniqueDesigns, setUniqueDesigns] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
+  const [typeFilter, setTypeFilter] = useState<'All' | 'Production' | 'Sales'>('All');
   const [statusFilter, setStatusFilter] = useState<OrderStatus | 'All'>('All');
+  const [machineFilter, setMachineFilter] = useState<string>('All');
   const [viewMode, setViewMode] = useState<'list' | 'grid'>('list');
   const [converting, setConverting] = useState<string | null>(null);
+  const [isConfigOpen, setIsConfigOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<PrintingOrder | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const confirmDeleteBtnRef = useRef<HTMLButtonElement>(null);
+
+  const configStorageKey = `prod_orders_wb_cfg_${user?.companyId || 'default'}`;
+  const [uiConfig, setUiConfig] = useState<ProductionOrdersUiConfig>(() => {
+    try {
+      const saved = localStorage.getItem(`prod_orders_wb_cfg_${user?.companyId || 'default'}`);
+      return saved ? { ...DEFAULT_PRODUCTION_ORDERS_CONFIG, ...JSON.parse(saved) } : DEFAULT_PRODUCTION_ORDERS_CONFIG;
+    } catch {
+      return DEFAULT_PRODUCTION_ORDERS_CONFIG;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(configStorageKey);
+      if (saved) {
+        setUiConfig({ ...DEFAULT_PRODUCTION_ORDERS_CONFIG, ...JSON.parse(saved) });
+      }
+    } catch {}
+  }, [configStorageKey]);
+
+  const handleSaveConfig = (nextConfig: ProductionOrdersUiConfig) => {
+    setUiConfig(nextConfig);
+    try {
+      localStorage.setItem(configStorageKey, JSON.stringify(nextConfig));
+    } catch {}
+  };
   
   useEffect(() => {
     if (user?.companyId) {
-      fetchData();
+      fetchData(false);
     }
   }, [user?.companyId]);
 
-  async function fetchData() {
+  async function fetchData(forceRefresh = false) {
     setLoading(true);
     try {
-      const [ordersData, machinesData, ledgersData, itemsData, designsData] = await Promise.all([
-        erpService.getOrders(user!.companyId),
-        erpService.getMachines(user!.companyId),
-        erpService.getLedgers(user!.companyId),
-        erpService.getItems(user!.companyId),
-        erpService.getUniquePrintDesigns(user!.companyId)
+      const [ordersData, machinesData] = await Promise.all([
+        erpService.getOrders(user!.companyId, forceRefresh),
+        erpService.getMachines(user!.companyId, forceRefresh)
       ]);
       setOrders(ordersData);
       setMachines(machinesData);
-      setLedgers(ledgersData);
-      setItems(itemsData);
-      setUniqueDesigns(designsData);
     } catch (err) {
       console.error('Error fetching data:', err);
     } finally {
@@ -108,57 +137,145 @@ export function OrderManagement() {
     });
   };
 
-  const handleDelete = async (id: string) => {
-    if (!window.confirm('Are you sure you want to delete this order?')) return;
+  const handleDelete = (id: string) => {
+    const target = orders.find((o) => o.id === id) || null;
+    if (target) {
+      setDeleteTarget(target);
+    }
+  };
+
+  useEffect(() => {
+    if (!deleteTarget) return;
+    const rafId = requestAnimationFrame(() => {
+      confirmDeleteBtnRef.current?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [deleteTarget]);
+
+  const confirmDelete = async () => {
+    if (!deleteTarget || deleting) return;
+    setDeleting(true);
     try {
-      await erpService.deleteOrder(id);
-      showNotification('Order deleted');
+      const targetId = deleteTarget.id;
+      await erpService.deleteOrder(targetId, user?.companyId);
+      setOrders((prev) => prev.filter((o) => o.id !== targetId));
+      setDeleteTarget(null);
+      showNotification(t('prodWb.orderDeleted'));
+      fetchData(false);
+    } catch (err) {
+      console.error('Error deleting order:', err);
+      showNotification(t('prodWb.orderDeleteFailed'), 'error');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const handleAssignMachine = async (order: PrintingOrder, nextMachineId: string) => {
+    if (!user?.companyId) return;
+    try {
+      const prevMachineId = order.items?.find((i) => i.machineId)?.machineId || order.machineId || '';
+      if (prevMachineId === nextMachineId) return;
+
+      const selectedMachine = machines.find((m) => m.id === nextMachineId);
+      const nextMachineName = selectedMachine?.name || '';
+      const updates: Partial<PrintingOrder> = {};
+
+      if (order.items && order.items.length > 0) {
+        updates.items = order.items.map((it, idx) =>
+          idx === 0 || (prevMachineId && it.machineId === prevMachineId)
+            ? { ...it, machineId: nextMachineId, machineName: nextMachineName }
+            : it
+        );
+      } else {
+        updates.machineId = nextMachineId;
+        updates.machineName = nextMachineName;
+      }
+
+      if (order.status === 'Printing') {
+        if (prevMachineId) {
+          await erpService.updateMachine(
+            prevMachineId,
+            { status: 'Idle', currentOrderId: '', currentOrderName: '' },
+            user.companyId
+          );
+        }
+        if (nextMachineId) {
+          const firstItem = order.items?.[0];
+          await erpService.updateMachine(
+            nextMachineId,
+            {
+              status: 'Busy',
+              currentOrderId: order.id,
+              currentOrderName: `${order.clientName} - ${firstItem?.itemName || order.itemName || ''}`,
+            },
+            user.companyId
+          );
+        }
+      }
+
+      await erpService.updateOrder(order.id, updates, user.companyId);
+      showNotification(t('prodWb.machineAssignedSuccess'));
       fetchData();
     } catch (err) {
-      showNotification('Failed to delete order', 'error');
+      console.error('Error assigning machine:', err);
+      showNotification(t('prodWb.machineAssignedError'), 'error');
     }
   };
 
   const handleStatusChange = async (order: PrintingOrder, newStatus: OrderStatus) => {
     try {
       const updates: Partial<PrintingOrder> = { status: newStatus };
-      
-      // For multi-item orders, we might need a more complex machine assignment logic
-      // For now, if it's a single item or we just assign to the first one
       const firstItem = order.items?.[0];
-      
-      if (newStatus === 'Printing' && (!firstItem?.machineId) && machines.length > 0) {
-        const idleMachine = machines.find(m => m.status === 'Idle');
-        if (idleMachine) {
-          if (order.items && order.items.length > 0) {
-            const newItems = [...order.items];
-            newItems[0] = { ...newItems[0], machineId: idleMachine.id, machineName: idleMachine.name };
-            updates.items = newItems;
-          } else {
-            updates.machineId = idleMachine.id;
-            updates.machineName = idleMachine.name;
-          }
+      const existingMachineId = order.items?.find(i => i.machineId)?.machineId || order.machineId || '';
 
-          await erpService.updateMachine(idleMachine.id, { 
-            status: 'Busy', 
+      if (newStatus === 'Printing') {
+        if (existingMachineId) {
+          await erpService.updateMachine(existingMachineId, {
+            status: 'Busy',
             currentOrderId: order.id,
-            currentOrderName: `${order.clientName} - ${firstItem?.itemName || order.itemName}`
-          });
+            currentOrderName: `${order.clientName} - ${firstItem?.itemName || order.itemName || ''}`
+          }, user?.companyId);
+        } else if (machines.length > 0) {
+          const idleMachine = machines.find(m => m.status === 'Idle');
+          if (idleMachine) {
+            if (order.items && order.items.length > 0) {
+              const newItems = [...order.items];
+              newItems[0] = { ...newItems[0], machineId: idleMachine.id, machineName: idleMachine.name };
+              updates.items = newItems;
+            } else {
+              updates.machineId = idleMachine.id;
+              updates.machineName = idleMachine.name;
+            }
+
+            await erpService.updateMachine(idleMachine.id, { 
+              status: 'Busy', 
+              currentOrderId: order.id,
+              currentOrderName: `${order.clientName} - ${firstItem?.itemName || order.itemName}`
+            }, user?.companyId);
+          }
         }
       }
       
       if (order.status === 'Printing' && newStatus !== 'Printing') {
-        const machineId = order.items?.[0]?.machineId || order.machineId;
+        const machineId = order.items?.find(i => i.machineId)?.machineId || order.machineId;
         if (machineId) {
           await erpService.updateMachine(machineId, { 
             status: 'Idle', 
             currentOrderId: '',
             currentOrderName: ''
-          });
+          }, user?.companyId);
+          if (order.items && order.items.length > 0) {
+            updates.items = order.items.map(it =>
+              it.machineId === machineId ? { ...it, machineId: '', machineName: '' } : it
+            );
+          } else {
+            updates.machineId = '';
+            updates.machineName = '';
+          }
         }
       }
 
-      await erpService.updateOrder(order.id, updates);
+      await erpService.updateOrder(order.id, updates, user?.companyId);
       showNotification(t('production.statusUpdateSuccess', { status: newStatus }));
       fetchData();
     } catch (err) {
@@ -166,19 +283,174 @@ export function OrderManagement() {
     }
   };
 
-  const filteredOrders = orders.filter(order => {
+  const filteredOrders = useMemo(() => {
     const searchStr = searchTerm.toLowerCase();
-    const matchesSearch = 
-      order.clientName.toLowerCase().includes(searchStr) ||
-      (order.items || []).some(item => 
-        item.itemName.toLowerCase().includes(searchStr) || 
-        (item.printDesign || '').toLowerCase().includes(searchStr)
-      ) ||
-      order.itemName?.toLowerCase().includes(searchStr) ||
-      (order.printDesign || '').toLowerCase().includes(searchStr);
-    const matchesStatus = statusFilter === 'All' || order.status === statusFilter;
-    return matchesSearch && matchesStatus;
-  });
+    return orders.filter(order => {
+      const assignedMachineId = order.items?.find(i => i.machineId)?.machineId || order.machineId || '';
+      const matchesSearch =
+        !searchStr ||
+        (order.clientName || '').toLowerCase().includes(searchStr) ||
+        (order.orderNumber || '').toLowerCase().includes(searchStr) ||
+        (order.items || []).some(item =>
+          (item.itemName || '').toLowerCase().includes(searchStr) ||
+          (item.printDesign || '').toLowerCase().includes(searchStr)
+        ) ||
+        (order.itemName || '').toLowerCase().includes(searchStr) ||
+        (order.printDesign || '').toLowerCase().includes(searchStr);
+      const matchesType = typeFilter === 'All' || (order.orderType || 'Production') === typeFilter;
+      const matchesStatus = statusFilter === 'All' || order.status === statusFilter;
+      const matchesMachine =
+        machineFilter === 'All'
+          ? true
+          : machineFilter === 'unassigned'
+          ? !assignedMachineId
+          : assignedMachineId === machineFilter;
+      return matchesSearch && matchesType && matchesStatus && matchesMachine;
+    });
+  }, [orders, searchTerm, typeFilter, statusFilter, machineFilter]);
+
+  const reportSubtitle = [
+    typeFilter !== 'All' ? `Type: ${typeFilter}` : 'All Types',
+    statusFilter !== 'All' ? `Status: ${statusFilter}` : 'All Statuses',
+    machineFilter !== 'All'
+      ? `Machine: ${machineFilter === 'unassigned' ? 'Unassigned' : machines.find(m => m.id === machineFilter)?.name || machineFilter}`
+      : null,
+  ].filter(Boolean).join(' | ');
+
+  const buildOrdersPrintHtml = () => {
+    const totalQty = filteredOrders.reduce((sum, o) => {
+      const items = o.items || [];
+      return sum + (items.length > 0 ? items.reduce((s, it) => s + (Number(it.quantity) || 0), 0) : Number(o.quantity || 0));
+    }, 0);
+    const totalVal = filteredOrders.reduce((sum, o) => {
+      const items = o.items || [];
+      const val = Number(o.totalAmount) || (items.length > 0 ? items.reduce((s, it) => s + (Number(it.quantity) || 0) * (Number(it.price) || 0), 0) : (Number(o.quantity) || 0) * (Number(o.price) || 0));
+      return sum + val;
+    }, 0);
+
+    return buildReportPrintHtml({
+      title: 'Production Orders Register',
+      subtitle: reportSubtitle,
+      settings,
+      company,
+      summaryCards: [
+        { label: 'Total Orders', value: String(filteredOrders.length) },
+        { label: 'Total Qty', value: `${Math.round(totalQty).toLocaleString()} Pcs` },
+        { label: 'Total Value', value: `৳ ${formatNumber(totalVal)}` },
+      ],
+      sections: [
+        {
+          columns: [
+            { label: '#', align: 'center', width: '5%' },
+            { label: 'Ref / Client', align: 'left', width: '24%' },
+            { label: 'Items / Design', align: 'left', width: '25%' },
+            { label: 'Machine', align: 'left', width: '14%' },
+            { label: 'Qty', align: 'right', width: '9%' },
+            { label: 'Value', align: 'right', width: '11%' },
+            { label: 'Status', align: 'center', width: '12%' },
+          ],
+          rows: filteredOrders.map((order, idx) => {
+            const items = order.items || [];
+            const qty = items.length > 0 ? items.reduce((s, it) => s + (Number(it.quantity) || 0), 0) : Number(order.quantity || 0);
+            const val = Number(order.totalAmount) || (items.length > 0 ? items.reduce((s, it) => s + (Number(it.quantity) || 0) * (Number(it.price) || 0), 0) : (Number(order.quantity) || 0) * (Number(order.price) || 0));
+            const machineName = items.find(i => i.machineName)?.machineName || order.machineName || 'Unassigned';
+            const itemSummary = items.length > 0
+              ? items.map(i => i.printDesign ? `${i.itemName} (${i.printDesign})` : i.itemName).join(', ')
+              : `${order.itemName || ''}${order.printDesign ? ` (${order.printDesign})` : ''}`;
+
+            return {
+              cells: [
+                String(idx + 1),
+                `${order.orderNumber ? `${order.orderNumber} - ` : ''}${order.clientName}`,
+                itemSummary || '—',
+                machineName,
+                Math.round(qty).toLocaleString(),
+                formatNumber(val),
+                order.status,
+              ],
+            };
+          }),
+        },
+      ],
+    });
+  };
+
+  const handlePrint = () => executePrint(buildOrdersPrintHtml());
+
+  const handleDownloadPDF = () => {
+    printToPDF({
+      title: 'Production Orders Register',
+      subtitle: reportSubtitle,
+      fileName: 'Production_Orders_Register',
+      htmlContent: buildOrdersPrintHtml(),
+      settings,
+      company,
+    });
+  };
+
+  const handleDownloadExcel = () => {
+    const headers = ['#', 'Order Ref', 'Type', 'Client Name', 'Items / Design', 'Machine', 'Shift', 'Quantity', 'Total Amount', 'Delivery Date', 'Status'];
+    const rows = filteredOrders.map((order, idx) => {
+      const items = order.items || [];
+      const qty = items.length > 0 ? items.reduce((s, it) => s + (Number(it.quantity) || 0), 0) : Number(order.quantity || 0);
+      const val = Number(order.totalAmount) || (items.length > 0 ? items.reduce((s, it) => s + (Number(it.quantity) || 0) * (Number(it.price) || 0), 0) : (Number(order.quantity) || 0) * (Number(order.price) || 0));
+      const machineName = items.find(i => i.machineName)?.machineName || order.machineName || 'Unassigned';
+      const itemSummary = items.length > 0
+        ? items.map(i => i.printDesign ? `${i.itemName} (${i.printDesign})` : i.itemName).join(', ')
+        : `${order.itemName || ''}${order.printDesign ? ` (${order.printDesign})` : ''}`;
+
+      return {
+        '#': idx + 1,
+        'Order Ref': order.orderNumber || '—',
+        'Type': order.orderType || 'Production',
+        'Client Name': order.clientName,
+        'Items / Design': itemSummary || '—',
+        'Machine': machineName,
+        'Shift': order.shift || '—',
+        'Quantity': Math.round(qty),
+        'Total Amount': Number(val.toFixed(2)),
+        'Delivery Date': order.deliveryDate || 'N/A',
+        'Status': order.status,
+      };
+    });
+
+    exportStructuredExcel({
+      fileName: 'Production_Orders_Register',
+      sheetName: 'Production Orders',
+      title: 'Production Orders Register',
+      subtitle: reportSubtitle,
+      headers,
+      rows,
+      settings,
+      company,
+    });
+  };
+
+  const handleEmailReport = () => {
+    shareReportViaEmail({
+      title: 'Production Orders Register',
+      subtitle: reportSubtitle,
+      settings,
+      company,
+      summaryLines: [
+        `Total Orders: ${filteredOrders.length}`,
+        '',
+        ...filteredOrders.slice(0, 15).map((order) => {
+          const items = order.items || [];
+          const qty = items.length > 0 ? items.reduce((s, it) => s + (Number(it.quantity) || 0), 0) : Number(order.quantity || 0);
+          return `- ${order.orderNumber ? `[${order.orderNumber}] ` : ''}${order.clientName}: ${Math.round(qty)} Pcs (${order.status})`;
+        }),
+        ...(filteredOrders.length > 15 ? [`... and ${filteredOrders.length - 15} more orders`] : []),
+      ],
+    });
+  };
+
+  const handleResetFilters = () => {
+    setSearchTerm('');
+    setTypeFilter('All');
+    setStatusFilter('All');
+    setMachineFilter('All');
+  };
 
   const getStatusColor = (status: OrderStatus) => {
     switch (status) {
@@ -190,6 +462,104 @@ export function OrderManagement() {
       default: return 'text-gray-500 bg-gray-500/10 border-gray-500/20';
     }
   };
+
+  const deleteConfirmModal = (
+    <EnterpriseModal
+      isOpen={Boolean(deleteTarget)}
+      onClose={() => {
+        if (!deleting) setDeleteTarget(null);
+      }}
+      title={t('prodWb.deleteOrderTitle')}
+      subtitle={t('common.cannotUndone')}
+      icon={<AlertTriangle className="w-4 h-4 text-rose-500" />}
+      size="md"
+      closeOnBackdropClick={!deleting}
+      closeOnEsc={!deleting}
+      footer={
+        <div className="flex justify-end gap-2.5 w-full">
+          <button
+            type="button"
+            disabled={deleting}
+            onClick={() => setDeleteTarget(null)}
+            className="px-4 py-2 rounded-lg border border-border bg-background hover:bg-muted text-xs font-semibold text-muted-foreground hover:text-foreground transition-colors disabled:opacity-50 cursor-pointer"
+          >
+            {t('common.cancel')}
+          </button>
+          <button
+            ref={confirmDeleteBtnRef}
+            type="button"
+            autoFocus
+            disabled={deleting}
+            onClick={confirmDelete}
+            className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-rose-600 text-white text-xs font-bold uppercase tracking-wider hover:bg-rose-700 transition-colors disabled:opacity-50 cursor-pointer shadow-xs"
+          >
+            {deleting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+            <span>{deleting ? t('prodWb.deleting') : t('common.confirmDelete')}</span>
+          </button>
+        </div>
+      }
+    >
+      <div className="space-y-3">
+        <p className="text-sm text-foreground leading-relaxed">
+          {t('prodWb.deleteOrderConfirm', {
+            name: deleteTarget?.clientName || deleteTarget?.orderNumber || '—',
+          })}
+        </p>
+        {deleteTarget?.orderNumber && (
+          <div className="px-3 py-2 rounded-lg bg-muted/60 border border-border text-xs font-mono text-muted-foreground">
+            {t('prodWb.orderRef')}: <span className="font-bold text-foreground">{deleteTarget.orderNumber}</span>
+          </div>
+        )}
+      </div>
+    </EnterpriseModal>
+  );
+
+  if (isWorkbenchMode) {
+    return (
+      <>
+        <ProductionOrdersWorkbench
+          orders={orders}
+          filteredOrders={filteredOrders}
+          machines={machines}
+          loading={loading}
+          searchTerm={searchTerm}
+          onSearchChange={setSearchTerm}
+          typeFilter={typeFilter}
+          onTypeFilterChange={setTypeFilter}
+          statusFilter={statusFilter}
+          onStatusFilterChange={setStatusFilter}
+          machineFilter={machineFilter}
+          onMachineFilterChange={setMachineFilter}
+          viewMode={viewMode}
+          onViewModeChange={setViewMode}
+          converting={converting}
+          uiConfig={uiConfig}
+          isModalOpen={isConfigOpen || Boolean(deleteTarget)}
+          onOpenConfig={() => setIsConfigOpen(true)}
+          onNewOrder={handleNewOrder}
+          onEditOrder={handleEditOrder}
+          onDeleteOrder={handleDelete}
+          onStatusChange={handleStatusChange}
+          onAssignMachine={handleAssignMachine}
+          onConvertToFinishGoods={handleConvertToFinishGoods}
+          onConvertToSalesVoucher={handleConvertToSalesVoucher}
+          onRefresh={() => fetchData(true)}
+          onResetFilters={handleResetFilters}
+          onPrint={handlePrint}
+          onDownloadPDF={handleDownloadPDF}
+          onDownloadExcel={handleDownloadExcel}
+          onEmailReport={handleEmailReport}
+        />
+        <ProductionOrdersConfigModal
+          isOpen={isConfigOpen}
+          onClose={() => setIsConfigOpen(false)}
+          config={uiConfig}
+          onSave={handleSaveConfig}
+        />
+        {deleteConfirmModal}
+      </>
+    );
+  }
 
   return (
     <div className="flex flex-col min-h-full bg-background transition-colors">
@@ -446,64 +816,120 @@ export function OrderManagement() {
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
-          {filteredOrders.map(order => (
-            <div key={order.id} className="bg-card border border-border rounded-xl p-5 space-y-4 hover:border-primary/40 transition-colors group relative shadow-[var(--shadow-surface)]">
-              <div className="flex justify-between items-start">
-                <div className={cn(
-                  "text-[9px] font-bold uppercase px-2 py-0.5 rounded border",
-                  getStatusColor(order.status)
-                )}>
-                  {order.status}
+          {filteredOrders.map(order => {
+            const orderItems = order.items || [];
+            const totalQty = orderItems.reduce((sum, item) => sum + (item.quantity || 0), 0) || order.quantity || 0;
+            const parsedDelivery = order.deliveryDate ? new Date(order.deliveryDate) : null;
+            const formattedDelivery = parsedDelivery && !isNaN(parsedDelivery.getTime()) ? format(parsedDelivery, 'dd MMM') : 'N/A';
+            const primaryPrintType = orderItems[0]?.printType || order.printType || 'Analog';
+            const primaryDoubleSided = orderItems[0]?.isDoubleSided ?? order.isDoubleSided;
+            const activeMachineName = orderItems.find(i => i.machineName)?.machineName || order.machineName;
+
+            return (
+              <div
+                key={order.id}
+                onClick={() => handleEditOrder(order)}
+                className="bg-card border border-border rounded-xl p-5 space-y-4 hover:border-primary/40 transition-colors group relative shadow-[var(--shadow-surface)] cursor-pointer"
+              >
+                <div className="flex justify-between items-start">
+                  <div className={cn(
+                    "text-[9px] font-bold uppercase px-2 py-0.5 rounded border",
+                    getStatusColor(order.status)
+                  )}>
+                    {order.status}
+                  </div>
+                  <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity" onClick={(e) => e.stopPropagation()}>
+                    <button onClick={() => handleEditOrder(order)} className="p-1.5 rounded hover:bg-muted text-muted-foreground hover:text-foreground cursor-pointer"><Edit2 className="w-3.5 h-3.5" /></button>
+                    <button onClick={() => handleDelete(order.id)} className="p-1.5 rounded hover:bg-rose-500/10 text-muted-foreground hover:text-rose-500 cursor-pointer"><Trash2 className="w-3.5 h-3.5" /></button>
+                  </div>
                 </div>
-                <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                  <button onClick={() => handleEditOrder(order)} className="p-1.5 rounded hover:bg-muted text-muted-foreground hover:text-foreground cursor-pointer"><Edit2 className="w-3.5 h-3.5" /></button>
-                  <button onClick={() => handleDelete(order.id)} className="p-1.5 rounded hover:bg-rose-500/10 text-muted-foreground hover:text-rose-500 cursor-pointer"><Trash2 className="w-3.5 h-3.5" /></button>
+                
+                <div className="space-y-1">
+                  <h3 className="text-sm font-bold text-foreground uppercase leading-tight truncate">{order.clientName}</h3>
+                  {orderItems.length > 0 ? (
+                    <div className="space-y-1">
+                      {orderItems.slice(0, 2).map((item, idx) => (
+                        <div key={idx} className="space-y-0.5">
+                          <p className="text-[10px] text-muted-foreground uppercase tracking-wider truncate">{item.itemName}</p>
+                          {item.printDesign && (
+                            <p className="text-[10px] text-primary uppercase font-bold italic truncate">Design: {item.printDesign}</p>
+                          )}
+                        </div>
+                      ))}
+                      {orderItems.length > 2 && (
+                        <p className="text-[9px] text-muted-foreground italic">+{orderItems.length - 2} more items</p>
+                      )}
+                    </div>
+                  ) : (
+                    <>
+                      <p className="text-[10px] text-muted-foreground uppercase tracking-wider truncate">{order.itemName}</p>
+                      {order.printDesign && (
+                        <p className="text-[10px] text-primary uppercase font-bold italic truncate">Design: {order.printDesign}</p>
+                      )}
+                    </>
+                  )}
                 </div>
-              </div>
-              
-              <div className="space-y-1">
-                <h3 className="text-sm font-bold text-foreground uppercase leading-tight">{order.clientName}</h3>
-                <p className="text-[10px] text-muted-foreground uppercase tracking-wider">{order.itemName}</p>
-                {order.printDesign && (
-                  <p className="text-[10px] text-primary uppercase font-bold italic">Design: {order.printDesign}</p>
+
+                <div className="grid grid-cols-2 gap-4 pt-2 border-t border-border">
+                  <div className="space-y-0.5">
+                    <p className="text-[9px] text-muted-foreground uppercase font-bold">{t('common.quantity')}</p>
+                    <p className="text-xs font-bold tabular-nums">{Math.round(totalQty).toLocaleString()} Pcs</p>
+                  </div>
+                  <div className="space-y-0.5">
+                    <p className="text-[9px] text-muted-foreground uppercase font-bold">{t('production.printType')}</p>
+                    <p className="text-xs font-bold">
+                      {order.orderType === 'Sales' ? 'N/A' : `${primaryPrintType} ${primaryDoubleSided ? '2S' : '1S'}`}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-2 pt-2">
+                  <div className="flex items-center gap-2 text-[10px] text-muted-foreground tabular-nums">
+                    <Clock className="w-3.5 h-3.5" />
+                    <span>DELIVERY: {formattedDelivery} @ {order.deliveryTime || '12:00'}</span>
+                  </div>
+                  <div className="flex items-center gap-2 text-[10px] text-muted-foreground">
+                    <Truck className="w-3.5 h-3.5" />
+                    <span className="truncate">{order.deliveryLocation || 'N/A'}</span>
+                  </div>
+                </div>
+
+                {order.status === 'Printing' && activeMachineName && (
+                  <div className="mt-4 p-2 rounded-lg bg-blue-500/5 border border-blue-500/20 flex items-center gap-2">
+                    <Printer className="w-3.5 h-3.5 text-blue-500" />
+                    <span className="text-[10px] font-bold text-blue-500 uppercase truncate">ON {activeMachineName}</span>
+                  </div>
                 )}
-              </div>
 
-              <div className="grid grid-cols-2 gap-4 pt-2 border-t border-border">
-                <div className="space-y-0.5">
-                  <p className="text-[9px] text-muted-foreground uppercase font-bold">{t('common.quantity')}</p>
-                  <p className="text-xs font-bold tabular-nums">{order.quantity} Pcs</p>
-                </div>
-                <div className="space-y-0.5">
-                  <p className="text-[9px] text-muted-foreground uppercase font-bold">{t('production.printType')}</p>
-                  <p className="text-xs font-bold">{order.printType}</p>
+                <div className="flex flex-wrap gap-1.5 pt-2" onClick={(e) => e.stopPropagation()}>
+                  {order.orderType === 'Production' && order.status === 'Completed' && !order.isConvertedToFinishGoods && (
+                    <button
+                      onClick={() => handleConvertToFinishGoods(order.id)}
+                      disabled={converting === order.id}
+                      className="text-[9px] font-bold uppercase px-2.5 py-1 bg-emerald-500 text-white rounded hover:bg-emerald-600 transition-colors disabled:opacity-50 shadow-sm whitespace-nowrap cursor-pointer"
+                    >
+                      {converting === order.id ? '...' : t('production.finishGoods')}
+                    </button>
+                  )}
+
+                  {(order.orderType === 'Sales' || (order.orderType === 'Production' && order.status === 'Completed')) && !order.isConvertedToSalesVoucher && (
+                    <button
+                      onClick={() => handleConvertToSalesVoucher(order)}
+                      className="text-[9px] font-bold uppercase px-2.5 py-1 bg-blue-500 text-white rounded hover:bg-blue-600 transition-colors shadow-sm whitespace-nowrap cursor-pointer"
+                    >
+                      {t('production.salesVoucher')}
+                    </button>
+                  )}
                 </div>
               </div>
-
-              <div className="space-y-2 pt-2">
-                <div className="flex items-center gap-2 text-[10px] text-muted-foreground tabular-nums">
-                  <Clock className="w-3.5 h-3.5" />
-                  <span>DELIVERY: {format(new Date(order.deliveryDate), 'dd MMM')} @ {order.deliveryTime || '12:00'}</span>
-                </div>
-                <div className="flex items-center gap-2 text-[10px] text-muted-foreground">
-                  <Truck className="w-3.5 h-3.5" />
-                  <span className="truncate">{order.deliveryLocation}</span>
-                </div>
-              </div>
-
-              {order.status === 'Printing' && order.machineName && (
-                <div className="mt-4 p-2 rounded-lg bg-blue-500/5 border border-blue-500/20 flex items-center gap-2">
-                  <Printer className="w-3.5 h-3.5 text-blue-500" />
-                  <span className="text-[10px] font-bold text-blue-500 uppercase">ON {order.machineName}</span>
-                </div>
-              )}
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
       {/* Order Modal removed as we use full page entry for multi-item support */}
       </div>
+      {deleteConfirmModal}
     </div>
   );
 }

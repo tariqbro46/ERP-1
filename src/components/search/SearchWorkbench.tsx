@@ -1,18 +1,26 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
+  ChevronDown,
   Database,
   DollarSign,
+  Download,
   Eye,
+  FileSpreadsheet,
   FileText,
   Filter,
   Hash,
   Info,
   Loader2,
+  Mail,
   Package,
   Pencil,
+  Printer,
   Receipt,
+  RotateCcw,
+  RotateCw,
   Search as SearchIcon,
+  SlidersHorizontal,
   Sparkles,
   Users,
   X,
@@ -20,6 +28,7 @@ import {
 } from 'lucide-react';
 import { cn, formatNumber, formatQuantity } from '../../lib/utils';
 import { useLanguage } from '../../contexts/LanguageContext';
+import { advanceToolbarFocus, containVoucherTab } from '../voucher/types';
 
 export interface SearchMatchBadge {
   label: string;
@@ -127,10 +136,15 @@ interface SearchWorkbenchProps {
   matchCounts: Record<string, number>;
   onTabSelect: (tab: 'all' | 'voucher' | 'ledger' | 'item' | 'employee') => void;
   onMatchFilterSelect: (filterId: string) => void;
+  onResetFilters: () => void;
   onExecuteSearch: (term: string) => void;
   onClear: () => void;
   onSelectResult: (result: SearchResultItem) => void;
   onEditVoucher: (voucherId: string) => void;
+  onPrint: () => void;
+  onDownloadPDF: () => void;
+  onExportExcel: () => void;
+  onEmailReport: () => void;
 }
 
 export const SearchWorkbench: React.FC<SearchWorkbenchProps> = ({
@@ -145,17 +159,95 @@ export const SearchWorkbench: React.FC<SearchWorkbenchProps> = ({
   matchCounts,
   onTabSelect,
   onMatchFilterSelect,
+  onResetFilters,
   onExecuteSearch,
   onClear,
   onSelectResult,
   onEditVoucher,
+  onPrint,
+  onDownloadPDF,
+  onExportExcel,
+  onEmailReport,
 }) => {
   const { t } = useLanguage();
+  const workbenchRef = useRef<HTMLDivElement>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const menuContainerRef = useRef<HTMLDivElement>(null);
   const desktopRowRefs = useRef<(HTMLTableRowElement | null)[]>([]);
   const mobileCardRefs = useRef<(HTMLDivElement | null)[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [hasNavigated, setHasNavigated] = useState(false);
+  const [openMenu, setOpenMenu] = useState<'export' | 'configure' | 'actions' | null>(null);
+  const [stripeView, setStripeView] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('wb_stripe_search') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [showMatchBadges, setShowMatchBadges] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('wb_search_show_badges');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const [showDates, setShowDates] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('wb_search_show_dates');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+
+  const handleToolbarEnter = useCallback((e: React.KeyboardEvent<HTMLElement>) => {
+    if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (typeof document !== 'undefined' && document.body.classList.contains('erp-modal-open')) {
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    advanceToolbarFocus(toolbarRef.current || workbenchRef.current, e.currentTarget as HTMLElement);
+  }, []);
+
+  const toggleStripeView = () => {
+    setStripeView((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('wb_stripe_search', String(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const toggleShowMatchBadges = () => {
+    setShowMatchBadges((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('wb_search_show_badges', String(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const toggleShowDates = () => {
+    setShowDates((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('wb_search_show_dates', String(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
 
   const entityCounts = {
     all: results.length,
@@ -180,12 +272,23 @@ export const SearchWorkbench: React.FC<SearchWorkbenchProps> = ({
   }, [selectedIndex, hasNavigated]);
 
   useEffect(() => {
+    if (!openMenu) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (menuContainerRef.current && !menuContainerRef.current.contains(e.target as Node)) {
+        setOpenMenu(null);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [openMenu]);
+
+  useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
       if (typeof document !== 'undefined' && document.body.classList.contains('erp-modal-open')) {
         return;
       }
       const target = e.target as HTMLElement | null;
-      if (target?.closest('[role="dialog"], [data-enterprise-modal="true"]')) {
+      if (target?.closest('[role="dialog"], [data-enterprise-modal="true"], [data-segmented-date="true"]')) {
         return;
       }
 
@@ -198,12 +301,18 @@ export const SearchWorkbench: React.FC<SearchWorkbenchProps> = ({
 
       if (e.key === '/' && !isEditable && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
+        setHasNavigated(false);
         inputRef.current?.focus();
         inputRef.current?.select();
         return;
       }
 
       if (e.key === 'Escape') {
+        if (openMenu) {
+          e.preventDefault();
+          setOpenMenu(null);
+          return;
+        }
         if (inputValue || lastSearchedQuery || results.length > 0 || selectedMatchFilter !== 'all') {
           e.preventDefault();
           onClear();
@@ -211,6 +320,7 @@ export const SearchWorkbench: React.FC<SearchWorkbenchProps> = ({
           setHasNavigated(false);
           inputRef.current?.focus();
         } else if (document.activeElement === inputRef.current) {
+          setHasNavigated(false);
           inputRef.current?.blur();
         }
         return;
@@ -232,7 +342,7 @@ export const SearchWorkbench: React.FC<SearchWorkbenchProps> = ({
         return;
       }
 
-      if (e.key === 'Enter' && !isEditable && tag !== 'BUTTON' && tag !== 'A') {
+      if (e.key === 'Enter' && !openMenu && !isEditable && tag !== 'BUTTON' && tag !== 'A') {
         const selected = filteredResults[selectedIndex];
         if (selected) {
           e.preventDefault();
@@ -249,6 +359,7 @@ export const SearchWorkbench: React.FC<SearchWorkbenchProps> = ({
     lastSearchedQuery,
     onClear,
     onSelectResult,
+    openMenu,
     results.length,
     selectedIndex,
     selectedMatchFilter,
@@ -301,207 +412,390 @@ export const SearchWorkbench: React.FC<SearchWorkbenchProps> = ({
 
   const renderTypeLabel = (type: SearchResultItem['type']) => t(`search.type.${type}`);
 
+  const hasActiveFilters = activeTab !== 'all' || selectedMatchFilter !== 'all';
+  const hasSearchState = Boolean(inputValue || lastSearchedQuery || results.length > 0 || hasActiveFilters);
+
   return (
-    <div className="min-h-full bg-background text-foreground flex flex-col">
-      {/* Compact Sticky Header: Single-Row Search Bar + Entity Tabs + Horizontal Match Chips */}
-      <div className="sticky top-0 z-20 bg-card/95 backdrop-blur-md border-b border-border px-3 py-2.5 sm:px-5 sm:py-3 space-y-2 shrink-0">
-        <div className="flex flex-col xl:flex-row xl:items-center gap-2.5">
-          {/* Compact Search Input Row */}
-          <div className="flex-1 min-w-0 flex items-center gap-1.5">
-            <div className="relative flex-1 min-w-0">
-              <SearchIcon className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                ref={inputRef}
-                type="text"
-                value={inputValue}
-                onChange={(e) => {
-                  setInputValue(e.target.value);
+    <div
+      ref={workbenchRef}
+      onKeyDown={(e) => containVoucherTab(e, workbenchRef.current)}
+      className="flex flex-col h-full bg-background text-foreground overflow-hidden"
+    >
+      {/* Permanent Single-Line Sticky Workbench Header */}
+      <div
+        ref={toolbarRef}
+        className="flex-none bg-card/95 backdrop-blur-md border-b border-border px-4 lg:px-5 py-2.5 z-30 shadow-xs"
+      >
+        <div className="flex flex-col lg:flex-row lg:items-center lg:flex-nowrap justify-between gap-2.5">
+          {/* Search Input + Compact Single-Line Select Filters */}
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 flex-1 min-w-0">
+            <div className="flex-1 min-w-[180px] flex items-center gap-1.5">
+              <div className="relative flex-1 min-w-0">
+                <SearchIcon className="w-3.5 h-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  ref={inputRef}
+                  type="text"
+                  value={inputValue}
+                  onFocus={() => setHasNavigated(false)}
+                  onChange={(e) => {
+                    setInputValue(e.target.value);
+                    setHasNavigated(false);
+                  }}
+                  onKeyDown={handleInputKeyDown}
+                  placeholder={t('search.placeholder')}
+                  autoFocus
+                  className="w-full h-8 bg-background border border-border rounded-lg pl-8 pr-7 text-xs text-foreground placeholder:text-muted-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/15 transition-all"
+                />
+                <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center">
+                  {inputValue ? (
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      onClick={() => {
+                        onClear();
+                        setSelectedIndex(0);
+                        setHasNavigated(false);
+                        inputRef.current?.focus();
+                      }}
+                      title={t('search.clear')}
+                      className="p-0.5 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  ) : (
+                    <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono font-semibold text-muted-foreground bg-muted border border-border rounded">
+                      /
+                    </kbd>
+                  )}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
                   setHasNavigated(false);
+                  onExecuteSearch(inputValue);
                 }}
-                onKeyDown={handleInputKeyDown}
-                placeholder={t('search.placeholder')}
-                autoFocus
-                className="w-full h-9 bg-background border border-border rounded-lg pl-9 pr-16 text-xs sm:text-sm font-medium text-foreground placeholder:text-muted-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/15 transition-colors"
-              />
-              <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
-                {inputValue ? (
+                disabled={loading}
+                className="h-8 px-3 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors shrink-0 cursor-pointer disabled:opacity-60 whitespace-nowrap"
+              >
+                {loading ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <SearchIcon className="w-3.5 h-3.5" />
+                )}
+                <span>{t('search.searchAction')}</span>
+              </button>
+            </div>
+
+            {/* Entity Filter Select */}
+            <div className="relative w-32 xl:w-36 shrink-0">
+              <Filter className="w-3.5 h-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <select
+                value={activeTab}
+                onChange={(e) =>
+                  onTabSelect(e.target.value as 'all' | 'voucher' | 'ledger' | 'item' | 'employee')
+                }
+                onKeyDown={(e) => handleToolbarEnter(e)}
+                aria-label={t('search.col.type')}
+                className="w-full h-8 bg-background border border-border rounded-lg pl-8 pr-5 text-xs text-foreground outline-none focus:border-primary appearance-none cursor-pointer truncate"
+              >
+                {(
+                  [
+                    { id: 'all', labelKey: 'search.all' },
+                    { id: 'voucher', labelKey: 'search.vouchers' },
+                    { id: 'ledger', labelKey: 'search.ledgers' },
+                    { id: 'item', labelKey: 'search.items' },
+                    { id: 'employee', labelKey: 'search.employees' },
+                  ] as const
+                ).map((tab) => (
+                  <option key={tab.id} value={tab.id}>
+                    {results.length > 0
+                      ? `${t(tab.labelKey)} (${entityCounts[tab.id]})`
+                      : t(tab.labelKey)}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Match Criteria Select */}
+            <div className="relative w-36 xl:w-44 shrink-0">
+              <Sparkles className="w-3.5 h-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <select
+                value={selectedMatchFilter}
+                onChange={(e) => onMatchFilterSelect(e.target.value)}
+                onKeyDown={(e) => handleToolbarEnter(e)}
+                aria-label={t('search.matchLabel')}
+                className="w-full h-8 bg-background border border-border rounded-lg pl-8 pr-5 text-xs text-foreground outline-none focus:border-primary appearance-none cursor-pointer truncate"
+              >
+                {MATCH_CRITERIA_OPTIONS.map((opt) => {
+                  const count = matchCounts[opt.id] || 0;
+                  if (results.length > 0 && opt.id !== 'all' && opt.id !== selectedMatchFilter && count === 0) {
+                    return null;
+                  }
+                  return (
+                    <option key={opt.id} value={opt.id}>
+                      {results.length > 0 ? `${t(opt.labelKey)} (${count})` : t(opt.labelKey)}
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+          </div>
+
+          {/* Grouped Controls: Export, Configure, Actions */}
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 shrink-0" ref={menuContainerRef}>
+            {/* Export Dropdown */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setOpenMenu((prev) => (prev === 'export' ? null : 'export'))}
+                disabled={filteredResults.length === 0}
+                className="h-8 px-2.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-600 hover:text-white hover:border-emerald-600 transition-colors text-[11px] font-semibold flex items-center gap-1 disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                aria-expanded={openMenu === 'export'}
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>{t('wb.exportMenu')}</span>
+                <ChevronDown className="w-3 h-3 opacity-75" />
+              </button>
+
+              {openMenu === 'export' && (
+                <div className="absolute right-0 mt-1.5 w-60 bg-card border border-border rounded-xl shadow-lg py-1.5 z-50">
                   <button
                     type="button"
                     onClick={() => {
+                      setOpenMenu(null);
+                      onPrint();
+                    }}
+                    className="w-full px-3 py-2 text-left text-xs text-foreground hover:bg-muted flex items-center gap-2.5 cursor-pointer transition-colors"
+                  >
+                    <Printer className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                    <span>{t('wb.print')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      onEmailReport();
+                    }}
+                    className="w-full px-3 py-2 text-left text-xs text-foreground hover:bg-muted flex items-center gap-2.5 cursor-pointer transition-colors"
+                  >
+                    <Mail className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                    <span>{t('wb.emailReport')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      onDownloadPDF();
+                    }}
+                    className="w-full px-3 py-2 text-left text-xs text-foreground hover:bg-muted flex items-center gap-2.5 cursor-pointer transition-colors"
+                  >
+                    <Download className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                    <span>{t('wb.printPdf')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      onExportExcel();
+                    }}
+                    className="w-full px-3 py-2 text-left text-xs text-foreground hover:bg-muted flex items-center gap-2.5 cursor-pointer transition-colors"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <span>{t('wb.exportExcel')}</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Configure Dropdown */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setOpenMenu((prev) => (prev === 'configure' ? null : 'configure'))}
+                className="h-8 px-2.5 rounded-lg border border-border bg-card text-foreground hover:bg-muted transition-colors text-[11px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                aria-expanded={openMenu === 'configure'}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5 text-muted-foreground" />
+                <span>{t('wb.configureMenu')}</span>
+                <ChevronDown className="w-3 h-3 text-muted-foreground" />
+              </button>
+
+              {openMenu === 'configure' && (
+                <div className="absolute right-0 mt-1.5 w-56 bg-card border border-border rounded-xl shadow-lg py-1.5 z-50">
+                  <button
+                    type="button"
+                    onClick={toggleStripeView}
+                    className="w-full px-3 py-2 text-left text-xs text-foreground hover:bg-muted flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                  >
+                    <span>{t('wb.stripeView')}</span>
+                    <span
+                      className={cn(
+                        'text-[10px] tracking-wide',
+                        stripeView
+                          ? 'px-1.5 py-0.5 rounded font-bold bg-emerald-600 text-white'
+                          : 'font-normal text-muted-foreground'
+                      )}
+                    >
+                      {stripeView ? t('wb.on') : t('wb.off')}
+                    </span>
+                  </button>
+
+                  <div className="my-1 border-t border-border/70" />
+
+                  <button
+                    type="button"
+                    onClick={toggleShowMatchBadges}
+                    className="w-full px-3 py-2 text-left text-xs text-foreground hover:bg-muted flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                  >
+                    <span>{t('search.showMatchBadges')}</span>
+                    <span
+                      className={cn(
+                        'text-[10px] tracking-wide',
+                        showMatchBadges
+                          ? 'px-1.5 py-0.5 rounded font-bold bg-emerald-600 text-white'
+                          : 'font-normal text-muted-foreground'
+                      )}
+                    >
+                      {showMatchBadges ? t('wb.on') : t('wb.off')}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={toggleShowDates}
+                    className="w-full px-3 py-2 text-left text-xs text-foreground hover:bg-muted flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                  >
+                    <span>{t('search.showDates')}</span>
+                    <span
+                      className={cn(
+                        'text-[10px] tracking-wide',
+                        showDates
+                          ? 'px-1.5 py-0.5 rounded font-bold bg-emerald-600 text-white'
+                          : 'font-normal text-muted-foreground'
+                      )}
+                    >
+                      {showDates ? t('wb.on') : t('wb.off')}
+                    </span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Actions Dropdown (No leading 3-dot icon) */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setOpenMenu((prev) => (prev === 'actions' ? null : 'actions'))}
+                className="h-8 px-2.5 rounded-lg border border-border bg-card text-foreground hover:bg-muted transition-colors text-[11px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                aria-expanded={openMenu === 'actions'}
+                aria-label={t('wb.actionsMenu')}
+              >
+                <span>{t('wb.actionsMenu')}</span>
+                <ChevronDown className="w-3 h-3 text-muted-foreground" />
+              </button>
+
+              {openMenu === 'actions' && (
+                <div className="absolute right-0 mt-1.5 w-52 bg-card border border-border rounded-xl shadow-lg py-1.5 z-50">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      const term = inputValue.trim() || lastSearchedQuery;
+                      if (term) {
+                        setHasNavigated(false);
+                        onExecuteSearch(term);
+                      }
+                    }}
+                    disabled={loading || (!inputValue.trim() && !lastSearchedQuery)}
+                    className="w-full px-3 py-2 text-left text-xs text-foreground hover:bg-muted flex items-center gap-2.5 disabled:opacity-45 cursor-pointer transition-colors"
+                  >
+                    <RotateCw
+                      className={cn(
+                        'w-3.5 h-3.5 text-muted-foreground',
+                        loading && 'animate-spin text-primary'
+                      )}
+                    />
+                    <span>{t('search.rerunSearch')}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      onResetFilters();
+                    }}
+                    disabled={!hasActiveFilters}
+                    className="w-full px-3 py-2 text-left text-xs text-foreground hover:bg-muted flex items-center gap-2.5 disabled:opacity-45 cursor-pointer transition-colors"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 text-muted-foreground" />
+                    <span>{t('wb.resetFilters')}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenMenu(null);
                       onClear();
                       setSelectedIndex(0);
                       setHasNavigated(false);
                       inputRef.current?.focus();
                     }}
-                    title={t('search.clear')}
-                    className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+                    disabled={!hasSearchState}
+                    className="w-full px-3 py-2 text-left text-xs text-foreground hover:bg-muted flex items-center gap-2.5 disabled:opacity-45 cursor-pointer transition-colors"
                   >
-                    <X className="w-3.5 h-3.5" />
+                    <X className="w-3.5 h-3.5 text-muted-foreground" />
+                    <span>{t('search.clearSearch')}</span>
                   </button>
-                ) : (
-                  <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono font-semibold text-muted-foreground bg-muted border border-border rounded">
-                    /
-                  </kbd>
-                )}
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                setHasNavigated(false);
-                onExecuteSearch(inputValue);
-              }}
-              disabled={loading}
-              className="h-9 px-3.5 sm:px-4 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors shrink-0 cursor-pointer disabled:opacity-60"
-            >
-              {loading ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <SearchIcon className="w-3.5 h-3.5" />
+                </div>
               )}
-              <span>{t('search.searchAction')}</span>
-            </button>
-          </div>
-
-          {/* Entity Filter Tabs with Counts */}
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
-            {(
-              [
-                { id: 'all', labelKey: 'search.all' },
-                { id: 'voucher', labelKey: 'search.vouchers' },
-                { id: 'ledger', labelKey: 'search.ledgers' },
-                { id: 'item', labelKey: 'search.items' },
-                { id: 'employee', labelKey: 'search.employees' },
-              ] as const
-            ).map((tab) => {
-              const isActive = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => onTabSelect(tab.id)}
-                  className={cn(
-                    'h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 border transition-colors whitespace-nowrap shrink-0 cursor-pointer',
-                    isActive
-                      ? 'bg-primary text-primary-foreground border-primary'
-                      : 'bg-background text-muted-foreground hover:text-foreground hover:bg-muted border-border'
-                  )}
-                >
-                  <span>{t(tab.labelKey)}</span>
-                  {results.length > 0 && (
-                    <span
-                      className={cn(
-                        'text-[10px] px-1.5 py-0.2 rounded font-mono font-bold tabular-nums',
-                        isActive
-                          ? 'bg-primary-foreground/20 text-primary-foreground'
-                          : 'bg-muted text-foreground'
-                      )}
-                    >
-                      {entityCounts[tab.id]}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
+            </div>
           </div>
         </div>
-
-        {/* Horizontal Match Criteria Chips (Desktop & Mobile without extra scrolling) */}
-        {results.length > 0 && (
-          <div className="flex items-center justify-between gap-2 pt-1 border-t border-border/60">
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 flex-1">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground inline-flex items-center gap-1 shrink-0 mr-1">
-                <Filter className="w-3 h-3 text-primary" />
-                {t('search.matchLabel')}:
-              </span>
-              {MATCH_CRITERIA_OPTIONS.map((opt) => {
-                const count = matchCounts[opt.id] || 0;
-                if (opt.id !== 'all' && count === 0) return null;
-                const isSelected = selectedMatchFilter === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => onMatchFilterSelect(opt.id)}
-                    className={cn(
-                      'px-2.5 py-1 rounded-md text-[11px] font-semibold inline-flex items-center gap-1.5 border transition-colors whitespace-nowrap shrink-0 cursor-pointer',
-                      isSelected
-                        ? 'bg-foreground text-background border-foreground'
-                        : 'bg-background text-muted-foreground hover:text-foreground hover:bg-muted border-border'
-                    )}
-                  >
-                    <span>{t(opt.labelKey)}</span>
-                    <span
-                      className={cn(
-                        'text-[10px] px-1 rounded font-mono tabular-nums',
-                        isSelected ? 'bg-background/20 text-background' : 'bg-muted text-foreground'
-                      )}
-                    >
-                      {count}
-                    </span>
-                  </button>
-                );
-              })}
-              {selectedMatchFilter !== 'all' && (
-                <button
-                  type="button"
-                  onClick={() => onMatchFilterSelect('all')}
-                  className="px-2 py-1 rounded-md text-[11px] font-semibold text-primary hover:bg-primary/10 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  {t('search.clearMatchFilter')}
-                </button>
-              )}
-            </div>
-
-            <span className="hidden sm:inline-block text-[11px] font-medium text-muted-foreground tabular-nums shrink-0">
-              {t('search.resultsShown').replace('{count}', String(filteredResults.length))}
-            </span>
-          </div>
-        )}
       </div>
 
-      {/* Main Results Area */}
-      <div className="flex-1 p-3 sm:p-5">
+      {/* Scrollable Results Area */}
+      <div className="flex-1 overflow-y-auto no-scrollbar p-4 lg:p-5">
         {loading ? (
-          <div className="bg-card border border-border rounded-xl py-14 flex flex-col items-center justify-center gap-2.5">
+          <div className="bg-card border border-border rounded-xl py-14 flex flex-col items-center justify-center gap-2.5 shadow-xs">
             <Loader2 className="w-6 h-6 text-primary animate-spin" />
             <p className="text-xs font-medium text-muted-foreground">{t('search.searching')}</p>
           </div>
         ) : filteredResults.length > 0 ? (
           <>
             {/* Desktop High-Density Workbench Table */}
-            <div className="hidden md:block bg-card border border-border rounded-xl overflow-hidden">
+            <div className="hidden md:block bg-card border border-border rounded-xl overflow-hidden shadow-xs">
               <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead className="bg-muted/50 border-b border-border sticky top-0 z-10">
-                    <tr>
-                      <th className="px-3 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground text-center w-12">
+                <table className="w-full text-left border-separate border-spacing-0 min-w-[820px]">
+                  <thead className="sticky top-0 z-20">
+                    <tr className="bg-muted/90 backdrop-blur-sm">
+                      <th className="px-3 py-2.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground text-center border-b border-border align-middle w-12">
                         #
                       </th>
-                      <th className="px-3 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground w-28">
+                      <th className="px-3 py-2.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground border-b border-border align-middle w-28">
                         {t('search.col.type')}
                       </th>
-                      <th className="px-3 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground min-w-[220px]">
+                      <th className="px-3 py-2.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground border-b border-border align-middle min-w-[220px]">
                         {t('search.col.titleRef')}
                       </th>
-                      <th className="px-3 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground min-w-[260px]">
+                      <th className="px-3 py-2.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground border-b border-border align-middle min-w-[260px]">
                         {t('search.col.detailsMatched')}
                       </th>
-                      <th className="px-3 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground text-right w-36">
+                      <th className="px-3 py-2.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground text-right border-b border-border align-middle w-36">
                         {t('search.col.amountStock')}
                       </th>
-                      <th className="px-3 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground text-right w-36">
+                      <th className="px-3 py-2.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground text-right border-b border-border align-middle w-36">
                         {t('search.col.actions')}
                       </th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-border/70">
+                  <tbody className="divide-y divide-border/60 text-xs">
                     {filteredResults.map((result, idx) => {
                       const typeMeta = getEntityBadgeStyle(result.type);
                       const TypeIcon = typeMeta.icon;
                       const metric = formatMetric(result);
-                      const isSelected = selectedIndex === idx;
+                      const isSelected = hasNavigated && selectedIndex === idx;
                       const vDate = result.metadata?.v_date || result.metadata?.date;
 
                       return (
@@ -519,13 +813,15 @@ export const SearchWorkbench: React.FC<SearchWorkbenchProps> = ({
                             'cursor-pointer transition-colors',
                             isSelected
                               ? 'bg-primary/10 hover:bg-primary/15'
+                              : stripeView && idx % 2 !== 0
+                              ? 'bg-foreground/[0.06] hover:bg-foreground/[0.10]'
                               : 'hover:bg-muted/40'
                           )}
                         >
-                          <td className="px-3 py-2 text-center text-xs font-medium text-muted-foreground tabular-nums">
+                          <td className="px-3 py-2 text-center text-[11px] font-medium text-muted-foreground tabular-nums align-middle">
                             {idx + 1}
                           </td>
-                          <td className="px-3 py-2">
+                          <td className="px-3 py-2 align-middle">
                             <span
                               className={cn(
                                 'inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold whitespace-nowrap',
@@ -536,24 +832,24 @@ export const SearchWorkbench: React.FC<SearchWorkbenchProps> = ({
                               {renderTypeLabel(result.type)}
                             </span>
                           </td>
-                          <td className="px-3 py-2">
-                            <div className="flex flex-col min-w-0">
+                          <td className="px-3 py-2 align-middle">
+                            <div className="flex flex-col justify-center min-w-0">
                               <span className="text-xs sm:text-sm font-semibold text-foreground truncate max-w-[300px]">
                                 {highlightMatch(result.title, lastSearchedQuery)}
                               </span>
-                              {vDate && (
+                              {showDates && vDate && (
                                 <span className="text-[11px] text-muted-foreground tabular-nums">
                                   {vDate}
                                 </span>
                               )}
                             </div>
                           </td>
-                          <td className="px-3 py-2">
-                            <div className="flex flex-col gap-1 min-w-0">
+                          <td className="px-3 py-2 align-middle">
+                            <div className="flex flex-col justify-center gap-1 min-w-0">
                               <span className="text-xs text-muted-foreground truncate max-w-[420px]">
                                 {highlightMatch(result.subtitle, lastSearchedQuery)}
                               </span>
-                              {result.matchBadges && result.matchBadges.length > 0 && (
+                              {showMatchBadges && result.matchBadges && result.matchBadges.length > 0 && (
                                 <div className="flex flex-wrap items-center gap-1">
                                   {result.matchBadges.slice(0, 4).map((badge, bIdx) => (
                                     <button
@@ -582,7 +878,7 @@ export const SearchWorkbench: React.FC<SearchWorkbenchProps> = ({
                               )}
                             </div>
                           </td>
-                          <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap">
+                          <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap align-middle">
                             <div className="inline-flex items-center justify-end gap-1.5 text-xs sm:text-sm font-semibold text-foreground">
                               <span>{metric.primary}</span>
                               {metric.badge && (
@@ -599,7 +895,7 @@ export const SearchWorkbench: React.FC<SearchWorkbenchProps> = ({
                               )}
                             </div>
                           </td>
-                          <td className="px-3 py-2 text-right whitespace-nowrap">
+                          <td className="px-3 py-2 text-right whitespace-nowrap align-middle">
                             <div className="inline-flex items-center justify-end gap-1.5">
                               <button
                                 type="button"
@@ -641,7 +937,8 @@ export const SearchWorkbench: React.FC<SearchWorkbenchProps> = ({
                 const typeMeta = getEntityBadgeStyle(result.type);
                 const TypeIcon = typeMeta.icon;
                 const metric = formatMetric(result);
-                const isSelected = selectedIndex === idx;
+                const isSelected = hasNavigated && selectedIndex === idx;
+                const vDate = result.metadata?.v_date || result.metadata?.date;
 
                 return (
                   <div
@@ -654,10 +951,12 @@ export const SearchWorkbench: React.FC<SearchWorkbenchProps> = ({
                       onSelectResult(result);
                     }}
                     className={cn(
-                      'bg-card border rounded-xl p-3 space-y-2 transition-colors cursor-pointer',
+                      'border rounded-xl p-3 space-y-2 transition-colors cursor-pointer',
                       isSelected
                         ? 'border-primary bg-primary/5 ring-1 ring-primary/25'
-                        : 'border-border hover:border-primary/40'
+                        : stripeView && idx % 2 !== 0
+                        ? 'border-border bg-foreground/[0.06] hover:bg-foreground/[0.10]'
+                        : 'border-border bg-card hover:border-primary/40'
                     )}
                   >
                     <div className="flex items-center justify-between gap-2">
@@ -693,15 +992,22 @@ export const SearchWorkbench: React.FC<SearchWorkbenchProps> = ({
                     </div>
 
                     <div className="space-y-0.5">
-                      <p className="text-sm font-semibold text-foreground leading-snug">
-                        {highlightMatch(result.title, lastSearchedQuery)}
-                      </p>
+                      <div className="flex items-baseline justify-between gap-2">
+                        <p className="text-sm font-semibold text-foreground leading-snug">
+                          {highlightMatch(result.title, lastSearchedQuery)}
+                        </p>
+                        {showDates && vDate && (
+                          <span className="text-[10px] text-muted-foreground tabular-nums shrink-0">
+                            {vDate}
+                          </span>
+                        )}
+                      </div>
                       <p className="text-xs text-muted-foreground line-clamp-2">
                         {highlightMatch(result.subtitle, lastSearchedQuery)}
                       </p>
                     </div>
 
-                    {result.matchBadges && result.matchBadges.length > 0 && (
+                    {showMatchBadges && result.matchBadges && result.matchBadges.length > 0 && (
                       <div className="flex flex-wrap items-center gap-1 pt-1">
                         <span className="text-[10px] font-medium text-muted-foreground inline-flex items-center gap-0.5 mr-0.5">
                           <CheckCircle2 className="w-3 h-3 text-emerald-500" />
@@ -780,7 +1086,7 @@ export const SearchWorkbench: React.FC<SearchWorkbenchProps> = ({
             )}
           </div>
         ) : (
-          <div className="bg-card border border-border rounded-xl py-12 px-4 text-center space-y-4">
+          <div className="bg-card border border-border rounded-xl py-14 px-4 text-center space-y-3 shadow-xs">
             <div className="w-10 h-10 rounded-xl bg-muted border border-border flex items-center justify-center mx-auto text-muted-foreground">
               <Database className="w-5 h-5" />
             </div>
@@ -791,23 +1097,6 @@ export const SearchWorkbench: React.FC<SearchWorkbenchProps> = ({
               <p className="text-xs text-muted-foreground leading-relaxed">
                 {t('search.emptyHint')}
               </p>
-            </div>
-            <div className="flex flex-wrap items-center justify-center gap-2 pt-1 text-[11px] text-muted-foreground">
-              <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-muted border border-border">
-                <kbd className="font-mono font-semibold text-foreground">/</kbd> {t('search.hint.focus')}
-              </span>
-              <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-muted border border-border">
-                <kbd className="font-mono font-semibold text-foreground">Enter</kbd> {t('search.hint.search')}
-              </span>
-              <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-muted border border-border">
-                <kbd className="font-mono font-semibold text-foreground">↑↓</kbd> {t('search.hint.navigate')}
-              </span>
-              <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-muted border border-border">
-                <kbd className="font-mono font-semibold text-foreground">Enter</kbd> {t('search.hint.open')}
-              </span>
-              <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-muted border border-border">
-                <kbd className="font-mono font-semibold text-foreground">Esc</kbd> {t('search.hint.clear')}
-              </span>
             </div>
           </div>
         )}
