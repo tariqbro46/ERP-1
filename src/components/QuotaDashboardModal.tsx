@@ -25,7 +25,7 @@ import {
   AlertTriangle,
   Send,
 } from 'lucide-react';
-import { cn } from '../lib/utils';
+import { cn, getFirestoreDailyResetWindow } from '../lib/utils';
 import { useAuth } from '../contexts/AuthContext';
 import { useLanguage } from '../contexts/LanguageContext';
 import { erpService } from '../services/erpService';
@@ -51,7 +51,7 @@ export default function QuotaDashboardModal({
   company,
 }: QuotaDashboardModalProps) {
   const { isFounder, isSuperAdmin, isAdmin, user } = useAuth();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const { showNotification } = useNotification();
   const { appIdentity } = useSettings();
   const appDisplayName = appIdentity?.appName || DEFAULT_APP_BRANDING.appName;
@@ -90,64 +90,56 @@ export default function QuotaDashboardModal({
   const [savingUserLimitId, setSavingUserLimitId] = useState<string | null>(null);
   const [userSaveSuccessId, setUserSaveSuccessId] = useState<string | null>(null);
 
-  const bstResetLabel = '01:00 PM BST';
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [isOffline, setIsOffline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? !navigator.onLine : false
+  );
+  const [isCooldownOrCached, setIsCooldownOrCached] = useState<boolean>(() =>
+    erpService.isQuotaCooldownActive() || erpService.isQuotaExceeded(company?.id)
+  );
 
-  const getMostRecent100PM = (now: Date): Date => {
-    const tz = 'Asia/Dhaka';
-    try {
-      const formatter = new Intl.DateTimeFormat('en-US', {
-        timeZone: tz,
-        year: 'numeric',
-        month: 'numeric',
-        day: 'numeric',
-      });
-      const parts = formatter.formatToParts(now);
-      const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
-
-      const today100PM = new Date(
-        Date.UTC(parseInt(map.year, 10), parseInt(map.month, 10) - 1, parseInt(map.day, 10), 7, 0, 0, 0)
-      );
-
-      if (now.getTime() >= today100PM.getTime()) {
-        return today100PM;
-      }
-      const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000);
-      const yParts = formatter.formatToParts(yesterday);
-      const yMap = Object.fromEntries(yParts.map((p) => [p.type, p.value]));
-      return new Date(
-        Date.UTC(
-          parseInt(yMap.year, 10),
-          parseInt(yMap.month, 10) - 1,
-          parseInt(yMap.day, 10),
-          7,
-          0,
-          0,
-          0
-        )
-      );
-    } catch {
-      const fallback = new Date(now);
-      fallback.setUTCHours(7, 0, 0, 0);
-      if (now.getTime() >= fallback.getTime()) {
-        return fallback;
-      }
-      return new Date(fallback.getTime() - 24 * 60 * 60 * 1000);
-    }
-  };
+  const resetWindow = useMemo(() => getFirestoreDailyResetWindow(new Date(nowMs)), [nowMs, isOpen]);
+  const bstResetLabel = language === 'bn' ? resetWindow.bstTimeLabelBn : resetWindow.bstTimeLabelEn;
 
   useEffect(() => {
     if (isOpen) {
       setSelectedLimit(company?.quotaLimit !== undefined ? company.quotaLimit : 10000);
+      setNowMs(Date.now());
+      setIsOffline(typeof navigator !== 'undefined' ? !navigator.onLine : false);
+      setIsCooldownOrCached(
+        erpService.isQuotaCooldownActive() || erpService.isQuotaExceeded(company?.id)
+      );
     }
-  }, [isOpen, company?.quotaLimit]);
+  }, [isOpen, company?.quotaLimit, company?.id]);
+
+  useEffect(() => {
+    const syncStatus = () => {
+      setIsOffline(typeof navigator !== 'undefined' ? !navigator.onLine : false);
+      setIsCooldownOrCached(
+        erpService.isQuotaCooldownActive() || erpService.isQuotaExceeded(company?.id)
+      );
+    };
+    window.addEventListener('online', syncStatus);
+    window.addEventListener('offline', syncStatus);
+    window.addEventListener('erp_quota_cooldown_started', syncStatus);
+    window.addEventListener('erp_quota_cooldown_cleared', syncStatus);
+    window.addEventListener('company_quota_reset_success', syncStatus);
+    return () => {
+      window.removeEventListener('online', syncStatus);
+      window.removeEventListener('offline', syncStatus);
+      window.removeEventListener('erp_quota_cooldown_started', syncStatus);
+      window.removeEventListener('erp_quota_cooldown_cleared', syncStatus);
+      window.removeEventListener('company_quota_reset_success', syncStatus);
+    };
+  }, [company?.id]);
 
   useEffect(() => {
     if (!isOpen) return;
 
     const updateCountdown = () => {
       const now = new Date();
-      const mostRecent = getMostRecent100PM(now);
-      const nextReset = mostRecent.getTime() + 24 * 60 * 60 * 1000;
+      setNowMs(now.getTime());
+      const nextReset = getFirestoreDailyResetWindow(now).nextReset.getTime();
       const msLeft = nextReset - now.getTime();
 
       if (msLeft <= 0) {
@@ -178,12 +170,17 @@ export default function QuotaDashboardModal({
     }
   };
 
-  // Load cached users once when modal opens (zero extra network reads when cached)
+  // Hydrate cached users with zero Firestore reads on modal open; fetch only when Team Usage tab is opened
   useEffect(() => {
-    if (isOpen && company?.id) {
+    if (!isOpen || !company?.id) return;
+    const cachedUsers = erpService.getCachedUsersSnapshot(company.id);
+    if (cachedUsers && cachedUsers.length > 0) {
+      setUsers(cachedUsers);
+    }
+    if (activeTab === 'users') {
       loadUsers(false);
     }
-  }, [isOpen, company?.id]);
+  }, [isOpen, company?.id, activeTab]);
 
   const isFounderAccount = (u: any) => {
     const email = (u?.email || '').toLowerCase().trim();
@@ -228,10 +225,15 @@ export default function QuotaDashboardModal({
     return filteredUsers.reduce((acc, u) => acc + (u.quotaUsed || 0), 0);
   }, [filteredUsers]);
 
-  const isUnlimited = company?.quotaLimit === -1;
-  const quotaLimit = company?.quotaLimit !== undefined ? Number(company.quotaLimit) : 10000;
+  const rawQuotaLimit = company?.quotaLimit !== undefined ? Number(company.quotaLimit) : 10000;
+  const isUnlimited = rawQuotaLimit === -1;
+  const quotaLimit = isUnlimited ? -1 : Math.max(0, Number.isFinite(rawQuotaLimit) ? rawQuotaLimit : 10000);
   const rawQuotaUsed = Math.max(company?.quotaUsed || 0, teamStats.totalTeamOps || 0);
-  const quotaUsed = isUnlimited ? rawQuotaUsed : Math.min(quotaLimit, rawQuotaUsed);
+  const quotaUsed = isUnlimited
+    ? rawQuotaUsed
+    : quotaLimit > 0
+      ? Math.min(quotaLimit, rawQuotaUsed)
+      : rawQuotaUsed;
   const qWrites = company?.quotaWrites || 0;
   const qDeletes = company?.quotaDeletes || 0;
   const qReads = Math.max(
@@ -243,57 +245,91 @@ export default function QuotaDashboardModal({
 
   const pctUsed = isUnlimited
     ? 0
-    : Math.min(100, Math.max(0, Math.round((quotaUsed / quotaLimit) * 100)));
+    : quotaLimit <= 0
+      ? quotaUsed > 0
+        ? 100
+        : 0
+      : Math.min(100, Math.max(0, Math.round((quotaUsed / quotaLimit) * 100)));
   const remainingOps = isUnlimited
     ? t('quotaDash.unlimited')
     : Math.max(0, quotaLimit - quotaUsed).toLocaleString();
 
-  const totalOps = qReads + qWrites + qDeletes || 1;
-  const rPct = Math.round((qReads / totalOps) * 100);
-  const wPct = Math.round((qWrites / totalOps) * 100);
-  const dPct = Math.max(0, 100 - rPct - wPct);
-
-  useEffect(() => {
-    if (company?.id && teamStats.totalTeamOps > (company?.quotaUsed || 0)) {
-      erpService
-        .updateCompany(company.id, {
-          quotaUsed: teamStats.totalTeamOps,
-          quotaReads: Math.max(company.quotaReads || 0, teamStats.totalTeamOps),
-        })
-        .catch((err) => console.warn('Could not auto-reconcile company quota:', err));
-    }
-  }, [company?.id, company?.quotaUsed, company?.quotaReads, teamStats.totalTeamOps]);
+  const totalOps = qReads + qWrites + qDeletes;
+  const rPct = totalOps === 0 ? 0 : Math.round((qReads / totalOps) * 100);
+  const wPct = totalOps === 0 ? 0 : Math.round((qWrites / totalOps) * 100);
+  const dPct = totalOps === 0 ? 0 : Math.max(0, 100 - rPct - wPct);
 
   const cachedCounts = useMemo(() => {
-    let vouchers = 0;
-    let ledgers = 0;
-    let items = 0;
-    try {
-      const v = localStorage.getItem(`col_cache_vouchers_${company?.id}`);
-      if (v) vouchers = JSON.parse(v).length || 0;
-    } catch {
-      // ignore
-    }
-    try {
-      const l = localStorage.getItem(`col_cache_ledgers_${company?.id}`);
-      if (l) ledgers = JSON.parse(l).length || 0;
-    } catch {
-      // ignore
-    }
-    try {
-      const i = localStorage.getItem(`col_cache_items_${company?.id}`);
-      if (i) items = JSON.parse(i).length || 0;
-    } catch {
-      // ignore
-    }
+    const readArray = (key: string): any[] => {
+      try {
+        const raw = localStorage.getItem(key);
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+        if (parsed && Array.isArray(parsed.data)) return parsed.data;
+        return [];
+      } catch {
+        return [];
+      }
+    };
+    const readCount = (key: string) => readArray(key).length;
+
+    const countCachedVouchers = (companyId?: string) => {
+      if (!companyId) return 0;
+      const seenIds = new Set<string>();
+      let unkeyedCount = 0;
+
+      const addEntries = (arr: any[]) => {
+        arr.forEach((entry) => {
+          const id = entry?.id ? String(entry.id) : '';
+          if (id) {
+            seenIds.add(id);
+          } else if (entry && typeof entry === 'object') {
+            unkeyedCount += 1;
+          }
+        });
+      };
+
+      addEntries(readArray(`col_cache_vouchers_${companyId}`));
+      addEntries(readArray(`swr_dashboard_recent_vouchers_${companyId}`));
+
+      try {
+        const rangePrefix = `vouchers_range_${companyId}_`;
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k && k.startsWith(rangePrefix)) {
+            addEntries(readArray(k));
+          }
+        }
+      } catch {}
+
+      const arrayCount = seenIds.size + unkeyedCount;
+      if (arrayCount > 0) return arrayCount;
+
+      try {
+        const countRaw = localStorage.getItem(`cache_count_vouchers_${companyId}`);
+        if (countRaw) {
+          const parsedCount = JSON.parse(countRaw);
+          if (parsedCount && typeof parsedCount.count === 'number' && parsedCount.count > 0) {
+            return parsedCount.count;
+          }
+        }
+      } catch {}
+
+      return 0;
+    };
+
+    const vouchers = countCachedVouchers(company?.id);
+    const ledgers = company?.id ? readCount(`col_cache_ledgers_${company.id}`) : 0;
+    const items = company?.id ? readCount(`col_cache_items_${company.id}`) : 0;
     return { vouchers, ledgers, items, total: vouchers + ledgers + items };
-  }, [company?.id]);
+  }, [company?.id, isOpen]);
 
   const cacheHitRate = useMemo(() => {
-    const totalRequests = totalOps + cachedCounts.total * 3;
-    if (totalRequests === 0) return 92;
     const estimatedSaved = cachedCounts.total * 3;
-    return Math.min(99, Math.max(75, Math.round((estimatedSaved / totalRequests) * 100)));
+    const totalRequests = totalOps + estimatedSaved;
+    if (totalRequests === 0) return 0;
+    return Math.min(99, Math.round((estimatedSaved / totalRequests) * 100));
   }, [totalOps, cachedCounts]);
 
   const handleSaveCompanyLimit = async () => {
@@ -339,38 +375,36 @@ export default function QuotaDashboardModal({
   } | null>(null);
 
   const handleOpenResetDialog = () => {
+    if (!isFounder) {
+      setShowRequestModal(true);
+      return;
+    }
     setResetFeedbackMsg(null);
     setIsConfirmResetModalOpen(true);
   };
 
   const handleExecuteResetAction = async () => {
     if (!company?.id) return;
+    if (!isFounder) {
+      setIsConfirmResetModalOpen(false);
+      setShowRequestModal(true);
+      return;
+    }
+
     setIsSubmittingReset(true);
     setResetFeedbackMsg(null);
 
     try {
-      if (isFounder) {
-        await erpService.resetQuotaNow(company.id);
-        setResetFeedbackMsg({
-          type: 'success',
-          text: t('quotaDash.resetSuccessMsg'),
-        });
-        setTimeout(() => {
-          setIsConfirmResetModalOpen(false);
-          onClose();
-          window.location.reload();
-        }, 1200);
-      } else {
-        await erpService.requestQuotaReset(company.id, company.name || 'Company', {
-          name: user?.displayName || (user as any)?.name || 'User',
-          email: user?.email || '',
-          userId: user?.uid || '',
-          quotaUsed,
-          quotaLimit,
-        });
+      await erpService.resetQuotaNow(company.id);
+      setUsers((prev) => prev.map((u) => ({ ...u, quotaUsed: 0 })));
+      setResetFeedbackMsg({
+        type: 'success',
+        text: t('quotaDash.resetSuccessMsg'),
+      });
+      setTimeout(() => {
         setIsConfirmResetModalOpen(false);
-        setShowRequestModal(true);
-      }
+        onClose();
+      }, 800);
     } catch (err) {
       console.error('Error executing quota reset action:', err);
       setResetFeedbackMsg({
@@ -383,6 +417,16 @@ export default function QuotaDashboardModal({
   };
 
   const canManageTeam = Boolean(isFounder || isSuperAdmin || isAdmin);
+  const statusBadgeText = isOffline
+    ? t('quotaDash.offlineBadge')
+    : isCooldownOrCached
+      ? t('quotaDash.cachedBadge')
+      : t('quotaDash.liveBadge');
+  const statusBadgeClass = isOffline
+    ? 'text-slate-600 dark:text-slate-300 bg-slate-500/10 border-slate-500/20'
+    : isCooldownOrCached
+      ? 'text-amber-600 dark:text-amber-400 bg-amber-500/10 border-amber-500/20'
+      : 'text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border-emerald-500/20';
 
   return (
     <>
@@ -395,8 +439,8 @@ export default function QuotaDashboardModal({
         title={
           <span className="flex items-center gap-2">
             <span>{t('quotaDash.title')}</span>
-            <span className="text-[10px] text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded font-mono font-semibold">
-              {t('quotaDash.liveBadge')}
+            <span className={cn('text-[10px] border px-2 py-0.5 rounded font-mono font-semibold', statusBadgeClass)}>
+              {statusBadgeText}
             </span>
           </span>
         }
@@ -1042,12 +1086,19 @@ export default function QuotaDashboardModal({
                       </thead>
                       <tbody className="divide-y divide-border font-mono">
                         {filteredUsers.map((u, idx) => {
-                          const uLimit = u.quotaLimit !== undefined ? Number(u.quotaLimit) : 10000;
+                          const rawULimit = u.quotaLimit !== undefined ? Number(u.quotaLimit) : 10000;
+                          const isUserUnlimited = rawULimit === -1;
+                          const uLimit = isUserUnlimited
+                            ? -1
+                            : Math.max(0, Number.isFinite(rawULimit) ? rawULimit : 10000);
                           const uUsed = u.quotaUsed || 0;
-                          const isUserUnlimited = uLimit === -1;
                           const uPct = isUserUnlimited
                             ? 0
-                            : Math.min(100, Math.round((uUsed / uLimit) * 100));
+                            : uLimit <= 0
+                              ? uUsed > 0
+                                ? 100
+                                : 0
+                              : Math.min(100, Math.max(0, Math.round((uUsed / uLimit) * 100)));
                           const isEditing = editingUserId === u.uid;
                           const isSavingThis = savingUserLimitId === u.uid;
                           const isSuccessThis = userSaveSuccessId === u.uid;

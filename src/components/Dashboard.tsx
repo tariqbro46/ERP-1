@@ -236,14 +236,22 @@ export function Dashboard() {
           if (cancelled) return;
 
           if (s) {
-            erpService.setCachedData('dashboard_stats', companyId, s);
-            setStats(s);
+            const isErrFallback = Boolean((s as any)._isErrorFallback);
+            const isCachedFallback = Boolean((s as any)._isCachedFallback);
+            if (!isErrFallback && !isCachedFallback) {
+              erpService.setCachedData('dashboard_stats', companyId, s);
+            }
+            if (!isErrFallback || !cachedStats) {
+              setStats(s);
+            }
             loadedScopeRef.current.stats = true;
           }
 
           if (need50Vouchers) {
-            vouchers50MemRef.current = v || [];
-            loadedScopeRef.current.expenses50 = true;
+            if (Array.isArray(v) && (v.length > 0 || !erpService.isCacheFallbackActive())) {
+              vouchers50MemRef.current = v;
+              loadedScopeRef.current.expenses50 = true;
+            }
           }
 
           if (isNewBaseScope) {
@@ -264,8 +272,18 @@ export function Dashboard() {
                   'Voucher',
               }));
 
-            erpService.setCachedData('dashboard_recent_vouchers', companyId, processed);
-            setRecentVouchers(processed);
+            const shouldSkipOverwrite =
+              processed.length === 0 &&
+              (erpService.isCacheFallbackActive() || Boolean((s as any)?._isErrorFallback)) &&
+              Array.isArray(cachedVouchers) &&
+              cachedVouchers.length > 0;
+
+            if (!shouldSkipOverwrite) {
+              if (!erpService.isCacheFallbackActive()) {
+                erpService.setCachedData('dashboard_recent_vouchers', companyId, processed);
+              }
+              setRecentVouchers(processed);
+            }
           }
         }
 

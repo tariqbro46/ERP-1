@@ -118,6 +118,31 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const isSuperAdmin = isFounder;
   const isAdmin = user?.role === 'Admin' || isSuperAdmin;
 
+  const autoResetTriggeredCycleRef = React.useRef<Record<string, number>>({});
+
+  useEffect(() => {
+    const handleQuotaResetSuccess = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail || {};
+      const targetCompanyId = detail.companyId;
+      const resetTs = detail.resetTimestamp || Date.now();
+      setCompany((prev) => {
+        if (!prev || (targetCompanyId && prev.id !== targetCompanyId)) return prev;
+        return {
+          ...prev,
+          quotaUsed: 0,
+          quotaReads: 0,
+          quotaWrites: 0,
+          quotaDeletes: 0,
+          quotaLastReset: resetTs,
+          quotaLastResetDateStr: new Date(resetTs).toISOString(),
+        };
+      });
+      setUser((prev) => (prev ? { ...prev, quotaUsed: 0 } : prev));
+    };
+    window.addEventListener('company_quota_reset_success', handleQuotaResetSuccess);
+    return () => window.removeEventListener('company_quota_reset_success', handleQuotaResetSuccess);
+  }, []);
+
   const hasPermission = (featureId: string) => {
     if (isSuperAdmin || isAdmin) return true;
     if (!user) return false;
@@ -172,127 +197,153 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     let unsubProfile: (() => void) | null = null;
     let unsubCompany: (() => void) | null = null;
     let unsubPermissions: (() => void) | null = null;
+    let activeCompanyListenerId: string | null = null;
+    let latestProfile: Profile | null = null;
+
+    const cleanupCompanyListeners = () => {
+      if (unsubCompany) { unsubCompany(); unsubCompany = null; }
+      if (unsubPermissions) { unsubPermissions(); unsubPermissions = null; }
+      activeCompanyListenerId = null;
+    };
 
     const unsubscribe = onAuthStateChanged(auth, async (fUser) => {
       setFirebaseUser(fUser);
       
-      if (unsubProfile) unsubProfile();
-      if (unsubCompany) unsubCompany();
-      if (unsubPermissions) unsubPermissions();
+      if (unsubProfile) { unsubProfile(); unsubProfile = null; }
+      cleanupCompanyListeners();
+      latestProfile = null;
 
       if (fUser) {
         // Listen to user profile changes
         const userRef = doc(db, 'users', fUser.uid);
         unsubProfile = onSnapshot(userRef, async (docSnap) => {
           try {
-            // Unsubscribe existing listeners if any before setting up new ones
-            if (unsubCompany) { unsubCompany(); unsubCompany = null; }
-            if (unsubPermissions) { unsubPermissions(); unsubPermissions = null; }
-
             if (docSnap.exists()) {
               const userData = docSnap.data() as Profile;
               if (userData.role === 'Founder' && userData.email?.toLowerCase() !== 'sapientman46@gmail.com') {
                 userData.role = 'Admin';
                 updateDoc(userRef, { role: 'Admin' }).catch(err => console.error("Error sanitizing non-founder role:", err));
               }
+              latestProfile = userData;
               setUser(userData);
               try {
                 localStorage.setItem('cached_auth_profile', JSON.stringify(userData));
               } catch (e) {}
 
-              // Listen to company changes
-              if (userData.companyId) {
-                // Background preload essential collections (ledgers, items, godowns, etc.)
-                erpService.preloadCompanyData(userData.companyId).catch(() => {});
+              const nextCompanyId = userData.companyId || null;
 
-                const companyRef = doc(db, 'companies', userData.companyId);
-                unsubCompany = onSnapshot(companyRef, (compSnap) => {
-                  if (compSnap.exists()) {
-                    const compData = compSnap.data() as CompanyData;
-                    
-                    // Handle remote force refresh signal
-                    if (compData.forceRefreshAt && compData.forceRefreshAt > appLoadedAt) {
-                      console.log("[REFRESH] Force refresh signal received:", compData.forceRefreshAt);
-                      window.location.reload();
-                      return;
-                    }
+              if (nextCompanyId !== activeCompanyListenerId) {
+                cleanupCompanyListeners();
 
-                    const mostRecentResetTime = erpService.getMostRecent130PM(new Date()).getTime();
-                    const lastReset = compData.quotaLastReset || 0;
-                    if (lastReset < mostRecentResetTime) {
-                      const updatedComp = {
-                        ...compData,
-                        quotaUsed: 0,
-                        quotaReads: 0,
-                        quotaWrites: 0,
-                        quotaDeletes: 0,
-                        quotaLastReset: mostRecentResetTime,
-                        quotaLastResetDateStr: new Date(mostRecentResetTime).toISOString()
-                      };
-                      setCompany(updatedComp);
-                      try {
-                        localStorage.setItem('cached_auth_company', JSON.stringify(updatedComp));
-                      } catch (e) {}
-                      erpService.resetCompanyQuota(userData.companyId, mostRecentResetTime).catch(err => {
-                        console.error("[QUOTA] Background quota reset error:", err);
-                      });
-                    } else {
-                      const limit = compData.quotaLimit !== undefined ? Number(compData.quotaLimit) : 10000;
-                      const isUnlimited = limit === -1;
-                      const sanitizedUsed = isUnlimited ? (compData.quotaUsed || 0) : (compData.quotaUsed !== undefined ? Math.min(limit, compData.quotaUsed) : 0);
-                      const sanitizedComp = {
-                        ...compData,
-                        quotaLimit: limit,
-                        quotaUsed: sanitizedUsed
-                      };
-                      setCompany(sanitizedComp);
-                      try {
-                        localStorage.setItem('cached_auth_company', JSON.stringify(sanitizedComp));
-                      } catch (e) {}
-                        const isUserExceeded = !isUnlimited && userData.quotaLimit !== undefined && userData.quotaLimit !== -1 && userData.quotaUsed !== undefined && userData.quotaUsed >= userData.quotaLimit;
+                if (nextCompanyId) {
+                  activeCompanyListenerId = nextCompanyId;
+                  // Background preload essential collections (ledgers, items, godowns, etc.) once per companyId
+                  erpService.preloadCompanyData(nextCompanyId).catch(() => {});
+
+                  const companyRef = doc(db, 'companies', nextCompanyId);
+                  unsubCompany = onSnapshot(companyRef, (compSnap) => {
+                    const activeUser = latestProfile || userData;
+                    if (compSnap.exists()) {
+                      const compData = compSnap.data() as CompanyData;
+                      
+                      // Handle remote force refresh signal
+                      if (compData.forceRefreshAt && compData.forceRefreshAt > appLoadedAt) {
+                        console.log("[REFRESH] Force refresh signal received:", compData.forceRefreshAt);
+                        window.location.reload();
+                        return;
+                      }
+
+                      const mostRecentResetTime = erpService.getQuotaResetWindow(new Date()).mostRecentReset.getTime();
+                      const lastReset = compData.quotaLastReset || 0;
+                      if (lastReset < mostRecentResetTime) {
+                        const updatedComp = {
+                          ...compData,
+                          quotaUsed: 0,
+                          quotaReads: 0,
+                          quotaWrites: 0,
+                          quotaDeletes: 0,
+                          quotaLastReset: mostRecentResetTime,
+                          quotaLastResetDateStr: new Date(mostRecentResetTime).toISOString()
+                        };
+                        setCompany(updatedComp);
+                        try {
+                          localStorage.setItem('cached_auth_company', JSON.stringify(updatedComp));
+                          localStorage.removeItem('company_quota_exceeded');
+                        } catch (e) {}
+                        if (autoResetTriggeredCycleRef.current[nextCompanyId] !== mostRecentResetTime) {
+                          autoResetTriggeredCycleRef.current[nextCompanyId] = mostRecentResetTime;
+                          erpService
+                            .resetCompanyQuota(nextCompanyId, mostRecentResetTime, {
+                              isAutoReset: true,
+                              syncUsersFirestore: false,
+                            })
+                            .catch(err => {
+                              console.error("[QUOTA] Background quota reset error:", err);
+                            });
+                        }
+                      } else {
+                        const limitVal = compData.quotaLimit !== undefined ? Number(compData.quotaLimit) : 10000;
+                        const isUnlimited = limitVal === -1;
+                        const sanitizedUsed = isUnlimited ? (compData.quotaUsed || 0) : (compData.quotaUsed !== undefined ? Math.min(limitVal, compData.quotaUsed) : 0);
+                        const sanitizedComp = {
+                          ...compData,
+                          quotaLimit: limitVal,
+                          quotaUsed: sanitizedUsed
+                        };
+                        setCompany(sanitizedComp);
+                        try {
+                          localStorage.setItem('cached_auth_company', JSON.stringify(sanitizedComp));
+                        } catch (e) {}
+                        const isUserExceeded = !isUnlimited && activeUser.quotaLimit !== undefined && activeUser.quotaLimit !== -1 && activeUser.quotaUsed !== undefined && activeUser.quotaUsed >= activeUser.quotaLimit;
                         const isExceeded = (localStorage.getItem('erp_is_demo_mode') !== 'true') && 
-                          userData.role !== 'Founder' &&
-                          userData.role !== 'Admin' &&
+                          activeUser.role !== 'Founder' &&
+                          activeUser.email?.toLowerCase() !== 'sapientman46@gmail.com' &&
                           !isUnlimited &&
-                          ((compData.quotaUsed !== undefined && compData.quotaUsed >= limit) || isUserExceeded);
-                        localStorage.setItem('company_quota_exceeded', isExceeded ? 'true' : 'false');
-                        if (!isExceeded) {
+                          ((compData.quotaUsed !== undefined && compData.quotaUsed >= limitVal) || isUserExceeded);
+                        if (isExceeded) {
+                          localStorage.setItem('company_quota_exceeded', 'true');
+                        } else if (!erpService.isQuotaCooldownActive()) {
                           localStorage.removeItem('company_quota_exceeded');
                         }
                       }
                     } else {
                       setCompany(null);
-                      localStorage.setItem('company_quota_exceeded', 'false');
+                      if (!erpService.isQuotaCooldownActive()) {
+                        localStorage.removeItem('company_quota_exceeded');
+                      }
                     }
-                  setLoading(false);
-                }, (err) => {
-                  console.error("Company snapshot error:", err);
-                  setLoading(false);
-                });
+                    setLoading(false);
+                  }, (err) => {
+                    console.error("Company snapshot error:", err);
+                    setLoading(false);
+                  });
 
-                // Listen to role permissions
-                const permsRef = doc(db, 'settings', userData.companyId, 'config', 'role_permissions');
-                unsubPermissions = onSnapshot(permsRef, (permsSnap) => {
-                  if (permsSnap.exists()) {
-                    const perms = permsSnap.data() as Record<string, string[]>;
-                    setRolePermissions(perms);
-                    try {
-                      localStorage.setItem('cached_role_permissions', JSON.stringify(perms));
-                    } catch (e) {}
-                  } else {
-                    setRolePermissions(null);
-                  }
-                }, (error) => {
-                  console.error("Permissions snapshot error:", error);
-                });
-              } else {
-                console.warn("User profile exists but companyId is missing");
-                setCompany(null);
-                setRolePermissions(null);
-                setLoading(false);
+                  // Listen to role permissions
+                  const permsRef = doc(db, 'settings', nextCompanyId, 'config', 'role_permissions');
+                  unsubPermissions = onSnapshot(permsRef, (permsSnap) => {
+                    if (permsSnap.exists()) {
+                      const perms = permsSnap.data() as Record<string, string[]>;
+                      setRolePermissions(perms);
+                      try {
+                        localStorage.setItem('cached_role_permissions', JSON.stringify(perms));
+                      } catch (e) {}
+                    } else {
+                      setRolePermissions(null);
+                    }
+                  }, (error) => {
+                    console.error("Permissions snapshot error:", error);
+                  });
+                } else {
+                  console.warn("User profile exists but companyId is missing");
+                  setCompany(null);
+                  setRolePermissions(null);
+                  setLoading(false);
+                }
               }
 
             } else {
+              cleanupCompanyListeners();
+              latestProfile = null;
               // PROFILE RECOVERY: If the user profile is missing, attempt to find their company.
               console.log("Profile missing, attempting recovery for UID:", fUser.uid);
               try {

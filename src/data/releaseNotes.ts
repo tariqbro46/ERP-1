@@ -22,10 +22,52 @@ export interface ReleaseVersion {
   bugFixes: ReleaseNoteItem[];
 }
 
-export const LATEST_VERSION = "v1.9.9.50";
+export const LATEST_VERSION = "v1.9.9.51";
 export const LAST_SEEN_VERSION_KEY = "tallyflow_last_seen_release_version";
 
 export const RELEASE_NOTES: ReleaseVersion[] = [
+  {
+    version: "v1.9.9.51",
+    releaseDate: "December 12, 2026",
+    bnReleaseDate: "১২ ডিসেম্বর, ২০২৬",
+    title: "Quota & Performance Monitor Accuracy, DST Reset Alignment & Firestore Read/Write Discipline",
+    bnTitle: "কোটা ও পারফরম্যান্স মনিটরের নির্ভুলতা, DST রিসেট সামঞ্জস্য ও Firestore রিড/রাইট শৃঙ্খলা",
+    summary: "Hardened the Quota & Performance Monitor and underlying Firestore quota tracking pipeline—eliminating zero-usage/zero-division artifacts, aligning 2-hour chart slots with DST-aware daily resets, deduplicating voucher cache counts, fixing non-founder duplicate reset requests, and preventing redundant company listener restarts or dropped limit-crossing quota flushes.",
+    bnSummary: "কোটা ও পারফরম্যান্স মনিটর এবং ফায়ারস্টোর কোটা ট্র্যাকিং সিস্টেমকে আরও নির্ভুল ও স্থিতিশীল করা হয়েছে—যেখানে শূন্য-ব্যবহার ও জিরো-ডিভিশন ত্রুটি দূর করা হয়েছে, DST-সচেতন ডেইলি রিসেটের সাথে ২-ঘণ্টার চার্ট স্লট মিলানো হয়েছে, ইউনিক ভাউচার ক্যাশ গণনা ও সঠিক OFFLINE/CACHED/LIVE ব্যাজ যোগ করা হয়েছে এবং ডুপ্লিকেট রিসেট রিকোয়েস্ট ও অপ্রয়োজনীয় লিসেনার রিস্টার্ট বন্ধ করা হয়েছে।",
+    isLatest: true,
+    newFeatures: [],
+    improvements: [
+      {
+        id: "imp-quota-monitor-metrics-and-dst-chart",
+        title: "Accurate Quota Monitor Metrics, Cache Hit Rate & DST-Aware Usage Chart",
+        bnTitle: "নির্ভুল কোটা মনিটর মেট্রিক, ক্যাশ হিট রেট ও DST-সচেতন ইউসেজ চার্ট",
+        description: "Fixed zero-usage displays (no fabricated 1 total or 100% Deletes bar), added quotaLimit <= 0 guards, displayed ∞ cleanly for unlimited plans across all sidebars, deduplicated voucher cache counts across range/recent/collection caches, removed synthetic 75% cache hit floors, accurately reflected OFFLINE/CACHED/LIVE badges, and updated FirebaseUsageChart with 'Deletes' labeling, full en/bn translations, and DST-aware reset boundaries.",
+        bnDescription: "অপারেশন ০ হলে ভুয়া ১০০% Deletes দেখানো বন্ধ করা হয়েছে, আনলিমিটেড প্ল্যানে সব সাইডবারে ∞ দেখানো হয়েছে, ইউনিক ভাউচার ক্যাশ গণনা ও প্রকৃত ক্যাশ হিট রেট যুক্ত হয়েছে, OFFLINE/CACHED/LIVE ব্যাজ নির্ভুল করা হয়েছে এবং চার্টে 'Deletes' লেবেল, বাংলা-ইংরেজি অনুবাদ ও DST-সচেতন রিসেট সময় যোগ করা হয়েছে।",
+        module: "Quota & Performance Monitor",
+        badge: "IMPROVEMENT"
+      },
+      {
+        id: "imp-quota-listener-and-flush-discipline",
+        title: "Company Listener Stability & Cache-First User Hydration",
+        bnTitle: "কোম্পানি লিসেনার স্থিতিশীলতা ও ক্যাশ-ফার্স্ট ইউজার হাইড্রেশন",
+        description: "Prevented AuthContext from tearing down company/role_permissions listeners or re-running preloadCompanyData when companyId has not changed, hydrated cached users synchronously before fetching on the Team Usage tab with a 5-minute TTL, and added auto-clear recovery for the cache-fallback toast.",
+        bnDescription: "companyId অপরিবর্তিত থাকলে AuthContext-এ কোম্পানি ও রোল পারমিশন লিসেনার বারবার রিস্টার্ট হওয়া বন্ধ করা হয়েছে, মডাল খুললেই অপ্রয়োজনীয় users কোয়েরি না চালিয়ে ৫-মিনিট TTL সহ ক্যাশ ব্যবহার করা হয়েছে এবং অনলাইন হলে ক্যাশ ফলব্যাক টোস্ট স্বয়ংক্রিয়ভাবে ক্লিয়ার করা হয়েছে।",
+        module: "Firestore Quota Discipline",
+        badge: "IMPROVEMENT"
+      }
+    ],
+    bugFixes: [
+      {
+        id: "fix-quota-flush-and-duplicate-reset-request",
+        title: "Limit-Crossing Flush Preservation & Non-Founder Reset Request Deduplication",
+        bnTitle: "লিমিট-ক্রসিং ফ্লাশ সুরক্ষা ও নন-ফাউন্ডার ডুপ্লিকেট রিসেট রিকোয়েস্ট ফিক্স",
+        description: "Fixed _executeCompanyFlush so final limit-crossing writes are persisted to Firestore without double-counting cached_auth_company, and prevented non-founders from submitting a duplicate quota reset request before opening QuotaResetRequestModal.",
+        bnDescription: "_executeCompanyFlush-এ কোটা সীমায় পৌঁছানোর শেষ ফ্লাশ হারানো ও ডাবল-কাউন্ট হওয়া বন্ধ করা হয়েছে এবং নন-ফাউন্ডারদের রিসেট মডাল খোলার আগে ডুপ্লিকেট রিসেট রিকোয়েস্ট জমা হওয়ার ত্রুটি সমাধান করা হয়েছে।",
+        module: "Quota Resilience",
+        badge: "FIX"
+      }
+    ]
+  },
   {
     version: "v1.9.9.50",
     releaseDate: "December 11, 2026",
@@ -34,7 +76,7 @@ export const RELEASE_NOTES: ReleaseVersion[] = [
     bnTitle: "ট্যালিপ্রাইম চার্ট অব অ্যাকাউন্টস ও অল্টার সুইট, ডাইনামিক সাব-ভিউ টাইটেল, কাস্টম কালার ও ফন্ট সিস্টেম এবং এন্টারপ্রাইজ ওয়ার্কবেঞ্চ উন্নয়ন",
     summary: "Major milestone introducing the TallyPrime-style Chart of Accounts List of Masters (13 Accounting, Inventory, and Payroll master lists) with dynamic header/topbar sub-view titles, a 15-category Create/Alter workbench with full Stock Group & Payroll CRUD, Founder-selectable Primary/Secondary/Highlight colour tokens & JetBrains Mono/DM Sans/Plus Jakarta Sans typography, and full Batch 1–4 EnterpriseModal/Workbench audit hardening—with 1-to-1 English/Bangla parity and zero extra Firestore reads.",
     bnSummary: "ট্যালিপ্রাইম-স্টাইলের চার্ট অব অ্যাকাউন্টস List of Masters (অ্যাকাউন্টিং, ইনভেন্টরি ও পেরোলের ১৩টি মাস্টার তালিকা) এবং ডাইনামিক টপবার সাব-ভিউ টাইটেল, স্টক গ্রুপ ও পেরোল CRUD-সহ ১৫-ক্যাটাগরির Create/Alter ওয়ার্কবেঞ্চ, ফাউন্ডার প্যানেল থেকে নির্বাচনযোগ্য Primary/Secondary/Highlight কালার ও JetBrains Mono/DM Sans/Plus Jakarta Sans ফন্ট সিস্টেম এবং সম্পূর্ণ Batch 1–4 এন্টারপ্রাইজ মডাল ও ওয়ার্কবেঞ্চ অডিট ফিক্স যুক্ত করা হয়েছে—সম্পূর্ণ বাংলা/ইংরেজি সমতা ও শূন্য অতিরিক্ত Firestore রিডসহ।",
-    isLatest: true,
+    isLatest: false,
     newFeatures: [
       {
         id: "feat-tallyprime-coa-list-of-masters",

@@ -69,6 +69,7 @@ export const VoucherWorkbenchFooter: React.FC<VoucherWorkbenchProps> = ({
   showNotification,
   t,
   language,
+  inventoryLoadIssue,
 }) => {
   const activeMeta = VOUCHER_TYPE_META[vType] || VOUCHER_TYPE_META.Sales;
   const subTotal = isInventory
@@ -85,7 +86,8 @@ export const VoucherWorkbenchFooter: React.FC<VoucherWorkbenchProps> = ({
       totalSingleAmount > 0 ||
       invEntries.some((i) => i.item_id) ||
       consumptionEntries.some((e) => e.item_id) ||
-      productionEntries.some((e) => e.item_id)
+      productionEntries.some((e) => e.item_id) ||
+      (inventoryLoadIssue && !inventoryLoadIssue.overrideAllowed)
   );
 
   const errorMsg =

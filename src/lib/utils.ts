@@ -292,11 +292,14 @@ export function calculateBstQuotaSlot(dateInput?: Date | number | string): {
     const bstMs = utcMs + 6 * 60 * 60 * 1000;
     const bstDate = new Date(bstMs);
     const bstHour = bstDate.getUTCHours();
-    
-    // Quota reset happens at 13:00 (1 PM BST)
-    // slot = floor(((bstHour - 13 + 24) % 24) / 2)
-    const slotIdx = Math.floor(((bstHour - 13 + 24) % 24) / 2);
-    const slotLabels = ['1 PM', '3 PM', '5 PM', '7 PM', '9 PM', '11 PM', '1 AM', '3 AM', '5 AM', '7 AM', '9 AM', '11 AM'];
+
+    const resetWindow = getFirestoreDailyResetWindow(d);
+    const elapsedMs = Math.max(0, utcMs - resetWindow.mostRecentReset.getTime());
+    const slotIdx = Math.min(11, Math.max(0, Math.floor(elapsedMs / (2 * 60 * 60 * 1000))));
+    const slotLabels = resetWindow.isPdt
+      ? ['1 PM', '3 PM', '5 PM', '7 PM', '9 PM', '11 PM', '1 AM', '3 AM', '5 AM', '7 AM', '9 AM', '11 AM']
+      : ['2 PM', '4 PM', '6 PM', '8 PM', '10 PM', '12 AM', '2 AM', '4 AM', '6 AM', '8 AM', '10 AM', '12 PM'];
+
     return {
       slotKey: `slot_${slotIdx}`,
       slotIdx,
@@ -308,3 +311,93 @@ export function calculateBstQuotaSlot(dateInput?: Date | number | string): {
   }
 }
 
+function getPacificYmd(date: Date): { year: number; month: number; day: number } {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Los_Angeles',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+
+  const year = Number(parts.find((p) => p.type === 'year')?.value || date.getUTCFullYear());
+  const month = Number(parts.find((p) => p.type === 'month')?.value || date.getUTCMonth() + 1);
+  const day = Number(parts.find((p) => p.type === 'day')?.value || date.getUTCDate());
+  return { year, month, day };
+}
+
+function resolvePacificMidnightUtc(year: number, month: number, day: number): Date {
+  const hourFmt = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Los_Angeles',
+    hour: 'numeric',
+    hour12: false,
+  });
+
+  for (const utcHour of [7, 8]) {
+    const candidate = new Date(Date.UTC(year, month - 1, day, utcHour, 0, 0, 0));
+    const ptHour = hourFmt.format(candidate);
+    if (ptHour === '0' || ptHour === '00' || ptHour === '24') {
+      return candidate;
+    }
+  }
+
+  // Fallback to 1:00 PM BST (07:00 UTC)
+  return new Date(Date.UTC(year, month - 1, day, 7, 0, 0, 0));
+}
+
+/**
+ * Resolves Firestore's daily quota reset window (Midnight America/Los_Angeles),
+ * which corresponds to 1:00 PM BST (+06) during PDT (UTC-7 / 07:00 UTC)
+ * and 2:00 PM BST (+06) during PST (UTC-8 / 08:00 UTC).
+ */
+export function getFirestoreDailyResetWindow(nowInput: Date = new Date()): {
+  mostRecentReset: Date;
+  nextReset: Date;
+  isPdt: boolean;
+  bstTimeLabelEn: string;
+  bstTimeLabelBn: string;
+} {
+  try {
+    const now = nowInput instanceof Date && !isNaN(nowInput.getTime()) ? nowInput : new Date();
+    const { year, month, day } = getPacificYmd(now);
+    let mostRecentReset = resolvePacificMidnightUtc(year, month, day);
+
+    if (mostRecentReset.getTime() > now.getTime()) {
+      const prevNoonUtc = new Date(Date.UTC(year, month - 1, day - 1, 12, 0, 0, 0));
+      const prevYmd = getPacificYmd(prevNoonUtc);
+      mostRecentReset = resolvePacificMidnightUtc(prevYmd.year, prevYmd.month, prevYmd.day);
+    }
+
+    const { year: rYear, month: rMonth, day: rDay } = getPacificYmd(mostRecentReset);
+    const nextNoonUtc = new Date(Date.UTC(rYear, rMonth - 1, rDay + 1, 12, 0, 0, 0));
+    const nextYmd = getPacificYmd(nextNoonUtc);
+    const nextReset = resolvePacificMidnightUtc(nextYmd.year, nextYmd.month, nextYmd.day);
+
+    const isPdt = nextReset.getUTCHours() === 7;
+    return {
+      mostRecentReset,
+      nextReset,
+      isPdt,
+      bstTimeLabelEn: isPdt ? '01:00 PM BST (+06)' : '02:00 PM BST (+06 · PST)',
+      bstTimeLabelBn: isPdt ? 'দুপুর ১:০০ টা BST (+06)' : 'দুপুর ২:০০ টা BST (+06 · PST)',
+    };
+  } catch {
+    const fallbackNow = new Date();
+    const today1Pm = new Date(Date.UTC(
+      fallbackNow.getUTCFullYear(),
+      fallbackNow.getUTCMonth(),
+      fallbackNow.getUTCDate(),
+      7, 0, 0, 0
+    ));
+    if (today1Pm.getTime() > fallbackNow.getTime()) {
+      today1Pm.setUTCDate(today1Pm.getUTCDate() - 1);
+    }
+    const next1Pm = new Date(today1Pm.getTime() + 24 * 60 * 60 * 1000);
+    return {
+      mostRecentReset: today1Pm,
+      nextReset: next1Pm,
+      isPdt: true,
+      bstTimeLabelEn: '01:00 PM BST (+06)',
+      bstTimeLabelBn: 'দুপুর ১:০০ টা BST (+06)',
+    };
+  }
+}

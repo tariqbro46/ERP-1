@@ -18,6 +18,7 @@ import { erpService } from '../services/erpService';
 import { QuotaResetRequestModal } from './QuotaResetRequestModal';
 import { useNotification } from '../contexts/NotificationContext';
 import { EnterpriseModal } from './ui/EnterpriseModal';
+import { getFirestoreDailyResetWindow } from '../lib/utils';
 
 interface QuotaExceededModalProps {
   isOpen: boolean;
@@ -55,38 +56,35 @@ export const QuotaExceededModal: React.FC<QuotaExceededModalProps> = ({
   const [isResetRequestModalOpen, setIsResetRequestModalOpen] = useState(false);
   const [resetRequested, setResetRequested] = useState(false);
 
-  const nextMidnightUTC = useMemo(() => {
-    const now = new Date();
-    const midnight = new Date(
-      Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 0, 0)
-    );
-    return midnight;
-  }, []);
+  const resetWindow = useMemo(() => {
+    return getFirestoreDailyResetWindow(new Date());
+  }, [isOpen]);
 
   const formattedTimes = useMemo(() => {
-    const localTime = nextMidnightUTC.toLocaleTimeString([], {
+    const { nextReset, bstTimeLabelEn, bstTimeLabelBn } = resetWindow;
+    const localTimeEn = nextReset.toLocaleTimeString([], {
       hour: '2-digit',
       minute: '2-digit',
       hour12: true,
     });
-    const bnDate = nextMidnightUTC.toLocaleTimeString('bn-BD', {
+    const localTimeBn = nextReset.toLocaleTimeString('bn-BD', {
       hour: '2-digit',
       minute: '2-digit',
       hour12: true,
     });
-    const enDate = `${localTime} (Local) / 00:00 AM UTC`;
     return {
-      en: enDate,
-      bn: `${bnDate} (স্থানীয় সময়) / রাত ১২:০০ টা (UTC)`,
+      en: `${bstTimeLabelEn} · ${localTimeEn} (Local)`,
+      bn: `${bstTimeLabelBn} · ${localTimeBn} (স্থানীয় সময়)`,
     };
-  }, [nextMidnightUTC]);
+  }, [resetWindow]);
 
   useEffect(() => {
     if (!isOpen) return;
 
     const updateTimer = () => {
       const now = new Date();
-      const diff = Math.max(0, nextMidnightUTC.getTime() - now.getTime());
+      const target = getFirestoreDailyResetWindow(now).nextReset;
+      const diff = Math.max(0, target.getTime() - now.getTime());
       const hours = Math.floor(diff / (1000 * 60 * 60));
       const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
       const seconds = Math.floor((diff % (1000 * 60)) / 1000);
@@ -96,7 +94,7 @@ export const QuotaExceededModal: React.FC<QuotaExceededModalProps> = ({
     updateTimer();
     const interval = setInterval(updateTimer, 1000);
     return () => clearInterval(interval);
-  }, [isOpen, nextMidnightUTC]);
+  }, [isOpen]);
 
   const handleUpgrade = () => {
     onClose();
@@ -107,15 +105,16 @@ export const QuotaExceededModal: React.FC<QuotaExceededModalProps> = ({
     if (!isFounder || !activeCompany?.id) return;
     setIsResetting(true);
     try {
-      await erpService.resetCompanyQuota(activeCompany.id);
+      erpService.clearQuotaCooldown();
+      await erpService.resetCompanyQuota(activeCompany.id, Date.now(), {
+        isAutoReset: false,
+        syncUsersFirestore: true,
+      });
       if (user?.uid) {
         await erpService.resetUserQuota(user.uid, activeCompany.id);
       }
       showNotification(t('quotaExceeded.founderResetSuccess'), 'success');
       onClose();
-      setTimeout(() => {
-        window.location.reload();
-      }, 500);
     } catch (err: any) {
       console.error('Error resetting quota:', err);
       showNotification(err.message || t('quotaExceeded.founderResetFailed'), 'error');
@@ -129,7 +128,7 @@ export const QuotaExceededModal: React.FC<QuotaExceededModalProps> = ({
   const resolvedDeletes = quotaData?.deletes ?? Number(activeCompany?.quotaDeletes || 0);
   const totalUsed =
     quotaData?.total ?? Number(activeCompany?.quotaUsed || resolvedReads + resolvedWrites + resolvedDeletes);
-  const limit = quotaData?.limit ?? Number(activeCompany?.quotaLimit || 20000);
+  const limit = quotaData?.limit ?? (activeCompany?.quotaLimit !== undefined ? Number(activeCompany.quotaLimit) : 10000);
   const resolvedUserUsed = quotaData?.userUsed ?? Number((user as any)?.quotaUsed || 0);
   const resolvedUserLimit = quotaData?.userLimit ?? (user as any)?.quotaLimit;
   const isUserLimitExceeded =

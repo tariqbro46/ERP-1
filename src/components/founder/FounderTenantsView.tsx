@@ -137,7 +137,7 @@ export const FounderTenantsView: React.FC<FounderTenantsViewProps> = ({
   const updateSubscription = async (companyId: string, updates: any) => {
     try {
       const companyRef = doc(db, 'companies', companyId);
-      const mostRecentResetTime = erpService.getMostRecent130PM(new Date()).getTime();
+      const mostRecentResetTime = erpService.getQuotaResetWindow(new Date()).mostRecentReset.getTime();
       const parsedQuotaLimit =
         updates.quotaLimit !== undefined && updates.quotaLimit !== ''
           ? Number(updates.quotaLimit)
@@ -147,6 +147,13 @@ export const FounderTenantsView: React.FC<FounderTenantsViewProps> = ({
           ? Number(updates.quotaUsed)
           : 0;
       const isQuotaReset = parsedQuotaUsed === 0;
+
+      if (isQuotaReset) {
+        erpService.clearQuotaCooldown();
+        try {
+          localStorage.removeItem(`unsaved_quota_${companyId}`);
+        } catch {}
+      }
 
       const finalUpdates: any = {
         ...updates,
@@ -170,18 +177,25 @@ export const FounderTenantsView: React.FC<FounderTenantsViewProps> = ({
       await updateDoc(companyRef, finalUpdates);
 
       if (isQuotaReset) {
-        try {
-          const usersQuery = query(collection(db, 'users'), where('companyId', '==', companyId));
-          const usersSnap = await getDocs(usersQuery);
-          if (!usersSnap.empty) {
-            const b = writeBatch(db);
-            usersSnap.docs.forEach((uDoc) => {
-              b.update(uDoc.ref, { quotaUsed: 0 });
-            });
-            await b.commit();
+        if (!erpService.isQuotaCooldownActive()) {
+          try {
+            const usersQuery = query(collection(db, 'users'), where('companyId', '==', companyId));
+            const usersSnap = await getDocs(usersQuery);
+            if (!usersSnap.empty) {
+              const b = writeBatch(db);
+              usersSnap.docs.forEach((uDoc) => {
+                b.update(uDoc.ref, { quotaUsed: 0 });
+              });
+              await b.commit();
+            }
+          } catch (uErr) {
+            console.warn('[FOUNDER] Could not reset users quotaUsed:', uErr);
           }
-        } catch (uErr) {
-          console.warn('[FOUNDER] Could not reset users quotaUsed:', uErr);
+        }
+        if (erpService._usersCache && erpService._usersCache[companyId]?.data) {
+          erpService._usersCache[companyId].data.forEach((u: any) => {
+            u.quotaUsed = 0;
+          });
         }
       }
 
@@ -227,9 +241,9 @@ export const FounderTenantsView: React.FC<FounderTenantsViewProps> = ({
     const comp = companies.find((c) => c.id === companyId);
     const req = quotaRequests.find((r) => r.id === requestId);
     const currentLimit =
-      comp?.quotaLimit !== undefined ? Number(comp.quotaLimit) : req?.quotaLimit || 20000;
+      comp?.quotaLimit !== undefined ? Number(comp.quotaLimit) : req?.quotaLimit || 10000;
     const currentUsed = comp?.quotaUsed !== undefined ? Number(comp.quotaUsed) : req?.quotaUsed || 0;
-    const initialNewLimit = currentLimit > 0 ? currentLimit + 10000 : 30000;
+    const initialNewLimit = currentLimit > 0 ? currentLimit + 10000 : 20000;
 
     setQuotaModalData({
       isOpen: true,
@@ -253,9 +267,9 @@ export const FounderTenantsView: React.FC<FounderTenantsViewProps> = ({
     const pendingReq = quotaRequests.find(
       (r) => r.companyId === companyId && r.status === 'pending'
     );
-    const currentLimit = comp?.quotaLimit !== undefined ? Number(comp.quotaLimit) : 20000;
+    const currentLimit = comp?.quotaLimit !== undefined ? Number(comp.quotaLimit) : 10000;
     const currentUsed = comp?.quotaUsed !== undefined ? Number(comp.quotaUsed) : 0;
-    const initialNewLimit = currentLimit > 0 ? currentLimit + 10000 : 30000;
+    const initialNewLimit = currentLimit > 0 ? currentLimit + 10000 : 20000;
 
     setQuotaModalData({
       isOpen: true,

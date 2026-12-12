@@ -10,6 +10,7 @@ import {
   User,
   FileText,
   AlertTriangle,
+  RefreshCw,
 } from 'lucide-react';
 import { SkeletonLoader } from './SkeletonLoader';
 import { erpService } from '../services/erpService';
@@ -50,6 +51,38 @@ export function VoucherDetail() {
   const [partyAddress, setPartyAddress] = useState<string>('');
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [reloadingItems, setReloadingItems] = useState(false);
+
+  const handleReloadItems = useCallback(async () => {
+    if (!id || reloadingItems) return;
+    setReloadingItems(true);
+    try {
+      const fresh = await erpService.getVoucherById(id, { bypassCache: true });
+      if (fresh) {
+        setVoucher(fresh);
+        const freshInv: any[] = Array.isArray(fresh.inventory)
+          ? fresh.inventory
+          : Array.isArray(fresh.inventory_entries)
+            ? fresh.inventory_entries
+            : Array.isArray(fresh.items)
+              ? fresh.items
+              : [];
+        if (freshInv.length > 0) {
+          showNotification(t('voucher.reloadItems'), 'success');
+        } else {
+          showNotification(
+            fresh._loadErrorMessage || t('voucher.missingInventoryTitle'),
+            fresh._inventoryLoadFailed ? 'error' : 'warning'
+          );
+        }
+      }
+    } catch (err) {
+      console.error('Error reloading voucher items:', err);
+      showNotification(t('voucher.inventoryLoadFailedTitle'), 'error');
+    } finally {
+      setReloadingItems(false);
+    }
+  }, [id, reloadingItems, showNotification, t]);
 
   useEffect(() => {
     async function fetchVoucher() {
@@ -249,6 +282,30 @@ export function VoucherDetail() {
       : Array.isArray(voucher.items)
         ? voucher.items
         : [];
+  const vTypeLower = String(voucher.v_type || voucher.type || '').toLowerCase().trim();
+  const isInventoryBearingType = [
+    'sales',
+    'purchase',
+    'delivery note',
+    'receipt note',
+    'rejection out',
+    'rejection in',
+    'sales return',
+    'purchase return',
+    'physical stock',
+    'material in',
+    'material out',
+    'stock journal',
+  ].includes(vTypeLower);
+  const hasMissingInventoryWarning =
+    safeInventory.length === 0 &&
+    Boolean(
+      voucher._inventoryLoadFailed ||
+        voucher._missingInventory ||
+        (isInventoryBearingType &&
+          (String(voucher.item_names || '').trim() ||
+            (vTypeLower !== 'physical stock' && Number(voucher.total_amount || 0) > 0)))
+    );
 
   if (isWorkbenchMode) {
     return (
@@ -438,8 +495,8 @@ export function VoucherDetail() {
                   </div>
                 )}
 
-                {/* Inventory Table */}
-                {safeInventory.length > 0 && (
+                {/* Inventory Table or Missing-Inventory Recovery */}
+                {safeInventory.length > 0 ? (
                   <div className="space-y-2.5">
                     <div className="text-[11px] uppercase tracking-wider font-bold text-primary border-l-2 border-primary pl-2">
                       {t('vdWb.inventoryDetails')}
@@ -480,7 +537,35 @@ export function VoucherDetail() {
                       </table>
                     </div>
                   </div>
-                )}
+                ) : hasMissingInventoryWarning ? (
+                  <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-4 flex flex-wrap items-center justify-between gap-3 print:hidden">
+                    <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                      <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                      <div className="space-y-1 text-xs text-amber-900 dark:text-amber-200 min-w-0">
+                        <div className="font-bold">
+                          {voucher._inventoryLoadFailed
+                            ? t('voucher.inventoryLoadFailedTitle')
+                            : t('voucher.missingInventoryTitle')}
+                        </div>
+                        <p className="text-[11px] opacity-90">{t('voucher.detailMissingInventoryDesc')}</p>
+                        {voucher.item_names && (
+                          <p className="text-[11px] font-semibold">
+                            {t('voucher.savedItemsHint')}: {voucher.item_names}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={reloadingItems}
+                      onClick={handleReloadItems}
+                      className="h-8 px-3 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 shrink-0"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${reloadingItems ? 'animate-spin' : ''}`} />
+                      <span>{reloadingItems ? t('voucher.reloadingItems') : t('voucher.reloadItems')}</span>
+                    </button>
+                  </div>
+                ) : null}
 
                 {voucher.narration && (
                   <div className="pt-2">
@@ -683,8 +768,8 @@ export function VoucherDetail() {
                 </div>
               )}
 
-              {/* Inventory Table */}
-              {safeInventory.length > 0 && (
+              {/* Inventory Table or Missing-Inventory Recovery */}
+              {safeInventory.length > 0 ? (
                 <div className="space-y-4 pt-4">
                   <div className="text-[10px] uppercase tracking-widest font-bold text-primary border-l-2 border-primary pl-2">
                     {t('vdWb.inventoryDetails')}
@@ -715,7 +800,35 @@ export function VoucherDetail() {
                     </div>
                   ))}
                 </div>
-              )}
+              ) : hasMissingInventoryWarning ? (
+                <div className="rounded border border-amber-500/40 bg-amber-500/10 p-4 flex flex-wrap items-center justify-between gap-3 print:hidden font-sans">
+                  <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                    <div className="space-y-1 text-xs text-amber-900 dark:text-amber-200 min-w-0">
+                      <div className="font-bold">
+                        {voucher._inventoryLoadFailed
+                          ? t('voucher.inventoryLoadFailedTitle')
+                          : t('voucher.missingInventoryTitle')}
+                      </div>
+                      <p className="text-[11px] opacity-90">{t('voucher.detailMissingInventoryDesc')}</p>
+                      {voucher.item_names && (
+                        <p className="text-[11px] font-semibold">
+                          {t('voucher.savedItemsHint')}: {voucher.item_names}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={reloadingItems}
+                    onClick={handleReloadItems}
+                    className="px-3 py-1.5 rounded bg-primary text-primary-foreground hover:bg-primary/90 text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 shrink-0"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${reloadingItems ? 'animate-spin' : ''}`} />
+                    <span>{reloadingItems ? t('voucher.reloadingItems') : t('voucher.reloadItems')}</span>
+                  </button>
+                </div>
+              ) : null}
 
               {/* Narration */}
               {voucher.narration && (

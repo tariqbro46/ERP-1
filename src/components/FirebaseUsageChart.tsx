@@ -1,6 +1,7 @@
-import React, { useState, useMemo, useRef } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { HelpCircle, Calendar, CheckSquare, Square, Sun, Moon } from 'lucide-react';
-import { cn } from '../lib/utils';
+import { cn, getFirestoreDailyResetWindow } from '../lib/utils';
+import { useLanguage } from '../contexts/LanguageContext';
 
 interface FirebaseUsageChartProps {
   reads: number;
@@ -30,50 +31,67 @@ export function FirebaseUsageChart({
   // DEFAULT THEME: LIGHT MODE as explicitly requested by user
   const [chartTheme, setChartTheme] = useState<'dark' | 'light'>('light');
 
+  const { t, language } = useLanguage();
   const isDark = chartTheme === 'dark';
   const chartContainerRef = useRef<HTMLDivElement>(null);
+  const [nowTick, setNowTick] = useState<number>(() => Date.now());
 
-  // Time labels for 24h timeline (2-hour increments starting from 1:00 PM BST quota reset)
-  const timeLabels = ['1 PM', '3 PM', '5 PM', '7 PM', '9 PM', '11 PM', '1 AM', '3 AM', '5 AM', '7 AM', '9 AM', '11 AM'];
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setNowTick(Date.now());
+    }, 30000);
+    return () => clearInterval(timer);
+  }, []);
 
-  // Calculate BST (Asia/Dhaka, UTC+6) cycle details
+  // Calculate DST-aware BST (Asia/Dhaka, UTC+6) cycle details aligned with Firestore daily reset
   const bstCycleInfo = useMemo(() => {
+    const now = new Date(nowTick);
+    const resetWindow = getFirestoreDailyResetWindow(now);
+    const bstTimeLabel = language === 'bn' ? resetWindow.bstTimeLabelBn : resetWindow.bstTimeLabelEn;
+    const labels =
+      language === 'bn'
+        ? resetWindow.isPdt
+          ? ['১৩:০০', '১৫:০০', '১৭:০০', '১৯:০০', '২১:০০', '২৩:০০', '০১:০০', '০৩:০০', '০৫:০০', '০৭:০০', '০৯:০০', '১১:০০']
+          : ['১৪:০০', '১৬:০০', '১৮:০০', '২০:০০', '২২:০০', '০০:০০', '০২:০০', '০৪:০০', '০৬:০০', '০৮:০০', '১০:০০', '১২:০০']
+        : resetWindow.isPdt
+          ? ['1 PM', '3 PM', '5 PM', '7 PM', '9 PM', '11 PM', '1 AM', '3 AM', '5 AM', '7 AM', '9 AM', '11 AM']
+          : ['2 PM', '4 PM', '6 PM', '8 PM', '10 PM', '12 AM', '2 AM', '4 AM', '6 AM', '8 AM', '10 AM', '12 PM'];
+
     try {
-      const now = new Date();
-      const bstDate = new Date(now.toLocaleString("en-US", { timeZone: "Asia/Dhaka" }));
-      const bstHour = bstDate.getHours();
-      // Quota reset is at 13:00 (1:00 PM BST)
-      const hoursSinceReset = bstHour >= 13 ? (bstHour - 13) : (bstHour + 11);
-      const currentSlotIdx = Math.min(11, Math.max(0, Math.floor(hoursSinceReset / 2)));
-
-      const startDate = new Date(bstDate);
-      if (bstHour < 13) {
-        startDate.setDate(startDate.getDate() - 1);
-      }
-      const endDate = new Date(startDate);
-      endDate.setDate(endDate.getDate() + 1);
-
-      const m1 = startDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-      const m2 = endDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+      const elapsedMs = Math.max(0, now.getTime() - resetWindow.mostRecentReset.getTime());
+      const currentSlotIdx = Math.min(11, Math.max(0, Math.floor(elapsedMs / (2 * 60 * 60 * 1000))));
+      const locale = language === 'bn' ? 'bn-BD' : 'en-US';
+      const m1 = resetWindow.mostRecentReset.toLocaleDateString(locale, {
+        timeZone: 'Asia/Dhaka',
+        month: 'short',
+        day: 'numeric',
+      });
+      const m2 = resetWindow.nextReset.toLocaleDateString(locale, {
+        timeZone: 'Asia/Dhaka',
+        month: 'short',
+        day: 'numeric',
+      });
       const dateRangeStr = `${m1} - ${m2} (BST)`;
 
       return {
         currentSlotIdx,
-        startDate,
-        endDate,
-        dateRangeStr
+        mostRecentResetMs: resetWindow.mostRecentReset.getTime(),
+        dateRangeStr,
+        timeLabels: labels,
+        bstTimeLabel,
       };
-    } catch (e) {
+    } catch {
       return {
         currentSlotIdx: 0,
-        startDate: new Date(),
-        endDate: new Date(),
-        dateRangeStr: 'Today - Tomorrow (BST)'
+        mostRecentResetMs: resetWindow.mostRecentReset.getTime(),
+        dateRangeStr: 'BST',
+        timeLabels: labels,
+        bstTimeLabel,
       };
     }
-  }, []);
+  }, [nowTick, language]);
 
-  const { currentSlotIdx, startDate, endDate, dateRangeStr } = bstCycleInfo;
+  const { currentSlotIdx, mostRecentResetMs, dateRangeStr, timeLabels, bstTimeLabel } = bstCycleInfo;
 
   // Format numbers to clean metric format (e.g. 28K, 1.8K, 219)
   const formatMetricVal = (num: number) => {
@@ -84,21 +102,22 @@ export function FirebaseUsageChart({
     return String(num);
   };
 
-  // Time intervals for tooltips matching Firebase
+  // Time intervals for tooltips aligned with active daily reset cycle
   const getTimeInterval = (idx: number) => {
     const start = timeLabels[idx];
-    const end = idx === timeLabels.length - 1 ? '1 PM' : timeLabels[idx + 1];
+    const end = idx === timeLabels.length - 1 ? timeLabels[0] : timeLabels[idx + 1];
     return `${start} - ${end}`;
   };
 
-  // Get specific date string for slot index idx (0-5: startDate, 6-11: endDate)
+  // Resolve exact calendar date in Asia/Dhaka for a given 2-hour slot
   const getSlotDateStr = (idx: number) => {
-    const d = idx <= 5 ? startDate : endDate;
-    return d.toLocaleDateString('en-US', {
+    const d = new Date(mostRecentResetMs + idx * 2 * 60 * 60 * 1000);
+    return d.toLocaleDateString(language === 'bn' ? 'bn-BD' : 'en-US', {
+      timeZone: 'Asia/Dhaka',
       weekday: 'long',
       month: 'short',
       day: 'numeric',
-      year: 'numeric'
+      year: 'numeric',
     });
   };
 
@@ -192,7 +211,7 @@ export function FirebaseUsageChart({
     }
 
     return data;
-  }, [reads, writes, deletes, currentSlotIdx, quotaHourly, startDate, endDate]);
+  }, [reads, writes, deletes, currentSlotIdx, quotaHourly, mostRecentResetMs, timeLabels, language]);
 
   // Determine Y-axis max scale ceiling
   const yMax = useMemo(() => {
@@ -296,14 +315,14 @@ export function FirebaseUsageChart({
               "text-sm font-bold tracking-tight",
               isDark ? "text-slate-100" : "text-slate-900"
             )}>
-              Database Operations Timeline
+              {t('quotaChart.title')}
             </h3>
             <span 
               className={cn(
                 "cursor-pointer transition-colors",
                 isDark ? "text-slate-400 hover:text-slate-200" : "text-slate-400 hover:text-slate-600"
               )}
-              title="Real-time cumulative progression of database reads, writes, and operations across the 24-hour cycle."
+              title={t('quotaChart.helpTooltip')}
             >
               <HelpCircle className="w-3.5 h-3.5" />
             </span>
@@ -312,7 +331,7 @@ export function FirebaseUsageChart({
             "text-[11px] mt-1 max-w-xl leading-relaxed",
             isDark ? "text-slate-400" : "text-slate-500"
           )}>
-            Real-time cumulative progression synchronized with Bangladesh Standard Time (01:00 PM BST quota cycle).
+            {t('quotaChart.subtitle', { time: bstTimeLabel })}
           </p>
         </div>
 
@@ -326,7 +345,7 @@ export function FirebaseUsageChart({
               : "bg-slate-50 border-slate-200 text-slate-700"
           )}>
             <Calendar className={cn("w-3.5 h-3.5", isDark ? "text-slate-400" : "text-slate-500")} />
-            <span>Cycle:</span>
+            <span>{t('quotaChart.cycleLabel')}</span>
             <span className={cn("font-semibold", isDark ? "text-slate-100" : "text-slate-900")}>{dateRangeStr}</span>
           </div>
 
@@ -334,7 +353,7 @@ export function FirebaseUsageChart({
           <button
             type="button"
             onClick={() => setChartTheme(isDark ? 'light' : 'dark')}
-            title={`Switch to ${isDark ? 'Light' : 'Dark'} mode`}
+            title={isDark ? t('quotaChart.switchToLight') : t('quotaChart.switchToDark')}
             className={cn(
               "flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer",
               isDark 
@@ -345,12 +364,12 @@ export function FirebaseUsageChart({
             {isDark ? (
               <>
                 <Sun className="w-3.5 h-3.5 text-amber-400" />
-                <span className="hidden sm:inline text-[11px]">Light</span>
+                <span className="hidden sm:inline text-[11px]">{t('quotaChart.lightMode')}</span>
               </>
             ) : (
               <>
                 <Moon className="w-3.5 h-3.5 text-indigo-500" />
-                <span className="hidden sm:inline text-[11px]">Dark</span>
+                <span className="hidden sm:inline text-[11px]">{t('quotaChart.darkMode')}</span>
               </>
             )}
           </button>
@@ -384,13 +403,13 @@ export function FirebaseUsageChart({
                 "text-xs font-medium transition-colors",
                 isDark ? "text-slate-300 group-hover:text-slate-100" : "text-slate-700 group-hover:text-slate-900"
               )}>
-                Reads
+                {t('quotaDash.reads')}
               </div>
               <div className="flex items-baseline gap-1.5 mt-0.5">
                 <span className="text-xl font-bold font-mono text-[#4285F4]">
                   {formatMetricVal(reads)}
                 </span>
-                <span className={cn("text-[11px] font-mono", isDark ? "text-slate-400" : "text-slate-500")}>total</span>
+                <span className={cn("text-[11px] font-mono", isDark ? "text-slate-400" : "text-slate-500")}>{t('quotaChart.totalUnit')}</span>
               </div>
             </div>
           </button>
@@ -415,19 +434,19 @@ export function FirebaseUsageChart({
                 "text-xs font-medium flex items-center gap-1.5 transition-colors",
                 isDark ? "text-slate-300 group-hover:text-slate-100" : "text-slate-700 group-hover:text-slate-900"
               )}>
-                <span>Writes</span>
+                <span>{t('quotaDash.writes')}</span>
                 <HelpCircle className={cn("w-3 h-3", isDark ? "text-slate-500" : "text-slate-400")} />
               </div>
               <div className="flex items-baseline gap-1.5 mt-0.5">
                 <span className="text-xl font-bold font-mono text-[#f59e0b]">
                   {formatMetricVal(writes)}
                 </span>
-                <span className={cn("text-[11px] font-mono", isDark ? "text-slate-400" : "text-slate-500")}>total</span>
+                <span className={cn("text-[11px] font-mono", isDark ? "text-slate-400" : "text-slate-500")}>{t('quotaChart.totalUnit')}</span>
               </div>
             </div>
           </button>
 
-          {/* Real-time reads Metric Toggle */}
+          {/* Deletes Metric Toggle */}
           <button
             type="button"
             onClick={() => setShowDeletes(!showDeletes)}
@@ -447,13 +466,13 @@ export function FirebaseUsageChart({
                 "text-xs font-medium transition-colors",
                 isDark ? "text-slate-300 group-hover:text-slate-100" : "text-slate-700 group-hover:text-slate-900"
               )}>
-                Real-time reads
+                {t('quotaDash.deletes')}
               </div>
               <div className="flex items-baseline gap-1.5 mt-0.5">
                 <span className="text-xl font-bold font-mono text-[#f43f5e]">
                   {formatMetricVal(deletes)}
                 </span>
-                <span className={cn("text-[11px] font-mono", isDark ? "text-slate-400" : "text-slate-500")}>total</span>
+                <span className={cn("text-[11px] font-mono", isDark ? "text-slate-400" : "text-slate-500")}>{t('quotaChart.totalUnit')}</span>
               </div>
             </div>
           </button>
@@ -589,7 +608,7 @@ export function FirebaseUsageChart({
                 </>
               )}
 
-              {/* Curve: Real-time reads Line (Rose #f43f5e) */}
+              {/* Curve: Deletes Line (Rose #f43f5e) */}
               {showDeletes && (
                 <>
                   <path
@@ -621,7 +640,7 @@ export function FirebaseUsageChart({
               "text-center text-[10px] mt-2 font-mono",
               isDark ? "text-slate-400" : "text-slate-500"
             )}>
-              Operations (cumulative)
+              {t('quotaChart.axisCumulative')}
             </div>
 
             {/* Firebase-Style Floating Interactive Tooltip (Positioned inside chart boundaries with zero clipping) */}
@@ -668,15 +687,15 @@ export function FirebaseUsageChart({
                       <div className="flex items-center justify-between text-xs text-[#4285F4] font-semibold gap-2">
                         <div className="flex items-center gap-1.5">
                           <span className="w-2 h-2 rounded-full bg-[#4285F4] inline-block" />
-                          <span>Reads</span>
+                          <span>{t('quotaDash.reads')}</span>
                         </div>
                         {activePt.intervalReads > 0 ? (
                           <span className="text-[10px] font-mono font-medium text-blue-600 dark:text-blue-400 bg-blue-500/10 px-1.5 py-0.5 rounded border border-blue-500/20">
-                            +{activePt.intervalReads} in period
+                            {t('quotaChart.inPeriod', { count: activePt.intervalReads.toLocaleString() })}
                           </span>
                         ) : (
                           <span className={cn("text-[10px] font-mono", isDark ? "text-slate-500" : "text-slate-400")}>
-                            Flat (0 ops)
+                            {t('quotaChart.flatZero')}
                           </span>
                         )}
                       </div>
@@ -684,7 +703,7 @@ export function FirebaseUsageChart({
                         "text-base font-bold font-mono pl-3.5 mt-0.5",
                         isDark ? "text-white" : "text-slate-900"
                       )}>
-                        {activePt.reads.toLocaleString()} <span className={cn("text-[11px] font-sans font-normal", isDark ? "text-slate-400" : "text-slate-500")}>cumulative</span>
+                        {activePt.reads.toLocaleString()} <span className={cn("text-[11px] font-sans font-normal", isDark ? "text-slate-400" : "text-slate-500")}>{t('quotaChart.cumulative')}</span>
                       </div>
                     </div>
                   )}
@@ -694,15 +713,15 @@ export function FirebaseUsageChart({
                       <div className="flex items-center justify-between text-xs text-[#f59e0b] font-semibold gap-2">
                         <div className="flex items-center gap-1.5">
                           <span className="w-2 h-2 rounded-sm bg-[#f59e0b] inline-block" />
-                          <span>Writes</span>
+                          <span>{t('quotaDash.writes')}</span>
                         </div>
                         {activePt.intervalWrites > 0 ? (
                           <span className="text-[10px] font-mono font-medium text-amber-600 dark:text-amber-400 bg-amber-500/10 px-1.5 py-0.5 rounded border border-amber-500/20">
-                            +{activePt.intervalWrites} in period
+                            {t('quotaChart.inPeriod', { count: activePt.intervalWrites.toLocaleString() })}
                           </span>
                         ) : (
                           <span className={cn("text-[10px] font-mono", isDark ? "text-slate-500" : "text-slate-400")}>
-                            Flat (0 ops)
+                            {t('quotaChart.flatZero')}
                           </span>
                         )}
                       </div>
@@ -710,7 +729,7 @@ export function FirebaseUsageChart({
                         "text-base font-bold font-mono pl-3.5 mt-0.5",
                         isDark ? "text-white" : "text-slate-900"
                       )}>
-                        {activePt.writes.toLocaleString()} <span className={cn("text-[11px] font-sans font-normal", isDark ? "text-slate-400" : "text-slate-500")}>cumulative</span>
+                        {activePt.writes.toLocaleString()} <span className={cn("text-[11px] font-sans font-normal", isDark ? "text-slate-400" : "text-slate-500")}>{t('quotaChart.cumulative')}</span>
                       </div>
                     </div>
                   )}
@@ -720,15 +739,15 @@ export function FirebaseUsageChart({
                       <div className="flex items-center justify-between text-xs text-[#f43f5e] font-semibold gap-2">
                         <div className="flex items-center gap-1.5">
                           <span className="w-2 h-2 rotate-45 bg-[#f43f5e] inline-block" />
-                          <span>Real-time reads</span>
+                          <span>{t('quotaDash.deletes')}</span>
                         </div>
                         {activePt.intervalDeletes > 0 ? (
                           <span className="text-[10px] font-mono font-medium text-rose-600 dark:text-rose-400 bg-rose-500/10 px-1.5 py-0.5 rounded border border-rose-500/20">
-                            +{activePt.intervalDeletes} in period
+                            {t('quotaChart.inPeriod', { count: activePt.intervalDeletes.toLocaleString() })}
                           </span>
                         ) : (
                           <span className={cn("text-[10px] font-mono", isDark ? "text-slate-500" : "text-slate-400")}>
-                            Flat (0 ops)
+                            {t('quotaChart.flatZero')}
                           </span>
                         )}
                       </div>
@@ -736,7 +755,7 @@ export function FirebaseUsageChart({
                         "text-base font-bold font-mono pl-3.5 mt-0.5",
                         isDark ? "text-white" : "text-slate-900"
                       )}>
-                        {activePt.deletes.toLocaleString()} <span className={cn("text-[11px] font-sans font-normal", isDark ? "text-slate-400" : "text-slate-500")}>cumulative</span>
+                        {activePt.deletes.toLocaleString()} <span className={cn("text-[11px] font-sans font-normal", isDark ? "text-slate-400" : "text-slate-500")}>{t('quotaChart.cumulative')}</span>
                       </div>
                     </div>
                   )}

@@ -674,9 +674,12 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
 
   const currentPageTitle = getPageTitle();
 
-  // Quota Exceeded Check
+  // Quota Exceeded & Cache Fallback Check
   const [quotaExceededFlag, setQuotaExceededFlag] = React.useState<boolean>(() => {
-    return localStorage.getItem('company_quota_exceeded') === 'true';
+    return localStorage.getItem('company_quota_exceeded') === 'true' || erpService.isQuotaCooldownActive();
+  });
+  const [isCacheFallbackMode, setIsCacheFallbackMode] = React.useState<boolean>(() => {
+    return erpService.isCacheFallbackActive();
   });
 
   const effectiveQuotaLimit = company?.quotaLimit !== undefined ? Number(company.quotaLimit) : 10000;
@@ -689,9 +692,26 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
       (company && company.quotaUsed !== undefined && company.quotaUsed >= effectiveQuotaLimit) ||
       isUserQuotaExceeded ||
       quotaExceededFlag ||
-      localStorage.getItem('company_quota_exceeded') === 'true'
+      localStorage.getItem('company_quota_exceeded') === 'true' ||
+      erpService.isQuotaCooldownActive()
     )
   );
+
+  const openQuotaModalOncePerSession = React.useCallback((companyId?: string) => {
+    const key = `quota_modal_auto_shown_${companyId || 'global'}`;
+    try {
+      if (sessionStorage.getItem(key) === 'true') return;
+      sessionStorage.setItem(key, 'true');
+    } catch {}
+    setIsQuotaModalOpen(true);
+  }, []);
+
+  const clearQuotaModalSessionFlag = React.useCallback((companyId?: string) => {
+    try {
+      sessionStorage.removeItem(`quota_modal_auto_shown_${companyId || 'global'}`);
+      sessionStorage.removeItem('quota_modal_auto_shown_global');
+    } catch {}
+  }, []);
 
   React.useEffect(() => {
     if (isUnlimited) {
@@ -699,23 +719,25 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
         localStorage.removeItem('company_quota_exceeded');
         setQuotaExceededFlag(false);
         setIsQuotaModalOpen(false);
+        clearQuotaModalSessionFlag(company?.id);
       }
       return;
     }
     if (company && company.quotaUsed !== undefined) {
       if (company.quotaUsed < effectiveQuotaLimit) {
-        if (localStorage.getItem('company_quota_exceeded') === 'true') {
+        if (!erpService.isQuotaCooldownActive() && localStorage.getItem('company_quota_exceeded') === 'true') {
           localStorage.removeItem('company_quota_exceeded');
           setQuotaExceededFlag(false);
           setIsQuotaModalOpen(false);
+          clearQuotaModalSessionFlag(company?.id);
         }
       } else if (!isSuperAdmin) {
         localStorage.setItem('company_quota_exceeded', 'true');
         setQuotaExceededFlag(true);
-        setIsQuotaModalOpen(true);
+        openQuotaModalOncePerSession(company?.id);
       }
     }
-  }, [company?.quotaUsed, company?.quotaLimit, isSuperAdmin, effectiveQuotaLimit, isUnlimited]);
+  }, [company?.id, company?.quotaUsed, company?.quotaLimit, isSuperAdmin, effectiveQuotaLimit, isUnlimited, openQuotaModalOncePerSession, clearQuotaModalSessionFlag]);
 
   React.useEffect(() => {
     const handleStorageChange = (e: StorageEvent) => {
@@ -754,21 +776,81 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
     };
   }, []);
 
-  React.useEffect(() => {
-    const handleQuotaExceededAttempt = (e: Event) => {
-      if (isSuperAdmin) return;
-      setQuotaExceededFlag(true);
-      localStorage.setItem('company_quota_exceeded', 'true');
-      setIsQuotaModalOpen(true);
-    };
-    window.addEventListener('erp_quota_exceeded_attempt', handleQuotaExceededAttempt);
-    return () => {
-      window.removeEventListener('erp_quota_exceeded_attempt', handleQuotaExceededAttempt);
-    };
-  }, [isSuperAdmin]);
+  const cacheFallbackTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
   React.useEffect(() => {
-    const handleOnline = () => setIsOffline(false);
+    const clearFallbackTimer = () => {
+      if (cacheFallbackTimerRef.current) {
+        clearTimeout(cacheFallbackTimerRef.current);
+        cacheFallbackTimerRef.current = null;
+      }
+    };
+
+    const scheduleFallbackAutoClear = () => {
+      clearFallbackTimer();
+      if (!erpService.isQuotaCooldownActive() && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+        cacheFallbackTimerRef.current = setTimeout(() => {
+          if (!erpService.isQuotaCooldownActive() && !erpService.isQuotaExceeded(company?.id)) {
+            setIsCacheFallbackMode(false);
+          }
+        }, 10000);
+      }
+    };
+
+    const handleQuotaExceededAttempt = () => {
+      if (isSuperAdmin) return;
+      setQuotaExceededFlag(true);
+      setIsCacheFallbackMode(true);
+      clearFallbackTimer();
+      openQuotaModalOncePerSession(company?.id);
+    };
+    const handleCooldownStarted = () => {
+      setIsCacheFallbackMode(true);
+      clearFallbackTimer();
+      if (!isSuperAdmin) {
+        setQuotaExceededFlag(true);
+        openQuotaModalOncePerSession(company?.id);
+      }
+    };
+    const handleCooldownCleared = () => {
+      clearFallbackTimer();
+      setIsCacheFallbackMode(false);
+      setQuotaExceededFlag(localStorage.getItem('company_quota_exceeded') === 'true');
+      clearQuotaModalSessionFlag(company?.id);
+    };
+    const handleQuotaResetSuccess = () => {
+      clearFallbackTimer();
+      setIsCacheFallbackMode(false);
+      setQuotaExceededFlag(false);
+      setIsQuotaModalOpen(false);
+      clearQuotaModalSessionFlag(company?.id);
+    };
+    const handleCacheFallback = () => {
+      setIsCacheFallbackMode(true);
+      scheduleFallbackAutoClear();
+    };
+    window.addEventListener('erp_quota_exceeded_attempt', handleQuotaExceededAttempt);
+    window.addEventListener('erp_quota_cooldown_started', handleCooldownStarted);
+    window.addEventListener('erp_quota_cooldown_cleared', handleCooldownCleared);
+    window.addEventListener('company_quota_reset_success', handleQuotaResetSuccess);
+    window.addEventListener('erp_cache_fallback_used', handleCacheFallback);
+    return () => {
+      clearFallbackTimer();
+      window.removeEventListener('erp_quota_exceeded_attempt', handleQuotaExceededAttempt);
+      window.removeEventListener('erp_quota_cooldown_started', handleCooldownStarted);
+      window.removeEventListener('erp_quota_cooldown_cleared', handleCooldownCleared);
+      window.removeEventListener('company_quota_reset_success', handleQuotaResetSuccess);
+      window.removeEventListener('erp_cache_fallback_used', handleCacheFallback);
+    };
+  }, [isSuperAdmin, company?.id, openQuotaModalOncePerSession, clearQuotaModalSessionFlag]);
+
+  React.useEffect(() => {
+    const handleOnline = () => {
+      setIsOffline(false);
+      if (!erpService.isQuotaCooldownActive() && !erpService.isQuotaExceeded(company?.id)) {
+        setIsCacheFallbackMode(false);
+      }
+    };
     const handleOffline = () => setIsOffline(true);
 
     window.addEventListener('online', handleOnline);
@@ -778,7 +860,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
-  }, []);
+  }, [company?.id]);
 
   React.useEffect(() => {
     if (!user) {
@@ -1308,7 +1390,13 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
             const used = company.quotaUsed || 0;
             const limitVal = company.quotaLimit !== undefined ? Number(company.quotaLimit) : 10000;
             const isUnlimited = limitVal === -1;
-            const pct = isUnlimited ? 0 : Math.round((used / limitVal) * 100);
+            const pct = isUnlimited
+              ? 0
+              : limitVal <= 0
+                ? used > 0
+                  ? 100
+                  : 0
+                : Math.min(100, Math.max(0, Math.round((used / limitVal) * 100)));
             const displayRule = company.quotaDisplayRule || 'exceed_50';
             const shouldShow = isUnlimited ? displayRule === 'always' : (displayRule === 'always' || pct >= 50);
 
@@ -1331,7 +1419,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                     pct >= 90 ? "text-rose-400" : 
                     pct >= 75 ? "text-amber-400" : "text-emerald-400"
                   )}>
-                    {pct}%
+                    {isUnlimited ? '∞' : `${pct}%`}
                   </span>
                 </div>
                 <div className="w-full bg-slate-800 h-1 rounded-full overflow-hidden">
@@ -1342,12 +1430,12 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                       pct >= 75 ? "bg-amber-500" :
                       "bg-emerald-500"
                     )}
-                    style={{ width: `${Math.min(100, pct)}%` }}
+                    style={{ width: `${isUnlimited ? 100 : Math.min(100, pct)}%` }}
                   />
                 </div>
                 <div className="flex justify-between text-[8px] text-slate-400 p-0 m-0 font-bold tracking-tight tabular-nums">
                   <span className="text-slate-500 group-hover:text-slate-300 transition-colors">Details ↗</span>
-                  <span>{used.toLocaleString()} / {limitVal.toLocaleString()}</span>
+                  <span>{used.toLocaleString()} / {isUnlimited ? '∞' : limitVal.toLocaleString()}</span>
                 </div>
               </div>
             );
@@ -1885,7 +1973,13 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
             const used = company.quotaUsed || 0;
             const limitVal = company.quotaLimit !== undefined ? Number(company.quotaLimit) : 10000;
             const isUnlimited = limitVal === -1;
-            const pct = isUnlimited ? 0 : Math.round((used / limitVal) * 100);
+            const pct = isUnlimited
+              ? 0
+              : limitVal <= 0
+                ? used > 0
+                  ? 100
+                  : 0
+                : Math.min(100, Math.max(0, Math.round((used / limitVal) * 100)));
             const displayRule = company.quotaDisplayRule || 'exceed_50';
             const shouldShow = isUnlimited ? displayRule === 'always' : (displayRule === 'always' || pct >= 50);
             if (!shouldShow) return null;
@@ -1907,16 +2001,16 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                     Usage (Today):
                   </span>
                   <span className={cn(
-                    pct >= 90 ? "text-rose-500" : pct >= 75 ? "text-amber-500" : "text-emerald-500"
-                  )}>{pct}%</span>
+                    isUnlimited ? "text-emerald-500" : pct >= 90 ? "text-rose-500" : pct >= 75 ? "text-amber-500" : "text-emerald-500"
+                  )}>{isUnlimited ? '∞' : `${pct}%`}</span>
                 </div>
                 <div className={cn("w-full h-1 rounded-full overflow-hidden", isDarkTheme ? "bg-slate-800" : "bg-slate-200")}>
                   <div 
                     className={cn(
                       "h-full rounded-full transition-all duration-500",
-                      pct >= 90 ? "bg-rose-500" : pct >= 75 ? "bg-amber-500" : "bg-emerald-500"
+                      isUnlimited ? "bg-emerald-500" : pct >= 90 ? "bg-rose-500" : pct >= 75 ? "bg-amber-500" : "bg-emerald-500"
                     )}
-                    style={{ width: `${Math.min(100, pct)}%` }}
+                    style={{ width: `${isUnlimited ? 100 : Math.min(100, pct)}%` }}
                   />
                 </div>
               </div>
@@ -2939,6 +3033,26 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
         </div>
       )}
 
+      {/* Subtle non-blocking Cached Mode Toast when serving cached data during cooldown/fallback */}
+      {isCacheFallbackMode && !isQuotaExceeded && !isOffline && (
+        <div id="cache-fallback-toast" className="fixed bottom-8 left-1/2 -translate-x-1/2 z-[9997] select-none">
+          <div className="bg-slate-900/95 border border-amber-500/40 text-slate-100 pl-3.5 pr-3 py-2 rounded-xl shadow-xl flex items-center gap-3 backdrop-blur-md">
+            <LucideIcons.Database className="w-4 h-4 text-amber-400 shrink-0" />
+            <div className="text-[11px] font-medium text-amber-100">
+              {t('common.cachedModeNotice')}
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsCacheFallbackMode(false)}
+              className="p-1 rounded hover:bg-white/10 text-slate-300 hover:text-white transition-colors cursor-pointer"
+              aria-label={t('common.close')}
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Database Quota Exceeded Floating Notification Toast */}
       {isQuotaExceeded && (
         <div id="quota-exceeded-toast" className={cn(
@@ -2956,7 +3070,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                   <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping shrink-0" />
                 </div>
                 <div className="text-[10px] text-rose-300/80 font-medium">
-                  {language === 'bn' ? 'ভাওচার এন্ট্রি ও নতুন তথ্য সংরক্ষণ বন্ধ আছে' : 'Voucher entry and database writes are disabled'}
+                  {language === 'bn' ? 'ক্যাশ করা তথ্য পড়া যাচ্ছে • নতুন এন্ট্রি সাময়িকভাবে বন্ধ' : 'Cached views remain readable • Database writes paused'}
                 </div>
               </div>
               <button 

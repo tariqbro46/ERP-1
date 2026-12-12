@@ -91,9 +91,9 @@ export default function FounderDocsDesk() {
 
   const isBn = language === 'bn';
   const appName = appIdentity?.appName || 'TallyFlow ERP';
-  const resolvedVersion = (appVersion || LATEST_VERSION || 'v1.9.9.50').startsWith('v')
-    ? appVersion || LATEST_VERSION || 'v1.9.9.50'
-    : `v${appVersion || LATEST_VERSION || '1.9.9.50'}`;
+  const resolvedVersion = (appVersion || LATEST_VERSION || 'v1.9.9.51').startsWith('v')
+    ? appVersion || LATEST_VERSION || 'v1.9.9.51'
+    : `v${appVersion || LATEST_VERSION || '1.9.9.51'}`;
 
   const [storedScreenshots, setStoredScreenshots] = useState<Record<string, string>>(() =>
     readStoredScreenshots()

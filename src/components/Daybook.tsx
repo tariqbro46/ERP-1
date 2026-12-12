@@ -65,6 +65,7 @@ export function Daybook() {
     return new Date().toLocaleDateString('en-CA');
   });
   const [highlightDates, setHighlightDates] = useState(false);
+  const [isCachedFallback, setIsCachedFallback] = useState(false);
   const [fullPageHtml, setFullPageHtml] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<{
     isOpen: boolean;
@@ -132,8 +133,10 @@ export function Daybook() {
       const sorted = sortVouchers(processed);
       setVouchers(sorted);
       setCurrentPage(1);
+      setIsCachedFallback(erpService.isCacheFallbackActive());
     } catch (err) {
       console.error('Error fetching vouchers:', err);
+      setIsCachedFallback(erpService.isCacheFallbackActive());
     } finally {
       setLoading(false);
     }
@@ -773,7 +776,12 @@ export function Daybook() {
               </div>
             </div>
           </div>
-          <div className="flex flex-wrap gap-2 w-full sm:w-auto justify-end">
+          <div className="flex flex-wrap gap-2 w-full sm:w-auto justify-end items-center">
+            {isCachedFallback && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-600 dark:text-amber-400 text-[10px] font-semibold whitespace-nowrap">
+                {t('common.cachedBadge')}
+              </span>
+            )}
             <button 
               type="button"
               onClick={() => {

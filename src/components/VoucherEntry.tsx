@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Plus, Trash2, Save, Printer, Loader2, RefreshCw, PlusCircle, Trash, Share2, MessageSquare, Mail, X, Download, Scan, Calendar as CalendarIcon, AlertCircle, AlertTriangle, Settings2, TrendingUp } from 'lucide-react';
+import { Plus, Trash2, Save, Printer, Loader2, RefreshCw, PlusCircle, Trash, Share2, MessageSquare, Mail, X, Download, Scan, Calendar as CalendarIcon, AlertCircle, AlertTriangle, CheckCircle2, Settings2, TrendingUp } from 'lucide-react';
 import { cn, formatNumber, formatQuantity, formatToYMD } from '../lib/utils';
 import { erpService, deduplicateByName } from '../services/erpService';
 import { useAuth } from '../contexts/AuthContext';
@@ -19,7 +19,7 @@ import { BankDetails, VoucherType, UserRole, Company, Ledger, Voucher, UserProfi
 import { EnterpriseModal } from './ui/EnterpriseModal';
 import { SkeletonLoader } from './SkeletonLoader';
 import { VoucherWorkbench } from './voucher/VoucherWorkbench';
-import { containVoucherTab } from './voucher/types';
+import { containVoucherTab, VoucherInventoryLoadIssue } from './voucher/types';
 
 function Toggle({ enabled, onChange, label }: { enabled: boolean, onChange: () => void, label: string }) {
   return (
@@ -452,6 +452,7 @@ export function VoucherEntry() {
     item_name?: string;
     isLegacyRow?: boolean;
     godown_id: string;
+    godown_name?: string;
     qty: number;
     free_qty: number;
     rate: number;
@@ -463,15 +464,15 @@ export function VoucherEntry() {
     expiry_date: string;
     entry_type: string;
   }>>([
-    { item_id: '', item_name: '', isLegacyRow: false, godown_id: '', qty: 0, free_qty: 0, rate: 0, disc_percent: 0, tax_percent: 0, amount: 0, unit: 'pcs', batch_no: '', expiry_date: '', entry_type: 'Inward' }
+    { item_id: '', item_name: '', isLegacyRow: false, godown_id: '', godown_name: '', qty: 0, free_qty: 0, rate: 0, disc_percent: 0, tax_percent: 0, amount: 0, unit: 'pcs', batch_no: '', expiry_date: '', entry_type: 'Inward' }
   ]);
 
   // Stock Journal specific entries
   const [consumptionEntries, setConsumptionEntries] = useState<any[]>([
-    { item_id: '', godown_id: '', qty: 0, rate: 0, amount: 0, unit: 'pcs', entry_type: 'Consumption' }
+    { item_id: '', godown_id: '', godown_name: '', qty: 0, rate: 0, amount: 0, unit: 'pcs', entry_type: 'Consumption' }
   ]);
   const [productionEntries, setProductionEntries] = useState<any[]>([
-    { item_id: '', godown_id: '', qty: 0, rate: 0, amount: 0, unit: 'pcs', entry_type: 'Production' }
+    { item_id: '', godown_id: '', godown_name: '', qty: 0, rate: 0, amount: 0, unit: 'pcs', entry_type: 'Production' }
   ]);
 
   // Accounting Entries (Journal/Payment/Receipt/Contra)
@@ -483,6 +484,8 @@ export function VoucherEntry() {
   const [sourceOrder, setSourceOrder] = useState<any>(null);
   const [sourcePo, setSourcePo] = useState<any>(null);
   const [editSourceVoucher, setEditSourceVoucher] = useState<any>(null);
+  const [inventoryLoadIssue, setInventoryLoadIssue] = useState<VoucherInventoryLoadIssue | null>(null);
+  const [isReloadingVoucherItems, setIsReloadingVoucherItems] = useState(false);
   const resolvedEditLedgersRef = useRef(false);
   const resolvedEditItemsRef = useRef(false);
   const resolvedEditGodownsRef = useRef(false);
@@ -533,10 +536,13 @@ export function VoucherEntry() {
     fetchData();
     if (isEdit) {
       fetchVoucher();
-    } else if (location.state?.orderData) {
-      handleOrderConversion(location.state.orderData);
-    } else if (location.state?.purchaseOrderData) {
-      handlePurchaseOrderConversion(location.state.purchaseOrderData);
+    } else {
+      setInventoryLoadIssue(null);
+      if (location.state?.orderData) {
+        handleOrderConversion(location.state.orderData);
+      } else if (location.state?.purchaseOrderData) {
+        handlePurchaseOrderConversion(location.state.purchaseOrderData);
+      }
     }
   }, [id, location.state]);
 
@@ -739,8 +745,9 @@ export function VoucherEntry() {
     setSalespersonId('');
     setSourceOrder(null);
     setSourcePo(null);
+    setInventoryLoadIssue(null);
     setAccEntries([{ ledger_id: '', debit: 0, credit: 0, amount: 0, type: 'Dr' }]);
-    setInvEntries([{ item_id: '', godown_id: '', qty: 0, free_qty: 0, rate: 0, disc_percent: 0, tax_percent: 0, amount: 0, unit: 'pcs', batch_no: '', expiry_date: '', entry_type: vType === 'Sales' ? 'Outward' : 'Inward' }]);
+    setInvEntries([{ item_id: '', item_name: '', isLegacyRow: false, godown_id: '', godown_name: '', qty: 0, free_qty: 0, rate: 0, disc_percent: 0, tax_percent: 0, amount: 0, unit: 'pcs', batch_no: '', expiry_date: '', entry_type: vType === 'Sales' ? 'Outward' : 'Inward' }]);
     setIsClearModalOpen(false);
     showNotification('Voucher cleared successfully', 'success');
     focusRefNo();
@@ -842,14 +849,53 @@ export function VoucherEntry() {
     );
   };
 
-  async function fetchVoucher() {
+  const resolveRowGodown = (raw: any, availableGodowns: any[]) => {
+    const rawIdCandidate =
+      raw?.godown_id ??
+      raw?.godownId ??
+      raw?.location_id ??
+      raw?.locationId ??
+      (typeof raw?.godown === 'string' ? raw.godown : raw?.godown?.id) ??
+      (typeof raw?.location === 'string' ? raw.location : raw?.location?.id) ??
+      '';
+    const rawGodownId = String(rawIdCandidate || '').trim();
+    const rawNameCandidate =
+      raw?.godown_name ??
+      raw?.godownName ??
+      raw?.location_name ??
+      raw?.locationName ??
+      (typeof raw?.godown === 'object' ? raw?.godown?.name : '') ??
+      (typeof raw?.location === 'object' ? raw?.location?.name : '') ??
+      '';
+    const rawGodownName = String(rawNameCandidate || '').trim();
+    const matchedById = rawGodownId
+      ? availableGodowns.find((g) => String(g.id || '').trim() === rawGodownId)
+      : undefined;
+    const matchedByName =
+      !matchedById && (rawGodownName || rawGodownId)
+        ? availableGodowns.find((g) => {
+            const gName = String(g.name || '').trim().toLowerCase();
+            return (
+              (rawGodownName && gName === rawGodownName.toLowerCase()) ||
+              (rawGodownId && gName === rawGodownId.toLowerCase())
+            );
+          })
+        : undefined;
+    const matchedGodown = matchedById || matchedByName;
+    return {
+      godown_id: matchedGodown?.id || rawGodownId,
+      godown_name: matchedGodown?.name || rawGodownName || ''
+    };
+  };
+
+  async function fetchVoucher(bypassCache = false) {
     if (!id) return;
-    setLoading(true);
+    if (!bypassCache) setLoading(true);
     resolvedEditLedgersRef.current = false;
     resolvedEditItemsRef.current = false;
     resolvedEditGodownsRef.current = false;
     try {
-      const v = await erpService.getVoucherById(id);
+      const v = await erpService.getVoucherById(id, { bypassCache });
       if (!v) {
         showNotification('Voucher not found', 'error');
         navigate('/vouchers');
@@ -896,7 +942,35 @@ export function VoucherEntry() {
         'physical stock', 'material in', 'material out'
       ].includes(resolvedVTypeLower);
 
+      const itemNamesHint = String(v.item_names || '').trim();
+      const totalAmountHint = Number(v.total_amount || 0);
+      const hasMissingOrFailedInventory =
+        (isInventoryVoucherType || resolvedVTypeLower === 'stock journal') &&
+        vInventory.length === 0 &&
+        Boolean(
+          v._inventoryLoadFailed ||
+          v._missingInventory ||
+          itemNamesHint ||
+          (resolvedVTypeLower !== 'physical stock' && totalAmountHint > 0)
+        );
+
+      if (hasMissingOrFailedInventory) {
+        setInventoryLoadIssue({
+          reason: v._inventoryLoadFailed ? 'query_failed' : 'missing_items',
+          itemNamesHint,
+          totalAmountHint,
+          errorMessage: v._loadErrorMessage || '',
+          overrideAllowed: false
+        });
+      } else {
+        setInventoryLoadIssue(null);
+      }
+
       const isOutwardDefault = ['sales', 'delivery note', 'rejection out', 'purchase return', 'physical stock', 'material out'].includes(resolvedVTypeLower);
+      const targetCompanyId = user?.companyId || v.companyId;
+      const effectiveItems = items.length > 0 ? items : erpService.getCachedItemsSnapshot(targetCompanyId);
+      const effectiveGodowns = godowns.length > 0 ? godowns : deduplicateByName(erpService.getCachedCollectionSnapshot('godowns', targetCompanyId) || []);
+      const effectiveUnits = units.length > 0 ? units : deduplicateByName(erpService.getCachedCollectionSnapshot('units', targetCompanyId) || []);
 
       if (isInventoryVoucherType) {
         const resolvedPartyId =
@@ -918,7 +992,6 @@ export function VoucherEntry() {
         setPartyLedgerId(resolvedPartyId);
         setSalesPurchaseLedgerId(resolvedSalesPurchaseId);
 
-        const effectiveItems = items.length > 0 ? items : erpService.getCachedItemsSnapshot(user?.companyId || v.companyId);
         const inv = vInventory.map((i: any, idx: number) => {
           const fallbackVoucherItemName = getVoucherFallbackItemName(v, vInventory.length, idx);
           const { resolvedItemId, resolvedItemName, hasRowData, matchedItem } = resolveMasterItem(
@@ -929,22 +1002,22 @@ export function VoucherEntry() {
             idx,
             vInventory.length
           );
-          const rawGodownId = String(i.godown_id || i.godownId || '').trim();
-          const rawGodownName = String(i.godown_name || i.godownName || '').trim();
-          const matchedGodown =
-            (rawGodownId ? godowns.find((g) => g.id === rawGodownId) : undefined) ||
-            (rawGodownName ? godowns.find((g) => String(g.name || '').trim().toLowerCase() === rawGodownName.toLowerCase()) : undefined);
+          const resolvedGodown = resolveRowGodown(i, effectiveGodowns);
+          const unitFromMaster = matchedItem?.unit_id
+            ? effectiveUnits.find((u: any) => u.id === matchedItem.unit_id)?.name
+            : '';
           const qtyVal = Number(i.physical_qty !== undefined ? i.physical_qty : (i.qty ?? i.quantity ?? 0));
           const rateVal = Number(i.rate ?? i.price ?? i.unit_price ?? 0);
-          const discVal = Number(i.discount_percent ?? i.disc_percent ?? 0);
+          const discVal = Number(i.discount_percent ?? i.disc_percent ?? i.discountPercent ?? i.discPercent ?? 0);
           const taxVal = Number(i.tax_percent ?? i.taxPercent ?? 0);
-          const rawAmount = Number(i.amount ?? 0);
+          const rawAmount = Number(i.amount ?? i.total ?? i.total_amount ?? i.line_total ?? 0);
           const computedAmount = rawAmount || calculateRowAmount(qtyVal, rateVal, discVal, taxVal);
           return {
             item_id: resolvedItemId,
             item_name: resolvedItemName,
             isLegacyRow: !matchedItem && hasRowData,
-            godown_id: matchedGodown?.id || rawGodownId,
+            godown_id: resolvedGodown.godown_id,
+            godown_name: resolvedGodown.godown_name,
             qty: qtyVal,
             free_qty: Number(i.free_qty ?? i.freeQty ?? 0),
             rate: rateVal,
@@ -953,17 +1026,16 @@ export function VoucherEntry() {
             batch_no: i.batch_no || '',
             expiry_date: i.expiry_date || '',
             amount: computedAmount,
-            unit: i.unit_name || i.unit || matchedItem?.unit_name || 'pcs',
+            unit: i.unit_name || i.unit || i.per || i.uom || matchedItem?.unit_name || unitFromMaster || 'pcs',
             entry_type: i.entry_type || i.movement_type || i.m_type || (isOutwardDefault ? 'Outward' : 'Inward')
           };
         });
         setInvEntries(
           inv.length > 0
             ? inv
-            : [{ item_id: '', item_name: '', isLegacyRow: false, godown_id: '', qty: 0, free_qty: 0, rate: 0, disc_percent: 0, tax_percent: 0, amount: 0, unit: 'pcs', batch_no: '', expiry_date: '', entry_type: isOutwardDefault ? 'Outward' : 'Inward' }]
+            : [{ item_id: '', item_name: '', isLegacyRow: false, godown_id: '', godown_name: '', qty: 0, free_qty: 0, rate: 0, disc_percent: 0, tax_percent: 0, amount: 0, unit: 'pcs', batch_no: '', expiry_date: '', entry_type: isOutwardDefault ? 'Outward' : 'Inward' }]
         );
       } else if (resolvedVTypeLower === 'stock journal') {
-        const effectiveItems = items.length > 0 ? items : erpService.getCachedItemsSnapshot(user?.companyId || v.companyId);
         const consumptionRaw = vInventory.filter((i: any) => {
           const et = String(i.entry_type || '').toLowerCase();
           const mt = String(i.movement_type || i.m_type || '').toLowerCase();
@@ -983,11 +1055,10 @@ export function VoucherEntry() {
               idx,
               consumptionRaw.length
             );
-            const rawGodownId = String(i.godown_id || i.godownId || '').trim();
-            const rawGodownName = String(i.godown_name || i.godownName || '').trim();
-            const matchedGodown =
-              (rawGodownId ? godowns.find((g) => g.id === rawGodownId) : undefined) ||
-              (rawGodownName ? godowns.find((g) => String(g.name || '').trim().toLowerCase() === rawGodownName.toLowerCase()) : undefined);
+            const resolvedGodown = resolveRowGodown(i, effectiveGodowns);
+            const unitFromMaster = matchedItem?.unit_id
+              ? effectiveUnits.find((u: any) => u.id === matchedItem.unit_id)?.name
+              : '';
             const qtyVal = Number(i.qty ?? i.quantity ?? 0);
             const rateVal = Number(i.rate ?? i.price ?? i.unit_price ?? 0);
             return {
@@ -995,11 +1066,12 @@ export function VoucherEntry() {
               item_id: resolvedItemId,
               item_name: resolvedItemName,
               isLegacyRow: !matchedItem && hasRowData,
-              godown_id: matchedGodown?.id || rawGodownId,
+              godown_id: resolvedGodown.godown_id,
+              godown_name: resolvedGodown.godown_name,
               qty: qtyVal,
               rate: rateVal,
-              amount: Number(i.amount ?? (qtyVal * rateVal)),
-              unit: i.unit_name || i.unit || matchedItem?.unit_name || 'pcs',
+              amount: Number(i.amount ?? i.total ?? i.total_amount ?? i.line_total ?? (qtyVal * rateVal)),
+              unit: i.unit_name || i.unit || i.per || i.uom || matchedItem?.unit_name || unitFromMaster || 'pcs',
               entry_type: 'Consumption'
             };
           });
@@ -1012,11 +1084,10 @@ export function VoucherEntry() {
               idx,
               productionRaw.length
             );
-            const rawGodownId = String(i.godown_id || i.godownId || '').trim();
-            const rawGodownName = String(i.godown_name || i.godownName || '').trim();
-            const matchedGodown =
-              (rawGodownId ? godowns.find((g) => g.id === rawGodownId) : undefined) ||
-              (rawGodownName ? godowns.find((g) => String(g.name || '').trim().toLowerCase() === rawGodownName.toLowerCase()) : undefined);
+            const resolvedGodown = resolveRowGodown(i, effectiveGodowns);
+            const unitFromMaster = matchedItem?.unit_id
+              ? effectiveUnits.find((u: any) => u.id === matchedItem.unit_id)?.name
+              : '';
             const qtyVal = Number(i.qty ?? i.quantity ?? 0);
             const rateVal = Number(i.rate ?? i.price ?? i.unit_price ?? 0);
             return {
@@ -1024,16 +1095,17 @@ export function VoucherEntry() {
               item_id: resolvedItemId,
               item_name: resolvedItemName,
               isLegacyRow: !matchedItem && hasRowData,
-              godown_id: matchedGodown?.id || rawGodownId,
+              godown_id: resolvedGodown.godown_id,
+              godown_name: resolvedGodown.godown_name,
               qty: qtyVal,
               rate: rateVal,
-              amount: Number(i.amount ?? (qtyVal * rateVal)),
-              unit: i.unit_name || i.unit || matchedItem?.unit_name || 'pcs',
+              amount: Number(i.amount ?? i.total ?? i.total_amount ?? i.line_total ?? (qtyVal * rateVal)),
+              unit: i.unit_name || i.unit || i.per || i.uom || matchedItem?.unit_name || unitFromMaster || 'pcs',
               entry_type: 'Production'
             };
           });
-        setConsumptionEntries(consumption.length > 0 ? consumption : [{ item_id: '', item_name: '', isLegacyRow: false, godown_id: '', qty: 0, rate: 0, amount: 0, unit: 'pcs', entry_type: 'Consumption' }]);
-        setProductionEntries(production.length > 0 ? production : [{ item_id: '', item_name: '', isLegacyRow: false, godown_id: '', qty: 0, rate: 0, amount: 0, unit: 'pcs', entry_type: 'Production' }]);
+        setConsumptionEntries(consumption.length > 0 ? consumption : [{ item_id: '', item_name: '', isLegacyRow: false, godown_id: '', godown_name: '', qty: 0, rate: 0, amount: 0, unit: 'pcs', entry_type: 'Consumption' }]);
+        setProductionEntries(production.length > 0 ? production : [{ item_id: '', item_name: '', isLegacyRow: false, godown_id: '', godown_name: '', qty: 0, rate: 0, amount: 0, unit: 'pcs', entry_type: 'Production' }]);
       } else if (resolvedVTypeLower === 'journal' || resolvedVTypeLower === 'contra') {
         setPartyLedgerId(v.party_ledger_id || vEntries[0]?.ledger_id || vEntries[0]?.ledgerId || '');
         setAccEntries(
@@ -1108,6 +1180,16 @@ export function VoucherEntry() {
         entries: vEntries,
         inventory: vInventory
       });
+      if (bypassCache) {
+        if (vInventory.length > 0) {
+          showNotification(t('voucher.reloadItems'), 'success');
+        } else {
+          showNotification(
+            v._loadErrorMessage || t('voucher.missingInventoryTitle'),
+            v._inventoryLoadFailed ? 'error' : 'warning'
+          );
+        }
+      }
     } catch (err) {
       console.error('Error fetching voucher:', err);
       showNotification('Failed to load voucher data', 'error');
@@ -1116,6 +1198,21 @@ export function VoucherEntry() {
       setInitialLoading(false);
     }
   }
+
+  const handleReloadVoucherItems = async () => {
+    if (!id || isReloadingVoucherItems) return;
+    setIsReloadingVoucherItems(true);
+    try {
+      await fetchVoucher(true);
+    } finally {
+      setIsReloadingVoucherItems(false);
+    }
+  };
+
+  const handleAllowOverwriteMissingItems = () => {
+    setInventoryLoadIssue((prev) => (prev ? { ...prev, overrideAllowed: true } : prev));
+    showNotification(t('voucher.replaceUnlockedBadge'), 'warning');
+  };
 
   // Late-resolution effect when master collections finish loading after fetchVoucher() in edit mode
   useEffect(() => {
@@ -1297,24 +1394,37 @@ export function VoucherEntry() {
       resolvedEditItemsRef.current = true;
     }
 
-    if (godowns.length > 0 && !resolvedEditGodownsRef.current && vInventory.length > 0 && isInvType) {
+    if (godowns.length > 0 && !resolvedEditGodownsRef.current && vInventory.length > 0) {
       resolvedEditGodownsRef.current = true;
-      setInvEntries((prev) => {
+      const resolveGodownRows = (prev: any[], srcList: any[]) => {
         let changed = false;
         const next = prev.map((row, idx) => {
-          const src = vInventory[idx];
-          if (!src || row.godown_id) return row;
-          const gName = src.godown_name || src.godownName || '';
-          if (!gName) return row;
-          const matchedG = godowns.find((g) => String(g.name || '').trim().toLowerCase() === String(gName).trim().toLowerCase());
-          if (matchedG) {
+          const src = srcList[idx] || {};
+          const resolved = resolveRowGodown({ ...src, ...row }, godowns);
+          if (resolved.godown_id !== row.godown_id || resolved.godown_name !== (row.godown_name || '')) {
             changed = true;
-            return { ...row, godown_id: matchedG.id };
+            return { ...row, godown_id: resolved.godown_id, godown_name: resolved.godown_name };
           }
           return row;
         });
         return changed ? next : prev;
-      });
+      };
+      if (isInvType) {
+        setInvEntries((prev) => resolveGodownRows(prev, vInventory));
+      } else if (resolvedTypeLower === 'stock journal') {
+        const consSrc = vInventory.filter((i: any) => {
+          const et = String(i.entry_type || '').toLowerCase();
+          const mt = String(i.movement_type || i.m_type || '').toLowerCase();
+          return et === 'consumption' || (et !== 'production' && mt === 'outward');
+        });
+        const prodSrc = vInventory.filter((i: any) => {
+          const et = String(i.entry_type || '').toLowerCase();
+          const mt = String(i.movement_type || i.m_type || '').toLowerCase();
+          return et === 'production' || (et !== 'consumption' && mt === 'inward');
+        });
+        setConsumptionEntries((prev) => resolveGodownRows(prev, consSrc));
+        setProductionEntries((prev) => resolveGodownRows(prev, prodSrc));
+      }
     }
   }, [isEdit, editSourceVoucher, ledgers, items, godowns, vType, partyLedgerId, salesPurchaseLedgerId, bankCashLedgerId]);
 
@@ -1469,6 +1579,9 @@ export function VoucherEntry() {
   const finalTotal = calculateFinalTotal(isInventory ? totalInvAmount : (isSingleEntry ? totalSingleAmount : totalDebit));
 
   const isBalanced = () => {
+    if (isEdit && (isInventory || isStockJournal) && inventoryLoadIssue && !inventoryLoadIssue.overrideAllowed) {
+      return false;
+    }
     if (isInventory) {
       if (isPhysicalStock) {
         const activeEntries = invEntries.filter(i => i.item_id || i.isLegacyRow);
@@ -1491,6 +1604,9 @@ export function VoucherEntry() {
   };
 
   const getValidationError = () => {
+    if (isEdit && (isInventory || isStockJournal) && inventoryLoadIssue && !inventoryLoadIssue.overrideAllowed) {
+      return t('voucher.saveBlockedMissingInventory');
+    }
     if (isInventory) {
       if (isPhysicalStock) {
         const activeEntries = invEntries.filter(i => i.item_id || i.isLegacyRow);
@@ -1715,6 +1831,11 @@ export function VoucherEntry() {
       return;
     }
 
+    if (isEdit && (isInventory || isStockJournal) && inventoryLoadIssue && !inventoryLoadIssue.overrideAllowed) {
+      showNotification(t('voucher.saveBlockedMissingInventory'), 'error');
+      return;
+    }
+
     if (!isBalanced() || !user?.companyId) return;
     setLoading(true);
     try {
@@ -1801,7 +1922,10 @@ export function VoucherEntry() {
         salesperson_id: salespersonId,
         serial_no: autoSerialNo,
         party_ledger_id: partyLedgerId,
-        sales_purchase_ledger_id: salesPurchaseLedgerId
+        sales_purchase_ledger_id: salesPurchaseLedgerId,
+        ...(isEdit && (isInventory || isStockJournal) && inventoryLoadIssue && !inventoryLoadIssue.overrideAllowed
+          ? { __guardMissingInventoryWipe: true }
+          : {})
       };
 
       if (showBankDetails && bankDetails) {
@@ -1921,8 +2045,12 @@ export function VoucherEntry() {
       }
     } catch (err: any) {
       console.error('Error saving voucher:', err);
+      const isOverwriteBlocked = String(err?.message || '').includes('INVENTORY_OVERWRITE_BLOCKED');
       const isQuota = erpService.isQuotaError(err) || quotaLocked || isCompanyQuotaExceeded || localStorage.getItem('company_quota_exceeded') === 'true';
-      if (isQuota) {
+      if (isOverwriteBlocked) {
+        setInventoryLoadIssue((prev) => (prev ? { ...prev, overrideAllowed: false } : prev));
+        showNotification(t('voucher.saveBlockedMissingInventory'), 'error');
+      } else if (isQuota) {
         showNotification(
           language === 'bn' 
             ? 'কোটা সীমা শেষ হয়ে গেছে! ভাওচার এন্ট্রি সম্পন্ন করা সম্ভব হয়নি।' 
@@ -2149,6 +2277,10 @@ export function VoucherEntry() {
           showNotification={showNotification}
           t={t}
           language={language}
+          inventoryLoadIssue={inventoryLoadIssue}
+          isReloadingVoucherItems={isReloadingVoucherItems}
+          onReloadVoucherItems={handleReloadVoucherItems}
+          onAllowOverwriteMissingItems={handleAllowOverwriteMissingItems}
         />
       ) : (
     <div
@@ -2481,6 +2613,61 @@ export function VoucherEntry() {
 
         {/* Main Entry Table */}
         <div className={cn("flex-1 overflow-y-auto no-scrollbar overflow-x-auto border-b border-border", voucherTableCompact && "p-0.5")}>
+          {(isInventory || isStockJournal) && inventoryLoadIssue && (
+            <div
+              className={cn(
+                "m-3 rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs",
+                inventoryLoadIssue.reason === 'query_failed' && !inventoryLoadIssue.overrideAllowed
+                  ? "bg-rose-500/10 border-rose-500/35 text-rose-700 dark:text-rose-300"
+                  : "bg-amber-500/10 border-amber-500/35 text-amber-800 dark:text-amber-300"
+              )}
+            >
+              <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <div className="space-y-0.5 min-w-0">
+                  <div className="font-bold">
+                    {inventoryLoadIssue.reason === 'query_failed'
+                      ? t('voucher.inventoryLoadFailedTitle')
+                      : t('voucher.missingInventoryTitle')}
+                  </div>
+                  <p className="text-[11px] opacity-90 leading-snug">{t('voucher.inventoryRecoveryDesc')}</p>
+                  {inventoryLoadIssue.itemNamesHint && (
+                    <p className="text-[11px] font-medium truncate">
+                      {t('voucher.savedItemsHint')}: {inventoryLoadIssue.itemNamesHint}
+                    </p>
+                  )}
+                  {inventoryLoadIssue.errorMessage && (
+                    <p className="text-[10px] font-mono opacity-80 truncate">{inventoryLoadIssue.errorMessage}</p>
+                  )}
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={isReloadingVoucherItems}
+                  onClick={handleReloadVoucherItems}
+                  className="px-3 py-1.5 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  <RefreshCw className={cn("w-3.5 h-3.5", isReloadingVoucherItems && "animate-spin")} />
+                  {isReloadingVoucherItems ? t('voucher.reloadingItems') : t('voucher.reloadItems')}
+                </button>
+                {!inventoryLoadIssue.overrideAllowed ? (
+                  <button
+                    type="button"
+                    onClick={handleAllowOverwriteMissingItems}
+                    className="px-3 py-1.5 rounded-lg border border-amber-500/40 bg-background/80 hover:bg-background text-foreground text-[11px] font-semibold cursor-pointer"
+                  >
+                    {t('voucher.allowReplaceItems')}
+                  </button>
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-500/15 px-2.5 py-1 rounded-lg">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    {t('voucher.replaceUnlockedBadge')}
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
           {isStockJournal ? (
             <div className="flex flex-col lg:flex-row divide-y lg:divide-y-0 lg:divide-x divide-border min-h-[400px]">
               {/* Source (Consumption) */}
@@ -2537,18 +2724,38 @@ export function VoucherEntry() {
                           })()}
                         </td>
                         <td className={tablePaddingClass}>
-                          <SearchableSelect 
-                            options={godowns} 
-                            value={e.godown_id} 
-                            onChange={(val) => {
-                              const next = [...consumptionEntries];
-                              next[idx].godown_id = val;
-                              setConsumptionEntries(next);
-                            }} 
-                            tabIndex={101 + idx * 10}
-                            compact={isFieldCompact || voucherTableCompact}
-                            fieldSize={fieldSize}
-                          />
+                          {(() => {
+                            const normalizedGodownId = String(e.godown_id || '').trim();
+                            const matchedGodown = normalizedGodownId
+                              ? godowns.find((g) => String(g.id || '').trim() === normalizedGodownId)
+                              : undefined;
+                            const cleanGodownName = e.godown_name && String(e.godown_name).trim().toLowerCase() !== 'unknown godown'
+                              ? String(e.godown_name).trim()
+                              : '';
+                            const godownFallback = !matchedGodown && (normalizedGodownId || cleanGodownName)
+                              ? (cleanGodownName || t('voucher.unmatchedGodownFallback'))
+                              : undefined;
+                            const godownOptions = godownFallback && normalizedGodownId
+                              ? [{ id: normalizedGodownId, name: godownFallback }, ...godowns]
+                              : godowns;
+                            return (
+                              <SearchableSelect 
+                                options={godownOptions} 
+                                value={matchedGodown?.id || e.godown_id} 
+                                fallbackLabel={godownFallback}
+                                onChange={(val) => {
+                                  const next = [...consumptionEntries];
+                                  const g = godowns.find((gd) => gd.id === val);
+                                  next[idx].godown_id = val;
+                                  next[idx].godown_name = g?.name || '';
+                                  setConsumptionEntries(next);
+                                }} 
+                                tabIndex={101 + idx * 10}
+                                compact={isFieldCompact || voucherTableCompact}
+                                fieldSize={fieldSize}
+                              />
+                            );
+                          })()}
                         </td>
                         <td className={cn("w-20", tablePaddingClass)}>
                           <input type="number" className={cn(tableInputPaddingClass, "text-right")} value={e.qty || ''} onChange={val => {
@@ -2647,18 +2854,38 @@ export function VoucherEntry() {
                           })()}
                         </td>
                         <td className={tablePaddingClass}>
-                          <SearchableSelect 
-                            options={godowns} 
-                            value={e.godown_id} 
-                            onChange={(val) => {
-                              const next = [...productionEntries];
-                              next[idx].godown_id = val;
-                              setProductionEntries(next);
-                            }} 
-                            tabIndex={501 + idx * 10}
-                            compact={isFieldCompact || voucherTableCompact}
-                            fieldSize={fieldSize}
-                          />
+                          {(() => {
+                            const normalizedGodownId = String(e.godown_id || '').trim();
+                            const matchedGodown = normalizedGodownId
+                              ? godowns.find((g) => String(g.id || '').trim() === normalizedGodownId)
+                              : undefined;
+                            const cleanGodownName = e.godown_name && String(e.godown_name).trim().toLowerCase() !== 'unknown godown'
+                              ? String(e.godown_name).trim()
+                              : '';
+                            const godownFallback = !matchedGodown && (normalizedGodownId || cleanGodownName)
+                              ? (cleanGodownName || t('voucher.unmatchedGodownFallback'))
+                              : undefined;
+                            const godownOptions = godownFallback && normalizedGodownId
+                              ? [{ id: normalizedGodownId, name: godownFallback }, ...godowns]
+                              : godowns;
+                            return (
+                              <SearchableSelect 
+                                options={godownOptions} 
+                                value={matchedGodown?.id || e.godown_id} 
+                                fallbackLabel={godownFallback}
+                                onChange={(val) => {
+                                  const next = [...productionEntries];
+                                  const g = godowns.find((gd) => gd.id === val);
+                                  next[idx].godown_id = val;
+                                  next[idx].godown_name = g?.name || '';
+                                  setProductionEntries(next);
+                                }} 
+                                tabIndex={501 + idx * 10}
+                                compact={isFieldCompact || voucherTableCompact}
+                                fieldSize={fieldSize}
+                              />
+                            );
+                          })()}
                         </td>
                         <td className={cn("w-20", tablePaddingClass)}>
                           <input type="number" className={cn(tableInputPaddingClass, "text-right")} value={e.qty || ''} onChange={val => {
@@ -2838,19 +3065,39 @@ export function VoucherEntry() {
                         </div>
                       </td>
                       <td data-valign="top" className={cn("w-[30ch] lg:w-[40ch]", tableTopPaddingClass)}>
-                        <SearchableSelect
-                          options={godowns}
-                          value={entry.godown_id}
-                          onChange={(val) => {
-                            const next = [...invEntries];
-                            next[idx].godown_id = val;
-                            setInvEntries(next);
-                          }}
-                          placeholder={t('voucher.selectGodown')}
-                          tabIndex={10 + idx * 10}
-                          compact={isFieldCompact || voucherTableCompact}
-                          fieldSize={fieldSize}
-                        />
+                        {(() => {
+                          const normalizedGodownId = String(entry.godown_id || '').trim();
+                          const matchedGodown = normalizedGodownId
+                            ? godowns.find((g) => String(g.id || '').trim() === normalizedGodownId)
+                            : undefined;
+                          const cleanGodownName = entry.godown_name && String(entry.godown_name).trim().toLowerCase() !== 'unknown godown'
+                            ? String(entry.godown_name).trim()
+                            : '';
+                          const godownFallback = !matchedGodown && (normalizedGodownId || cleanGodownName)
+                            ? (cleanGodownName || t('voucher.unmatchedGodownFallback'))
+                            : undefined;
+                          const godownOptions = godownFallback && normalizedGodownId
+                            ? [{ id: normalizedGodownId, name: godownFallback }, ...godowns]
+                            : godowns;
+                          return (
+                            <SearchableSelect
+                              options={godownOptions}
+                              value={matchedGodown?.id || entry.godown_id}
+                              fallbackLabel={godownFallback}
+                              onChange={(val) => {
+                                const next = [...invEntries];
+                                const g = godowns.find((gd) => gd.id === val);
+                                next[idx].godown_id = val;
+                                next[idx].godown_name = g?.name || '';
+                                setInvEntries(next);
+                              }}
+                              placeholder={t('voucher.selectGodown')}
+                              tabIndex={10 + idx * 10}
+                              compact={isFieldCompact || voucherTableCompact}
+                              fieldSize={fieldSize}
+                            />
+                          );
+                        })()}
                       </td>
                       {isBatchEnabled && !isPhysicalStock && (
                         <td data-valign="top" className={cn("w-32", tableTopPaddingClass)}>
@@ -3150,18 +3397,38 @@ export function VoucherEntry() {
                     <div className="flex flex-wrap items-start gap-3">
                       <div className="flex-1 min-w-[140px] space-y-1">
                         <label className="text-[9px] text-gray-500 uppercase font-bold tracking-widest">{t('common.godown')}</label>
-                        <SearchableSelect
-                          options={godowns}
-                          value={entry.godown_id}
-                          onChange={(val) => {
-                            const next = [...invEntries];
-                            next[idx].godown_id = val;
-                            setInvEntries(next);
-                          }}
-                          placeholder={t('voucher.selectGodown')}
-                          compact={isFieldCompact}
-                          fieldSize={fieldSize}
-                        />
+                        {(() => {
+                          const normalizedGodownId = String(entry.godown_id || '').trim();
+                          const matchedGodown = normalizedGodownId
+                            ? godowns.find((g) => String(g.id || '').trim() === normalizedGodownId)
+                            : undefined;
+                          const cleanGodownName = entry.godown_name && String(entry.godown_name).trim().toLowerCase() !== 'unknown godown'
+                            ? String(entry.godown_name).trim()
+                            : '';
+                          const godownFallback = !matchedGodown && (normalizedGodownId || cleanGodownName)
+                            ? (cleanGodownName || t('voucher.unmatchedGodownFallback'))
+                            : undefined;
+                          const godownOptions = godownFallback && normalizedGodownId
+                            ? [{ id: normalizedGodownId, name: godownFallback }, ...godowns]
+                            : godowns;
+                          return (
+                            <SearchableSelect
+                              options={godownOptions}
+                              value={matchedGodown?.id || entry.godown_id}
+                              fallbackLabel={godownFallback}
+                              onChange={(val) => {
+                                const next = [...invEntries];
+                                const g = godowns.find((gd) => gd.id === val);
+                                next[idx].godown_id = val;
+                                next[idx].godown_name = g?.name || '';
+                                setInvEntries(next);
+                              }}
+                              placeholder={t('voucher.selectGodown')}
+                              compact={isFieldCompact}
+                              fieldSize={fieldSize}
+                            />
+                          );
+                        })()}
                       </div>
                       <div className="flex-1 min-w-[100px] space-y-1">
                         <label className="text-[9px] text-gray-500 uppercase font-bold tracking-widest">{t('common.quantity')}</label>
@@ -3900,7 +4167,8 @@ export function VoucherEntry() {
         totalSingleAmount > 0 ||
         invEntries.some(i => i.item_id) ||
         consumptionEntries.some(e => e.item_id) ||
-        productionEntries.some(e => e.item_id)
+        productionEntries.some(e => e.item_id) ||
+        (inventoryLoadIssue && !inventoryLoadIssue.overrideAllowed)
       ) && (() => {
         const errorMsg = getValidationError();
         if (!errorMsg) return null;

@@ -8,6 +8,7 @@ export interface InventoryRow {
   item_name?: string;
   isLegacyRow?: boolean;
   godown_id: string;
+  godown_name?: string;
   qty: number;
   free_qty: number;
   rate: number;
@@ -25,11 +26,20 @@ export interface StockJournalRow {
   item_name?: string;
   isLegacyRow?: boolean;
   godown_id: string;
+  godown_name?: string;
   qty: number;
   rate: number;
   amount: number;
   unit: string;
   entry_type: string;
+}
+
+export interface VoucherInventoryLoadIssue {
+  reason: 'query_failed' | 'missing_items';
+  itemNamesHint: string;
+  totalAmountHint: number;
+  errorMessage?: string;
+  overrideAllowed: boolean;
 }
 
 export interface AccountingRow {
@@ -269,6 +279,10 @@ export interface VoucherWorkbenchProps {
   showNotification: (msg: string, type?: 'success' | 'error' | 'info' | 'warning') => void;
   t: (key: string) => string;
   language: string;
+  inventoryLoadIssue?: VoucherInventoryLoadIssue | null;
+  isReloadingVoucherItems?: boolean;
+  onReloadVoucherItems?: () => void;
+  onAllowOverwriteMissingItems?: () => void;
 }
 
 const VOUCHER_TABBABLE_SELECTOR =

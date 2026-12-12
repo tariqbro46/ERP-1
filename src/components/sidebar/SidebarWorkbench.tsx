@@ -873,7 +873,13 @@ export const SidebarWorkbench: React.FC<SidebarWorkbenchProps> = ({
             const limitVal =
               company.quotaLimit !== undefined ? Number(company.quotaLimit) : 10000;
             const isUnlimited = limitVal === -1;
-            const pct = isUnlimited ? 0 : Math.round((used / limitVal) * 100);
+            const pct = isUnlimited
+              ? 0
+              : limitVal <= 0
+                ? used > 0
+                  ? 100
+                  : 0
+                : Math.min(100, Math.max(0, Math.round((used / limitVal) * 100)));
             const displayRule = company.quotaDisplayRule || 'exceed_50';
             const shouldShow = isUnlimited
               ? displayRule === 'always'
@@ -902,7 +908,7 @@ export const SidebarWorkbench: React.FC<SidebarWorkbenchProps> = ({
                           : 'text-emerald-600 dark:text-emerald-400'
                     )}
                   >
-                    {pct}%
+                    {isUnlimited ? '∞' : `${pct}%`}
                   </span>
                 </div>
                 <div className="w-full h-1 rounded-full bg-muted overflow-hidden">

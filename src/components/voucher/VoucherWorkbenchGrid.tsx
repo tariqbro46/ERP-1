@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
 import {
   AlertTriangle,
+  CheckCircle2,
   Eye,
   EyeOff,
   PlusCircle,
+  RefreshCw,
   Trash2,
 } from 'lucide-react';
 import { cn, formatQuantity } from '../../lib/utils';
@@ -51,6 +53,10 @@ export const VoucherWorkbenchGrid: React.FC<VoucherWorkbenchProps> = ({
   calculateRowAmount,
   fetchItemStock,
   t,
+  inventoryLoadIssue,
+  isReloadingVoucherItems,
+  onReloadVoucherItems,
+  onAllowOverwriteMissingItems,
 }) => {
   const [revealedStocks, setRevealedStocks] = useState<Record<string, boolean>>(
     {}
@@ -232,6 +238,82 @@ export const VoucherWorkbenchGrid: React.FC<VoucherWorkbenchProps> = ({
     );
   };
 
+  const renderInventoryLoadBanner = () => {
+    if (!inventoryLoadIssue) return null;
+    const isQueryFailed = inventoryLoadIssue.reason === 'query_failed';
+    return (
+      <div
+        className={cn(
+          'mx-3 mt-3 sm:mx-4 rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs',
+          isQueryFailed && !inventoryLoadIssue.overrideAllowed
+            ? 'bg-rose-500/10 border-rose-500/35 text-rose-700 dark:text-rose-300'
+            : 'bg-amber-500/10 border-amber-500/35 text-amber-800 dark:text-amber-300'
+        )}
+      >
+        <div className="flex items-start gap-2.5 min-w-0 flex-1">
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+          <div className="space-y-0.5 min-w-0">
+            <div className="font-bold">
+              {isQueryFailed
+                ? t('voucher.inventoryLoadFailedTitle')
+                : t('voucher.missingInventoryTitle')}
+            </div>
+            <p className="text-[11px] opacity-90 leading-snug">
+              {t('voucher.inventoryRecoveryDesc')}
+            </p>
+            {inventoryLoadIssue.itemNamesHint && (
+              <p className="text-[11px] font-medium truncate">
+                {t('voucher.savedItemsHint')}: {inventoryLoadIssue.itemNamesHint}
+              </p>
+            )}
+            {inventoryLoadIssue.errorMessage && (
+              <p className="text-[10px] font-mono opacity-80 truncate">
+                {inventoryLoadIssue.errorMessage}
+              </p>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {onReloadVoucherItems && (
+            <button
+              type="button"
+              tabIndex={-1}
+              disabled={isReloadingVoucherItems}
+              onClick={onReloadVoucherItems}
+              className="px-3 py-1.5 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+            >
+              <RefreshCw
+                className={cn(
+                  'w-3.5 h-3.5',
+                  isReloadingVoucherItems && 'animate-spin'
+                )}
+              />
+              {isReloadingVoucherItems
+                ? t('voucher.reloadingItems')
+                : t('voucher.reloadItems')}
+            </button>
+          )}
+          {!inventoryLoadIssue.overrideAllowed && onAllowOverwriteMissingItems ? (
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={onAllowOverwriteMissingItems}
+              className="px-3 py-1.5 rounded-lg border border-amber-500/40 bg-background/80 hover:bg-background text-foreground text-[11px] font-semibold cursor-pointer"
+            >
+              {t('voucher.allowReplaceItems')}
+            </button>
+          ) : inventoryLoadIssue.overrideAllowed ? (
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-500/15 px-2.5 py-1 rounded-lg">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              {t('voucher.replaceUnlockedBadge')}
+            </span>
+          ) : null}
+        </div>
+      </div>
+    );
+  };
+
   if (isStockJournal) {
     const renderStockPane = (
       title: string,
@@ -305,18 +387,38 @@ export const VoucherWorkbenchGrid: React.FC<VoucherWorkbenchProps> = ({
                   </td>
                   {isGodownEnabled && (
                     <td data-valign="top" className={tdTopClass}>
-                      <SearchableSelect
-                        options={godowns}
-                        value={e.godown_id}
-                        onChange={(val) => {
-                          const next = [...entries];
-                          next[idx].godown_id = val;
-                          setEntries(next);
-                        }}
-                        tabIndex={tabBase + 1 + idx * 10}
-                        compact={compactSelect}
-                        fieldSize={fieldSize}
-                      />
+                      {(() => {
+                        const normalizedGodownId = String(e.godown_id || '').trim();
+                        const matchedGodown = normalizedGodownId
+                          ? godowns.find((g) => String(g.id || '').trim() === normalizedGodownId)
+                          : undefined;
+                        const cleanGodownName = e.godown_name && String(e.godown_name).trim().toLowerCase() !== 'unknown godown'
+                          ? String(e.godown_name).trim()
+                          : '';
+                        const godownFallback = !matchedGodown && (normalizedGodownId || cleanGodownName)
+                          ? (cleanGodownName || t('voucher.unmatchedGodownFallback'))
+                          : undefined;
+                        const godownOptions = godownFallback && normalizedGodownId
+                          ? [{ id: normalizedGodownId, name: godownFallback }, ...godowns]
+                          : godowns;
+                        return (
+                          <SearchableSelect
+                            options={godownOptions}
+                            value={matchedGodown?.id || e.godown_id}
+                            fallbackLabel={godownFallback}
+                            onChange={(val) => {
+                              const next = [...entries];
+                              const g = godowns.find((gd) => gd.id === val);
+                              next[idx].godown_id = val;
+                              next[idx].godown_name = g?.name || '';
+                              setEntries(next);
+                            }}
+                            tabIndex={tabBase + 1 + idx * 10}
+                            compact={compactSelect}
+                            fieldSize={fieldSize}
+                          />
+                        );
+                      })()}
                     </td>
                   )}
                   <td data-valign="top" className={tdTopClass}>
@@ -433,21 +535,39 @@ export const VoucherWorkbenchGrid: React.FC<VoucherWorkbenchProps> = ({
                   />
                 );
               })()}
-              {isGodownEnabled && (
-                <SearchableSelect
-                  options={godowns}
-                  value={e.godown_id}
-                  onChange={(val) => {
-                    const next = [...entries];
-                    next[idx].godown_id = val;
-                    setEntries(next);
-                  }}
-                  tabIndex={tabBase + 1 + idx * 10}
-                  placeholder={t('voucher.selectGodown')}
-                  compact={compactSelect}
-                  fieldSize={fieldSize}
-                />
-              )}
+              {isGodownEnabled && (() => {
+                const normalizedGodownId = String(e.godown_id || '').trim();
+                const matchedGodown = normalizedGodownId
+                  ? godowns.find((g) => String(g.id || '').trim() === normalizedGodownId)
+                  : undefined;
+                const cleanGodownName = e.godown_name && String(e.godown_name).trim().toLowerCase() !== 'unknown godown'
+                  ? String(e.godown_name).trim()
+                  : '';
+                const godownFallback = !matchedGodown && (normalizedGodownId || cleanGodownName)
+                  ? (cleanGodownName || t('voucher.unmatchedGodownFallback'))
+                  : undefined;
+                const godownOptions = godownFallback && normalizedGodownId
+                  ? [{ id: normalizedGodownId, name: godownFallback }, ...godowns]
+                  : godowns;
+                return (
+                  <SearchableSelect
+                    options={godownOptions}
+                    value={matchedGodown?.id || e.godown_id}
+                    fallbackLabel={godownFallback}
+                    onChange={(val) => {
+                      const next = [...entries];
+                      const g = godowns.find((gd) => gd.id === val);
+                      next[idx].godown_id = val;
+                      next[idx].godown_name = g?.name || '';
+                      setEntries(next);
+                    }}
+                    tabIndex={tabBase + 1 + idx * 10}
+                    placeholder={t('voucher.selectGodown')}
+                    compact={compactSelect}
+                    fieldSize={fieldSize}
+                  />
+                );
+              })()}
               <div className="grid grid-cols-3 gap-2">
                 <div className="space-y-1">
                   <label className="text-[10px] text-muted-foreground">{t('production.qty')}</label>
@@ -532,6 +652,7 @@ export const VoucherWorkbenchGrid: React.FC<VoucherWorkbenchProps> = ({
 
     return (
       <div className="flex-1 md:overflow-y-auto overflow-x-auto border-b border-border">
+        {renderInventoryLoadBanner()}
         <div className="grid grid-cols-1 xl:grid-cols-2 divide-y xl:divide-y-0 xl:divide-x divide-border min-h-[320px]">
           {renderStockPane(
             t('voucher.sourceConsumption'),
@@ -559,6 +680,7 @@ export const VoucherWorkbenchGrid: React.FC<VoucherWorkbenchProps> = ({
   if (isInventory) {
     return (
       <div className="flex-1 md:overflow-y-auto overflow-x-auto border-b border-border">
+        {renderInventoryLoadBanner()}
         {/* Desktop & Tablet Table */}
         <div className="hidden md:block min-w-full">
           <table className="w-full text-left border-collapse min-w-[760px]">
@@ -671,19 +793,39 @@ export const VoucherWorkbenchGrid: React.FC<VoucherWorkbenchProps> = ({
                   </td>
                   {isGodownEnabled && (
                     <td data-valign="top" className={cn(tdTopClass, 'w-[24ch]')}>
-                      <SearchableSelect
-                        options={godowns}
-                        value={entry.godown_id}
-                        onChange={(val) => {
-                          const next = [...invEntries];
-                          next[idx].godown_id = val;
-                          setInvEntries(next);
-                        }}
-                        placeholder={t('voucher.selectGodown')}
-                        tabIndex={21 + idx * 15}
-                        compact={compactSelect}
-                        fieldSize={fieldSize}
-                      />
+                      {(() => {
+                        const normalizedGodownId = String(entry.godown_id || '').trim();
+                        const matchedGodown = normalizedGodownId
+                          ? godowns.find((g) => String(g.id || '').trim() === normalizedGodownId)
+                          : undefined;
+                        const cleanGodownName = entry.godown_name && String(entry.godown_name).trim().toLowerCase() !== 'unknown godown'
+                          ? String(entry.godown_name).trim()
+                          : '';
+                        const godownFallback = !matchedGodown && (normalizedGodownId || cleanGodownName)
+                          ? (cleanGodownName || t('voucher.unmatchedGodownFallback'))
+                          : undefined;
+                        const godownOptions = godownFallback && normalizedGodownId
+                          ? [{ id: normalizedGodownId, name: godownFallback }, ...godowns]
+                          : godowns;
+                        return (
+                          <SearchableSelect
+                            options={godownOptions}
+                            value={matchedGodown?.id || entry.godown_id}
+                            fallbackLabel={godownFallback}
+                            onChange={(val) => {
+                              const next = [...invEntries];
+                              const g = godowns.find((gd) => gd.id === val);
+                              next[idx].godown_id = val;
+                              next[idx].godown_name = g?.name || '';
+                              setInvEntries(next);
+                            }}
+                            placeholder={t('voucher.selectGodown')}
+                            tabIndex={21 + idx * 15}
+                            compact={compactSelect}
+                            fieldSize={fieldSize}
+                          />
+                        );
+                      })()}
                     </td>
                   )}
                   {showBatchCol && (
@@ -1015,19 +1157,39 @@ export const VoucherWorkbenchGrid: React.FC<VoucherWorkbenchProps> = ({
                     <label className="text-[11px] text-muted-foreground font-semibold">
                       {t('common.godown')}
                     </label>
-                    <SearchableSelect
-                      options={godowns}
-                      value={entry.godown_id}
-                      onChange={(val) => {
-                        const next = [...invEntries];
-                        next[idx].godown_id = val;
-                        setInvEntries(next);
-                      }}
-                      tabIndex={21 + idx * 15}
-                      placeholder={t('voucher.selectGodown')}
-                      compact={isFieldCompact}
-                      fieldSize={fieldSize}
-                    />
+                    {(() => {
+                      const normalizedGodownId = String(entry.godown_id || '').trim();
+                      const matchedGodown = normalizedGodownId
+                        ? godowns.find((g) => String(g.id || '').trim() === normalizedGodownId)
+                        : undefined;
+                      const cleanGodownName = entry.godown_name && String(entry.godown_name).trim().toLowerCase() !== 'unknown godown'
+                        ? String(entry.godown_name).trim()
+                        : '';
+                      const godownFallback = !matchedGodown && (normalizedGodownId || cleanGodownName)
+                        ? (cleanGodownName || t('voucher.unmatchedGodownFallback'))
+                        : undefined;
+                      const godownOptions = godownFallback && normalizedGodownId
+                        ? [{ id: normalizedGodownId, name: godownFallback }, ...godowns]
+                        : godowns;
+                      return (
+                        <SearchableSelect
+                          options={godownOptions}
+                          value={matchedGodown?.id || entry.godown_id}
+                          fallbackLabel={godownFallback}
+                          onChange={(val) => {
+                            const next = [...invEntries];
+                            const g = godowns.find((gd) => gd.id === val);
+                            next[idx].godown_id = val;
+                            next[idx].godown_name = g?.name || '';
+                            setInvEntries(next);
+                          }}
+                          tabIndex={21 + idx * 15}
+                          placeholder={t('voucher.selectGodown')}
+                          compact={isFieldCompact}
+                          fieldSize={fieldSize}
+                        />
+                      );
+                    })()}
                   </div>
                 )}
 

@@ -27,6 +27,27 @@ class ErrorService {
     companyId?: string;
   }) {
     try {
+      const msgLower = (params.message || '').toLowerCase();
+      const isQuotaMessage =
+        msgLower.includes('quota exceeded') ||
+        msgLower.includes('resource-exhausted') ||
+        msgLower.includes('resource_exhausted') ||
+        msgLower.includes('database quota exceeded');
+
+      let inCooldown = false;
+      try {
+        const cooldownUntil = Number(localStorage.getItem('erp_quota_cooldown_until') || '0');
+        if (cooldownUntil > Date.now() || localStorage.getItem('company_quota_exceeded') === 'true') {
+          inCooldown = true;
+        }
+      } catch {
+        // Ignore storage errors
+      }
+
+      if (isQuotaMessage || inCooldown) {
+        return null;
+      }
+
       const user = auth.currentUser;
       const errorLog: any = {
         userId: user?.uid || null,
