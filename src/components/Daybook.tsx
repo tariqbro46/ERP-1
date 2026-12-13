@@ -90,39 +90,59 @@ export function Daybook() {
     }
   }, [company?.id, company?.enableDaybookDateHighlight]);
 
+  useEffect(() => {
+    let active = true;
+    let savedStripe: string | null = null;
+    try {
+      savedStripe = localStorage.getItem('wb_stripe_daybook');
+    } catch {
+      // Ignore storage errors
+    }
+
+    if (!user?.companyId) {
+      if (savedStripe !== null) {
+        setConfig((prev) => ({ ...prev, enableStripeView: savedStripe === 'true' }));
+      }
+      return;
+    }
+
+    erpService.getSettings(user.companyId)
+      .then((sData) => {
+        if (!active) return;
+        if (sData?.daybookConfig) {
+          setConfig({
+            ...sData.daybookConfig,
+            ...(savedStripe !== null ? { enableStripeView: savedStripe === 'true' } : {}),
+          });
+        } else if (savedStripe !== null) {
+          setConfig((prev) => ({ ...prev, enableStripeView: savedStripe === 'true' }));
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
+  }, [user?.companyId]);
+
   const fetchVouchers = async (forceRefresh = false) => {
     if (!user?.companyId) return;
     setLoading(true);
     try {
-      const [vData, iData, gData, uData, lData, sData] = await Promise.all([
+      const [vData, iData, gData, uData, lData] = await Promise.all([
         config.format === 'Detailed'
-          ? erpService.getVouchersDetailedByDateRange(user.companyId, startDate, endDate)
-          : erpService.getVouchersByDateRange(user.companyId, startDate, endDate),
+          ? erpService.getVouchersDetailedByDateRange(user.companyId, startDate, endDate, forceRefresh)
+          : erpService.getVouchersByDateRange(user.companyId, startDate, endDate, forceRefresh),
         erpService.getItems(user.companyId, forceRefresh),
         erpService.getGodowns(user.companyId, forceRefresh),
         erpService.getUsersByCompany(user.companyId),
-        erpService.getLedgers(user.companyId, forceRefresh),
-        erpService.getSettings(user.companyId)
+        erpService.getLedgers(user.companyId, forceRefresh)
       ]);
 
       setItems(iData);
       setGodowns(gData);
       setUsers(uData);
       setLedgers(lData);
-      let savedStripe: string | null = null;
-      try {
-        savedStripe = localStorage.getItem('wb_stripe_daybook');
-      } catch {
-        // Ignore storage errors
-      }
-      if (sData?.daybookConfig) {
-        setConfig({
-          ...sData.daybookConfig,
-          ...(savedStripe !== null ? { enableStripeView: savedStripe === 'true' } : {}),
-        });
-      } else if (savedStripe !== null) {
-        setConfig((prev) => ({ ...prev, enableStripeView: savedStripe === 'true' }));
-      }
 
       const processed = (vData || []).map(v => ({
         ...v,
@@ -208,7 +228,8 @@ export function Daybook() {
 
   useEffect(() => {
     fetchVouchers();
-  }, [startDate, endDate, config.format]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.companyId, startDate, endDate, config.format]);
 
   useEffect(() => {
     if (vouchers.length > 0) {
@@ -748,7 +769,7 @@ export function Daybook() {
         <>
       {/* Fixed Header Section */}
       <div className={cn(
-        "flex-none border-b shadow-sm px-4 lg:px-6 py-4 space-y-6 sticky top-0 z-30",
+        "flex-none border-b shadow-sm px-4 lg:px-6 py-4 space-y-6 z-30",
         settings.reportsPageUiStyle === 'modern'
           ? "bg-card/95 backdrop-blur-md border-border"
           : "bg-background border-border"
@@ -845,15 +866,15 @@ export function Daybook() {
       </div>
 
       {/* Report Content Section */}
-      <div className="flex-1 overflow-y-auto no-scrollbar scroll-smooth">
-        <div id="daybook-report" className="min-h-full flex flex-col bg-background">
-          <div className="p-4 lg:p-6 flex-1 flex flex-col">
+      <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+        <div id="daybook-report" className="flex-1 min-h-0 flex flex-col bg-background overflow-hidden">
+          <div className="p-4 lg:p-6 flex-1 min-h-0 flex flex-col overflow-hidden">
           {loading ? (
             <SkeletonLoader type="table" pageKey="daybook" isFullPage={false} />
           ) : (
           <>
           {/* Mobile View: Cards */}
-          <div className="block lg:hidden divide-y divide-border/50 flex-none bg-card border border-border rounded-xl overflow-hidden">
+          <div className="block lg:hidden divide-y divide-border/50 flex-1 min-h-0 overflow-y-auto no-scrollbar bg-card border border-border rounded-xl">
             {vouchers.length === 0 ? (
               <div className="p-10 text-center text-muted-foreground">{t('daybook.noTransactions')}</div>
             ) : paginatedVouchers.map((v, idx) => (
@@ -938,7 +959,8 @@ export function Daybook() {
           </div>
 
           {/* Desktop View: Table */}
-          <div className="hidden lg:block relative flex-1 bg-card border border-border rounded-xl overflow-hidden shadow-xs">
+          <div className="hidden lg:flex lg:flex-col relative flex-1 min-h-0 bg-card border border-border rounded-xl overflow-hidden shadow-xs">
+            <div className="flex-1 min-h-0 overflow-auto no-scrollbar">
             <table className="w-full text-left text-xs min-w-[700px] lg:min-w-0 border-separate border-spacing-0">
               <thead className="sticky top-0 z-20 bg-muted/95 backdrop-blur-sm shadow-sm ring-1 ring-border">
                 <tr className="text-muted-foreground uppercase text-[9px] font-bold tracking-widest">
@@ -1086,11 +1108,12 @@ export function Daybook() {
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
 
           {/* Smart Pagination Controls (30 records per page) */}
           {vouchers.length > 0 && (
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-4 py-3 bg-muted/30 border-t border-border mt-4 rounded-xl">
+            <div className="shrink-0 flex flex-col sm:flex-row items-center justify-between gap-3 px-4 py-3 bg-muted/30 border-t border-border mt-4 rounded-xl">
               <div className="flex items-center gap-2 text-xs text-muted-foreground tabular-nums">
                 <span>
                   {t('wb.showingRows')
@@ -1202,8 +1225,8 @@ export function Daybook() {
         particulars={contextMenu.particulars}
         amount={contextMenu.amount}
         date={contextMenu.date}
-        onRefresh={fetchVouchers}
-        onDeleted={fetchVouchers}
+        onRefresh={() => fetchVouchers(true)}
+        onDeleted={() => fetchVouchers(false)}
       />
 
       <EnterpriseModal

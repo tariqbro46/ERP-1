@@ -64,7 +64,9 @@ export function StockCategorySummary() {
     settings.reportsPageUiStyle !== 'grid';
 
   const [loading, setLoading] = useState(true);
-  const [categories, setCategories] = useState<any[]>([]);
+  const [rawStockCategories, setRawStockCategories] = useState<any[]>([]);
+  const [rawStockItems, setRawStockItems] = useState<any[]>([]);
+  const [rawEntriesByItem, setRawEntriesByItem] = useState<Record<string, any[]>>({});
   const [godowns, setGodowns] = useState<any[]>([]);
   const [selectedGodown, setSelectedGodown] = useState<string>('');
   const [searchTerm, setSearchTerm] = useState('');
@@ -168,61 +170,9 @@ export function StockCategorySummary() {
       });
       Object.values(entriesByItem).forEach((list) => list.sort(compareInventorySequence));
 
-      const matchedItemIds = new Set<string>();
-      const summary = (stockCategories || []).map((cat: any) => {
-        const catNameLower = String(cat.name || '').trim().toLowerCase();
-        const catItems = stockItems.filter((item: any) => {
-          const match =
-            (item.category_id && String(item.category_id) === String(cat.id)) ||
-            (!item.category_id && catNameLower && String(item.category || '').trim().toLowerCase() === catNameLower);
-          if (match) matchedItemIds.add(String(item.id));
-          return match;
-        });
-
-        let totalQty = 0;
-        let totalValue = 0;
-        catItems.forEach((item: any) => {
-          const itemEntries = entriesByItem[String(item.id)] || [];
-          const qty =
-            itemEntries.length > 0 || selectedGodown
-              ? simulateItemStock(item, itemEntries, selectedGodown || null)
-              : Number(item.current_stock) || 0;
-          totalQty += qty;
-          totalValue += qty * (Number(item.avg_cost) || Number(item.opening_rate) || 0);
-        });
-
-        return {
-          ...cat,
-          itemCount: catItems.length,
-          totalQty,
-          totalValue,
-        };
-      });
-
-      const uncategorizedItems = stockItems.filter((item: any) => !matchedItemIds.has(String(item.id)));
-      if (uncategorizedItems.length > 0) {
-        let totalQty = 0;
-        let totalValue = 0;
-        uncategorizedItems.forEach((item: any) => {
-          const itemEntries = entriesByItem[String(item.id)] || [];
-          const qty =
-            itemEntries.length > 0 || selectedGodown
-              ? simulateItemStock(item, itemEntries, selectedGodown || null)
-              : Number(item.current_stock) || 0;
-          totalQty += qty;
-          totalValue += qty * (Number(item.avg_cost) || Number(item.opening_rate) || 0);
-        });
-
-        summary.push({
-          id: 'uncategorized',
-          name: t('invWb.uncategorized'),
-          itemCount: uncategorizedItems.length,
-          totalQty,
-          totalValue,
-        });
-      }
-
-      setCategories(summary);
+      setRawStockCategories(stockCategories || []);
+      setRawStockItems(stockItems || []);
+      setRawEntriesByItem(entriesByItem);
     } catch (err) {
       console.error('Error fetching stock category summary:', err);
     } finally {
@@ -233,7 +183,65 @@ export function StockCategorySummary() {
   useEffect(() => {
     fetchData(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.companyId, selectedGodown]);
+  }, [user?.companyId]);
+
+  const categories = useMemo(() => {
+    const matchedItemIds = new Set<string>();
+    const summary = (rawStockCategories || []).map((cat: any) => {
+      const catNameLower = String(cat.name || '').trim().toLowerCase();
+      const catItems = rawStockItems.filter((item: any) => {
+        const match =
+          (item.category_id && String(item.category_id) === String(cat.id)) ||
+          (!item.category_id && catNameLower && String(item.category || '').trim().toLowerCase() === catNameLower);
+        if (match) matchedItemIds.add(String(item.id));
+        return match;
+      });
+
+      let totalQty = 0;
+      let totalValue = 0;
+      catItems.forEach((item: any) => {
+        const itemEntries = rawEntriesByItem[String(item.id)] || [];
+        const qty =
+          itemEntries.length > 0 || selectedGodown
+            ? simulateItemStock(item, itemEntries, selectedGodown || null)
+            : Number(item.current_stock) || 0;
+        totalQty += qty;
+        totalValue += qty * (Number(item.avg_cost) || Number(item.opening_rate) || 0);
+      });
+
+      return {
+        ...cat,
+        itemCount: catItems.length,
+        totalQty,
+        totalValue,
+      };
+    });
+
+    const uncategorizedItems = rawStockItems.filter((item: any) => !matchedItemIds.has(String(item.id)));
+    if (uncategorizedItems.length > 0) {
+      let totalQty = 0;
+      let totalValue = 0;
+      uncategorizedItems.forEach((item: any) => {
+        const itemEntries = rawEntriesByItem[String(item.id)] || [];
+        const qty =
+          itemEntries.length > 0 || selectedGodown
+            ? simulateItemStock(item, itemEntries, selectedGodown || null)
+            : Number(item.current_stock) || 0;
+        totalQty += qty;
+        totalValue += qty * (Number(item.avg_cost) || Number(item.opening_rate) || 0);
+      });
+
+      summary.push({
+        id: 'uncategorized',
+        name: t('invWb.uncategorized'),
+        itemCount: uncategorizedItems.length,
+        totalQty,
+        totalValue,
+      });
+    }
+
+    return summary;
+  }, [rawStockCategories, rawStockItems, rawEntriesByItem, selectedGodown, t]);
 
   const filteredCategories = useMemo(
     () =>

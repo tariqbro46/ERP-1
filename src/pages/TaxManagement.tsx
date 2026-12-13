@@ -33,7 +33,9 @@ export default function TaxManagement() {
   const [taxRates, setTaxRates] = useState<TaxRate[]>([]);
   const [periodVouchers, setPeriodVouchers] = useState<any[]>([]);
   const [ledgers, setLedgers] = useState<Ledger[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [masterLoading, setMasterLoading] = useState(true);
+  const [periodLoading, setPeriodLoading] = useState(false);
+  const loading = masterLoading || (isWorkbenchMode && periodLoading);
 
   // Classic add state
   const [showAddForm, setShowAddForm] = useState(false);
@@ -107,7 +109,7 @@ export default function TaxManagement() {
   const loadMasterData = useCallback(
     async (forceRefresh = false) => {
       if (!user?.companyId) return;
-      setLoading(true);
+      setMasterLoading(true);
       try {
         const ratesPromise = erpService.getTaxRates(user.companyId, forceRefresh);
         if (isWorkbenchMode) {
@@ -124,35 +126,39 @@ export default function TaxManagement() {
       } catch (error) {
         console.error('Error loading tax rates:', error);
       } finally {
-        setLoading(false);
+        setMasterLoading(false);
       }
     },
     [isWorkbenchMode, user?.companyId]
   );
 
-  const loadPeriodVouchers = useCallback(async () => {
-    if (!user?.companyId || !isWorkbenchMode) return;
-    setLoading(true);
-    try {
-      const vouchersData = await erpService.getVouchersByDateRange(
-        user.companyId,
-        dateRange.start,
-        dateRange.end
-      );
-      setPeriodVouchers(vouchersData || []);
-    } catch (error) {
-      console.error('Error loading period tax vouchers:', error);
-    } finally {
-      setLoading(false);
-    }
-  }, [dateRange.end, dateRange.start, isWorkbenchMode, user?.companyId]);
+  const loadPeriodVouchers = useCallback(
+    async (forceRefresh = false) => {
+      if (!user?.companyId || !isWorkbenchMode) return;
+      setPeriodLoading(true);
+      try {
+        const vouchersData = await erpService.getVouchersByDateRange(
+          user.companyId,
+          dateRange.start,
+          dateRange.end,
+          forceRefresh
+        );
+        setPeriodVouchers(vouchersData || []);
+      } catch (error) {
+        console.error('Error loading period tax vouchers:', error);
+      } finally {
+        setPeriodLoading(false);
+      }
+    },
+    [dateRange.end, dateRange.start, isWorkbenchMode, user?.companyId]
+  );
 
   useEffect(() => {
     loadMasterData(false);
   }, [loadMasterData]);
 
   useEffect(() => {
-    loadPeriodVouchers();
+    loadPeriodVouchers(false);
   }, [loadPeriodVouchers]);
 
   // Compute real tax totals from period vouchers & Duties & Taxes ledgers
@@ -216,8 +222,11 @@ export default function TaxManagement() {
 
     const dutiesLedgerBalance = ledgers
       .filter((l) => {
-        const gName = String(l.group_name || (l as any).ledger_groups?.name || '').toLowerCase();
-        return gName.includes('duties') || gName.includes('tax');
+        const nat = String(l.nature || (l as any).ledger_groups?.nature || '').trim();
+        if (nat === 'Expense' || nat === 'Income') return false;
+        const gName = String(l.group_name || (l as any).ledger_groups?.name || '').toLowerCase().trim();
+        if (gName.includes('expense') || gName.includes('income')) return false;
+        return l.group_id === 'g_duties' || gName.includes('duties') || gName.includes('tax');
       })
       .reduce((sum, l) => sum + (Number(l.current_balance ?? l.opening_balance) || 0), 0);
 
@@ -735,7 +744,7 @@ export default function TaxManagement() {
           onDeleteTaxRate={(tax) => setDeleteTarget(tax)}
           onRefresh={() => {
             loadMasterData(true);
-            loadPeriodVouchers();
+            loadPeriodVouchers(true);
           }}
           onResetFilters={handleResetFilters}
           onPrint={handlePrint}

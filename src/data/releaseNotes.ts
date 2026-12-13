@@ -22,10 +22,61 @@ export interface ReleaseVersion {
   bugFixes: ReleaseNoteItem[];
 }
 
-export const LATEST_VERSION = "v1.9.9.51";
+export const LATEST_VERSION = "v1.9.9.52";
 export const LAST_SEEN_VERSION_KEY = "tallyflow_last_seen_release_version";
 
 export const RELEASE_NOTES: ReleaseVersion[] = [
+  {
+    version: "v1.9.9.52",
+    releaseDate: "December 13, 2026",
+    bnReleaseDate: "১৩ ডিসেম্বর, ২০২৬",
+    title: "Data Safety, Financial Report Accuracy, Query/Quota Discipline & Layout Polish",
+    bnTitle: "ডেটা সুরক্ষা, আর্থিক রিপোর্টের নির্ভুলতা, কোয়েরি/কোটা শৃঙ্খলা ও লেআউট উন্নয়ন",
+    summary: "Comprehensive stability release consolidating Phase 1–3 hardening: preserving voucher IDs and atomic stock reversals, eliminating synthetic BI ratios and date-range discrepancies across financial and payroll reports, enforcing TTL caching and quota-cooldown guards across core ERP queries, and refining sticky-header scrolling and mobile card responsiveness.",
+    bnSummary: "ফেজ ১–৩ অডিট অনুযায়ী ব্যাপক স্থিতিশীলতা আপডেট: ভাউচার আইডি ও স্টক রিভার্সাল সুরক্ষা, বিআই ও আর্থিক/পেরোল রিপোর্টের হিসাবের নির্ভুলতা, কোর ইআরপি কোয়েরিতে TTL ক্যাশ ও কোটা-কুলডাউন শৃঙ্খলা, এবং স্টিকি হেডার ও মোবাইল কার্ড লেআউট আরও উন্নত করা হয়েছে।",
+    isLatest: true,
+    newFeatures: [],
+    improvements: [
+      {
+        id: "imp-phase1-data-and-quota-safety",
+        title: "Phase 1: Voucher Integrity, Stock Reversal & Quota Protection",
+        bnTitle: "ফেজ ১: ভাউচার সুরক্ষা, স্টক রিভার্সাল ও কোটা নিরাপত্তা",
+        description: "Ensured live voucher creation returns full voucher references for payroll/payment flows, hardened offline physical stock and voucher deletion stock reversals, and eliminated redundant background writes and unsafe cache overwrites.",
+        bnDescription: "লাইভ ভাউচার তৈরিতে সঠিক ভাউচার রেফারেন্স রিটার্ন নিশ্চিত করা হয়েছে, অফলাইন ফিজিক্যাল স্টক ও ভাউচার ডিলিট স্টক রিভার্সাল সুরক্ষিত করা হয়েছে এবং অপ্রয়োজনীয় ব্যাকগ্রাউন্ড রাইট ও ক্যাশ ওভাররাইট রোধ করা হয়েছে।",
+        module: "Data Safety",
+        badge: "IMPROVEMENT"
+      },
+      {
+        id: "imp-phase2-financial-and-report-accuracy",
+        title: "Phase 2: Financial Calculation & Report Accuracy",
+        bnTitle: "ফেজ ২: আর্থিক হিসাব ও রিপোর্টের নির্ভুলতা",
+        description: "Removed synthetic multipliers and fallback ratios in Business Intelligence, restricted bank liquidity checks strictly to Asset-nature ledgers, and aligned date-range filtering and balance calculations across Trial Balance, Cash/Funds Flow, and financial statements.",
+        bnDescription: "বিজনেস ইন্টেলিজেন্সের কৃত্রিম মাল্টিপ্লায়ার ও ডিফল্ট রেশিও সরানো হয়েছে, ব্যাংক লিকুইডিটি হিসাবে কেবল অ্যাসেট-নেচার লেজার অন্তর্ভুক্ত করা হয়েছে এবং ট্রায়াল ব্যালেন্স, ক্যাশ/ফান্ড ফ্লো ও আর্থিক রিপোর্টে তারিখের ফিল্টার ও ব্যালেন্স নির্ভুল করা হয়েছে।",
+        module: "Financial Reports",
+        badge: "IMPROVEMENT"
+      },
+      {
+        id: "imp-phase3-query-discipline-and-layout",
+        title: "Phase 3: Query Caching, State Safety & Responsive Layout Polish",
+        bnTitle: "ফেজ ৩: কোয়েরি ক্যাশিং, স্টেট সেফটি ও রেসপনসিভ লেআউট পালিশ",
+        description: "Added forceRefresh/TTL caching and unlimited-plan count bypasses across service queries, added duplicate-submit locks and safe date parsing in Payroll Reports and Notifications, fixed Search ?q= reactivity and post-reset quota display, and standardized fixed-header internal scrolling, sticky table headers, and mobile Price List cards.",
+        bnDescription: "সার্ভিস কোয়েরিতে TTL ক্যাশ, ম্যানুয়াল রিফ্রেশ ও আনলিমিটেড প্ল্যানে কাউন্ট বাইপাস যুক্ত করা হয়েছে; ডুপ্লিকেট সাবমিট লক ও নিরাপদ ডেট পার্সিং যোগ হয়েছে; সার্চ ?q= রিঅ্যাক্টিভিটি ও রিসেট-পরবর্তী কোটা প্রদর্শন ঠিক করা হয়েছে এবং স্থির হেডার, স্টিকি টেবিল ও মোবাইল প্রাইস লিস্ট কার্ড যুক্ত হয়েছে।",
+        module: "Performance & UI",
+        badge: "IMPROVEMENT"
+      }
+    ],
+    bugFixes: [
+      {
+        id: "fix-phase3-quota-revival-and-date-crashes",
+        title: "Stale Quota Revival, Date Parsing & Modal Submit Guards",
+        bnTitle: "পুরোনো কোটা মান প্রদর্শন, তারিখ পার্সিং ত্রুটি ও মডাল সাবমিট ফিক্স",
+        description: "Prevented stale user operation counts from reviving company quota usage after reset, safely formatted cleared/timestamp dates without RangeError crashes, and locked modal actions during active saves.",
+        bnDescription: "রিসেটের পর পুরোনো ইউজার কাউন্ট থেকে কোম্পানির কোটা ফিরে আসা বন্ধ করা হয়েছে, খালি বা টাইমস্ট্যাম্প তারিখ থেকে হওয়া ক্র্যাশ দূর করা হয়েছে এবং সেভ চলার সময় মডাল বাটন নিরাপদভাবে লক করা হয়েছে।",
+        module: "Core Stability",
+        badge: "FIX"
+      }
+    ]
+  },
   {
     version: "v1.9.9.51",
     releaseDate: "December 12, 2026",
@@ -34,7 +85,7 @@ export const RELEASE_NOTES: ReleaseVersion[] = [
     bnTitle: "কোটা ও পারফরম্যান্স মনিটরের নির্ভুলতা, DST রিসেট সামঞ্জস্য ও Firestore রিড/রাইট শৃঙ্খলা",
     summary: "Hardened the Quota & Performance Monitor and underlying Firestore quota tracking pipeline—eliminating zero-usage/zero-division artifacts, aligning 2-hour chart slots with DST-aware daily resets, deduplicating voucher cache counts, fixing non-founder duplicate reset requests, and preventing redundant company listener restarts or dropped limit-crossing quota flushes.",
     bnSummary: "কোটা ও পারফরম্যান্স মনিটর এবং ফায়ারস্টোর কোটা ট্র্যাকিং সিস্টেমকে আরও নির্ভুল ও স্থিতিশীল করা হয়েছে—যেখানে শূন্য-ব্যবহার ও জিরো-ডিভিশন ত্রুটি দূর করা হয়েছে, DST-সচেতন ডেইলি রিসেটের সাথে ২-ঘণ্টার চার্ট স্লট মিলানো হয়েছে, ইউনিক ভাউচার ক্যাশ গণনা ও সঠিক OFFLINE/CACHED/LIVE ব্যাজ যোগ করা হয়েছে এবং ডুপ্লিকেট রিসেট রিকোয়েস্ট ও অপ্রয়োজনীয় লিসেনার রিস্টার্ট বন্ধ করা হয়েছে।",
-    isLatest: true,
+    isLatest: false,
     newFeatures: [],
     improvements: [
       {

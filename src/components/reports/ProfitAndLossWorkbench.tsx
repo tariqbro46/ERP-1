@@ -159,7 +159,7 @@ export const ProfitAndLossWorkbench: React.FC<ProfitAndLossWorkbenchProps> = ({
     const rows: PlFlatRow[] = [];
 
     (tradingData.salesGroups || []).forEach((g: any) => {
-      const amt = Math.abs(Number(g.balance || 0));
+      const amt = -Number(g.balance || 0);
       if (uiConfig.hideZeroRows && amt === 0) return;
       rows.push({
         id: `C:sales:${g.name}`,
@@ -170,8 +170,20 @@ export const ProfitAndLossWorkbench: React.FC<ProfitAndLossWorkbenchProps> = ({
       });
     });
 
+    (tradingData.directIncomeGroups || []).forEach((g: any) => {
+      const amt = -Number(g.balance || 0);
+      if (uiConfig.hideZeroRows && amt === 0) return;
+      rows.push({
+        id: `C:direct_inc:${g.name}`,
+        side: 'credit',
+        name: g.name,
+        amount: amt,
+        route: `/reports/group-summary?groupId=${g.groupId}&groupName=${encodeURIComponent(g.name)}&from=${startDate}&to=${endDate}`,
+      });
+    });
+
     (plData.indirectIncomeGroups || []).forEach((g: any) => {
-      const amt = Math.abs(Number(g.balance || 0));
+      const amt = -Number(g.balance || 0);
       if (uiConfig.hideZeroRows && amt === 0) return;
       rows.push({
         id: `C:indirect_inc:${g.name}`,

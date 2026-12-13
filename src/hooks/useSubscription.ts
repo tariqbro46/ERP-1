@@ -12,9 +12,9 @@ export function useSubscription() {
 
     const activePlan = subscriptionPlans.find(p => p.id === company?.planId);
   
-    const checkLimit = React.useCallback((type: 'vouchers' | 'items' | 'ledgers' | 'users' | 'godowns' | 'employees' | 'multiCurrency' | 'rolePermissions', currentCount?: number) => {
+    const checkLimit = React.useCallback((type: 'vouchers' | 'items' | 'ledgers' | 'users' | 'godowns' | 'employees' | 'units' | 'multiCurrency' | 'rolePermissions', currentCount?: number) => {
       // 1. Check Custom Limits first (Extra Features & Custom Limits)
-      const customLimit = company?.customLimits?.[type];
+      const customLimit = (company?.customLimits as any)?.[type];
       
       if (type === 'multiCurrency') {
         const isEnabled = customLimit ?? activePlan?.limits?.multiCurrency;
@@ -54,6 +54,14 @@ export function useSubscription() {
 
       return true;
     }, [company, activePlan, showNotification]);
+
+    const isUnlimitedLimit = React.useCallback((type: 'vouchers' | 'items' | 'ledgers' | 'users' | 'godowns' | 'employees' | 'units') => {
+      const customLimit = (company?.customLimits as any)?.[type];
+      const rawLimit = customLimit ?? (activePlan?.limits as any)?.[type];
+      if (rawLimit === undefined || rawLimit === null) return true;
+      const limit = Number(rawLimit);
+      return Number.isNaN(limit) || limit === -1;
+    }, [company, activePlan]);
 
     const isFeatureEnabled = React.useCallback((featureId: string) => {
       // 0. Check settings toggles first for advanced modules
@@ -129,7 +137,8 @@ export function useSubscription() {
     return React.useMemo(() => ({
       activePlan,
       checkLimit,
+      isUnlimitedLimit,
       isFeatureEnabled,
       limits: activePlan?.limits
-    }), [activePlan, checkLimit, isFeatureEnabled]);
+    }), [activePlan, checkLimit, isUnlimitedLimit, isFeatureEnabled]);
   }

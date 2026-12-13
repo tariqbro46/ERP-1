@@ -19,7 +19,7 @@ import { exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils
 export function UnitMaster() {
   const { user, company } = useAuth();
   const { t } = useLanguage();
-  const { checkLimit } = useSubscription();
+  const { checkLimit, isUnlimitedLimit } = useSubscription();
   const settings = useSettings();
   const isWorkbenchMode =
     settings.itemPageUiStyle === 'workbench' || settings.alterPageUiStyle === 'workbench';
@@ -161,9 +161,9 @@ export function UnitMaster() {
 
     setSaving(true);
     try {
-      if (!editingUnit) {
+      if (!editingUnit && !isUnlimitedLimit('units')) {
         const count = await erpService.getCollectionCount('units', user.companyId);
-        if (!checkLimit('items', count)) {
+        if (!checkLimit('units', count)) {
           setSaving(false);
           return;
         }
@@ -377,8 +377,8 @@ export function UnitMaster() {
           isModalOpen={isModalOpen || Boolean(pendingDeleteUnit)}
         />
       ) : (
-        <div className="p-4 lg:p-6 bg-background min-h-screen transition-colors">
-          <div className="space-y-5">
+        <div className="h-[calc(100dvh-3.5rem)] flex flex-col overflow-hidden bg-background transition-colors">
+          <div className="shrink-0 p-4 lg:px-6 lg:pt-6 pb-4 border-b border-border bg-background/95 backdrop-blur-md z-20 space-y-4">
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
               <EditableHeader
                 pageId="units_master"
@@ -396,84 +396,86 @@ export function UnitMaster() {
               </button>
             </div>
 
-        {/* Search & Count Strip */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="relative flex-1 min-w-[220px] max-w-md">
-            <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder={t('unitsWb.searchPlaceholder')}
-              className="w-full h-9 pl-8 pr-8 rounded-lg border border-border bg-card text-xs text-foreground placeholder:text-muted-foreground outline-none focus:border-primary transition-colors"
-            />
-            {searchTerm && (
-              <button
-                type="button"
-                onClick={() => setSearchTerm('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
-                aria-label={t('common.clear')}
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
+            {/* Search & Count Strip */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="relative flex-1 min-w-[220px] max-w-md">
+                <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  placeholder={t('unitsWb.searchPlaceholder')}
+                  className="w-full h-9 pl-8 pr-8 rounded-lg border border-border bg-card text-xs text-foreground placeholder:text-muted-foreground outline-none focus:border-primary transition-colors"
+                />
+                {searchTerm && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchTerm('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
+                    aria-label={t('common.clear')}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+              <span className="text-xs font-mono text-muted-foreground">
+                {t('unitsWb.recordsCount', { count: filteredUnits.length })}
+              </span>
+            </div>
           </div>
-          <span className="text-xs font-mono text-muted-foreground">
-            {t('unitsWb.recordsCount', { count: filteredUnits.length })}
-          </span>
-        </div>
 
-        {loading && units.length === 0 ? (
-          <SkeletonLoader type="cards" pageKey="inventory" isFullPage={false} />
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {filteredUnits.map((u) => (
-              <div key={u.id} className="bg-card border border-border rounded-xl p-4 flex justify-between items-start hover:border-primary/40 transition-colors group shadow-[var(--shadow-surface)]">
-                <div className="flex items-start gap-3 min-w-0">
-                  <div className="p-2 bg-primary/10 text-primary rounded-lg shrink-0">
-                    <Ruler className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <h3 className="text-sm font-bold text-foreground uppercase tracking-tight truncate">{u.name}</h3>
-                    <p className="text-[11px] text-muted-foreground mt-0.5 truncate">{u.formal_name || t('unitsWb.noFormalName')}</p>
-                    <div className="flex items-center gap-1 mt-2 text-[10px] text-muted-foreground">
-                      <Hash className="w-2.5 h-2.5" /> {t('unitsWb.decimalsPrefix')} {u.decimal_places || 0}
+          <div className="flex-1 min-h-0 overflow-y-auto p-4 lg:p-6">
+            {loading && units.length === 0 ? (
+              <SkeletonLoader type="cards" pageKey="inventory" isFullPage={false} />
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                {filteredUnits.map((u) => (
+                  <div key={u.id} className="bg-card border border-border rounded-xl p-4 flex justify-between items-start hover:border-primary/40 transition-colors group shadow-[var(--shadow-surface)]">
+                    <div className="flex items-start gap-3 min-w-0">
+                      <div className="p-2 bg-primary/10 text-primary rounded-lg shrink-0">
+                        <Ruler className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <h3 className="text-sm font-bold text-foreground uppercase tracking-tight truncate">{u.name}</h3>
+                        <p className="text-[11px] text-muted-foreground mt-0.5 truncate">{u.formal_name || t('unitsWb.noFormalName')}</p>
+                        <div className="flex items-center gap-1 mt-2 text-[10px] text-muted-foreground">
+                          <Hash className="w-2.5 h-2.5" /> {t('unitsWb.decimalsPrefix')} {u.decimal_places || 0}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingUnit(u);
+                          setName(u.name);
+                          setFormalName(u.formal_name || '');
+                          setDecimalPlaces(u.decimal_places || 0);
+                          setIsModalOpen(true);
+                        }}
+                        className="p-1.5 text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                        aria-label={t('unitsWb.editUnit')}
+                      >
+                        <Edit2 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPendingDeleteUnit(u)}
+                        className="p-1.5 text-muted-foreground hover:text-rose-500 transition-colors cursor-pointer"
+                        aria-label={t('common.delete')}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
                     </div>
                   </div>
-                </div>
-                <div className="flex gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingUnit(u);
-                      setName(u.name);
-                      setFormalName(u.formal_name || '');
-                      setDecimalPlaces(u.decimal_places || 0);
-                      setIsModalOpen(true);
-                    }}
-                    className="p-1.5 text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
-                    aria-label={t('unitsWb.editUnit')}
-                  >
-                    <Edit2 className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPendingDeleteUnit(u)}
-                    className="p-1.5 text-muted-foreground hover:text-rose-500 transition-colors cursor-pointer"
-                    aria-label={t('common.delete')}
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            ))}
-            {filteredUnits.length === 0 && (
-              <div className="col-span-full py-20 text-center border border-dashed border-border rounded-xl text-muted-foreground uppercase text-[11px] tracking-widest">
-                {searchTerm.trim() ? t('unitsWb.emptyFiltered') : t('unitsWb.emptyState')}
+                ))}
+                {filteredUnits.length === 0 && (
+                  <div className="col-span-full py-20 text-center border border-dashed border-border rounded-xl text-muted-foreground uppercase text-[11px] tracking-widest">
+                    {searchTerm.trim() ? t('unitsWb.emptyFiltered') : t('unitsWb.emptyState')}
+                  </div>
+                )}
               </div>
             )}
-          </div>
-        )}
           </div>
         </div>
       )}

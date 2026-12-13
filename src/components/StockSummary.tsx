@@ -247,7 +247,7 @@ export function StockSummary() {
       }
     }
     fetchData();
-  }, [user?.companyId, startDate, endDate, refreshKey]);
+  }, [user?.companyId, refreshKey]);
 
   const syncStockSummaryFromCache = useCallback((colName: string) => {
     if (!user?.companyId) return;
@@ -449,6 +449,20 @@ export function StockSummary() {
 
   const effectiveGodownId = selectedGodown && selectedGodown !== 'ALL' ? selectedGodown : '';
 
+  const validCategoryIds = new Set(stockCategories.map((c: any) => String(c.id)));
+  const validCategoryNames = new Set(
+    stockCategories.map((c: any) => String(c.name || '').trim().toLowerCase()).filter(Boolean)
+  );
+  const selectedCatObj = stockCategories.find((c: any) => String(c.id) === String(selectedCategory));
+  const selectedCatNameLower = String(selectedCatObj?.name || '').trim().toLowerCase();
+
+  const validGroupIds = new Set(stockGroups.map((g: any) => String(g.id)));
+  const validGroupNames = new Set(
+    stockGroups.map((g: any) => String(g.name || '').trim().toLowerCase()).filter(Boolean)
+  );
+  const selectedGroupObj = stockGroups.find((g: any) => String(g.id) === String(selectedGroup));
+  const selectedGroupNameLower = String(selectedGroupObj?.name || '').trim().toLowerCase();
+
   const processedItems = items.map(item => {
     const details = getStockDetails(item.id, effectiveGodownId);
     return {
@@ -458,13 +472,43 @@ export function StockSummary() {
       isLowStock: (details.closing <= (item.low_stock_threshold || 0)) && (item.low_stock_threshold > 0)
     };
   }).filter(item => {
-    if (selectedCategory && item.category_id !== selectedCategory) {
-      if (selectedCategory === 'uncategorized' && item.category_id) return false;
-      if (selectedCategory !== 'uncategorized') return false;
+    if (selectedCategory) {
+      if (selectedCategory === 'uncategorized') {
+        const hasValidCatId =
+          Boolean(item.category_id) &&
+          (stockCategories.length === 0 || validCategoryIds.has(String(item.category_id)));
+        const itemCatNameLower = String(item.category || '').trim().toLowerCase();
+        const hasValidCatName =
+          !item.category_id && Boolean(itemCatNameLower) && validCategoryNames.has(itemCatNameLower);
+        if (hasValidCatId || hasValidCatName) return false;
+      } else {
+        const matchesCatId =
+          Boolean(item.category_id) && String(item.category_id) === String(selectedCategory);
+        const matchesCatName =
+          !item.category_id &&
+          Boolean(selectedCatNameLower) &&
+          String(item.category || '').trim().toLowerCase() === selectedCatNameLower;
+        if (!matchesCatId && !matchesCatName) return false;
+      }
     }
-    if (selectedGroup && item.group_id !== selectedGroup) {
-      if (selectedGroup === 'uncategorized' && item.group_id) return false;
-      if (selectedGroup !== 'uncategorized') return false;
+    if (selectedGroup) {
+      if (selectedGroup === 'uncategorized') {
+        const hasValidGroupId =
+          Boolean(item.group_id) &&
+          (stockGroups.length === 0 || validGroupIds.has(String(item.group_id)));
+        const itemGroupNameLower = String(item.group || '').trim().toLowerCase();
+        const hasValidGroupName =
+          !item.group_id && Boolean(itemGroupNameLower) && validGroupNames.has(itemGroupNameLower);
+        if (hasValidGroupId || hasValidGroupName) return false;
+      } else {
+        const matchesGroupId =
+          Boolean(item.group_id) && String(item.group_id) === String(selectedGroup);
+        const matchesGroupName =
+          !item.group_id &&
+          Boolean(selectedGroupNameLower) &&
+          String(item.group || '').trim().toLowerCase() === selectedGroupNameLower;
+        if (!matchesGroupId && !matchesGroupName) return false;
+      }
     }
     // Only show items with any movement or balance in the period
     if (effectiveGodownId && item.displayStock === 0 && item.opening === 0 && item.inward === 0 && item.outward === 0) return false;

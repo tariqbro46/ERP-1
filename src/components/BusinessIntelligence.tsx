@@ -694,11 +694,64 @@ export function BusinessIntelligence() {
       }
     });
 
+    const ledgerByIdMap: Record<string, any> = {};
+    const cashBankLedgerIds = new Set<string>();
+    ledgers.forEach(l => {
+      if (!l?.id) return;
+      ledgerByIdMap[l.id] = l;
+      const grp = ledgerGroupMap[l.group_id] || l.ledger_groups;
+      const gLower = (grp?.name || l.group_name || l.group || '').toLowerCase();
+      const lLower = (l.name || '').toLowerCase();
+      const nat = (l.nature || grp?.nature || l.ledger_groups?.nature || '').trim().toLowerCase();
+      const isExcludedFromLiquid =
+        nat === 'expense' ||
+        nat === 'income' ||
+        nat === 'liability' ||
+        gLower.includes('expense') ||
+        gLower.includes('expence') ||
+        gLower.includes('income') ||
+        gLower.includes('loan') ||
+        gLower.includes('bank od') ||
+        gLower.includes('bank occ') ||
+        gLower.includes('overdraft') ||
+        lLower.includes('charge') ||
+        lLower.includes('fee') ||
+        lLower.includes('interest') ||
+        lLower.includes('expense') ||
+        lLower.includes('expence');
+      const isCashOrBankNameOrGroup =
+        gLower.includes('cash-in-hand') ||
+        gLower.includes('cash in hand') ||
+        gLower.includes('bank accounts') ||
+        gLower.includes('bank account') ||
+        lLower.includes('cash in hand') ||
+        lLower.includes('petty cash') ||
+        lLower.includes('bank') ||
+        lLower.includes('bkash') ||
+        lLower.includes('nagad') ||
+        lLower.includes('rocket');
+      const isVerifiedAssetOrLiquidGroup =
+        nat === 'asset' ||
+        (nat === '' &&
+          (gLower.includes('cash-in-hand') ||
+            gLower.includes('cash in hand') ||
+            gLower.includes('bank accounts') ||
+            gLower.includes('bank account')));
+      if (!isExcludedFromLiquid && isVerifiedAssetOrLiquidGroup && isCashOrBankNameOrGroup) {
+        cashBankLedgerIds.add(l.id);
+      }
+    });
+
+    const entriesByVoucherId: Record<string, any[]> = {};
+    allVoucherEntries.forEach(entry => {
+      if (!entry?.voucher_id) return;
+      if (!entriesByVoucherId[entry.voucher_id]) entriesByVoucherId[entry.voucher_id] = [];
+      entriesByVoucherId[entry.voucher_id].push(entry);
+    });
+
     // 2. Analyze Period Vouchers for Sales, Purchases, Expenses, Incomes & Cost Centres
     let voucherSales = 0;
     let voucherPurchase = 0;
-    let voucherPayments = 0;
-    let voucherReceipts = 0;
 
     const ledgerTurnovers: Record<string, number> = {};
 
@@ -719,10 +772,6 @@ export function BusinessIntelligence() {
         voucherSales += amt;
       } else if (vType === 'purchase') {
         voucherPurchase += amt;
-      } else if (vType === 'payment') {
-        voucherPayments += amt;
-      } else if (vType === 'receipt') {
-        voucherReceipts += amt;
       }
     });
 
@@ -736,7 +785,7 @@ export function BusinessIntelligence() {
       const d = formatToYMD(entryDateObj);
       if (d < startStr || d > endStr) return;
 
-      const l = ledgers.find(led => led.id === entry.ledger_id);
+      const l = ledgerByIdMap[entry.ledger_id];
       if (!l) return;
       const grp = ledgerGroupMap[l.group_id] || l.ledger_groups;
       const gName = (grp?.name || l.group_name || l.group || '').toLowerCase();
@@ -766,15 +815,6 @@ export function BusinessIntelligence() {
         indirectIncome += Math.max(0, credit - debit);
       }
     });
-
-    // Fallbacks if only top-level vouchers exist and no voucher_entries were captured
-    if (directExpense === 0 && indirectExpense === 0 && Object.keys(costCenterBalances).length === 0 && voucherPayments > 0) {
-      directExpense = Math.round(voucherPayments * 0.35);
-      indirectExpense = Math.round(voucherPayments * 0.65);
-    }
-    if (directIncome === 0 && voucherReceipts > 0) {
-      directIncome = Math.round(voucherReceipts * 0.15);
-    }
 
     // 3. Process All Ledgers for Balance Sheet & Detailed Debtors / Creditors as of periodEnd
     const allDebtors: DetailedLedgerReportItem[] = [];
@@ -1068,14 +1108,14 @@ export function BusinessIntelligence() {
     const grossProfit = totalTradingIncome - totalTradingExpense;
     const netProfit = grossProfit + indirectIncome - indirectExpense;
 
-    // Financial Ratios as of periodEnd
-    const currentRatio = currentLiabilities > 0 ? (currentAssets / currentLiabilities) : (currentAssets > 0 ? 2.5 : 1.0);
+    // Financial Ratios as of periodEnd (null when denominator <= 0)
+    const currentRatio: number | null = currentLiabilities > 0 ? (currentAssets / currentLiabilities) : null;
     const quickAssets = Math.max(0, currentAssets - closingStock);
-    const quickRatio = currentLiabilities > 0 ? (quickAssets / currentLiabilities) : (quickAssets > 0 ? 1.8 : 1.0);
-    const netWorth = Math.max(1, totalAssets - totalLiabilities);
-    const debtEquityRatio = totalLiabilities > 0 ? (totalLiabilities / netWorth) : 0.4;
-    const grossProfitMargin = salesTotal > 0 ? (grossProfit / salesTotal) * 100 : (grossProfit > 0 ? 25 : 0);
-    const netProfitMargin = salesTotal > 0 ? (netProfit / salesTotal) * 100 : (netProfit > 0 ? 15 : 0);
+    const quickRatio: number | null = currentLiabilities > 0 ? (quickAssets / currentLiabilities) : null;
+    const netWorth = totalAssets - totalLiabilities;
+    const debtEquityRatio: number | null = netWorth > 0 ? (totalLiabilities / netWorth) : null;
+    const grossProfitMargin: number | null = salesTotal > 0 ? (grossProfit / salesTotal) * 100 : null;
+    const netProfitMargin: number | null = salesTotal > 0 ? (netProfit / salesTotal) * 100 : null;
     const workingCapital = currentAssets - currentLiabilities;
 
     // Top Cost Centres: real expense heads sorted by amount in period
@@ -1101,6 +1141,10 @@ export function BusinessIntelligence() {
       purchase: 0,
       payments: 0,
       receipts: 0,
+      directExpense: 0,
+      directIncome: 0,
+      indirectExpense: 0,
+      indirectIncome: 0,
       grossProfit: 0,
       netProfit: 0,
       inflows: 0,
@@ -1117,13 +1161,28 @@ export function BusinessIntelligence() {
         const amt = Number(v.total_amount || 0);
         const vType = (v.v_type || '').toLowerCase();
         const target = monthlyTrends[mIdx];
+        const vEntries = entriesByVoucherId[v.id] || [];
 
         if (vType === 'sales') {
           target.sales += amt;
-          target.inflows += amt;
+          if (vEntries.length > 0) {
+            const cashDebits = vEntries
+              .filter(e => cashBankLedgerIds.has(e.ledger_id))
+              .reduce((sum, e) => sum + Math.max(0, Number(e.debit || 0) - Number(e.credit || 0)), 0);
+            target.inflows += cashDebits;
+          } else if (v.party_ledger_id && cashBankLedgerIds.has(v.party_ledger_id)) {
+            target.inflows += amt;
+          }
         } else if (vType === 'purchase') {
           target.purchase += amt;
-          target.outflows += amt;
+          if (vEntries.length > 0) {
+            const cashCredits = vEntries
+              .filter(e => cashBankLedgerIds.has(e.ledger_id))
+              .reduce((sum, e) => sum + Math.max(0, Number(e.credit || 0) - Number(e.debit || 0)), 0);
+            target.outflows += cashCredits;
+          } else if (v.party_ledger_id && cashBankLedgerIds.has(v.party_ledger_id)) {
+            target.outflows += amt;
+          }
         } else if (vType === 'payment') {
           target.payments += amt;
           target.outflows += amt;
@@ -1135,9 +1194,40 @@ export function BusinessIntelligence() {
       }
     });
 
+    allVoucherEntries.forEach(entry => {
+      const v = voucherMap[entry.voucher_id] || {};
+      const entryDateObj = parseEntryDate(entry.date || entry.v_date || v.v_date || v.date, entry.created_at || v.created_at);
+      if (isNaN(entryDateObj.getTime())) return;
+      const mIdx = entryDateObj.getMonth();
+      if (mIdx < 0 || mIdx >= 12) return;
+
+      const l = ledgerByIdMap[entry.ledger_id];
+      if (!l) return;
+      const grp = ledgerGroupMap[l.group_id] || l.ledger_groups;
+      const gName = (grp?.name || l.group_name || l.group || '').toLowerCase();
+      const nature = (l.nature || grp?.nature || l.ledger_groups?.nature || '').trim();
+      const debit = Number(entry.debit || 0);
+      const credit = Number(entry.credit || 0);
+      const target = monthlyTrends[mIdx];
+
+      if (gName.includes('sales accounts') || (nature === 'Income' && gName.includes('sales'))) {
+        // Sales turnover comes from sales vouchers when present
+      } else if (gName.includes('purchase accounts') || (nature === 'Expense' && gName.includes('purchase'))) {
+        // Purchase volume comes from purchase vouchers when present
+      } else if (gName.includes('direct expense') || (nature === 'Expense' && gName.includes('direct'))) {
+        target.directExpense += Math.max(0, debit - credit);
+      } else if (gName.includes('direct income') || (nature === 'Income' && gName.includes('direct'))) {
+        target.directIncome += Math.max(0, credit - debit);
+      } else if (isExpenseLedger(l) || nature === 'Expense' || gName.includes('expense')) {
+        target.indirectExpense += Math.max(0, debit - credit);
+      } else if (isIncomeLedger(l) || nature === 'Income' || gName.includes('income')) {
+        target.indirectIncome += Math.max(0, credit - debit);
+      }
+    });
+
     monthlyTrends.forEach(m => {
-      m.grossProfit = m.sales - m.purchase;
-      m.netProfit = m.grossProfit - m.payments + m.receipts;
+      m.grossProfit = m.sales + m.directIncome - m.purchase - m.directExpense;
+      m.netProfit = m.grossProfit + m.indirectIncome - m.indirectExpense;
     });
 
     return {
@@ -1181,12 +1271,24 @@ export function BusinessIntelligence() {
 
     const cashAccounts: { name: string; balance: number }[] = [];
     const bankAccounts: { name: string; balance: number }[] = [];
+    const cashBankLedgerIds = new Set<string>();
+
+    const biLedgerGroupMap: Record<string, any> = {};
+    ledgerGroups.forEach(g => {
+      if (g && g.id) biLedgerGroupMap[g.id] = g;
+    });
 
     // Pre-index entries up to periodEnd
     const ledgerMovementUpToEnd: Record<string, number> = {};
-    voucherEntries.forEach(e => {
+    const entriesByVoucherId: Record<string, any[]> = {};
+    allVoucherEntries.forEach(e => {
+      if (e?.voucher_id) {
+        if (!entriesByVoucherId[e.voucher_id]) entriesByVoucherId[e.voucher_id] = [];
+        entriesByVoucherId[e.voucher_id].push(e);
+      }
       const v = voucherMap[e.voucher_id] || {};
-      const d = e.date || e.v_date || v.v_date || v.date || '';
+      const entryDateObj = parseEntryDate(e.date || e.v_date || v.v_date || v.date, e.created_at || v.created_at);
+      const d = !isNaN(entryDateObj.getTime()) ? formatToYMD(entryDateObj) : '';
       if (!d || d <= periodEnd) {
         const lId = e.ledger_id;
         if (!lId) return;
@@ -1200,16 +1302,58 @@ export function BusinessIntelligence() {
       const opBal = Number(l.opening_balance || 0);
       const movement = ledgerMovementUpToEnd[l.id];
       const bal = movement !== undefined ? (opBal + movement) : Number(l.current_balance ?? opBal);
-      const gLower = (l.group_name || l.ledger_groups?.name || '').toLowerCase();
+      const grp = biLedgerGroupMap[l.group_id] || l.ledger_groups;
+      const gLower = (grp?.name || l.group_name || l.group || '').toLowerCase();
       const lLower = (l.name || '').toLowerCase();
+      const nat = (l.nature || grp?.nature || l.ledger_groups?.nature || '').trim().toLowerCase();
 
-      const isCash = gLower.includes('cash-in-hand') || gLower.includes('cash in hand') || lLower.includes('cash in hand') || lLower.includes('petty cash');
-      const isBank = gLower.includes('bank accounts') || gLower.includes('bank account') || gLower.includes('bank od') || gLower.includes('bank occ') || lLower.includes('bank') || lLower.includes('bkash') || lLower.includes('nagad') || lLower.includes('rocket');
+      const isNonLiquidAccount =
+        nat === 'expense' ||
+        nat === 'income' ||
+        nat === 'liability' ||
+        gLower.includes('expense') ||
+        gLower.includes('expence') ||
+        gLower.includes('income') ||
+        gLower.includes('loan') ||
+        gLower.includes('bank od') ||
+        gLower.includes('bank occ') ||
+        gLower.includes('overdraft') ||
+        lLower.includes('charge') ||
+        lLower.includes('fee') ||
+        lLower.includes('interest') ||
+        lLower.includes('expense') ||
+        lLower.includes('expence');
+
+      const hasVerifiedAssetOrLiquidGroup =
+        nat === 'asset' ||
+        (nat === '' &&
+          (gLower.includes('cash-in-hand') ||
+            gLower.includes('cash in hand') ||
+            gLower.includes('bank accounts') ||
+            gLower.includes('bank account')));
+
+      const isCashMatch =
+        gLower.includes('cash-in-hand') ||
+        gLower.includes('cash in hand') ||
+        lLower.includes('cash in hand') ||
+        lLower.includes('petty cash');
+      const isBankMatch =
+        gLower.includes('bank accounts') ||
+        gLower.includes('bank account') ||
+        lLower.includes('bank') ||
+        lLower.includes('bkash') ||
+        lLower.includes('nagad') ||
+        lLower.includes('rocket');
+
+      const isCash = !isNonLiquidAccount && hasVerifiedAssetOrLiquidGroup && isCashMatch;
+      const isBank = !isNonLiquidAccount && hasVerifiedAssetOrLiquidGroup && !isCash && isBankMatch;
 
       if (isCash) {
+        cashBankLedgerIds.add(l.id);
         totalCash += bal;
         cashAccounts.push({ name: l.name, balance: bal });
       } else if (isBank) {
+        cashBankLedgerIds.add(l.id);
         totalBank += bal;
         bankAccounts.push({ name: l.name, balance: bal });
       }
@@ -1233,14 +1377,35 @@ export function BusinessIntelligence() {
       { name: t('bi.bankAccounts'), value: Math.max(0, totalBank), color: '#3b82f6' }
     ];
 
-    // Cash flow dynamics in selected period
+    // Real Cash flow dynamics in selected period (excludes credit Sales/Purchase)
     let periodInflow = 0;
     let periodOutflow = 0;
     periodVouchers.forEach(v => {
       const amt = Number(v.total_amount || 0);
       const type = (v.v_type || '').toLowerCase();
-      if (type === 'receipt' || type === 'sales') periodInflow += amt;
-      else if (type === 'payment' || type === 'purchase') periodOutflow += amt;
+      if (type === 'receipt') {
+        periodInflow += amt;
+      } else if (type === 'payment') {
+        periodOutflow += amt;
+      } else if (type === 'sales') {
+        const vEntries = entriesByVoucherId[v.id] || [];
+        if (vEntries.length > 0) {
+          periodInflow += vEntries
+            .filter(e => cashBankLedgerIds.has(e.ledger_id))
+            .reduce((sum, e) => sum + Math.max(0, Number(e.debit || 0) - Number(e.credit || 0)), 0);
+        } else if (v.party_ledger_id && cashBankLedgerIds.has(v.party_ledger_id)) {
+          periodInflow += amt;
+        }
+      } else if (type === 'purchase') {
+        const vEntries = entriesByVoucherId[v.id] || [];
+        if (vEntries.length > 0) {
+          periodOutflow += vEntries
+            .filter(e => cashBankLedgerIds.has(e.ledger_id))
+            .reduce((sum, e) => sum + Math.max(0, Number(e.credit || 0) - Number(e.debit || 0)), 0);
+        } else if (v.party_ledger_id && cashBankLedgerIds.has(v.party_ledger_id)) {
+          periodOutflow += amt;
+        }
+      }
     });
 
     const flowData = [
@@ -1259,7 +1424,7 @@ export function BusinessIntelligence() {
       flowData,
       recentActivities
     };
-  }, [ledgers, vouchers, voucherEntries, voucherMap, periodVouchers, periodEnd, t]);
+  }, [ledgers, ledgerGroups, vouchers, allVoucherEntries, voucherMap, periodVouchers, periodEnd, t]);
 
   // Targeted verification function: queries raw source vouchers for top debtors & creditors
   const runTargetedVerification = async (silent = false) => {
@@ -1625,19 +1790,25 @@ export function BusinessIntelligence() {
         kpiBoxes = [
           { label: t('bi.grossProfit'), value: `${currencySymbol} ${formatNumber(accountingAnalytics.grossProfit)}` },
           { label: t('bi.netProfit'), value: `${currencySymbol} ${formatNumber(accountingAnalytics.netProfit)}` },
-          { label: t('bi.grossMarginPct'), value: `${accountingAnalytics.grossProfitMargin.toFixed(1)}%` },
-          { label: t('bi.netMarginPct'), value: `${accountingAnalytics.netProfitMargin.toFixed(1)}%` }
+          {
+            label: t('bi.grossMarginPct'),
+            value: accountingAnalytics.grossProfitMargin !== null ? `${accountingAnalytics.grossProfitMargin.toFixed(1)}%` : 'N/A'
+          },
+          {
+            label: t('bi.netMarginPct'),
+            value: accountingAnalytics.netProfitMargin !== null ? `${accountingAnalytics.netProfitMargin.toFixed(1)}%` : 'N/A'
+          }
         ];
         tableHeaders = ['#', t('bi.month'), t('bi.grossProfit'), t('bi.netProfit'), t('bi.grossMarginPct')];
         tableRows = getFilteredMonthlyData(accountingAnalytics.monthlyTrends, graphModalRange).map((m, idx) => {
-          const marginPct = m.sales > 0 ? (m.grossProfit / m.sales) * 100 : 0;
+          const marginLabel = m.sales > 0 ? `${((m.grossProfit / m.sales) * 100).toFixed(1)}%` : 'N/A';
           return {
             cols: [
               idx + 1,
               m.month,
               `${currencySymbol} ${formatNumber(m.grossProfit)}`,
               `${currencySymbol} ${formatNumber(m.netProfit)}`,
-              `${marginPct.toFixed(1)}%`
+              marginLabel
             ],
             isRightAligned: [false, false, true, true, true]
           };
@@ -1681,7 +1852,7 @@ export function BusinessIntelligence() {
             idx + 1,
             c.name,
             `${currencySymbol} ${formatNumber(c.amount)}`,
-            `${((c.amount / (totalAllocated || 1)) * 100).toFixed(1)}%`
+            `${totalAllocated > 0 ? ((c.amount / totalAllocated) * 100).toFixed(1) : '0.0'}%`
           ],
           isRightAligned: [false, false, true, true]
         }));
@@ -1729,7 +1900,7 @@ export function BusinessIntelligence() {
             g.count,
             formatQuantity(g.qty, 'Pcs'),
             `${currencySymbol} ${formatNumber(g.value)}`,
-            `${((g.value / (inventoryAnalytics.totalStockValue || 1)) * 100).toFixed(1)}%`
+            `${inventoryAnalytics.totalStockValue > 0 ? ((g.value / inventoryAnalytics.totalStockValue) * 100).toFixed(1) : '0.0'}%`
           ],
           isRightAligned: [false, false, true, true, true, true]
         }));
@@ -1749,7 +1920,7 @@ export function BusinessIntelligence() {
             c.name,
             formatQuantity(c.qty, 'Pcs'),
             `${currencySymbol} ${formatNumber(c.value)}`,
-            `${((c.value / (inventoryAnalytics.totalStockValue || 1)) * 100).toFixed(1)}%`
+            `${inventoryAnalytics.totalStockValue > 0 ? ((c.value / inventoryAnalytics.totalStockValue) * 100).toFixed(1) : '0.0'}%`
           ],
           isRightAligned: [false, false, true, true, true]
         }));
@@ -1772,19 +1943,21 @@ export function BusinessIntelligence() {
             a.name,
             a.type === 'Cash in Hand' ? t('bi.cashInHand') : t('bi.bankAccounts'),
             `${currencySymbol} ${formatNumber(a.balance)}`,
-            `${((Math.max(0, a.balance) / (bankingAnalytics.totalLiquidity || 1)) * 100).toFixed(1)}%`
+            `${bankingAnalytics.totalLiquidity > 0 ? ((Math.max(0, a.balance) / bankingAnalytics.totalLiquidity) * 100).toFixed(1) : '0.0'}%`
           ],
           isRightAligned: [false, false, false, true, true]
         }));
       } else if (activeGraphModal === 'cash_flow_dynamics') {
         reportTitle = t('bi.pdfTitle.cash_flow_dynamics');
         filePrefix = 'Cash_Flow_Dynamics_Report';
-        const totalFlow = (bankingAnalytics.flowData[0]?.amount || 0) + (bankingAnalytics.flowData[1]?.amount || 0);
+        const inflowAmt = bankingAnalytics.flowData[0]?.amount || 0;
+        const outflowAmt = bankingAnalytics.flowData[1]?.amount || 0;
+        const totalFlow = inflowAmt + outflowAmt;
         kpiBoxes = [
-          { label: t('bi.totalInflow'), value: `${currencySymbol} ${formatNumber(bankingAnalytics.flowData[0]?.amount || 0)}` },
-          { label: t('bi.totalOutflow'), value: `${currencySymbol} ${formatNumber(bankingAnalytics.flowData[1]?.amount || 0)}` },
-          { label: t('bi.netFlowPosition'), value: `${currencySymbol} ${formatNumber((bankingAnalytics.flowData[0]?.amount || 0) - (bankingAnalytics.flowData[1]?.amount || 0))}` },
-          { label: t('bi.flowRatio'), value: `${((bankingAnalytics.flowData[0]?.amount || 0) / Math.max(1, bankingAnalytics.flowData[1]?.amount || 0)).toFixed(2)} : 1` }
+          { label: t('bi.totalInflow'), value: `${currencySymbol} ${formatNumber(inflowAmt)}` },
+          { label: t('bi.totalOutflow'), value: `${currencySymbol} ${formatNumber(outflowAmt)}` },
+          { label: t('bi.netFlowPosition'), value: `${currencySymbol} ${formatNumber(inflowAmt - outflowAmt)}` },
+          { label: t('bi.flowRatio'), value: outflowAmt > 0 ? `${(inflowAmt / outflowAmt).toFixed(2)} : 1` : 'N/A' }
         ];
         tableHeaders = ['#', t('bi.flowStream'), t('common.amount'), t('bi.sharePct')];
         tableRows = (bankingAnalytics.flowData || []).map((f, idx) => ({
@@ -1792,7 +1965,7 @@ export function BusinessIntelligence() {
             idx + 1,
             f.name,
             `${currencySymbol} ${formatNumber(f.amount)}`,
-            `${((f.amount / (totalFlow || 1)) * 100).toFixed(1)}%`
+            `${totalFlow > 0 ? ((f.amount / totalFlow) * 100).toFixed(1) : '0.0'}%`
           ],
           isRightAligned: [false, false, true, true]
         }));
@@ -2261,7 +2434,9 @@ export function BusinessIntelligence() {
                     {currencySymbol} {formatNumber(accountingAnalytics.grossProfit)}
                   </p>
                   <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-mono mt-1">
-                    {t('bi.marginValue', { value: accountingAnalytics.grossProfitMargin.toFixed(1) })}
+                    {accountingAnalytics.grossProfitMargin !== null
+                      ? t('bi.marginValue', { value: accountingAnalytics.grossProfitMargin.toFixed(1) })
+                      : 'N/A'}
                   </span>
                 </div>
 
@@ -2273,7 +2448,9 @@ export function BusinessIntelligence() {
                     {currencySymbol} {formatNumber(accountingAnalytics.netProfit)}
                   </p>
                   <span className="text-[10px] text-blue-600 dark:text-blue-400 font-mono mt-1">
-                    {t('bi.marginValue', { value: accountingAnalytics.netProfitMargin.toFixed(1) })}
+                    {accountingAnalytics.netProfitMargin !== null
+                      ? t('bi.marginValue', { value: accountingAnalytics.netProfitMargin.toFixed(1) })
+                      : 'N/A'}
                   </span>
                 </div>
 
@@ -2297,11 +2474,11 @@ export function BusinessIntelligence() {
                     {t('bi.currentRatio')} <Activity className="w-3.5 h-3.5 text-amber-500" />
                   </span>
                   <p className="text-2xl font-bold text-foreground mt-2 font-mono">
-                    {accountingAnalytics.currentRatio.toFixed(2)} : 1
+                    {accountingAnalytics.currentRatio !== null ? `${accountingAnalytics.currentRatio.toFixed(2)} : 1` : 'N/A'}
                   </p>
                   <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-mono mt-1">
                     {t('bi.quickWorkingCap', {
-                      quick: accountingAnalytics.quickRatio.toFixed(2),
+                      quick: accountingAnalytics.quickRatio !== null ? accountingAnalytics.quickRatio.toFixed(2) : 'N/A',
                       wc: `${currencySymbol} ${formatNumber(accountingAnalytics.workingCapital)}`
                     })}
                   </span>
@@ -3733,11 +3910,15 @@ export function BusinessIntelligence() {
                     </div>
                     <div className="p-2.5 bg-card border border-border rounded">
                       <span className="text-[9px] uppercase font-bold text-teal-500 block">{t('bi.grossMarginPct')}</span>
-                      <span className="text-base font-bold text-foreground">{accountingAnalytics.grossProfitMargin.toFixed(1)}%</span>
+                      <span className="text-base font-bold text-foreground">
+                        {accountingAnalytics.grossProfitMargin !== null ? `${accountingAnalytics.grossProfitMargin.toFixed(1)}%` : 'N/A'}
+                      </span>
                     </div>
                     <div className="p-2.5 bg-card border border-border rounded">
                       <span className="text-[9px] uppercase font-bold text-blue-500 block">{t('bi.netMarginPct')}</span>
-                      <span className="text-base font-bold text-foreground">{accountingAnalytics.netProfitMargin.toFixed(1)}%</span>
+                      <span className="text-base font-bold text-foreground">
+                        {accountingAnalytics.netProfitMargin !== null ? `${accountingAnalytics.netProfitMargin.toFixed(1)}%` : 'N/A'}
+                      </span>
                     </div>
                   </>
                 )}
@@ -3914,7 +4095,9 @@ export function BusinessIntelligence() {
                     <div className="p-2.5 bg-card border border-border rounded">
                       <span className="text-[9px] uppercase font-bold text-blue-500 block">{t('bi.flowRatio')}</span>
                       <span className="text-base font-bold text-foreground">
-                        {((bankingAnalytics.flowData[0]?.amount || 0) / Math.max(1, bankingAnalytics.flowData[1]?.amount || 0)).toFixed(2)} : 1
+                        {(bankingAnalytics.flowData[1]?.amount || 0) > 0
+                          ? `${((bankingAnalytics.flowData[0]?.amount || 0) / (bankingAnalytics.flowData[1]?.amount || 0)).toFixed(2)} : 1`
+                          : 'N/A'}
                       </span>
                     </div>
                   </>
@@ -4222,7 +4405,7 @@ export function BusinessIntelligence() {
                         <tbody className="divide-y divide-border/40">
                           {getFilteredMonthlyData(accountingAnalytics.monthlyTrends, graphModalRange).map(m => {
                             const tradeMargin = m.sales - m.purchase;
-                            const marginPct = m.sales > 0 ? (m.grossProfit / m.sales) * 100 : 0;
+                            const marginLabel = m.sales > 0 ? `${((m.grossProfit / m.sales) * 100).toFixed(1)}%` : 'N/A';
                             const netFlow = m.inflows - m.outflows;
 
                             return (
@@ -4250,7 +4433,7 @@ export function BusinessIntelligence() {
                                       {currencySymbol} {formatNumber(m.netProfit)}
                                     </td>
                                     <td className="p-2.5 text-right font-bold text-muted-foreground align-middle">
-                                      {marginPct.toFixed(1)}%
+                                      {marginLabel}
                                     </td>
                                   </>
                                 )}
@@ -4287,7 +4470,7 @@ export function BusinessIntelligence() {
                         </thead>
                         <tbody className="divide-y divide-border/40">
                           {(() => {
-                            const totalExp = accountingAnalytics.allCostCentres?.reduce((s, c) => s + c.amount, 0) || 1;
+                            const totalExp = accountingAnalytics.allCostCentres?.reduce((s, c) => s + c.amount, 0) || 0;
                             const filtered = (accountingAnalytics.allCostCentres || []).filter(c => 
                               !graphModalSearch.trim() || c.name.toLowerCase().includes(graphModalSearch.toLowerCase().trim())
                             );
@@ -4310,7 +4493,7 @@ export function BusinessIntelligence() {
                                   {currencySymbol} {formatNumber(c.amount)}
                                 </td>
                                 <td className="p-2.5 text-right text-muted-foreground font-bold align-middle">
-                                  {((c.amount / totalExp) * 100).toFixed(1)}%
+                                  {totalExp > 0 ? ((c.amount / totalExp) * 100).toFixed(1) : '0.0'}%
                                 </td>
                               </tr>
                             ));
@@ -4371,7 +4554,7 @@ export function BusinessIntelligence() {
                         </thead>
                         <tbody className="divide-y divide-border/40">
                           {(() => {
-                            const totalVal = inventoryAnalytics.totalStockValue || 1;
+                            const totalVal = inventoryAnalytics.totalStockValue || 0;
                             const filtered = (inventoryAnalytics.allStockGroups || []).filter(g =>
                               !graphModalSearch.trim() || g.name.toLowerCase().includes(graphModalSearch.toLowerCase().trim())
                             );
@@ -4396,7 +4579,7 @@ export function BusinessIntelligence() {
                                   {currencySymbol} {formatNumber(g.value)}
                                 </td>
                                 <td className="p-2.5 text-right font-bold text-blue-600 dark:text-blue-400 align-middle">
-                                  {((g.value / totalVal) * 100).toFixed(1)}%
+                                  {totalVal > 0 ? ((g.value / totalVal) * 100).toFixed(1) : '0.0'}%
                                 </td>
                               </tr>
                             ));
@@ -4479,7 +4662,7 @@ export function BusinessIntelligence() {
                         </thead>
                         <tbody className="divide-y divide-border/40">
                           {(() => {
-                            const totalLiq = bankingAnalytics.totalLiquidity || 1;
+                            const totalLiq = bankingAnalytics.totalLiquidity || 0;
                             const filtered = (bankingAnalytics.allLiquidAccounts || []).filter(a =>
                               !graphModalSearch.trim() || a.name.toLowerCase().includes(graphModalSearch.toLowerCase().trim())
                             );
@@ -4512,7 +4695,7 @@ export function BusinessIntelligence() {
                                   {currencySymbol} {formatNumber(acc.balance)}
                                 </td>
                                 <td className="p-2.5 text-right font-bold text-emerald-600 dark:text-emerald-400 font-mono align-middle">
-                                  {((acc.balance / totalLiq) * 100).toFixed(1)}%
+                                  {totalLiq > 0 ? ((Math.max(0, acc.balance) / totalLiq) * 100).toFixed(1) : '0.0'}%
                                 </td>
                               </tr>
                             ));

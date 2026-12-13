@@ -92,7 +92,7 @@ export function VoucherEntry() {
   const { id } = useParams();
   const { user, company, isSuperAdmin, isAdmin } = useAuth();
   const { t, language } = useLanguage();
-  const { checkLimit } = useSubscription();
+  const { checkLimit, isUnlimitedLimit } = useSubscription();
   const isEdit = !!id;
   const { showNotification } = useNotification();
   const settings = useSettings();
@@ -1840,7 +1840,7 @@ export function VoucherEntry() {
     setLoading(true);
     try {
       // Check subscription limits
-      if (!isEdit) {
+      if (!isEdit && !isUnlimitedLimit('vouchers')) {
         const count = await erpService.getCollectionCount('vouchers', user.companyId);
         if (!checkLimit('vouchers', count)) {
           setLoading(false);

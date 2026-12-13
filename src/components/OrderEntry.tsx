@@ -174,13 +174,11 @@ export default function OrderEntry() {
       ];
       setUsers(combinedStaff);
 
-      // Fetch balances
+      // Derive balances directly from already-loaded ledger masters (0 extra reads)
       const balanceMap: Record<string, number> = {};
-      await Promise.all(ledgersData.map(async (l) => {
-        // Corrected arguments: ledgerId, companyId
-        const bal = await erpService.getLedgerBalance(l.id, user!.companyId);
-        balanceMap[l.id] = bal;
-      }));
+      ledgersData.forEach((l: any) => {
+        balanceMap[l.id] = Number(l.current_balance ?? l.opening_balance ?? 0);
+      });
       setBalances(balanceMap);
     } catch (err) {
       console.error('Error fetching master data:', err);
@@ -193,6 +191,11 @@ export default function OrderEntry() {
     if (!snap) return;
     if (colName === 'ledgers') {
       setLedgers(snap);
+      const balanceMap: Record<string, number> = {};
+      snap.forEach((l: any) => {
+        balanceMap[l.id] = Number(l.current_balance ?? l.opening_balance ?? 0);
+      });
+      setBalances(balanceMap);
     } else if (colName === 'items') {
       setItems(snap);
     } else if (colName === 'machines') {

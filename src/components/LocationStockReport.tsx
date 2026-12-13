@@ -341,64 +341,70 @@ export function LocationStockReport() {
       </div>
 
       {/* Scrollable Content Section */}
-      <div className="flex-1 overflow-y-auto no-scrollbar p-0">
-        <div className="p-4 lg:p-6">
-          <div id="location-report" className="bg-card border border-border overflow-hidden p-0 print:p-8 print:border-none print:shadow-none">
-            <ReportPrintHeader title={t('location.title')} subtitle={t('location.subtitle')} />
+      <div className="flex-1 min-h-0 overflow-hidden flex flex-col p-0">
+        <div className="p-4 lg:p-6 flex-1 min-h-0 flex flex-col">
+          <div id="location-report" className="flex-1 min-h-0 flex flex-col bg-card border border-border overflow-hidden p-0 print:p-8 print:border-none print:shadow-none">
+            <div className="shrink-0">
+              <ReportPrintHeader title={t('location.title')} subtitle={t('location.subtitle')} />
+            </div>
 
-            <table className="w-full text-left text-xs border-separate border-spacing-0">
-              <thead className="sticky top-0 z-10 bg-muted">
-                <tr className="border-b border-border text-muted-foreground uppercase bg-muted text-[10px] tracking-widest">
-                  <th className="px-6 py-4 font-bold border-b border-border align-middle">{t('common.particulars')}</th>
-                  <th className="px-6 py-4 font-bold text-right border-b border-border align-middle">{t('location.netQty')}</th>
-                  <th className="px-6 py-4 font-bold text-right border-b border-border align-middle">{t('location.closingValue')} (৳)</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border/50">
-                {processedGodowns.map((godown) => (
-                  <tr
-                    key={godown.id}
-                    onClick={() => navigate('/reports/stock', { state: { godownId: godown.id } })}
-                    className="hover:bg-foreground/5 transition-colors cursor-pointer group"
-                  >
-                    <td className="px-6 py-4 align-middle">
-                      <div className="flex items-center gap-3">
-                        <div className="p-2 bg-foreground/5 rounded-lg text-muted-foreground group-hover:text-primary transition-colors">
-                          <MapPin className="w-4 h-4" />
+            <div className="flex-1 min-h-0 overflow-auto no-scrollbar">
+              <table className="w-full text-left text-xs border-separate border-spacing-0">
+                <thead className="sticky top-0 z-10 bg-muted">
+                  <tr className="border-b border-border text-muted-foreground uppercase bg-muted text-[10px] tracking-widest">
+                    <th className="px-6 py-4 font-bold border-b border-border align-middle">{t('common.particulars')}</th>
+                    <th className="px-6 py-4 font-bold text-right border-b border-border align-middle">{t('location.netQty')}</th>
+                    <th className="px-6 py-4 font-bold text-right border-b border-border align-middle">{t('location.closingValue')} (৳)</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/50">
+                  {processedGodowns.map((godown) => (
+                    <tr
+                      key={godown.id}
+                      onClick={() => navigate('/reports/stock', { state: { godownId: godown.id } })}
+                      className="hover:bg-foreground/5 transition-colors cursor-pointer group"
+                    >
+                      <td className="px-6 py-4 align-middle">
+                        <div className="flex items-center gap-3">
+                          <div className="p-2 bg-foreground/5 rounded-lg text-muted-foreground group-hover:text-primary transition-colors">
+                            <MapPin className="w-4 h-4" />
+                          </div>
+                          <span className="text-foreground font-bold uppercase tracking-tight">{godown.name}</span>
                         </div>
-                        <span className="text-foreground font-bold uppercase tracking-tight">{godown.name}</span>
-                      </div>
-                    </td>
-                    <td className="px-6 py-4 text-right text-foreground font-mono align-middle">
-                      {formatNumber(godown.totalQty)}
-                    </td>
-                    <td className="px-6 py-4 text-right text-foreground font-mono font-bold align-middle">
-                      {formatCurrency(godown.totalValue)}
-                    </td>
-                  </tr>
-                ))}
-                {processedGodowns.length === 0 && (
+                      </td>
+                      <td className="px-6 py-4 text-right text-foreground font-mono align-middle">
+                        {formatNumber(godown.totalQty)}
+                      </td>
+                      <td className="px-6 py-4 text-right text-foreground font-mono font-bold align-middle">
+                        {formatCurrency(godown.totalValue)}
+                      </td>
+                    </tr>
+                  ))}
+                  {processedGodowns.length === 0 && (
+                    <tr>
+                      <td colSpan={3} className="px-6 py-12 text-center text-muted-foreground uppercase tracking-widest italic align-middle">
+                        {t('location.noLocations')}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+                <tfoot className="bg-muted border-t-2 border-border font-bold text-foreground">
                   <tr>
-                    <td colSpan={3} className="px-6 py-12 text-center text-muted-foreground uppercase tracking-widest italic align-middle">
-                      {t('location.noLocations')}
+                    <td className="px-6 py-4 uppercase text-[10px] text-muted-foreground tracking-widest align-middle">{t('location.grandTotal')}</td>
+                    <td className="px-6 py-4 text-right font-mono border-l border-border align-middle">
+                      {formatNumber(totalQty)}
+                    </td>
+                    <td className="px-6 py-4 text-right font-mono border-l border-border text-lg align-middle">
+                      {formatCurrency(totalValue)}
                     </td>
                   </tr>
-                )}
-              </tbody>
-              <tfoot className="bg-muted border-t-2 border-border font-bold text-foreground">
-                <tr>
-                  <td className="px-6 py-4 uppercase text-[10px] text-muted-foreground tracking-widest align-middle">{t('location.grandTotal')}</td>
-                  <td className="px-6 py-4 text-right font-mono border-l border-border align-middle">
-                    {formatNumber(totalQty)}
-                  </td>
-                  <td className="px-6 py-4 text-right font-mono border-l border-border text-lg align-middle">
-                    {formatCurrency(totalValue)}
-                  </td>
-                </tr>
-              </tfoot>
-            </table>
+                </tfoot>
+              </table>
+            </div>
 
-            <ReportPrintFooter />
+            <div className="shrink-0">
+              <ReportPrintFooter />
+            </div>
           </div>
         </div>
       </div>

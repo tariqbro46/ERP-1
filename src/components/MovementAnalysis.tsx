@@ -168,7 +168,7 @@ export function MovementAnalysis() {
   const urlItemId = searchParams.get('itemId') || '';
 
   const [loading, setLoading] = useState<boolean>(() => Boolean(activeMode || !isWorkbenchMode));
-  const [items, setItems] = useState<any[]>([]);
+  const [rawStockItems, setRawStockItems] = useState<any[]>([]);
   const [rawInvEntries, setRawInvEntries] = useState<any[]>([]);
   const [ledgers, setLedgers] = useState<any[]>([]);
   const [ledgerGroups, setLedgerGroups] = useState<any[]>([]);
@@ -728,6 +728,7 @@ export function MovementAnalysis() {
           : Promise.resolve(erpService.getCachedCollectionSnapshot('ledger_groups', user.companyId) || []),
       ]);
 
+      setRawStockItems(stockItems || []);
       setCategories(catsRes || []);
       setUnits(unitsRes || []);
       setStockGroups(stockGroupsRes || []);
@@ -819,122 +820,122 @@ export function MovementAnalysis() {
       });
 
       setRawInvEntries(enrichedInv);
-
-      const effectiveFrom = dateRange.from <= dateRange.to ? dateRange.from : dateRange.to;
-      const effectiveTo = dateRange.from <= dateRange.to ? dateRange.to : dateRange.from;
-      const startDate = parseEntryDate(effectiveFrom, null);
-      const endDate = parseEntryDate(effectiveTo, null);
-      endDate.setHours(23, 59, 59, 999);
-
-      const entriesByItem: Record<string, any[]> = {};
-      enrichedInv.forEach((e) => {
-        const id = String(e.item_id);
-        if (!entriesByItem[id]) entriesByItem[id] = [];
-        entriesByItem[id].push({
-          ...e,
-          dateObj: parseEntryDate(e.date, e.v_createdAt || e.created_at),
-        });
-      });
-
-      const analysis = stockItems.map((item: any) => {
-        const sortedEntries = (entriesByItem[String(item.id)] || []).sort(compareInventorySequence);
-        const godownBalances: Record<string, number> = {};
-        (item.opening_godowns || []).forEach((ag: any) => {
-          if (ag.godown_id) godownBalances[ag.godown_id] = Number(ag.qty) || 0;
-        });
-
-        let runningStock = Number(item.opening_qty) || 0;
-        let openingQty = runningStock;
-        let inwardQty = 0;
-        let inwardValue = 0;
-        let outwardQty = 0;
-        let outwardValue = 0;
-
-        for (const e of sortedEntries) {
-          if (e.dateObj > endDate) break;
-          const total = (Number(e.qty) || 0) + (Number(e.free_qty) || 0);
-          const qtyVal = Number(e.qty) || 0;
-          const rate = Number(e.rate) || 0;
-          const isPhysical = (e.v_type || '').toLowerCase() === 'physical stock' || !!e.is_physical_snapshot;
-          const mType = e.m_type || getMovementType(e);
-
-          let adj = 0;
-          if (isPhysical) {
-            if (e.godown_id) {
-              adj = total - (Number(godownBalances[e.godown_id]) || 0);
-              godownBalances[e.godown_id] = total;
-              runningStock += adj;
-            } else {
-              adj = total - runningStock;
-              runningStock = total;
-              Object.keys(godownBalances).forEach((k) => {
-                godownBalances[k] = 0;
-              });
-            }
-          } else {
-            adj = mType === 'inward' ? total : -total;
-            if (e.godown_id) {
-              godownBalances[e.godown_id] = (Number(godownBalances[e.godown_id]) || 0) + adj;
-            }
-            runningStock += adj;
-          }
-
-          if (e.dateObj < startDate) {
-            openingQty = runningStock;
-          } else if (isPhysical) {
-            if (adj >= 0) {
-              inwardQty += adj;
-              inwardValue += adj * rate;
-            } else {
-              const absAdj = Math.abs(adj);
-              outwardQty += absAdj;
-              outwardValue += absAdj * rate;
-            }
-          } else if (mType === 'inward') {
-            inwardQty += total;
-            inwardValue += qtyVal * rate;
-          } else {
-            outwardQty += total;
-            outwardValue += qtyVal * rate;
-          }
-        }
-
-        const closingQty = runningStock;
-        const altUnitId = item.alt_unit_id || item.secondary_unit_id || '';
-        const altUnitName = String(
-          item.alt_unit_name ||
-            item.alt_unit ||
-            item.secondary_unit ||
-            (altUnitId ? unitsRes.find((u: any) => u.id === altUnitId)?.name : '') ||
-            ''
-        ).trim();
-        const altConversion = Number(
-          item.alt_conversion || item.conversion_factor || item.alt_qty_per_main || item.secondary_conversion || 0
-        );
-
-        return {
-          ...item,
-          unitName: unitsRes.find((u: any) => u.id === item.unit_id)?.name || item.unit || 'Pcs',
-          altUnitName,
-          altConversion: altConversion > 0 ? altConversion : 0,
-          openingQty,
-          inwardQty,
-          outwardQty,
-          inwardValue,
-          outwardValue,
-          closingQty,
-          effectiveRateIn: inwardQty > 0 ? inwardValue / inwardQty : 0,
-          effectiveRateOut: outwardQty > 0 ? outwardValue / outwardQty : 0,
-        };
-      });
-
-      setItems(analysis);
     } catch (err) {
       console.error('Error fetching movement analysis:', err);
     } finally {
       setLoading(false);
     }
   };
+
+  const items = useMemo(() => {
+    const effectiveFrom = dateRange.from <= dateRange.to ? dateRange.from : dateRange.to;
+    const effectiveTo = dateRange.from <= dateRange.to ? dateRange.to : dateRange.from;
+    const startDate = parseEntryDate(effectiveFrom, null);
+    const endDate = parseEntryDate(effectiveTo, null);
+    endDate.setHours(23, 59, 59, 999);
+
+    const entriesByItem: Record<string, any[]> = {};
+    rawInvEntries.forEach((e) => {
+      const id = String(e.item_id);
+      if (!entriesByItem[id]) entriesByItem[id] = [];
+      entriesByItem[id].push({
+        ...e,
+        dateObj: parseEntryDate(e.date, e.v_createdAt || e.created_at),
+      });
+    });
+
+    return rawStockItems.map((item: any) => {
+      const sortedEntries = (entriesByItem[String(item.id)] || []).sort(compareInventorySequence);
+      const godownBalances: Record<string, number> = {};
+      (item.opening_godowns || []).forEach((ag: any) => {
+        if (ag.godown_id) godownBalances[ag.godown_id] = Number(ag.qty) || 0;
+      });
+
+      let runningStock = Number(item.opening_qty) || 0;
+      let openingQty = runningStock;
+      let inwardQty = 0;
+      let inwardValue = 0;
+      let outwardQty = 0;
+      let outwardValue = 0;
+
+      for (const e of sortedEntries) {
+        if (e.dateObj > endDate) break;
+        const total = (Number(e.qty) || 0) + (Number(e.free_qty) || 0);
+        const qtyVal = Number(e.qty) || 0;
+        const rate = Number(e.rate) || 0;
+        const isPhysical = (e.v_type || '').toLowerCase() === 'physical stock' || !!e.is_physical_snapshot;
+        const mType = e.m_type || getMovementType(e);
+
+        let adj = 0;
+        if (isPhysical) {
+          if (e.godown_id) {
+            adj = total - (Number(godownBalances[e.godown_id]) || 0);
+            godownBalances[e.godown_id] = total;
+            runningStock += adj;
+          } else {
+            adj = total - runningStock;
+            runningStock = total;
+            Object.keys(godownBalances).forEach((k) => {
+              godownBalances[k] = 0;
+            });
+          }
+        } else {
+          adj = mType === 'inward' ? total : -total;
+          if (e.godown_id) {
+            godownBalances[e.godown_id] = (Number(godownBalances[e.godown_id]) || 0) + adj;
+          }
+          runningStock += adj;
+        }
+
+        if (e.dateObj < startDate) {
+          openingQty = runningStock;
+        } else if (isPhysical) {
+          if (adj >= 0) {
+            inwardQty += adj;
+            inwardValue += adj * rate;
+          } else {
+            const absAdj = Math.abs(adj);
+            outwardQty += absAdj;
+            outwardValue += absAdj * rate;
+          }
+        } else if (mType === 'inward') {
+          inwardQty += total;
+          inwardValue += qtyVal * rate;
+        } else {
+          outwardQty += total;
+          outwardValue += qtyVal * rate;
+        }
+      }
+
+      const closingQty = runningStock;
+      const altUnitId = item.alt_unit_id || item.secondary_unit_id || '';
+      const altUnitName = String(
+        item.alt_unit_name ||
+          item.alt_unit ||
+          item.secondary_unit ||
+          (altUnitId ? units.find((u: any) => u.id === altUnitId)?.name : '') ||
+          ''
+      ).trim();
+      const altConversion = Number(
+        item.alt_conversion || item.conversion_factor || item.alt_qty_per_main || item.secondary_conversion || 0
+      );
+
+      return {
+        ...item,
+        unitName: units.find((u: any) => u.id === item.unit_id)?.name || item.unit || 'Pcs',
+        altUnitName,
+        altConversion: altConversion > 0 ? altConversion : 0,
+        openingQty,
+        inwardQty,
+        outwardQty,
+        inwardValue,
+        outwardValue,
+        closingQty,
+        effectiveRateIn: inwardQty > 0 ? inwardValue / inwardQty : 0,
+        effectiveRateOut: outwardQty > 0 ? outwardValue / outwardQty : 0,
+      };
+    });
+  }, [rawStockItems, rawInvEntries, units, dateRange]);
 
   useEffect(() => {
     // Only load movement data when in Classic mode OR when user opens a detail report (?mode=...)
@@ -944,7 +945,7 @@ export function MovementAnalysis() {
     }
     fetchData(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.companyId, dateRange, isWorkbenchMode, activeMode]);
+  }, [user?.companyId, isWorkbenchMode, activeMode]);
 
   // Classic Mode filtered items (kept 100% intact)
   const filteredItems = useMemo(

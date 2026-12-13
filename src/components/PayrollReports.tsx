@@ -244,10 +244,23 @@ export function PayrollReports({ type: propType }: PayrollReportsProps) {
     }
   };
 
-  const monthSubtitle =
-    reportType !== 'employee_profile' && reportType !== 'headcount' && selectedMonth
-      ? format(new Date(`${selectedMonth}-01`), 'MMMM yyyy')
-      : t('payRepWb.subtitle');
+  const monthSubtitle = useMemo(() => {
+    if (reportType === 'employee_profile' || reportType === 'headcount' || !selectedMonth) {
+      return t('payRepWb.subtitle');
+    }
+    if (/^\d{4}-\d{2}$/.test(selectedMonth)) {
+      const [y, m] = selectedMonth.split('-').map(Number);
+      const parsed = new Date(y, m - 1, 1);
+      if (!Number.isNaN(parsed.getTime())) {
+        return format(parsed, 'MMMM yyyy');
+      }
+    }
+    const fallbackDate = new Date(`${selectedMonth}-01`);
+    if (!Number.isNaN(fallbackDate.getTime())) {
+      return format(fallbackDate, 'MMMM yyyy');
+    }
+    return selectedMonth || t('payRepWb.subtitle');
+  }, [reportType, selectedMonth, t]);
 
   const buildPayrollPrintHtml = () => {
     const title = getReportLabel();
@@ -764,7 +777,7 @@ export function PayrollReports({ type: propType }: PayrollReportsProps) {
           0
         );
         return (
-          <div className="overflow-x-auto">
+          <div className="overflow-auto max-h-[calc(100vh-13.5rem)] print:max-h-none print:overflow-visible">
             <table className="w-full text-left border-separate border-spacing-0 min-w-[900px]">
               <thead className="sticky top-0 z-20 bg-muted">
                 <tr className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
@@ -859,7 +872,7 @@ export function PayrollReports({ type: propType }: PayrollReportsProps) {
         const isAttendance = reportType.includes('attendance');
         const rowsData = isAttendance ? filteredEmployees : filteredMonthSheets;
         return (
-          <div className="overflow-x-auto shadow-sm print:border-2 print:border-foreground">
+          <div className="overflow-auto max-h-[calc(100vh-13.5rem)] shadow-sm print:max-h-none print:overflow-visible print:border-2 print:border-foreground">
             <table className="w-full text-left border-separate border-spacing-0 min-w-[1040px]">
               <thead className="sticky top-0 z-30 bg-muted">
                 <tr className="shadow-sm text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
@@ -1212,7 +1225,7 @@ export function PayrollReports({ type: propType }: PayrollReportsProps) {
               ))}
             </div>
 
-            <div className="bg-card border border-border rounded-xl shadow-sm overflow-x-auto">
+            <div className="bg-card border border-border rounded-xl shadow-sm overflow-auto max-h-[calc(100vh-21rem)] print:max-h-none print:overflow-visible">
               <table className="w-full text-left border-separate border-spacing-0 min-w-[900px]">
                 <thead className="sticky top-0 z-20 bg-muted">
                   <tr className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
@@ -1325,7 +1338,7 @@ export function PayrollReports({ type: propType }: PayrollReportsProps) {
     <div className="flex flex-col h-full bg-background font-mono transition-colors overflow-hidden">
       {renderReportHeader()}
 
-      <div className="flex-1 overflow-y-auto no-print">
+      <div className="flex-1 min-h-0 overflow-y-auto no-print">
         <div className="px-4 lg:px-6 py-4 lg:py-6">
           <div className="space-y-6">
             {renderOfficialHeader()}

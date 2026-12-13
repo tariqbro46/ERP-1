@@ -34,9 +34,9 @@ export function ReleaseNotes() {
   const { isFounder, user } = useAuth();
 
   const appDisplayName = appIdentity?.appName || DEFAULT_APP_BRANDING.appName;
-  const resolvedVersion = (appVersion || LATEST_VERSION || 'v1.9.9.51').startsWith('v')
-    ? appVersion || LATEST_VERSION || 'v1.9.9.51'
-    : `v${appVersion || LATEST_VERSION || '1.9.9.51'}`;
+  const resolvedVersion = (appVersion || LATEST_VERSION || 'v1.9.9.52').startsWith('v')
+    ? appVersion || LATEST_VERSION || 'v1.9.9.52'
+    : `v${appVersion || LATEST_VERSION || '1.9.9.52'}`;
 
   const [preferClassicShell, setPreferClassicShell] = useState(false);
   const useInAppWorkbenchShell = Boolean(user) && !preferClassicShell;

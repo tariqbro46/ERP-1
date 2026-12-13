@@ -81,9 +81,9 @@ export function BalanceSheet() {
         setLiabilityGroups(cached.liabilitiesFinal || []);
         setOpeningBalanceDiff(cached.openingDiff || 0);
         setLoading(false);
-      } else {
-        setLoading(true);
+        return;
       }
+      setLoading(true);
     } else {
       setLoading(true);
     }
@@ -128,13 +128,17 @@ export function BalanceSheet() {
           };
         });
 
-        // 1. Calculate Closing Stock
-        const itemStocks: Record<string, number> = {};
-        const costMap: Record<string, number> = {};
-        
+        // 1. Calculate Closing Stock using per-godown simulation matching ProfitAndLoss
+        const itemStates: Record<string, { total: number; godowns: Record<string, number> }> = {};
         items.forEach(i => {
-           itemStocks[i.id] = Number(i.opening_qty) || 0;
-           costMap[i.id] = i.avg_cost || i.opening_rate || 0;
+          const godownBalances: Record<string, number> = {};
+          (i.opening_godowns || []).forEach((ag: any) => {
+            if (ag.godown_id) godownBalances[ag.godown_id] = Number(ag.qty) || 0;
+          });
+          itemStates[i.id] = {
+            total: Number(i.opening_qty) || 0,
+            godowns: godownBalances
+          };
         });
 
         const sortedInv = [...enrichedInv].sort((a, b) => {
@@ -145,27 +149,52 @@ export function BalanceSheet() {
         });
 
         for (const entry of sortedInv) {
-          if (!itemStocks[entry.item_id] && itemStocks[entry.item_id] !== 0) {
-             const itm = items.find(i => i.id === entry.item_id);
-             itemStocks[entry.item_id] = Number(itm?.opening_qty) || 0;
-             costMap[entry.item_id] = itm?.avg_cost || itm?.opening_rate || 0;
+          if (!itemStates[entry.item_id]) {
+            const itm = items.find(i => i.id === entry.item_id);
+            if (!itm) continue;
+            const godownBalances: Record<string, number> = {};
+            (itm.opening_godowns || []).forEach((ag: any) => {
+              if (ag.godown_id) godownBalances[ag.godown_id] = Number(ag.qty) || 0;
+            });
+            itemStates[entry.item_id] = {
+              total: Number(itm.opening_qty) || 0,
+              godowns: godownBalances
+            };
           }
+          const state = itemStates[entry.item_id];
           const mType = getMovementType(entry);
           const qty = (Number(entry.qty) || 0) + (Number(entry.free_qty) || 0);
           const isPhysical = (entry.v_type || '').toLowerCase() === 'physical stock' || !!entry.is_physical_snapshot;
+          const gId = entry.godown_id;
 
+          let adjustment = 0;
           if (isPhysical) {
-             // Basic implementation matching erpService
-             itemStocks[entry.item_id] = (Number(entry.qty) || 0);
-          } else if (mType === 'inward') {
-            itemStocks[entry.item_id] = (Number(itemStocks[entry.item_id]) || 0) + qty;
+            if (gId) {
+              const oldVal = state.godowns[gId] || 0;
+              adjustment = qty - oldVal;
+              state.godowns[gId] = qty;
+            } else {
+              adjustment = qty - state.total;
+              state.total = qty;
+              Object.keys(state.godowns).forEach(k => {
+                state.godowns[k] = 0;
+              });
+            }
           } else {
-            itemStocks[entry.item_id] = (Number(itemStocks[entry.item_id]) || 0) - qty;
+            adjustment = mType === 'inward' ? qty : -qty;
+            if (gId) state.godowns[gId] = (state.godowns[gId] || 0) + adjustment;
+          }
+
+          if (!isPhysical || gId) {
+            state.total += adjustment;
           }
         }
-        const closingStockValue = Object.keys(itemStocks).reduce((sum, id) => {
-           const val = itemStocks[id] * (costMap[id] || 0);
-           return sum + (val > 0 ? val : 0);
+
+        const closingStockValue = Object.entries(itemStates).reduce((sum, [id, state]) => {
+          const itm = items.find(i => i.id === id);
+          const rate = Number(itm?.avg_cost) || Number(itm?.opening_rate) || 0;
+          const val = state.total * rate;
+          return sum + (val > 0 ? val : 0);
         }, 0);
 
         // 2. Calculate Individual Ledger Balances
@@ -174,6 +203,13 @@ export function BalanceSheet() {
           const ledgerEntries = vEntries?.filter(e => e.ledger_id === l.id) || [];
           const periodMovement = ledgerEntries.reduce((sum, e) => sum + (Number(e.debit) || 0) - (Number(e.credit) || 0), 0);
           ledgerBalances[l.id] = (Number(l.opening_balance) || 0) + periodMovement;
+        });
+
+        const groupIdByName: Record<string, string> = {};
+        (groupsData || []).forEach((g: any) => {
+          if (g?.id && g?.name) {
+            groupIdByName[g.name.toLowerCase().trim()] = g.id;
+          }
         });
 
         // 3. Define Standard Report Hierarchy and categorization logic
@@ -199,7 +235,12 @@ export function BalanceSheet() {
         ledgers.forEach(l => {
           const cat = getCategory(l);
           if (!categories[cat]) {
-            categories[cat] = { name: cat, total: 0, groups: {} };
+            categories[cat] = {
+              name: cat,
+              groupId: groupIdByName[cat.toLowerCase()] || '',
+              total: 0,
+              groups: {}
+            };
           }
           
           const balance = ledgerBalances[l.id] || 0;
@@ -207,7 +248,11 @@ export function BalanceSheet() {
 
           const gName = l.group_name || 'Others';
           if (!categories[cat].groups[gName]) {
-            categories[cat].groups[gName] = { name: gName, balance: 0, groupId: l.group_id };
+            categories[cat].groups[gName] = {
+              name: gName,
+              balance: 0,
+              groupId: l.group_id || groupIdByName[gName.toLowerCase().trim()] || ''
+            };
           }
           categories[cat].groups[gName].balance += balance;
           categories[cat].total += balance;
@@ -216,8 +261,8 @@ export function BalanceSheet() {
         // 5. Special Sections (P&L, Stock)
         const incomeL = ledgers.filter(l => l.nature === 'Income');
         const expenseL = ledgers.filter(l => l.nature === 'Expense');
-        const totalIncome = incomeL.reduce((sum, l) => sum + Math.abs(ledgerBalances[l.id]), 0);
-        const totalExpense = expenseL.reduce((sum, l) => sum + ledgerBalances[l.id], 0);
+        const totalIncome = incomeL.reduce((sum, l) => sum + (-(Number(ledgerBalances[l.id]) || 0)), 0);
+        const totalExpense = expenseL.reduce((sum, l) => sum + (Number(ledgerBalances[l.id]) || 0), 0);
         
         const plLedger = ledgers.find(l => l.name.toLowerCase().includes('profit & loss') || l.name.toLowerCase().includes('p & l'));
         const plOpeningBalance = plLedger ? (Number(plLedger.opening_balance) || 0) : 0;
@@ -232,7 +277,7 @@ export function BalanceSheet() {
           let subItems: any[] = Object.values(cat.groups).map((g: any) => ({
             name: g.name,
             balance: g.balance,
-            groupId: g.groupId
+            groupId: g.groupId || groupIdByName[(g.name || '').toLowerCase().trim()] || ''
           }));
 
           if (name === 'Current Assets') {
@@ -240,7 +285,12 @@ export function BalanceSheet() {
             cat.total += closingStockValue;
           }
 
-          assetsFinal.push({ name: cat.name, total: cat.total, subItems });
+          assetsFinal.push({
+            name: cat.name,
+            groupId: cat.groupId || groupIdByName[cat.name.toLowerCase()] || '',
+            total: cat.total,
+            subItems
+          });
         });
 
         // Liabilities
@@ -250,11 +300,12 @@ export function BalanceSheet() {
           if (cat) {
             liabilitiesFinal.push({
               name: cat.name,
+              groupId: cat.groupId || groupIdByName[cat.name.toLowerCase()] || '',
               total: cat.total,
               subItems: Object.values(cat.groups).map((g: any) => ({
                 name: g.name,
                 balance: g.balance,
-                groupId: g.groupId
+                groupId: g.groupId || groupIdByName[(g.name || '').toLowerCase().trim()] || ''
               }))
             });
           }

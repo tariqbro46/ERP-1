@@ -5418,6 +5418,15 @@ export const translations: Record<Language, Record<string, string>> = {
     'voucher.allowReplaceItems': 'Allow Replacing Items',
     'voucher.replaceUnlockedBadge': 'Manual item replacement unlocked',
     'voucher.saveBlockedMissingInventory': 'Original items could not be loaded. Click "Reload Items" or "Allow Replacing Items" before updating.',
+    'payWb.msg.structureSaved': 'Salary structure saved successfully',
+    'payWb.msg.structureSaveError': 'Failed to save salary structure',
+    'payWb.msg.structureEmpty': 'Add at least one pay component before saving.',
+    'payWb.msg.bonusInvalidDate': 'Please select a valid bonus payment date.',
+    'payWb.msg.bonusDuplicateAll': 'Selected festival bonus has already been generated for all employees in this month.',
+    'payWb.msg.bonusNoEligible': 'No bonuses generated (Duplicates skipped: {duplicates}, Missing joining date: {missingJoining}).',
+    'payWb.msg.bonusGenerated': '{count} Festival bonuses generated successfully',
+    'payWb.msg.bonusGeneratedWithSkips': '{count} bonuses generated (Skipped {duplicates} duplicate, {missingJoining} missing joining date).',
+    'payWb.msg.bonusGenerateError': 'Failed to generate festival bonuses',
   },
   bn: {
     // Navbar
@@ -10827,6 +10836,15 @@ export const translations: Record<Language, Record<string, string>> = {
     'voucher.allowReplaceItems': 'আইটেম প্রতিস্থাপনের অনুমতি দিন',
     'voucher.replaceUnlockedBadge': 'ম্যানুয়াল আইটেম প্রতিস্থাপন আনলক করা হয়েছে',
     'voucher.saveBlockedMissingInventory': 'আসল আইটেমগুলো লোড করা যায়নি। আপডেট করার আগে "আইটেম পুনরায় লোড করুন" অথবা "আইটেম প্রতিস্থাপনের অনুমতি দিন" বাটনে ক্লিক করুন।',
+    'payWb.msg.structureSaved': 'বেতন কাঠামো সফলভাবে সংরক্ষণ করা হয়েছে',
+    'payWb.msg.structureSaveError': 'বেতন কাঠামো সংরক্ষণ করতে ব্যর্থ হয়েছে',
+    'payWb.msg.structureEmpty': 'সংরক্ষণ করার আগে অন্তত একটি পে কম্পোনেন্ট যোগ করুন।',
+    'payWb.msg.bonusInvalidDate': 'অনুগ্রহ করে একটি সঠিক বোনাস প্রদানের তারিখ নির্বাচন করুন।',
+    'payWb.msg.bonusDuplicateAll': 'এই মাসের জন্য সকল কর্মচারীর নির্বাচিত উৎসব বোনাস ইতোমধ্যে তৈরি করা হয়েছে।',
+    'payWb.msg.bonusNoEligible': 'কোনো বোনাস তৈরি হয়নি (ডুপ্লিকেট বাদ: {duplicates}, যোগদানের তারিখ অনুপস্থিত: {missingJoining})।',
+    'payWb.msg.bonusGenerated': '{count}টি উৎসব বোনাস সফলভাবে তৈরি হয়েছে',
+    'payWb.msg.bonusGeneratedWithSkips': '{count}টি বোনাস তৈরি হয়েছে (বাদ পড়েছে: ডুপ্লিকেট {duplicates}, যোগদানের তারিখ নেই {missingJoining})।',
+    'payWb.msg.bonusGenerateError': 'উৎসব বোনাস তৈরি করতে ব্যর্থ হয়েছে',
   }
 };
 

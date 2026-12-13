@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { 
   Search as SearchIcon, 
   ArrowLeft, 
@@ -167,11 +167,25 @@ export default function SearchPage() {
   const settings = useSettings();
   const navigate = useNavigate();
 
+  const urlQuery = (searchParams.get('q') || '').trim();
+  const hydratedCompanyRef = useRef<string | null>(null);
+  const inFlightQueryRef = useRef<string>('');
+
   // Load existing search cache if available for this company
   const initialCache = loadSearchCache(company?.id);
-  const [inputValue, setInputValue] = useState(initialCache?.inputValue || searchParams.get('q') || '');
-  const [lastSearchedQuery, setLastSearchedQuery] = useState(initialCache?.lastSearchedQuery || '');
-  const [results, setResults] = useState<SearchResult[]>(initialCache?.results || []);
+  const [inputValue, setInputValue] = useState(urlQuery || initialCache?.inputValue || '');
+  const [lastSearchedQuery, setLastSearchedQuery] = useState(
+    urlQuery && initialCache?.lastSearchedQuery === urlQuery
+      ? initialCache.lastSearchedQuery
+      : !urlQuery
+      ? initialCache?.lastSearchedQuery || ''
+      : ''
+  );
+  const [results, setResults] = useState<SearchResult[]>(
+    (!urlQuery || initialCache?.lastSearchedQuery === urlQuery)
+      ? initialCache?.results || []
+      : []
+  );
   const [loading, setLoading] = useState(false);
   const [activeTab, setActiveTab] = useState<'all' | 'voucher' | 'ledger' | 'item' | 'employee'>(initialCache?.activeTab || 'all');
   const [selectedMatchFilter, setSelectedMatchFilter] = useState<string>(initialCache?.selectedMatchFilter || 'all');
@@ -201,13 +215,18 @@ export default function SearchPage() {
       return;
     }
 
+    if (inFlightQueryRef.current === trimmed) return;
+    inFlightQueryRef.current = trimmed;
+
     setLoading(true);
     setLastSearchedQuery(trimmed);
     const newFilter = keepMatchFilter ? selectedMatchFilter : 'all';
     if (!keepMatchFilter) {
       setSelectedMatchFilter('all');
     }
-    setSearchParams({ q: trimmed }, { replace: true });
+    if ((searchParams.get('q') || '').trim() !== trimmed) {
+      setSearchParams({ q: trimmed }, { replace: true });
+    }
 
     try {
       const data = await erpService.searchCompanyData(company?.id || '', trimmed);
@@ -226,16 +245,40 @@ export default function SearchPage() {
       console.error('Search failed:', err);
       setResults([]);
     } finally {
+      if (inFlightQueryRef.current === trimmed) {
+        inFlightQueryRef.current = '';
+      }
       setLoading(false);
     }
   };
 
-  // Re-sync with company cache or URL parameter on mount/navigation back
+  // Re-sync with company cache or URL parameter on mount/navigation back/new ?q=
   useEffect(() => {
     if (!company?.id) return;
     const cached = loadSearchCache(company.id);
-    if (cached && cached.lastSearchedQuery) {
-      if (results.length === 0 || lastSearchedQuery !== cached.lastSearchedQuery) {
+
+    if (urlQuery) {
+      hydratedCompanyRef.current = company.id;
+      if (cached && cached.lastSearchedQuery === urlQuery) {
+        if (lastSearchedQuery !== cached.lastSearchedQuery || (results.length === 0 && cached.results.length > 0)) {
+          setInputValue(cached.inputValue || urlQuery);
+          setLastSearchedQuery(cached.lastSearchedQuery);
+          setResults(cached.results);
+          setActiveTab(cached.activeTab);
+          setSelectedMatchFilter(cached.selectedMatchFilter);
+        }
+        return;
+      }
+      if (urlQuery !== lastSearchedQuery && urlQuery !== inFlightQueryRef.current) {
+        setInputValue(urlQuery);
+        executeSearch(urlQuery);
+      }
+      return;
+    }
+
+    if (hydratedCompanyRef.current !== company.id) {
+      hydratedCompanyRef.current = company.id;
+      if (cached && cached.lastSearchedQuery) {
         setInputValue(cached.inputValue);
         setLastSearchedQuery(cached.lastSearchedQuery);
         setResults(cached.results);
@@ -243,15 +286,8 @@ export default function SearchPage() {
         setSelectedMatchFilter(cached.selectedMatchFilter);
         setSearchParams({ q: cached.lastSearchedQuery }, { replace: true });
       }
-      return;
     }
-
-    const q = searchParams.get('q');
-    if (q && q.trim() && !lastSearchedQuery && results.length === 0) {
-      setInputValue(q.trim());
-      executeSearch(q.trim());
-    }
-  }, [company?.id]);
+  }, [company?.id, urlQuery]);
 
   // Strictly execute search ONLY when Enter key is pressed or Search button is clicked
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -679,9 +715,9 @@ export default function SearchPage() {
 
   // ==================== RENDERING CLASSIC VIEW ====================
   const renderClassic = () => (
-    <div className="flex flex-col h-screen overflow-hidden bg-slate-50/50 font-sans">
-      {/* Sticky Header */}
-      <div className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/60 shadow-sm px-4 lg:px-6 py-4 space-y-3 flex-shrink-0">
+    <div className="flex flex-col h-full overflow-hidden bg-slate-50/50 font-sans">
+      {/* Fixed Header */}
+      <div className="z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/60 shadow-sm px-4 lg:px-6 py-4 space-y-3 flex-shrink-0">
         <div className="flex items-center">
           <div className="flex-1 flex items-stretch h-12">
             <div className="relative flex-1 h-full">
@@ -736,7 +772,7 @@ export default function SearchPage() {
       </div>
 
       {/* Main content grid: 2-column layout */}
-      <div className="flex-1 overflow-y-auto px-4 lg:px-8 py-6 max-w-7xl mx-auto w-full no-scrollbar">
+      <div className="flex-1 min-h-0 overflow-y-auto px-4 lg:px-8 py-6 max-w-7xl mx-auto w-full no-scrollbar">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           
           {/* Left Column: Results List */}
@@ -872,9 +908,9 @@ export default function SearchPage() {
     };
 
     return (
-      <div className="flex flex-col h-screen overflow-hidden bg-slate-50/60 transition-all duration-300 font-sans">
-        {/* Sticky Header Row */}
-        <div className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/60 shadow-md px-5 lg:px-8 py-3.5 flex-shrink-0">
+      <div className="flex flex-col h-full overflow-hidden bg-slate-50/60 transition-all duration-300 font-sans">
+        {/* Fixed Header Row */}
+        <div className="z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/60 shadow-md px-5 lg:px-8 py-3.5 flex-shrink-0">
           <div className="flex flex-col md:flex-row md:items-center gap-4 justify-between w-full">
             
             {/* Large Integrated Search Bar */}
@@ -956,7 +992,7 @@ export default function SearchPage() {
         </div>
 
         {/* Main Content Layout Grid */}
-        <div className="flex-1 overflow-y-auto w-full max-w-7xl mx-auto px-5 lg:px-8 py-6 no-scrollbar">
+        <div className="flex-1 min-h-0 overflow-y-auto w-full max-w-7xl mx-auto px-5 lg:px-8 py-6 no-scrollbar">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             
             {/* Left Column: Search Results List */}

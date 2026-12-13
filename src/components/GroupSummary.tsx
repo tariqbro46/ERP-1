@@ -86,16 +86,6 @@ export function GroupSummary() {
         const data = await erpService.getLedgerGroups(user.companyId);
         const unique = Array.from(new Map<string, any>(data.map((g: any) => [g.name.trim().toLowerCase(), g])).values());
         setGroups(unique);
-        
-        const paramGroupId = searchParams.get('groupId') || (location.state as any)?.groupId;
-        const paramGroupName = searchParams.get('groupName') || (location.state as any)?.groupName;
-        
-        if (paramGroupId && unique.some(g => g.id === paramGroupId)) {
-          setSelectedGroup(paramGroupId);
-        } else if (paramGroupName) {
-          const group = unique.find(g => g.name.toLowerCase() === String(paramGroupName).toLowerCase());
-          if (group) setSelectedGroup(group.id);
-        }
       } catch (err) {
         console.error('Error fetching groups:', err);
       } finally {
@@ -104,6 +94,24 @@ export function GroupSummary() {
     }
     fetchGroups();
   }, [user?.companyId]);
+
+  useEffect(() => {
+    const paramFrom = searchParams.get('from');
+    const paramTo = searchParams.get('to');
+    if (paramFrom) setStartDate(paramFrom);
+    if (paramTo) setEndDate(paramTo);
+
+    if (groups.length === 0) return;
+    const paramGroupId = searchParams.get('groupId') || (location.state as any)?.groupId;
+    const paramGroupName = searchParams.get('groupName') || (location.state as any)?.groupName;
+
+    if (paramGroupId && groups.some(g => g.id === paramGroupId)) {
+      setSelectedGroup(paramGroupId);
+    } else if (paramGroupName) {
+      const group = groups.find(g => g.name.toLowerCase() === String(paramGroupName).toLowerCase());
+      if (group) setSelectedGroup(group.id);
+    }
+  }, [groups, searchParams, location.state]);
 
   const fetchGroupLedgers = async () => {
     if (!user?.companyId || !selectedGroup) {
@@ -221,21 +229,28 @@ export function GroupSummary() {
       .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
   }, [ledgers, showZeroBalance, showNegativeOnly, searchTerm, isLiabilityOrIncomeGroup, isDebtorGroup]);
 
+  const totalsLedgers = useMemo(() => {
+    const q = searchTerm.toLowerCase().trim();
+    return ledgers
+      .filter(l => (showNegativeOnly ? checkIsNegative(l) : true))
+      .filter(l => (l.name || '').toLowerCase().includes(q));
+  }, [ledgers, showNegativeOnly, searchTerm, isLiabilityOrIncomeGroup, isDebtorGroup]);
+
   const totalOpening = useMemo(() => {
-    return filteredLedgers.reduce((sum, l) => sum + (l.openingBalance || 0), 0);
-  }, [filteredLedgers]);
+    return totalsLedgers.reduce((sum, l) => sum + (l.openingBalance || 0), 0);
+  }, [totalsLedgers]);
 
   const totalDebit = useMemo(() => {
-    return filteredLedgers.reduce((sum, l) => sum + (l.debit || 0), 0);
-  }, [filteredLedgers]);
+    return totalsLedgers.reduce((sum, l) => sum + (l.debit || 0), 0);
+  }, [totalsLedgers]);
 
   const totalCredit = useMemo(() => {
-    return filteredLedgers.reduce((sum, l) => sum + (l.credit || 0), 0);
-  }, [filteredLedgers]);
+    return totalsLedgers.reduce((sum, l) => sum + (l.credit || 0), 0);
+  }, [totalsLedgers]);
 
   const totalClosing = useMemo(() => {
-    return filteredLedgers.reduce((sum, l) => sum + (l.closingBalance ?? l.current_balance ?? 0), 0);
-  }, [filteredLedgers]);
+    return totalsLedgers.reduce((sum, l) => sum + (l.closingBalance ?? l.current_balance ?? 0), 0);
+  }, [totalsLedgers]);
 
   const handlePrint = () => {
     printUtils.printElement('group-summary-report', `${selectedGroupObj?.name || t('grpSum.title')}`, settings);

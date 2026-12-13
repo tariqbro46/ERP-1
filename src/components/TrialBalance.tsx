@@ -144,7 +144,7 @@ export function TrialBalance() {
       const [ledgersData, groupsData, vouchersData, itemsData] = await Promise.all([
         erpService.getLedgers(user.companyId, forceRefresh),
         erpService.getLedgerGroups(user.companyId),
-        erpService.getVoucherEntriesByDateRange(user.companyId, '1900-01-01', endDate),
+        erpService.getVoucherEntriesByDateRange(user.companyId, '1900-01-01', endDate, forceRefresh),
         erpService.getItems(user.companyId, forceRefresh).catch(() => [])
       ]);
 
@@ -1086,8 +1086,9 @@ export function TrialBalance() {
       </div>
 
       {/* Main Scrollable Table Area */}
-      <div className="flex-1 overflow-y-auto p-4 lg:p-6 no-scrollbar">
-        <div id="trial-balance-report" className="bg-card border border-border rounded-xl shadow-xs overflow-hidden">
+      <div className="flex-1 min-h-0 p-4 lg:p-6 flex flex-col overflow-hidden">
+        <div id="trial-balance-report" className="flex-1 min-h-0 flex flex-col bg-card border border-border rounded-xl shadow-xs overflow-hidden">
+          <div className="flex-1 min-h-0 overflow-auto no-scrollbar">
           <table className="w-full text-left text-xs border-collapse">
             {/* Table Sticky Header */}
             <thead className="sticky top-0 z-20 bg-muted/90 dark:bg-card/95 backdrop-blur-md shadow-xs">
@@ -1326,6 +1327,7 @@ export function TrialBalance() {
               </tr>
             </tfoot>
           </table>
+          </div>
         </div>
       </div>
     </div>

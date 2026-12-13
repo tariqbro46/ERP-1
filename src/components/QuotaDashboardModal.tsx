@@ -228,7 +228,7 @@ export default function QuotaDashboardModal({
   const rawQuotaLimit = company?.quotaLimit !== undefined ? Number(company.quotaLimit) : 10000;
   const isUnlimited = rawQuotaLimit === -1;
   const quotaLimit = isUnlimited ? -1 : Math.max(0, Number.isFinite(rawQuotaLimit) ? rawQuotaLimit : 10000);
-  const rawQuotaUsed = Math.max(company?.quotaUsed || 0, teamStats.totalTeamOps || 0);
+  const rawQuotaUsed = Math.max(0, Number(company?.quotaUsed) || 0);
   const quotaUsed = isUnlimited
     ? rawQuotaUsed
     : quotaLimit > 0
@@ -354,7 +354,7 @@ export default function QuotaDashboardModal({
     setUserSaveSuccessId(null);
     try {
       const num = Number(editingUserLimit);
-      await erpService.updateUserQuotaLimit(userId, num);
+      await erpService.updateUserQuotaLimit(userId, num, company?.id);
       setUserSaveSuccessId(userId);
       setUsers((prev) => prev.map((u) => (u.uid === userId ? { ...u, quotaLimit: num } : u)));
       setEditingUserId(null);
@@ -945,7 +945,7 @@ export default function QuotaDashboardModal({
                     <div className="bg-purple-500 h-full rounded-full" style={{ width: '8%' }} />
                   </div>
                   <div className="flex justify-between items-center text-xs font-mono text-muted-foreground pt-1">
-                    <span>{t('quotaDash.companyUsersCount', { count: String(users.length) })}</span>
+                    <span>{t('quotaDash.companyUsersCount', { count: String(visibleUsers.length) })}</span>
                     <span>{t('quotaDash.zeroScanActive')}</span>
                   </div>
                 </div>

@@ -50,16 +50,16 @@ export function RatioAnalysis() {
     });
   };
 
-  const fetchAnalysisData = async () => {
+  const fetchAnalysisData = async (forceRefresh = false) => {
     if (!user?.companyId) return;
     setLoading(true);
     try {
         const [ledgers, vEntries, items, invEntries, vouchers] = await Promise.all([
-          erpService.getLedgers(user.companyId),
-          erpService.getVoucherEntriesByDate(user.companyId, asOnDate),
-          erpService.getItems(user.companyId),
-          erpService.getInventoryEntriesByDate(user.companyId, '1900-01-01', asOnDate),
-          erpService.getVouchersByDateRange(user.companyId, '1900-01-01', asOnDate)
+          erpService.getLedgers(user.companyId, forceRefresh),
+          erpService.getVoucherEntriesByDate(user.companyId, asOnDate, forceRefresh),
+          erpService.getItems(user.companyId, forceRefresh),
+          erpService.getInventoryEntriesByDate(user.companyId, '1900-01-01', asOnDate, forceRefresh),
+          erpService.getVouchersByDateRange(user.companyId, '1900-01-01', asOnDate, forceRefresh)
         ]);
 
         // Determine active financial year start (falls back to inception if unset or > asOnDate)
@@ -192,34 +192,75 @@ export function RatioAnalysis() {
         const openingStockValue = calculateStockValue(dayBeforeFyEnd);
         const closingStockValue = calculateStockValue(asOnEndDate);
 
-        // 3. Safe Ledger Group Matching (prevents 'indirect expense' matching 'direct expense')
-        const matchesGroup = (groupName: string | undefined, includesAny: string[], excludesAny: string[] = []): boolean => {
-          const g = (groupName || '').toLowerCase().trim();
+        // 3. Safe Ledger Group Matching with Nature Verification (prevents opposite-nature or OD/charge misclassifications)
+        const getLedgerNature = (l: any): string =>
+          String(l?.nature || l?.ledger_groups?.nature || '').trim();
+
+        const matchesGroup = (
+          l: any,
+          includesAny: string[],
+          excludesAny: string[] = [],
+          allowedNatures?: string[]
+        ): boolean => {
+          const nat = getLedgerNature(l);
+          if (allowedNatures && allowedNatures.length > 0 && nat && !allowedNatures.includes(nat)) {
+            return false;
+          }
+          const g = String(l?.group_name || l?.ledger_groups?.name || '').toLowerCase().trim();
           if (!g) return false;
           if (excludesAny.some(ex => g.includes(ex))) return false;
           return includesAny.some(inc => g.includes(inc));
         };
 
-        const sumGroup = (balances: Record<string, number>, includesAny: string[], excludesAny: string[] = []): number => {
+        const sumGroup = (
+          balances: Record<string, number>,
+          includesAny: string[],
+          excludesAny: string[] = [],
+          allowedNatures?: string[],
+          nameExcludes: string[] = []
+        ): number => {
           return ledgers
-            .filter(l => matchesGroup(l.group_name, includesAny, excludesAny))
+            .filter(l => {
+              if (!matchesGroup(l, includesAny, excludesAny, allowedNatures)) return false;
+              if (nameExcludes.length > 0) {
+                const lName = String(l?.name || '').toLowerCase();
+                if (nameExcludes.some(nx => lName.includes(nx))) return false;
+              }
+              return true;
+            })
             .reduce((sum, l) => sum + (balances[l.id] || 0), 0);
         };
 
         const currentAssetsVal =
-          sumGroup(ledgerBalances, ['current asset', 'bank account', 'cash-in-hand', 'cash in hand', 'sundry debtor', 'loans & advances (asset)', 'deposits (asset)']) +
-          closingStockValue;
+          sumGroup(
+            ledgerBalances,
+            ['current asset', 'bank account', 'cash-in-hand', 'cash in hand', 'sundry debtor', 'loans & advances (asset)', 'deposits (asset)'],
+            ['expense', 'income', 'liability', 'bank od', 'bank occ', 'overdraft'],
+            ['Asset'],
+            ['charge', 'fee']
+          ) + closingStockValue;
         const currentLiabilitiesVal = Math.max(
           0,
-          -sumGroup(ledgerBalances, ['current liabilit', 'sundry creditor', 'duties & taxes', 'provision', 'bank od'])
+          -sumGroup(
+            ledgerBalances,
+            ['current liabilit', 'sundry creditor', 'duties & taxes', 'provision', 'bank od', 'bank occ'],
+            ['asset', 'expense', 'income', 'loans & advances'],
+            ['Liability']
+          )
         );
         const workingCapital = currentAssetsVal - currentLiabilitiesVal;
 
-        const cashInHand = sumGroup(ledgerBalances, ['cash-in-hand', 'cash in hand']);
-        const bankAccounts = sumGroup(ledgerBalances, ['bank account']);
-        const bankOD = Math.max(0, -sumGroup(ledgerBalances, ['bank od']));
-        const debtors = sumGroup(ledgerBalances, ['sundry debtor']);
-        const creditors = Math.max(0, -sumGroup(ledgerBalances, ['sundry creditor']));
+        const cashInHand = sumGroup(ledgerBalances, ['cash-in-hand', 'cash in hand'], ['expense', 'income', 'liability'], ['Asset']);
+        const bankAccounts = sumGroup(
+          ledgerBalances,
+          ['bank account'],
+          ['bank od', 'bank occ', 'overdraft', 'expense', 'income', 'liability', 'charge'],
+          ['Asset'],
+          ['charge', 'fee']
+        );
+        const bankOD = Math.max(0, -sumGroup(ledgerBalances, ['bank od', 'bank occ', 'overdraft'], ['asset', 'expense', 'income'], ['Liability']));
+        const debtors = sumGroup(ledgerBalances, ['sundry debtor'], ['expense', 'income', 'liability'], ['Asset']);
+        const creditors = Math.max(0, -sumGroup(ledgerBalances, ['sundry creditor'], ['asset', 'expense', 'income'], ['Liability']));
 
         // 4. Trading & P&L Math (Preserving Dr/Cr Signs: Credit Income is negative in Dr-Cr, Debit Expense is positive)
         let salesVal = 0;
@@ -235,21 +276,22 @@ export function RatioAnalysis() {
         ledgers.forEach(l => {
           const bal = plBalances[l.id] || 0;
           const cumBal = ledgerBalances[l.id] || 0;
+          const nat = getLedgerNature(l);
 
-          if (l.nature === 'Income') cumTotalIncome += -cumBal;
-          if (l.nature === 'Expense') cumTotalExpense += cumBal;
+          if (nat === 'Income') cumTotalIncome += -cumBal;
+          if (nat === 'Expense') cumTotalExpense += cumBal;
 
-          if (matchesGroup(l.group_name, ['sales account', 'sales'])) {
+          if (matchesGroup(l, ['sales account', 'sales'], ['expense', 'purchase', 'promotion', 'commission', 'discount'], ['Income'])) {
             salesVal += -bal;
-          } else if (matchesGroup(l.group_name, ['direct income'], ['indirect'])) {
+          } else if (matchesGroup(l, ['direct income'], ['indirect', 'expense'], ['Income'])) {
             directIncomeVal += -bal;
-          } else if (matchesGroup(l.group_name, ['purchase account', 'purchase'])) {
+          } else if (matchesGroup(l, ['purchase account', 'purchase'], ['income', 'sales'], ['Expense'])) {
             purchaseVal += bal;
-          } else if (matchesGroup(l.group_name, ['direct expense'], ['indirect'])) {
+          } else if (matchesGroup(l, ['direct expense'], ['indirect', 'income'], ['Expense'])) {
             directExpenseVal += bal;
-          } else if (l.nature === 'Income') {
+          } else if (nat === 'Income') {
             indirectIncomeVal += -bal;
-          } else if (l.nature === 'Expense') {
+          } else if (nat === 'Expense') {
             indirectExpenseVal += bal;
           }
         });
@@ -261,8 +303,16 @@ export function RatioAnalysis() {
         const initialOpeningStock = calculateStockValue(null);
         const cumNetProfit = (cumTotalIncome + closingStockValue) - (cumTotalExpense + initialOpeningStock);
 
-        const capitalAcc = -sumGroup(ledgerBalances, ['capital account', 'reserve']);
-        const loansLiability = Math.max(0, -sumGroup(ledgerBalances, ['loans (liability)', 'secured loan', 'unsecured loan']));
+        const capitalAcc = -sumGroup(ledgerBalances, ['capital account', 'reserve'], ['asset', 'expense', 'income'], ['Liability']);
+        const loansLiability = Math.max(
+          0,
+          -sumGroup(
+            ledgerBalances,
+            ['loans (liability)', 'secured loan', 'unsecured loan'],
+            ['loans & advances', 'asset', 'expense', 'income'],
+            ['Liability']
+          )
+        );
         const equityBase = capitalAcc + cumNetProfit;
 
         setData({
@@ -530,7 +580,7 @@ export function RatioAnalysis() {
           enableStripeView={enableStripeView}
           onToggleStripeView={toggleStripeView}
           isModalOpen={!!fullPageHtml}
-          onRefresh={fetchAnalysisData}
+          onRefresh={() => fetchAnalysisData(true)}
           onFullPageView={() => data && setFullPageHtml(buildRatioAnalysisPrintHtml())}
           onPrint={handlePrint}
           onDownloadPDF={handleDownloadPDF}
@@ -643,9 +693,9 @@ export function RatioAnalysis() {
   );
 
   return (
-    <div className="flex flex-col min-h-screen bg-background transition-colors">
+    <div className="flex flex-col h-full overflow-hidden bg-background transition-colors">
       {/* Fixed Header Section */}
-      <div className="flex-none bg-card/90 backdrop-blur-sm border-b border-border shadow-xs px-4 lg:px-6 py-4 sticky top-0 z-30">
+      <div className="flex-none bg-card/90 backdrop-blur-sm border-b border-border shadow-xs px-4 lg:px-6 py-4 z-30">
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-end gap-4">
           <div className="flex-1 w-full sm:max-w-xs">
             <DateInput
@@ -713,7 +763,7 @@ export function RatioAnalysis() {
       </div>
 
       {/* Scrollable Content Section */}
-      <div className="flex-1 overflow-y-auto no-scrollbar p-0 bg-background">
+      <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar p-0 bg-background">
         <div id="ratio-analysis-report" className="p-4 lg:p-6 space-y-6 pb-20">
           {loading ? (
             <SkeletonLoader type="table" pageKey="reports" isFullPage={false} />

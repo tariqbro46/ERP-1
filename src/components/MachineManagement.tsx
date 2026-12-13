@@ -75,6 +75,7 @@ export function MachineManagement() {
   const [isConfigOpen, setIsConfigOpen] = useState(false);
   const [helperPickerVal, setHelperPickerVal] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<PrintingMachine | null>(null);
+  const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const confirmDeleteBtnRef = useRef<HTMLButtonElement>(null);
 
@@ -164,8 +165,9 @@ export function MachineManagement() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user?.companyId) return;
+    if (!user?.companyId || saving) return;
 
+    setSaving(true);
     try {
       const payload: Partial<PrintingMachine> = {
         ...formData,
@@ -187,9 +189,11 @@ export function MachineManagement() {
       setEditingMachine(null);
       setFormData(getInitialMachineFormData());
       setHelperPickerVal('');
-      fetchData();
+      fetchData(false);
     } catch (err) {
       showNotification('Failed to save machine', 'error');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -452,8 +456,8 @@ export function MachineManagement() {
           />
         </>
       ) : (
-        <div className="flex flex-col min-h-full bg-background transition-colors">
-          <div className="sticky top-0 z-[40] bg-background p-4 lg:p-8 border-b border-border shadow-sm">
+        <div className="flex flex-col h-full overflow-hidden bg-background transition-colors">
+          <div className="flex-none bg-background p-4 lg:p-8 border-b border-border shadow-sm z-20">
             <div className="flex items-center justify-between gap-6">
               <div className="space-y-1">
                 <div className="flex items-center gap-3 text-primary mb-1">
@@ -473,7 +477,7 @@ export function MachineManagement() {
             </div>
           </div>
 
-          <div className="flex-1 p-4 lg:p-8">
+          <div className="flex-1 min-h-0 overflow-y-auto p-4 lg:p-8">
             {loading ? (
             <SkeletonLoader type="cards" pageKey="payroll" isFullPage={false} />
           ) : (
@@ -573,27 +577,36 @@ export function MachineManagement() {
       {/* Machine Modal (Shared across Classic & Workbench modes) */}
       <EnterpriseModal
         isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
+        onClose={() => {
+          if (!saving) setIsModalOpen(false);
+        }}
         title={editingMachine ? t('prodWb.editMachine') : t('prodWb.addMachine')}
         subtitle={t('prodWb.enterToNextHint')}
         icon={<Cpu className="w-4 h-4" />}
         size="xl"
+        closeOnBackdropClick={!saving}
+        closeOnEsc={!saving}
         footer={
           <div className="flex justify-end gap-3 w-full">
             <button 
               type="button"
               data-modal-cancel="true"
-              onClick={() => setIsModalOpen(false)}
-              className="px-5 py-2 rounded-lg border border-border text-xs font-semibold text-muted-foreground hover:text-foreground hover:bg-muted transition-all cursor-pointer"
+              disabled={saving}
+              onClick={() => {
+                if (!saving) setIsModalOpen(false);
+              }}
+              className="px-5 py-2 rounded-lg border border-border text-xs font-semibold text-muted-foreground hover:text-foreground hover:bg-muted transition-all disabled:opacity-50 cursor-pointer"
             >
               {t('common.cancel')}
             </button>
             <button 
               type="submit"
               form="machine-form"
-              className="px-6 py-2 rounded-lg bg-primary text-primary-foreground text-xs font-bold uppercase tracking-wider hover:bg-primary/90 transition-all cursor-pointer"
+              disabled={saving}
+              className="inline-flex items-center gap-2 px-6 py-2 rounded-lg bg-primary text-primary-foreground text-xs font-bold uppercase tracking-wider hover:bg-primary/90 transition-all disabled:opacity-60 cursor-pointer"
             >
-              {editingMachine ? t('prodWb.updateMachine') : t('prodWb.registerMachine')}
+              {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              <span>{editingMachine ? t('prodWb.updateMachine') : t('prodWb.registerMachine')}</span>
             </button>
           </div>
         }

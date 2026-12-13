@@ -91,10 +91,10 @@ interface BusinessIntelligenceWorkbenchProps {
     currentAssets: number;
     currentLiabilities: number;
     netWorth: number;
-    currentRatio: number;
-    quickRatio: number;
-    grossProfitMargin: number;
-    netProfitMargin: number;
+    currentRatio: number | null;
+    quickRatio: number | null;
+    grossProfitMargin: number | null;
+    netProfitMargin: number | null;
     workingCapital: number;
     allDebtors: DetailedLedgerReportItem[];
     allCreditors: DetailedLedgerReportItem[];
@@ -645,7 +645,9 @@ export const BusinessIntelligenceWorkbench: React.FC<BusinessIntelligenceWorkben
                   {currencySymbol} {formatNumber(accountingAnalytics.grossProfit)}
                 </p>
                 <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium mt-1 tabular-nums">
-                  {t('biWb.marginLabel', { value: accountingAnalytics.grossProfitMargin.toFixed(1) })}
+                  {accountingAnalytics.grossProfitMargin !== null
+                    ? t('biWb.marginLabel', { value: accountingAnalytics.grossProfitMargin.toFixed(1) })
+                    : 'N/A'}
                 </span>
               </div>
 
@@ -658,7 +660,9 @@ export const BusinessIntelligenceWorkbench: React.FC<BusinessIntelligenceWorkben
                   {currencySymbol} {formatNumber(accountingAnalytics.netProfit)}
                 </p>
                 <span className="text-[11px] text-blue-600 dark:text-blue-400 font-medium mt-1 tabular-nums">
-                  {t('biWb.marginLabel', { value: accountingAnalytics.netProfitMargin.toFixed(1) })}
+                  {accountingAnalytics.netProfitMargin !== null
+                    ? t('biWb.marginLabel', { value: accountingAnalytics.netProfitMargin.toFixed(1) })
+                    : 'N/A'}
                 </span>
               </div>
 
@@ -684,11 +688,11 @@ export const BusinessIntelligenceWorkbench: React.FC<BusinessIntelligenceWorkben
                   <Activity className="w-3.5 h-3.5 text-amber-500" />
                 </span>
                 <p className="text-xl sm:text-2xl font-bold text-foreground mt-2 tabular-nums">
-                  {accountingAnalytics.currentRatio.toFixed(2)} : 1
+                  {accountingAnalytics.currentRatio !== null ? `${accountingAnalytics.currentRatio.toFixed(2)} : 1` : 'N/A'}
                 </p>
                 <span className="text-[11px] text-emerald-600 dark:text-emerald-400 mt-1 tabular-nums truncate">
                   {t('biWb.quickWorkingCap', {
-                    quick: accountingAnalytics.quickRatio.toFixed(2),
+                    quick: accountingAnalytics.quickRatio !== null ? accountingAnalytics.quickRatio.toFixed(2) : 'N/A',
                     wc: `${currencySymbol}${formatNumber(accountingAnalytics.workingCapital)}`,
                   })}
                 </span>

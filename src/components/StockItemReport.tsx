@@ -47,6 +47,7 @@ export function StockItemReport() {
   const [selectedGodown, setSelectedGodown] = useState<string>('');
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedItem, setSelectedItem] = useState<any>(null);
+  const [rawItemEntries, setRawItemEntries] = useState<{ itemId: string; entries: any[] }>({ itemId: '', entries: [] });
   const [activeIndex, setActiveIndex] = useState(-1);
   const [openingBalance, setOpeningBalance] = useState(0);
   const [openingValue, setOpeningValue] = useState(0);
@@ -136,11 +137,309 @@ export function StockItemReport() {
   }, [user?.companyId]);
 
   useEffect(() => {
-    if (selectedItem) {
+    if (selectedItem && rawItemEntries.itemId === String(selectedItem.id)) {
+      computeStockItemReport(selectedItem, rawItemEntries.entries, startDate, endDate, selectedGodown);
+    } else if (selectedItem) {
       handleItemSelect(selectedItem, units, startDate, endDate, ledgers, false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [startDate, endDate, selectedGodown]);
+
+  const computeStockItemReport = (
+    item: any,
+    enrichedInvEntries: any[],
+    from: string,
+    to: string,
+    godownId: string
+  ) => {
+    const effectiveFrom = from <= to ? from : to;
+    const effectiveTo = from <= to ? to : from;
+    const start = parseEntryDate(effectiveFrom, null);
+    const end = parseEntryDate(effectiveTo, null);
+    end.setHours(23, 59, 59, 999);
+
+    const godownBalances: Record<string, number> = {};
+    (item.opening_godowns || []).forEach((ag: any) => {
+      if (ag.godown_id) godownBalances[ag.godown_id] = Number(ag.qty) || 0;
+    });
+    let runningTotal = Number(item.opening_qty) || 0;
+
+    const sortedHistory = enrichedInvEntries
+      .filter((e: any) => String(e.item_id) === String(item.id))
+      .sort(compareInventorySequence);
+
+    const fallbackCostRate = Number(item.opening_rate) || Number(item.avg_cost) || 0;
+    let openingQty = godownId ? godownBalances[godownId] || 0 : runningTotal;
+    let runningCostVal = Math.max(0, openingQty * fallbackCostRate);
+    let openingCostVal = runningCostVal;
+
+    sortedHistory.forEach((e: any) => {
+      const dateObj = parseEntryDate(e.date, e.v_createdAt || e.created_at);
+      if (dateObj >= start) return;
+
+      const qtyVal = Number(e.qty) || 0;
+      const freeQty = Number(e.free_qty) || 0;
+      const total = qtyVal + freeQty;
+      const mType = getMovementType(e);
+      const isPhysical = e.is_physical_snapshot === true || String(e.v_type || '').toLowerCase() === 'physical stock';
+      const eGodownId = e.godown_id;
+
+      const activeQtyBefore = godownId ? godownBalances[godownId] || 0 : runningTotal;
+      const unitCostBefore = activeQtyBefore > 0 ? Math.max(0, runningCostVal) / activeQtyBefore : fallbackCostRate;
+
+      let adj = 0;
+      if (isPhysical) {
+        if (eGodownId) {
+          adj = total - (Number(godownBalances[eGodownId]) || 0);
+          godownBalances[eGodownId] = total;
+        } else {
+          adj = total - runningTotal;
+          runningTotal = total;
+          Object.keys(godownBalances).forEach((k) => {
+            godownBalances[k] = 0;
+          });
+        }
+      } else {
+        adj = mType === 'inward' ? total : -total;
+        if (eGodownId) {
+          godownBalances[eGodownId] = (Number(godownBalances[eGodownId]) || 0) + adj;
+        }
+      }
+
+      if (!isPhysical || eGodownId) {
+        runningTotal += adj;
+      }
+
+      const affectsSelectedScope = !godownId || (isPhysical && !eGodownId) || eGodownId === godownId;
+      const activeQtyAfter = godownId ? godownBalances[godownId] || 0 : runningTotal;
+
+      if (affectsSelectedScope) {
+        const rate = Number(e.rate) || 0;
+        if (isPhysical) {
+          const valRate = rate > 0 ? rate : unitCostBefore;
+          runningCostVal = activeQtyAfter > 0 ? activeQtyAfter * valRate : 0;
+        } else if (mType === 'inward') {
+          runningCostVal += qtyVal * (rate > 0 ? rate : unitCostBefore);
+        } else {
+          // Deduct outward at weighted average unit cost so profitable sales never produce negative valuation
+          runningCostVal = activeQtyAfter > 0 ? Math.max(0, runningCostVal - total * unitCostBefore) : 0;
+        }
+      }
+
+      openingQty = activeQtyAfter;
+      openingCostVal = runningCostVal;
+    });
+
+    setOpeningBalance(openingQty);
+    setOpeningValue(openingCostVal);
+
+    const periodEntries = sortedHistory.filter((e: any) => {
+      const dateObj = parseEntryDate(e.date, e.v_createdAt || e.created_at);
+      const isPhysicalGlobal = (e.is_physical_snapshot === true || String(e.v_type || '').toLowerCase() === 'physical stock') && !e.godown_id;
+      return dateObj >= start && dateObj <= end && (!godownId || e.godown_id === godownId || isPhysicalGlobal);
+    });
+
+    const applyPeriodEntry = (
+      e: any,
+      state: {
+        activeQty: number;
+        costVal: number;
+        godownMap: Record<string, number>;
+        totalStock: number;
+      }
+    ) => {
+      const qtyVal = Number(e.qty) || 0;
+      const freeQty = Number(e.free_qty) || 0;
+      const total = qtyVal + freeQty;
+      const rate = Number(e.rate) || 0;
+      const billValue = qtyVal * rate;
+      const mType = getMovementType(e);
+      const isPhysical = e.is_physical_snapshot === true || String(e.v_type || '').toLowerCase() === 'physical stock';
+      const eGodownId = e.godown_id;
+
+      const prevActiveQty = state.activeQty;
+      const unitCostBefore = prevActiveQty > 0 ? Math.max(0, state.costVal) / prevActiveQty : fallbackCostRate;
+
+      let adj = 0;
+      if (isPhysical) {
+        if (eGodownId) {
+          adj = total - (Number(state.godownMap[eGodownId]) || 0);
+          state.godownMap[eGodownId] = total;
+        } else {
+          adj = total - state.totalStock;
+          state.totalStock = total;
+          Object.keys(state.godownMap).forEach((k) => {
+            state.godownMap[k] = 0;
+          });
+        }
+      } else {
+        adj = mType === 'inward' ? total : -total;
+        if (eGodownId) {
+          state.godownMap[eGodownId] = (Number(state.godownMap[eGodownId]) || 0) + adj;
+        }
+      }
+
+      if (!isPhysical || eGodownId) {
+        state.totalStock += adj;
+      }
+
+      const nextActiveQty = godownId ? state.godownMap[godownId] || 0 : state.totalStock;
+      const actualAdj = nextActiveQty - prevActiveQty;
+
+      let inQty = 0;
+      let inVal = 0;
+      let outQty = 0;
+      let outVal = 0;
+
+      if (isPhysical) {
+        const valRate = rate > 0 ? rate : unitCostBefore;
+        if (actualAdj >= 0) {
+          inQty = actualAdj;
+          inVal = actualAdj * valRate;
+        } else {
+          outQty = Math.abs(actualAdj);
+          outVal = Math.abs(actualAdj) * valRate;
+        }
+        state.costVal = nextActiveQty > 0 ? nextActiveQty * valRate : 0;
+      } else if (mType === 'inward') {
+        inQty = total;
+        inVal = billValue;
+        state.costVal += qtyVal * (rate > 0 ? rate : unitCostBefore);
+      } else {
+        outQty = total;
+        outVal = billValue;
+        state.costVal = nextActiveQty > 0 ? Math.max(0, state.costVal - total * unitCostBefore) : 0;
+      }
+
+      state.activeQty = nextActiveQty;
+      return { inQty, inVal, outQty, outVal, actualAdj, nextActiveQty, nextCostVal: state.costVal };
+    };
+
+    const diffDays = Math.ceil(Math.abs(end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
+    const summaryRows: SummaryRowInternal[] = [
+      {
+        label: 'Opening Balance',
+        isOpening: true,
+        inwardQty: 0,
+        inwardValue: 0,
+        outwardQty: 0,
+        outwardValue: 0,
+        closingQty: openingQty,
+        closingValue: openingCostVal,
+      },
+    ];
+
+    const simState = {
+      activeQty: openingQty,
+      costVal: openingCostVal,
+      godownMap: { ...godownBalances },
+      totalStock: runningTotal,
+    };
+
+    if (diffDays <= 31) {
+      setViewType('daily');
+      const curr = new Date(start);
+      const toYMD = (d: Date) =>
+        `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+      while (curr <= end) {
+        const targetDateObj = new Date(curr);
+        const targetStr = toYMD(targetDateObj);
+        const dayEntries = periodEntries.filter((e: any) => {
+          const eDate = parseEntryDate(e.date, e.v_createdAt || e.created_at);
+          return (
+            eDate.getFullYear() === targetDateObj.getFullYear() &&
+            eDate.getMonth() === targetDateObj.getMonth() &&
+            eDate.getDate() === targetDateObj.getDate()
+          );
+        });
+
+        let dayInQty = 0;
+        let dayInVal = 0;
+        let dayOutQty = 0;
+        let dayOutVal = 0;
+
+        for (const e of dayEntries) {
+          const res = applyPeriodEntry(e, simState);
+          dayInQty += res.inQty;
+          dayInVal += res.inVal;
+          dayOutQty += res.outQty;
+          dayOutVal += res.outVal;
+        }
+
+        summaryRows.push({
+          label: targetStr,
+          inwardQty: dayInQty,
+          inwardValue: dayInVal,
+          outwardQty: dayOutQty,
+          outwardValue: dayOutVal,
+          closingQty: simState.activeQty,
+          closingValue: simState.costVal,
+        });
+        curr.setDate(curr.getDate() + 1);
+      }
+    } else {
+      setViewType('monthly');
+      const curr = new Date(start);
+      curr.setDate(1);
+
+      while (curr <= end) {
+        const monthIdx = curr.getMonth();
+        const year = curr.getFullYear();
+
+        const mEntries = periodEntries.filter((e: any) => {
+          const dateObj = parseEntryDate(e.date, e.v_createdAt || e.created_at);
+          return dateObj.getMonth() === monthIdx && dateObj.getFullYear() === year;
+        });
+
+        let mInQty = 0;
+        let mInVal = 0;
+        let mOutQty = 0;
+        let mOutVal = 0;
+
+        for (const e of mEntries) {
+          const res = applyPeriodEntry(e, simState);
+          mInQty += res.inQty;
+          mInVal += res.inVal;
+          mOutQty += res.outQty;
+          mOutVal += res.outVal;
+        }
+
+        summaryRows.push({
+          label: curr.toLocaleString('default', { month: 'short', year: 'numeric' }),
+          monthYear: { month: monthIdx, year },
+          inwardQty: mInQty,
+          inwardValue: mInVal,
+          outwardQty: mOutQty,
+          outwardValue: mOutVal,
+          closingQty: simState.activeQty,
+          closingValue: simState.costVal,
+        });
+        curr.setMonth(curr.getMonth() + 1);
+      }
+    }
+
+    setSummaryData(summaryRows);
+    setCalculatedCurrentStock(simState.activeQty);
+    setClosingValue(simState.costVal);
+
+    const txState = {
+      activeQty: openingQty,
+      costVal: openingCostVal,
+      godownMap: { ...godownBalances },
+      totalStock: runningTotal,
+    };
+    const transactionsWithBalance = periodEntries.map((tx: any) => {
+      const res = applyPeriodEntry(tx, txState);
+      return {
+        ...tx,
+        adjustment_qty: res.actualAdj,
+        closing_balance: res.nextActiveQty,
+      };
+    });
+
+    setTransactions(transactionsWithBalance);
+  };
 
   async function handleItemSelect(
     item: any,
@@ -156,6 +455,12 @@ export function StockItemReport() {
     const itemWithUnit = { ...item, unitName };
     setSelectedItem(itemWithUnit);
     setActiveIndex(-1);
+
+    if (!forceRefresh && rawItemEntries.itemId === String(item.id)) {
+      computeStockItemReport(itemWithUnit, rawItemEntries.entries, from, to, selectedGodown);
+      return;
+    }
+
     setLoading(true);
 
     try {
@@ -229,295 +534,9 @@ export function StockItemReport() {
         };
       });
 
-      const effectiveFrom = from <= to ? from : to;
-      const effectiveTo = from <= to ? to : from;
-      const start = parseEntryDate(effectiveFrom, null);
-      const end = parseEntryDate(effectiveTo, null);
-      end.setHours(23, 59, 59, 999);
-
-      const godownBalances: Record<string, number> = {};
-      (item.opening_godowns || []).forEach((ag: any) => {
-        if (ag.godown_id) godownBalances[ag.godown_id] = Number(ag.qty) || 0;
-      });
-      let runningTotal = Number(item.opening_qty) || 0;
-
-      const sortedHistory = enrichedInvEntries
-        .filter((e: any) => String(e.item_id) === String(item.id))
-        .sort(compareInventorySequence);
-
-      const fallbackCostRate = Number(item.opening_rate) || Number(item.avg_cost) || 0;
-      let openingQty = selectedGodown ? godownBalances[selectedGodown] || 0 : runningTotal;
-      let runningCostVal = Math.max(0, openingQty * fallbackCostRate);
-      let openingCostVal = runningCostVal;
-
-      sortedHistory.forEach((e: any) => {
-        const dateObj = parseEntryDate(e.date, e.v_createdAt || e.created_at);
-        if (dateObj >= start) return;
-
-        const qtyVal = Number(e.qty) || 0;
-        const freeQty = Number(e.free_qty) || 0;
-        const total = qtyVal + freeQty;
-        const mType = getMovementType(e);
-        const isPhysical = e.is_physical_snapshot === true || String(e.v_type || '').toLowerCase() === 'physical stock';
-        const eGodownId = e.godown_id;
-
-        const activeQtyBefore = selectedGodown ? godownBalances[selectedGodown] || 0 : runningTotal;
-        const unitCostBefore = activeQtyBefore > 0 ? Math.max(0, runningCostVal) / activeQtyBefore : fallbackCostRate;
-
-        let adj = 0;
-        if (isPhysical) {
-          if (eGodownId) {
-            adj = total - (Number(godownBalances[eGodownId]) || 0);
-            godownBalances[eGodownId] = total;
-          } else {
-            adj = total - runningTotal;
-            runningTotal = total;
-            Object.keys(godownBalances).forEach((k) => {
-              godownBalances[k] = 0;
-            });
-          }
-        } else {
-          adj = mType === 'inward' ? total : -total;
-          if (eGodownId) {
-            godownBalances[eGodownId] = (Number(godownBalances[eGodownId]) || 0) + adj;
-          }
-        }
-
-        if (!isPhysical || eGodownId) {
-          runningTotal += adj;
-        }
-
-        const affectsSelectedScope = !selectedGodown || (isPhysical && !eGodownId) || eGodownId === selectedGodown;
-        const activeQtyAfter = selectedGodown ? godownBalances[selectedGodown] || 0 : runningTotal;
-
-        if (affectsSelectedScope) {
-          const rate = Number(e.rate) || 0;
-          if (isPhysical) {
-            const valRate = rate > 0 ? rate : unitCostBefore;
-            runningCostVal = activeQtyAfter > 0 ? activeQtyAfter * valRate : 0;
-          } else if (mType === 'inward') {
-            runningCostVal += qtyVal * (rate > 0 ? rate : unitCostBefore);
-          } else {
-            // Deduct outward at weighted average unit cost so profitable sales never produce negative valuation
-            runningCostVal = activeQtyAfter > 0 ? Math.max(0, runningCostVal - total * unitCostBefore) : 0;
-          }
-        }
-
-        openingQty = activeQtyAfter;
-        openingCostVal = runningCostVal;
-      });
-
-      setOpeningBalance(openingQty);
-      setOpeningValue(openingCostVal);
-
-      const periodEntries = sortedHistory.filter((e: any) => {
-        const dateObj = parseEntryDate(e.date, e.v_createdAt || e.created_at);
-        const isPhysicalGlobal = (e.is_physical_snapshot === true || String(e.v_type || '').toLowerCase() === 'physical stock') && !e.godown_id;
-        return dateObj >= start && dateObj <= end && (!selectedGodown || e.godown_id === selectedGodown || isPhysicalGlobal);
-      });
-
-      const applyPeriodEntry = (
-        e: any,
-        state: {
-          activeQty: number;
-          costVal: number;
-          godownMap: Record<string, number>;
-          totalStock: number;
-        }
-      ) => {
-        const qtyVal = Number(e.qty) || 0;
-        const freeQty = Number(e.free_qty) || 0;
-        const total = qtyVal + freeQty;
-        const rate = Number(e.rate) || 0;
-        const billValue = qtyVal * rate;
-        const mType = getMovementType(e);
-        const isPhysical = e.is_physical_snapshot === true || String(e.v_type || '').toLowerCase() === 'physical stock';
-        const eGodownId = e.godown_id;
-
-        const prevActiveQty = state.activeQty;
-        const unitCostBefore = prevActiveQty > 0 ? Math.max(0, state.costVal) / prevActiveQty : fallbackCostRate;
-
-        let adj = 0;
-        if (isPhysical) {
-          if (eGodownId) {
-            adj = total - (Number(state.godownMap[eGodownId]) || 0);
-            state.godownMap[eGodownId] = total;
-          } else {
-            adj = total - state.totalStock;
-            state.totalStock = total;
-            Object.keys(state.godownMap).forEach((k) => {
-              state.godownMap[k] = 0;
-            });
-          }
-        } else {
-          adj = mType === 'inward' ? total : -total;
-          if (eGodownId) {
-            state.godownMap[eGodownId] = (Number(state.godownMap[eGodownId]) || 0) + adj;
-          }
-        }
-
-        if (!isPhysical || eGodownId) {
-          state.totalStock += adj;
-        }
-
-        const nextActiveQty = selectedGodown ? state.godownMap[selectedGodown] || 0 : state.totalStock;
-        const actualAdj = nextActiveQty - prevActiveQty;
-
-        let inQty = 0;
-        let inVal = 0;
-        let outQty = 0;
-        let outVal = 0;
-
-        if (isPhysical) {
-          const valRate = rate > 0 ? rate : unitCostBefore;
-          if (actualAdj >= 0) {
-            inQty = actualAdj;
-            inVal = actualAdj * valRate;
-          } else {
-            outQty = Math.abs(actualAdj);
-            outVal = Math.abs(actualAdj) * valRate;
-          }
-          state.costVal = nextActiveQty > 0 ? nextActiveQty * valRate : 0;
-        } else if (mType === 'inward') {
-          inQty = total;
-          inVal = billValue;
-          state.costVal += qtyVal * (rate > 0 ? rate : unitCostBefore);
-        } else {
-          outQty = total;
-          outVal = billValue;
-          state.costVal = nextActiveQty > 0 ? Math.max(0, state.costVal - total * unitCostBefore) : 0;
-        }
-
-        state.activeQty = nextActiveQty;
-        return { inQty, inVal, outQty, outVal, actualAdj, nextActiveQty, nextCostVal: state.costVal };
-      };
-
-      const diffDays = Math.ceil(Math.abs(end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
-      const summaryRows: SummaryRowInternal[] = [
-        {
-          label: 'Opening Balance',
-          isOpening: true,
-          inwardQty: 0,
-          inwardValue: 0,
-          outwardQty: 0,
-          outwardValue: 0,
-          closingQty: openingQty,
-          closingValue: openingCostVal,
-        },
-      ];
-
-      const simState = {
-        activeQty: openingQty,
-        costVal: openingCostVal,
-        godownMap: { ...godownBalances },
-        totalStock: runningTotal,
-      };
-
-      if (diffDays <= 31) {
-        setViewType('daily');
-        const curr = new Date(start);
-        const toYMD = (d: Date) =>
-          `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-
-        while (curr <= end) {
-          const targetDateObj = new Date(curr);
-          const targetStr = toYMD(targetDateObj);
-          const dayEntries = periodEntries.filter((e: any) => {
-            const eDate = parseEntryDate(e.date, e.v_createdAt || e.created_at);
-            return (
-              eDate.getFullYear() === targetDateObj.getFullYear() &&
-              eDate.getMonth() === targetDateObj.getMonth() &&
-              eDate.getDate() === targetDateObj.getDate()
-            );
-          });
-
-          let dayInQty = 0;
-          let dayInVal = 0;
-          let dayOutQty = 0;
-          let dayOutVal = 0;
-
-          for (const e of dayEntries) {
-            const res = applyPeriodEntry(e, simState);
-            dayInQty += res.inQty;
-            dayInVal += res.inVal;
-            dayOutQty += res.outQty;
-            dayOutVal += res.outVal;
-          }
-
-          summaryRows.push({
-            label: targetStr,
-            inwardQty: dayInQty,
-            inwardValue: dayInVal,
-            outwardQty: dayOutQty,
-            outwardValue: dayOutVal,
-            closingQty: simState.activeQty,
-            closingValue: simState.costVal,
-          });
-          curr.setDate(curr.getDate() + 1);
-        }
-      } else {
-        setViewType('monthly');
-        const curr = new Date(start);
-        curr.setDate(1);
-
-        while (curr <= end) {
-          const monthIdx = curr.getMonth();
-          const year = curr.getFullYear();
-
-          const mEntries = periodEntries.filter((e: any) => {
-            const dateObj = parseEntryDate(e.date, e.v_createdAt || e.created_at);
-            return dateObj.getMonth() === monthIdx && dateObj.getFullYear() === year;
-          });
-
-          let mInQty = 0;
-          let mInVal = 0;
-          let mOutQty = 0;
-          let mOutVal = 0;
-
-          for (const e of mEntries) {
-            const res = applyPeriodEntry(e, simState);
-            mInQty += res.inQty;
-            mInVal += res.inVal;
-            mOutQty += res.outQty;
-            mOutVal += res.outVal;
-          }
-
-          summaryRows.push({
-            label: curr.toLocaleString('default', { month: 'short', year: 'numeric' }),
-            monthYear: { month: monthIdx, year },
-            inwardQty: mInQty,
-            inwardValue: mInVal,
-            outwardQty: mOutQty,
-            outwardValue: mOutVal,
-            closingQty: simState.activeQty,
-            closingValue: simState.costVal,
-          });
-          curr.setMonth(curr.getMonth() + 1);
-        }
-      }
-
-      setSummaryData(summaryRows);
-      setCalculatedCurrentStock(simState.activeQty);
-      setClosingValue(simState.costVal);
-
-      // Simulate individual transactions deterministically
-      const txState = {
-        activeQty: openingQty,
-        costVal: openingCostVal,
-        godownMap: { ...godownBalances },
-        totalStock: runningTotal,
-      };
-      const transactionsWithBalance = periodEntries.map((tx: any) => {
-        const res = applyPeriodEntry(tx, txState);
-        return {
-          ...tx,
-          adjustment_qty: res.actualAdj,
-          closing_balance: res.nextActiveQty,
-        };
-      });
-
-      setTransactions(transactionsWithBalance);
-    } catch (err) {
+      setRawItemEntries({ itemId: String(item.id), entries: enrichedInvEntries });
+      computeStockItemReport(itemWithUnit, enrichedInvEntries, from, to, selectedGodown);
+      } catch (err) {
       console.error('Error calculating stock item summary:', err);
     } finally {
       setLoading(false);

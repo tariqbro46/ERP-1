@@ -159,10 +159,11 @@ export const AlterMaster: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (selectedCategory && company) {
+    if (selectedCategory && company?.id) {
       fetchItems();
     }
-  }, [selectedCategory, company]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedCategory?.id, company?.id]);
 
   const syncSelectedCategoryFromCache = useCallback((colName: string) => {
     if (!selectedCategory || !company?.id || selectedCategory.collection !== colName) return;
@@ -445,8 +446,8 @@ export const AlterMaster: React.FC = () => {
 
   // Render original classic configuration
   const renderClassic = () => (
-    <div className="flex flex-col min-h-full bg-background text-foreground transition-colors">
-      <div className="sticky top-0 z-[40] bg-background border-b border-border shadow-sm p-6 space-y-4">
+    <div className="flex flex-col h-full overflow-hidden bg-background text-foreground transition-colors">
+      <div className="flex-none z-[40] bg-background border-b border-border shadow-sm p-6 space-y-4">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-4">
             {selectedCategory && (
@@ -533,7 +534,7 @@ export const AlterMaster: React.FC = () => {
         )}
       </div>
 
-      <div className="flex-1 p-6">
+      <div className="flex-1 min-h-0 overflow-y-auto p-6">
         <AnimatePresence mode="wait">
           {!selectedCategory ? (
             <motion.div 
@@ -618,9 +619,9 @@ export const AlterMaster: React.FC = () => {
 
   // Render upgraded custom modern layout
   const renderModern = () => (
-    <div className="flex flex-col min-h-full bg-background text-foreground transition-colors">
+    <div className="flex flex-col h-full overflow-hidden bg-background text-foreground transition-colors">
       {/* Sticky Header Section */}
-      <div className="sticky top-0 z-30 bg-card/95 backdrop-blur-md border-b border-border shadow-sm px-5 lg:px-6 py-4 space-y-4">
+      <div className="flex-none z-30 bg-card/95 backdrop-blur-md border-b border-border shadow-sm px-5 lg:px-6 py-4 space-y-4">
         {selectedCategory ? (
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex items-center gap-4">
@@ -768,7 +769,7 @@ export const AlterMaster: React.FC = () => {
       </div>
 
       {/* Main Body Grid */}
-      <div className="flex-1 p-5 lg:p-6 pb-24">
+      <div className="flex-1 min-h-0 overflow-y-auto p-5 lg:p-6 pb-24">
         <AnimatePresence mode="wait">
           {!selectedCategory ? (
             <motion.div 
@@ -1070,7 +1071,7 @@ export const AlterMaster: React.FC = () => {
   };
 
   return (
-    <div className="min-h-full">
+    <div className="h-full overflow-hidden">
       {alterPageUiStyle === 'modern' ? (
         renderModern()
       ) : alterPageUiStyle === 'classic' ? (

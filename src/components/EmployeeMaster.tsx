@@ -6,6 +6,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useNotification } from '../contexts/NotificationContext';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useSettings } from '../contexts/SettingsContext';
+import { useSubscription } from '../hooks/useSubscription';
 import { useCacheSync } from '../hooks/useCacheSync';
 import { EnterpriseModal } from './ui/EnterpriseModal';
 import { SkeletonLoader } from './SkeletonLoader';
@@ -53,6 +54,7 @@ export function EmployeeMaster() {
   const { user, company } = useAuth();
   const { t } = useLanguage();
   const settings = useSettings();
+  const { checkLimit, isUnlimitedLimit } = useSubscription();
   const isWorkbenchMode =
     settings.payrollPageUiStyle === 'workbench' || settings.alterPageUiStyle === 'workbench';
 
@@ -227,7 +229,7 @@ export function EmployeeMaster() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.name.trim() || !user?.companyId) return;
+    if (!formData.name.trim() || !user?.companyId || saving) return;
 
     const numericSalary =
       formData.salary === '' || formData.salary === null || formData.salary === undefined
@@ -242,6 +244,14 @@ export function EmployeeMaster() {
 
     setSaving(true);
     try {
+      if (!editingEmployee && !isUnlimitedLimit('employees')) {
+        const count = await erpService.getCollectionCount('employees', user.companyId);
+        if (!checkLimit('employees', count)) {
+          setSaving(false);
+          return;
+        }
+      }
+
       if (editingEmployee) {
         await erpService.updateEmployee(editingEmployee.id, payload, user.companyId);
       } else {
@@ -468,18 +478,18 @@ export function EmployeeMaster() {
           isModalOpen={isModalOpen || Boolean(pendingDeleteEmployee)}
         />
       ) : (
-        <div className="p-4 lg:p-6 bg-background min-h-screen transition-colors">
-          <div className="space-y-6">
-            <div className="flex flex-col md:flex-row justify-between items-start md:items-center border-b border-border pb-4 gap-4">
-              <h1 className="text-xl lg:text-2xl font-bold text-foreground uppercase tracking-tight">{t('employee.title')}</h1>
-              <button
-                onClick={openCreateModal}
-                className="px-4 py-2 rounded-lg bg-primary text-primary-foreground text-xs font-bold uppercase tracking-wider hover:bg-primary/90 transition-all flex items-center gap-2 cursor-pointer whitespace-nowrap shadow-xs"
-              >
-                <Plus className="w-3.5 h-3.5" /> {t('employee.add')}
-              </button>
-            </div>
+        <div className="h-full flex flex-col overflow-hidden bg-background transition-colors">
+          <div className="flex-none px-4 lg:px-6 pt-4 lg:pt-6 pb-4 bg-background border-b border-border flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+            <h1 className="text-xl lg:text-2xl font-bold text-foreground uppercase tracking-tight">{t('employee.title')}</h1>
+            <button
+              onClick={openCreateModal}
+              className="px-4 py-2 rounded-lg bg-primary text-primary-foreground text-xs font-bold uppercase tracking-wider hover:bg-primary/90 transition-all flex items-center gap-2 cursor-pointer whitespace-nowrap shadow-xs"
+            >
+              <Plus className="w-3.5 h-3.5" /> {t('employee.add')}
+            </button>
+          </div>
 
+          <div className="flex-1 min-h-0 overflow-y-auto p-4 lg:p-6">
             {loading && employees.length === 0 ? (
               <SkeletonLoader type="cards" pageKey="payroll" isFullPage={false} />
             ) : (
@@ -554,10 +564,14 @@ export function EmployeeMaster() {
       {/* Create / Edit Employee Modal */}
       <EnterpriseModal
         isOpen={isModalOpen}
-        onClose={closeFormModal}
+        onClose={() => {
+          if (!saving) closeFormModal();
+        }}
         title={editingEmployee ? t('employee.edit') : t('employee.add')}
         icon={<User className="w-4 h-4" />}
         size="xl"
+        closeOnBackdropClick={!saving}
+        closeOnEsc={!saving}
         footer={
           <div className="flex items-center justify-between gap-3 w-full">
             <div>
@@ -565,8 +579,9 @@ export function EmployeeMaster() {
                 <button
                   type="button"
                   data-modal-cancel="true"
+                  disabled={saving}
                   onClick={() => setPendingDeleteEmployee(editingEmployee)}
-                  className="px-3.5 py-2 rounded-lg border border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400 text-xs font-semibold hover:bg-rose-600 hover:text-white transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+                  className="px-3.5 py-2 rounded-lg border border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400 text-xs font-semibold hover:bg-rose-600 hover:text-white transition-colors inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   {t('common.delete')}
@@ -577,8 +592,11 @@ export function EmployeeMaster() {
               <button
                 type="button"
                 data-modal-cancel="true"
-                onClick={closeFormModal}
-                className="px-4 py-2 rounded-lg border border-border text-xs font-semibold text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+                disabled={saving}
+                onClick={() => {
+                  if (!saving) closeFormModal();
+                }}
+                className="px-4 py-2 rounded-lg border border-border text-xs font-semibold text-muted-foreground hover:text-foreground hover:bg-muted transition-colors disabled:opacity-50 cursor-pointer"
               >
                 {t('common.cancel')}
               </button>

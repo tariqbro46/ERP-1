@@ -41,7 +41,7 @@ export function SalespersonReport() {
   const [searchTerm, setSearchTerm] = useState('');
   const [stripeView, setStripeView] = useState(false);
 
-  const fetchStats = useCallback(async () => {
+  const fetchStats = useCallback(async (forceRefresh = false) => {
     if (!user?.companyId) {
       setLoading(false);
       return;
@@ -49,8 +49,8 @@ export function SalespersonReport() {
     setLoading(true);
     try {
       const [vouchers, users] = await Promise.all([
-        erpService.getVouchersByDateRange(user.companyId, startDate, endDate),
-        erpService.getCompanyUsers(user.companyId),
+        erpService.getVouchersByDateRange(user.companyId, startDate, endDate, forceRefresh),
+        erpService.getCompanyUsers(user.companyId, forceRefresh),
       ]);
 
       const salesVouchers = (vouchers || []).filter((v: any) => v.v_type === 'Sales');
@@ -81,7 +81,7 @@ export function SalespersonReport() {
   }, [endDate, startDate, t, user?.companyId]);
 
   useEffect(() => {
-    fetchStats();
+    fetchStats(false);
   }, [fetchStats]);
 
   const handleStartDateChange = (val: string) => {
@@ -250,7 +250,7 @@ export function SalespersonReport() {
         activeStaffCount={activeStaffCount}
         stripeView={stripeView}
         onToggleStripeView={() => setStripeView((p) => !p)}
-        onRefresh={fetchStats}
+        onRefresh={() => fetchStats(true)}
         onResetFilters={handleResetFilters}
         onPrint={handlePrint}
         onDownloadPDF={handleDownloadPDF}
@@ -261,8 +261,8 @@ export function SalespersonReport() {
   }
 
   return (
-    <div className="p-4 lg:p-6 space-y-6 font-mono transition-colors">
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-border pb-4">
+    <div className="h-full flex flex-col overflow-hidden p-4 lg:p-6 gap-4 lg:gap-6 font-mono transition-colors">
+      <div className="shrink-0 flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-border pb-4">
         <div className="flex items-center gap-4">
           {(settings.companyLogo || settings.systemLogo) && (
             <div className="w-12 h-12 bg-foreground/5 rounded-lg overflow-hidden flex items-center justify-center border border-border">
@@ -329,7 +329,7 @@ export function SalespersonReport() {
       </div>
 
       {/* Summary Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="shrink-0 grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-card border border-border p-3 lg:p-6 rounded-xl shadow-sm space-y-2 lg:space-y-4">
           <div className="flex items-center justify-between">
             <div className="p-1.5 bg-indigo-500/10 rounded-lg">
@@ -402,11 +402,11 @@ export function SalespersonReport() {
       </div>
 
       {/* Main Table */}
-      <div className="bg-card border border-border rounded-xl overflow-hidden shadow-sm">
-        <div className="overflow-x-auto">
+      <div className="flex-1 min-h-0 flex flex-col bg-card border border-border rounded-xl overflow-hidden shadow-sm">
+        <div className="flex-1 min-h-0 overflow-auto">
           <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-border bg-foreground/5">
+            <thead className="sticky top-0 z-20 bg-muted">
+              <tr className="border-b border-border">
                 <th className="px-6 py-4 text-[10px] text-muted-foreground uppercase tracking-widest font-bold align-middle">
                   {t('spWb.salesperson')}
                 </th>

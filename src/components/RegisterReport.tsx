@@ -59,12 +59,12 @@ export function RegisterReport({ type, title }: RegisterReportProps) {
     voucher: null,
   });
 
-  const fetchData = async () => {
+  const fetchData = async (forceRefresh = false) => {
     if (!user?.companyId) return;
     setLoading(true);
     try {
       const [vData, lData] = await Promise.all([
-        erpService.getVouchersByType(user.companyId, type, dateRange.from, dateRange.to),
+        erpService.getVouchersByType(user.companyId, type, dateRange.from, dateRange.to, forceRefresh),
         erpService.getLedgers(user.companyId),
       ]);
       setVouchers(vData || []);
@@ -77,7 +77,7 @@ export function RegisterReport({ type, title }: RegisterReportProps) {
   };
 
   useEffect(() => {
-    fetchData();
+    fetchData(false);
   }, [user?.companyId, type, dateRange.from, dateRange.to]);
 
   const handleFromDateChange = (val: string) => {
@@ -343,7 +343,7 @@ export function RegisterReport({ type, title }: RegisterReportProps) {
               date: v.v_date,
             });
           }}
-          onRefresh={fetchData}
+          onRefresh={() => fetchData(true)}
           onResetFilters={handleResetFilters}
           onPrint={handlePrint}
           onDownloadPDF={handleDownloadPDF}
@@ -370,7 +370,7 @@ export function RegisterReport({ type, title }: RegisterReportProps) {
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <button
-                  onClick={fetchData}
+                  onClick={() => fetchData(true)}
                   disabled={loading}
                   className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-foreground bg-card border border-border rounded-lg hover:bg-muted transition-colors cursor-pointer"
                 >
@@ -581,8 +581,8 @@ export function RegisterReport({ type, title }: RegisterReportProps) {
         particulars={contextMenu.particulars}
         amount={contextMenu.amount}
         date={contextMenu.date}
-        onRefresh={fetchData}
-        onDeleted={fetchData}
+        onRefresh={() => fetchData(true)}
+        onDeleted={() => fetchData(false)}
       />
     </>
   );

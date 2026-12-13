@@ -64,7 +64,9 @@ export function StockGroupSummary() {
     settings.reportsPageUiStyle !== 'grid';
 
   const [loading, setLoading] = useState(true);
-  const [groups, setGroups] = useState<any[]>([]);
+  const [rawStockGroups, setRawStockGroups] = useState<any[]>([]);
+  const [rawStockItems, setRawStockItems] = useState<any[]>([]);
+  const [rawEntriesByItem, setRawEntriesByItem] = useState<Record<string, any[]>>({});
   const [godowns, setGodowns] = useState<any[]>([]);
   const [selectedGodown, setSelectedGodown] = useState<string>('');
   const [searchTerm, setSearchTerm] = useState('');
@@ -169,61 +171,9 @@ export function StockGroupSummary() {
       });
       Object.values(entriesByItem).forEach((list) => list.sort(compareInventorySequence));
 
-      const matchedItemIds = new Set<string>();
-      const summary = (stockGroups || []).map((group: any) => {
-        const gNameLower = String(group.name || '').trim().toLowerCase();
-        const groupItems = stockItems.filter((item: any) => {
-          const match =
-            (item.group_id && String(item.group_id) === String(group.id)) ||
-            (!item.group_id && gNameLower && String(item.group || '').trim().toLowerCase() === gNameLower);
-          if (match) matchedItemIds.add(String(item.id));
-          return match;
-        });
-
-        let totalQty = 0;
-        let totalValue = 0;
-        groupItems.forEach((item: any) => {
-          const itemEntries = entriesByItem[String(item.id)] || [];
-          const qty =
-            itemEntries.length > 0 || selectedGodown
-              ? simulateItemStock(item, itemEntries, selectedGodown || null)
-              : Number(item.current_stock) || 0;
-          totalQty += qty;
-          totalValue += qty * (Number(item.avg_cost) || Number(item.opening_rate) || 0);
-        });
-
-        return {
-          ...group,
-          itemCount: groupItems.length,
-          totalQty,
-          totalValue,
-        };
-      });
-
-      const uncategorizedItems = stockItems.filter((item: any) => !matchedItemIds.has(String(item.id)));
-      if (uncategorizedItems.length > 0) {
-        let totalQty = 0;
-        let totalValue = 0;
-        uncategorizedItems.forEach((item: any) => {
-          const itemEntries = entriesByItem[String(item.id)] || [];
-          const qty =
-            itemEntries.length > 0 || selectedGodown
-              ? simulateItemStock(item, itemEntries, selectedGodown || null)
-              : Number(item.current_stock) || 0;
-          totalQty += qty;
-          totalValue += qty * (Number(item.avg_cost) || Number(item.opening_rate) || 0);
-        });
-
-        summary.push({
-          id: 'uncategorized',
-          name: t('invWb.uncategorized'),
-          itemCount: uncategorizedItems.length,
-          totalQty,
-          totalValue,
-        });
-      }
-
-      setGroups(summary);
+      setRawStockGroups(stockGroups || []);
+      setRawStockItems(stockItems || []);
+      setRawEntriesByItem(entriesByItem);
     } catch (err) {
       console.error('Error fetching stock group summary:', err);
     } finally {
@@ -234,7 +184,65 @@ export function StockGroupSummary() {
   useEffect(() => {
     fetchData(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.companyId, selectedGodown]);
+  }, [user?.companyId]);
+
+  const groups = useMemo(() => {
+    const matchedItemIds = new Set<string>();
+    const summary = (rawStockGroups || []).map((group: any) => {
+      const gNameLower = String(group.name || '').trim().toLowerCase();
+      const groupItems = rawStockItems.filter((item: any) => {
+        const match =
+          (item.group_id && String(item.group_id) === String(group.id)) ||
+          (!item.group_id && gNameLower && String(item.group || '').trim().toLowerCase() === gNameLower);
+        if (match) matchedItemIds.add(String(item.id));
+        return match;
+      });
+
+      let totalQty = 0;
+      let totalValue = 0;
+      groupItems.forEach((item: any) => {
+        const itemEntries = rawEntriesByItem[String(item.id)] || [];
+        const qty =
+          itemEntries.length > 0 || selectedGodown
+            ? simulateItemStock(item, itemEntries, selectedGodown || null)
+            : Number(item.current_stock) || 0;
+        totalQty += qty;
+        totalValue += qty * (Number(item.avg_cost) || Number(item.opening_rate) || 0);
+      });
+
+      return {
+        ...group,
+        itemCount: groupItems.length,
+        totalQty,
+        totalValue,
+      };
+    });
+
+    const uncategorizedItems = rawStockItems.filter((item: any) => !matchedItemIds.has(String(item.id)));
+    if (uncategorizedItems.length > 0) {
+      let totalQty = 0;
+      let totalValue = 0;
+      uncategorizedItems.forEach((item: any) => {
+        const itemEntries = rawEntriesByItem[String(item.id)] || [];
+        const qty =
+          itemEntries.length > 0 || selectedGodown
+            ? simulateItemStock(item, itemEntries, selectedGodown || null)
+            : Number(item.current_stock) || 0;
+        totalQty += qty;
+        totalValue += qty * (Number(item.avg_cost) || Number(item.opening_rate) || 0);
+      });
+
+      summary.push({
+        id: 'uncategorized',
+        name: t('invWb.uncategorized'),
+        itemCount: uncategorizedItems.length,
+        totalQty,
+        totalValue,
+      });
+    }
+
+    return summary;
+  }, [rawStockGroups, rawStockItems, rawEntriesByItem, selectedGodown, t]);
 
   const filteredGroups = useMemo(
     () =>

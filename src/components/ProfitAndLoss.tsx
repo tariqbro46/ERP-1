@@ -97,9 +97,9 @@ export function ProfitAndLoss() {
         setTradingData(cached.tradingData);
         setPlData(cached.plData);
         setLoading(false);
-      } else {
-        setLoading(true);
+        return;
       }
+      setLoading(true);
     } else {
       setLoading(true);
     }
@@ -271,6 +271,9 @@ export function ProfitAndLoss() {
         const purchaseG = gList.filter(g => g.name.toLowerCase().includes('purchase')).sort((a,b) => a.name.localeCompare(b.name));
         const salesG = gList.filter(g => g.name.toLowerCase().includes('sales')).sort((a,b) => a.name.localeCompare(b.name));
         const directExpG = gList.filter(g => g.name.toLowerCase().includes('direct expense')).sort((a,b) => a.name.localeCompare(b.name));
+        const directIncG = gList
+          .filter(g => g.name.toLowerCase().includes('direct income') || (g.nature === 'Income' && g.name.toLowerCase().includes('direct')))
+          .sort((a,b) => a.name.localeCompare(b.name));
         const indirectExpG = gList.filter(g => g.nature === 'Expense' && !g.name.toLowerCase().includes('direct') && !g.name.toLowerCase().includes('purchase')).sort((a,b) => a.name.localeCompare(b.name));
         const indirectIncG = gList.filter(g => g.nature === 'Income' && !g.name.toLowerCase().includes('direct') && !g.name.toLowerCase().includes('sales')).sort((a,b) => a.name.localeCompare(b.name));
 
@@ -279,7 +282,8 @@ export function ProfitAndLoss() {
           closingStock: closingStockValue,
           purchaseGroups: purchaseG,
           salesGroups: salesG,
-          directExpenseGroups: directExpG
+          directExpenseGroups: directExpG,
+          directIncomeGroups: directIncG
         };
 
         const plPayload = {
@@ -314,16 +318,17 @@ export function ProfitAndLoss() {
     setExpandedGroups(newSet);
   };
 
-  const totalPurchases = tradingData.purchaseGroups.reduce((s: number, g: any) => s + g.balance, 0);
-  const totalSales = Math.abs(tradingData.salesGroups.reduce((s: number, g: any) => s + g.balance, 0));
-  const totalDirectExp = tradingData.directExpenseGroups.reduce((s: number, g: any) => s + g.balance, 0);
-  const totalIndirectExp = plData.indirectExpenseGroups.reduce((s: number, g: any) => s + g.balance, 0);
-  const totalIndirectInc = Math.abs(plData.indirectIncomeGroups.reduce((s: number, g: any) => s + g.balance, 0));
+  const totalPurchases = tradingData.purchaseGroups.reduce((s: number, g: any) => s + (Number(g.balance) || 0), 0);
+  const totalSales = -tradingData.salesGroups.reduce((s: number, g: any) => s + (Number(g.balance) || 0), 0);
+  const totalDirectExp = tradingData.directExpenseGroups.reduce((s: number, g: any) => s + (Number(g.balance) || 0), 0);
+  const totalDirectInc = -(tradingData.directIncomeGroups || []).reduce((s: number, g: any) => s + (Number(g.balance) || 0), 0);
+  const totalIndirectExp = plData.indirectExpenseGroups.reduce((s: number, g: any) => s + (Number(g.balance) || 0), 0);
+  const totalIndirectInc = -plData.indirectIncomeGroups.reduce((s: number, g: any) => s + (Number(g.balance) || 0), 0);
   
   // Left side sum (Debit): Opening + Purchases + Direct Exp + Indirect Exp
-  // Right side sum (Credit): Sales + Closing Stock + Indirect Income
+  // Right side sum (Credit): Sales + Direct Income + Closing Stock + Indirect Income
   const debitTotal = tradingData.openingStock + totalPurchases + totalDirectExp + totalIndirectExp;
-  const creditTotal = totalSales + tradingData.closingStock + totalIndirectInc;
+  const creditTotal = totalSales + totalDirectInc + tradingData.closingStock + totalIndirectInc;
   
   const netProfit = creditTotal - debitTotal;
 
@@ -438,19 +443,19 @@ export function ProfitAndLoss() {
                   ${(tradingData.purchaseGroups || []).map((g: any) => `
                     <tr>
                       <td>${escapeHtml(g.name)}</td>
-                      <td style="text-align: right;">${formatNumber(Math.abs(g.balance || 0))}</td>
+                      <td style="text-align: right;">${formatNumber(Number(g.balance) || 0)}</td>
                     </tr>
                   `).join('')}
                   ${(tradingData.directExpenseGroups || []).map((g: any) => `
                     <tr>
                       <td>${escapeHtml(g.name)}</td>
-                      <td style="text-align: right;">${formatNumber(Math.abs(g.balance || 0))}</td>
+                      <td style="text-align: right;">${formatNumber(Number(g.balance) || 0)}</td>
                     </tr>
                   `).join('')}
                   ${(plData.indirectExpenseGroups || []).map((g: any) => `
                     <tr>
                       <td>${escapeHtml(g.name)}</td>
-                      <td style="text-align: right;">${formatNumber(Math.abs(g.balance || 0))}</td>
+                      <td style="text-align: right;">${formatNumber(Number(g.balance) || 0)}</td>
                     </tr>
                   `).join('')}
                   ${netProfit > 0 ? `
@@ -481,13 +486,19 @@ export function ProfitAndLoss() {
                   ${(tradingData.salesGroups || []).map((g: any) => `
                     <tr>
                       <td>${escapeHtml(g.name)}</td>
-                      <td style="text-align: right;">${formatNumber(Math.abs(g.balance || 0))}</td>
+                      <td style="text-align: right;">${formatNumber(-(Number(g.balance) || 0))}</td>
+                    </tr>
+                  `).join('')}
+                  ${(tradingData.directIncomeGroups || []).map((g: any) => `
+                    <tr>
+                      <td>${escapeHtml(g.name)}</td>
+                      <td style="text-align: right;">${formatNumber(-(Number(g.balance) || 0))}</td>
                     </tr>
                   `).join('')}
                   ${(plData.indirectIncomeGroups || []).map((g: any) => `
                     <tr>
                       <td>${escapeHtml(g.name)}</td>
-                      <td style="text-align: right;">${formatNumber(Math.abs(g.balance || 0))}</td>
+                      <td style="text-align: right;">${formatNumber(-(Number(g.balance) || 0))}</td>
                     </tr>
                   `).join('')}
                   <tr>
@@ -551,13 +562,19 @@ export function ProfitAndLoss() {
         side: 'Credit (Incomes)',
         category: 'Sales Accounts',
         particulars: g.name,
-        amount: Number(Math.abs(g.balance || 0).toFixed(2))
+        amount: Number((-(Number(g.balance) || 0)).toFixed(2))
+      })),
+      ...(tradingData.directIncomeGroups || []).map((g: any) => ({
+        side: 'Credit (Incomes)',
+        category: 'Direct Incomes',
+        particulars: g.name,
+        amount: Number((-(Number(g.balance) || 0)).toFixed(2))
       })),
       ...plData.indirectIncomeGroups.map((g: any) => ({
         side: 'Credit (Incomes)',
         category: 'Indirect Incomes',
         particulars: g.name,
-        amount: Number(Math.abs(g.balance || 0).toFixed(2))
+        amount: Number((-(Number(g.balance) || 0)).toFixed(2))
       })),
       { side: 'Credit (Incomes)', category: 'Trading', particulars: 'Closing Stock', amount: Number((tradingData.closingStock || 0).toFixed(2)) }
     ];
@@ -656,6 +673,7 @@ export function ProfitAndLoss() {
         `Direct Expenses: ${formatNumber(totalDirectExp)}`,
         `Indirect Expenses: ${formatNumber(totalIndirectExp)}`,
         `Total Sales: ${formatNumber(totalSales)}`,
+        `Direct Incomes: ${formatNumber(totalDirectInc)}`,
         `Indirect Incomes: ${formatNumber(totalIndirectInc)}`,
         `Closing Stock: ${formatNumber(tradingData.closingStock || 0)}`,
         `${netProfit >= 0 ? 'Nett Profit' : 'Nett Loss'}: ${formatNumber(Math.abs(netProfit))}`
@@ -912,7 +930,19 @@ export function ProfitAndLoss() {
                         className="px-4 py-3 flex justify-between items-center transition-colors border-l-4 border-transparent cursor-pointer hover:bg-muted/70 hover:border-primary"
                       >
                         <span className="text-sm font-medium text-foreground">{g.name}</span>
-                        <span className="text-sm font-bold text-foreground tabular-nums">{formatNumber(Math.abs(g.balance))}</span>
+                        <span className="text-sm font-bold text-foreground tabular-nums">{formatNumber(-(Number(g.balance) || 0))}</span>
+                      </div>
+                    ))}
+
+                    {/* Direct Incomes */}
+                    {(activeTradingData.directIncomeGroups || []).map((g: any) => (
+                      <div 
+                        key={g.name} 
+                        onClick={() => navigate(`/reports/group-summary?groupId=${g.groupId}&groupName=${encodeURIComponent(g.name)}&from=${startDate}&to=${endDate}`)}
+                        className="px-4 py-3 flex justify-between items-center transition-colors border-l-4 border-transparent cursor-pointer hover:bg-muted/70 hover:border-primary"
+                      >
+                        <span className="text-sm font-medium text-foreground">{g.name}</span>
+                        <span className="text-sm font-bold text-foreground tabular-nums">{formatNumber(-(Number(g.balance) || 0))}</span>
                       </div>
                     ))}
 
@@ -924,7 +954,7 @@ export function ProfitAndLoss() {
                         className="px-4 py-3 flex justify-between items-center transition-colors border-l-4 border-transparent cursor-pointer hover:bg-muted/70 hover:border-primary"
                       >
                         <span className="text-sm font-medium text-foreground">{g.name}</span>
-                        <span className="text-sm font-bold text-foreground tabular-nums">{formatNumber(Math.abs(g.balance))}</span>
+                        <span className="text-sm font-bold text-foreground tabular-nums">{formatNumber(-(Number(g.balance) || 0))}</span>
                       </div>
                     ))}
 

@@ -55,7 +55,7 @@ export function ItemCreation() {
   const { user } = useAuth();
   const { t } = useLanguage();
   const { showNotification } = useNotification();
-  const { checkLimit } = useSubscription();
+  const { checkLimit, isUnlimitedLimit } = useSubscription();
   const {
     notifications,
     features = [],
@@ -98,6 +98,8 @@ export function ItemCreation() {
 
   const formRef = useRef<HTMLFormElement>(null);
   const deleteConfirmBtnRef = useRef<HTMLButtonElement>(null);
+  const initialOpeningQtyRef = useRef<number>(0);
+  const initialCurrentStockRef = useRef<number>(0);
 
   useEffect(() => {
     async function init() {
@@ -171,6 +173,11 @@ export function ItemCreation() {
             if (byUnitName) matchedUnitId = byUnitName.id;
           }
 
+          initialOpeningQtyRef.current = Number(iData.opening_qty) || 0;
+          initialCurrentStockRef.current =
+            iData.current_stock !== undefined && iData.current_stock !== null
+              ? Number(iData.current_stock)
+              : Number(iData.opening_qty) || 0;
           setHasTransactions(hasTx);
           setFormData({
             ...getEmptyItemForm(),
@@ -420,7 +427,7 @@ export function ItemCreation() {
 
     setLoading(true);
     try {
-      if (!isEdit) {
+      if (!isEdit && !isUnlimitedLimit('items')) {
         const count = await erpService.getCollectionCount('items', user.companyId);
         if (!checkLimit('items', count)) {
           setLoading(false);
@@ -465,6 +472,13 @@ export function ItemCreation() {
       }
 
       if (isEdit) {
+        const newOpeningQty = Number(cleanData.opening_qty) || 0;
+        const openingDelta = newOpeningQty - initialOpeningQtyRef.current;
+        if (openingDelta !== 0) {
+          cleanData.current_stock = initialCurrentStockRef.current + openingDelta;
+          initialOpeningQtyRef.current = newOpeningQty;
+          initialCurrentStockRef.current = cleanData.current_stock;
+        }
         await erpService.updateItem(id!, cleanData);
         showNotification(notifications.itemCreated.replace('added', 'updated'));
         navigate(-1);

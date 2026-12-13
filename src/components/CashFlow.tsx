@@ -68,40 +68,79 @@ export function CashFlow() {
   const effectiveFrom = dateRange.from <= dateRange.to ? dateRange.from : dateRange.to;
   const effectiveTo = dateRange.from <= dateRange.to ? dateRange.to : dateRange.from;
 
-  const fetchCashFlow = useCallback(async () => {
+  const fetchCashFlow = useCallback(async (forceRefresh = false) => {
     if (!user?.companyId) return;
     setLoading(true);
     try {
       const [ledgers, vEntries] = await Promise.all([
-        erpService.getLedgers(user.companyId),
-        erpService.getVoucherEntriesByDate(user.companyId, effectiveTo),
+        erpService.getLedgers(user.companyId, forceRefresh),
+        erpService.getVoucherEntriesByDate(user.companyId, effectiveTo, forceRefresh),
       ]);
 
       const isCashOrBankLedger = (l: any): boolean => {
-        const gName = (l.group_name || '').toLowerCase().trim();
-        if (gName.includes('bank od') || gName.includes('overdraft') || gName.includes('loan')) {
+        const nat = String(l.nature || l.ledger_groups?.nature || '').trim();
+        const gName = String(l.group_name || l.ledger_groups?.name || '').toLowerCase().trim();
+        const lName = String(l.name || '').toLowerCase().trim();
+        if (nat && nat !== 'Asset') {
           return false;
         }
-        if (gName.includes('cash') || gName.includes('bank')) {
+        if (
+          gName.includes('expense') ||
+          gName.includes('income') ||
+          gName.includes('liability') ||
+          gName.includes('bank od') ||
+          gName.includes('bank occ') ||
+          gName.includes('overdraft') ||
+          gName.includes('loan')
+        ) {
+          return false;
+        }
+        if (
+          lName.includes('charge') ||
+          lName.includes('fee') ||
+          lName.includes('interest') ||
+          lName.includes('commission') ||
+          lName.includes('discount')
+        ) {
+          return false;
+        }
+        if (
+          gName.includes('cash-in-hand') ||
+          gName.includes('cash in hand') ||
+          gName === 'cash' ||
+          gName === 'bank' ||
+          gName.includes('bank account')
+        ) {
           return true;
         }
-        const lName = (l.name || '').toLowerCase();
-        return l.nature === 'Asset' && (lName.includes('cash') || lName.includes('bank'));
+        if (gName.includes('cash') || gName.includes('bank')) {
+          return nat === 'Asset' || !nat;
+        }
+        return nat === 'Asset' && (lName.includes('cash') || lName.includes('bank'));
       };
 
       const classifyActivity = (ledger: any): 'operating' | 'investing' | 'financing' => {
-        const gName = (ledger?.group_name || '').toLowerCase().trim();
-        if (gName.includes('fixed asset') || gName.includes('investment')) {
+        const nat = String(ledger?.nature || ledger?.ledger_groups?.nature || '').trim();
+        const gName = String(ledger?.group_name || ledger?.ledger_groups?.name || '').toLowerCase().trim();
+        if (nat === 'Expense' || nat === 'Income' || gName.includes('expense') || gName.includes('income')) {
+          return 'operating';
+        }
+        if ((nat === 'Asset' || !nat) && (gName.includes('fixed asset') || gName.includes('investment'))) {
           return 'investing';
         }
         if (
-          gName.includes('capital') ||
-          gName.includes('reserve') ||
-          gName.includes('loans (liability)') ||
-          gName.includes('secured loan') ||
-          gName.includes('unsecured loan') ||
-          gName.includes('bank od') ||
-          gName.includes('overdraft')
+          (nat === 'Liability' || !nat) &&
+          !gName.includes('loans & advances') &&
+          (
+            gName.includes('capital') ||
+            gName.includes('reserve') ||
+            gName.includes('loans (liability)') ||
+            gName.includes('secured loan') ||
+            gName.includes('unsecured loan') ||
+            gName.includes('bank od') ||
+            gName.includes('bank occ') ||
+            gName.includes('overdraft')
+          )
         ) {
           return 'financing';
         }
@@ -409,7 +448,7 @@ export function CashFlow() {
         netCashFlow={netCashFlow}
         stripeView={stripeView}
         onToggleStripeView={toggleStripeView}
-        onRefresh={fetchCashFlow}
+        onRefresh={() => fetchCashFlow(true)}
         onPrint={handlePrint}
         onDownloadPDF={handleDownloadPDF}
         onDownloadExcel={handleDownloadExcel}
@@ -457,7 +496,7 @@ export function CashFlow() {
               />
             </div>
             <button
-              onClick={fetchCashFlow}
+              onClick={() => fetchCashFlow(true)}
               className="flex items-center gap-2 px-3 py-2 text-xs font-semibold text-foreground bg-card border border-border rounded-lg hover:bg-muted transition-colors"
               title={t('wb.refresh')}
             >

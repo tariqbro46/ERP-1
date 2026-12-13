@@ -11,6 +11,37 @@ import { format } from 'date-fns';
 import { cn } from '../lib/utils';
 import { EnterpriseModal } from './ui/EnterpriseModal';
 
+const toSafeDate = (val: any): Date | null => {
+  if (!val) return null;
+  if (val instanceof Date) {
+    return Number.isNaN(val.getTime()) ? null : val;
+  }
+  if (typeof val?.toDate === 'function') {
+    try {
+      const d = val.toDate();
+      return d instanceof Date && !Number.isNaN(d.getTime()) ? d : null;
+    } catch {
+      return null;
+    }
+  }
+  if (typeof val === 'object' && typeof val.seconds === 'number') {
+    const d = new Date(val.seconds * 1000);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  const d = new Date(val);
+  return Number.isNaN(d.getTime()) ? null : d;
+};
+
+const safeFormatNotificationDate = (primary: any, fallback: any, pattern: string): string => {
+  const d = toSafeDate(primary) || toSafeDate(fallback);
+  if (!d) return '';
+  try {
+    return format(d, pattern);
+  } catch {
+    return '';
+  }
+};
+
 export default function NotificationCenter({ position = 'top' }: { position?: 'top' | 'bottom' }) {
   const { user } = useAuth();
   const { t } = useLanguage();
@@ -290,7 +321,7 @@ export default function NotificationCenter({ position = 'top' }: { position?: 't
                               <div className="flex items-center justify-between gap-2">
                                 <div className="flex items-center gap-1.5 text-[10px] font-mono text-muted-foreground tabular-nums">
                                   <Clock className="w-3 h-3" />
-                                  {n.sentAt ? format(n.sentAt, 'dd MMM, HH:mm') : format(n.createdAt, 'dd MMM, HH:mm')}
+                                  {safeFormatNotificationDate(n.sentAt, n.createdAt, 'dd MMM, HH:mm') || '—'}
                                 </div>
                                 <div className="flex items-center gap-3">
                                   <button
@@ -370,9 +401,7 @@ export default function NotificationCenter({ position = 'top' }: { position?: 't
         title={selectedNotification?.title || t('notifWb.detailTitle')}
         subtitle={
           selectedNotification
-            ? selectedNotification.sentAt
-              ? format(selectedNotification.sentAt, 'PPPP p')
-              : format(selectedNotification.createdAt, 'PPPP p')
+            ? safeFormatNotificationDate(selectedNotification.sentAt, selectedNotification.createdAt, 'PPPP p') || undefined
             : undefined
         }
         icon={selectedNotification ? getIcon(selectedNotification.type) : <Bell className="w-5 h-5" />}

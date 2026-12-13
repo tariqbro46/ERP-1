@@ -412,7 +412,7 @@ export function ItemMaster() {
       <div className="flex-none h-4 lg:h-6 bg-background z-20" />
 
       {/* Scrollable Content Section */}
-      <div className="flex-1 overflow-y-auto no-scrollbar">
+      <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar">
         <div className="px-4 lg:px-6 pb-4 lg:pb-6">
           {lowStockOnly && (
             <div className="mb-4 p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 flex items-center justify-between gap-3 text-xs text-rose-700 dark:text-rose-300 animate-fadeIn">
@@ -493,7 +493,7 @@ export function ItemMaster() {
               </div>
 
               {/* Desktop View: Table */}
-              <div className="hidden md:block overflow-x-auto">
+              <div className="hidden md:block overflow-auto max-h-[calc(100vh-12rem)]">
                 <table className="w-full text-left border-separate border-spacing-0 min-w-[800px] table-fixed">
                   <thead className="sticky top-0 z-30">
                     <tr className="shadow-xs">
@@ -573,7 +573,58 @@ export function ItemMaster() {
               </div>
             </>
           ) : (
-            <div className="hidden md:block overflow-x-auto">
+            <>
+              {/* Mobile View: Price List Cards */}
+              <div className="block md:hidden divide-y divide-border/50">
+                {filteredItems.map(item => (
+                  <div
+                    key={item.id}
+                    onClick={() => navigate(`/inventory/items/edit/${item.id}`)}
+                    className="p-4 space-y-3 hover:bg-muted/30 transition-colors cursor-pointer"
+                  >
+                    <div className="flex justify-between items-start gap-2">
+                      <div className="min-w-0">
+                        <p className="text-xs text-foreground font-bold uppercase tracking-wide truncate">{item.name}</p>
+                        <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                          <span className="text-[9px] text-muted-foreground uppercase tracking-wider px-1.5 py-0.5 rounded bg-muted border border-border inline-block">
+                            {item.category}
+                          </span>
+                          <span className="text-[10px] text-muted-foreground tabular-nums">
+                            SKU: {item.barcode || '---'}
+                          </span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          navigate(`/inventory/items/edit/${item.id}`);
+                        }}
+                        className="text-primary text-[10px] uppercase font-bold hover:underline shrink-0 cursor-pointer"
+                      >
+                        {t('common.update')}
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2 pt-2 border-t border-border/50 tabular-nums">
+                      <div>
+                        <p className="text-[9px] text-muted-foreground uppercase tracking-wider">{t('item.standardPrice')}</p>
+                        <p className="text-xs font-semibold text-foreground mt-0.5">৳ {formatNumber(item.standard_price)}</p>
+                      </div>
+                      <div>
+                        <p className="text-[9px] text-muted-foreground uppercase tracking-wider">{t('item.wholesalePrice')}</p>
+                        <p className="text-xs font-semibold text-blue-500 mt-0.5">৳ {formatNumber((item.standard_price || 0) * 0.9)}</p>
+                      </div>
+                      <div className="text-right">
+                        <p className="text-[9px] text-muted-foreground uppercase tracking-wider">{t('item.retailPrice')}</p>
+                        <p className="text-xs font-semibold text-emerald-500 mt-0.5">৳ {formatNumber((item.standard_price || 0) * 1.1)}</p>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Desktop View: Price List Table */}
+              <div className="hidden md:block overflow-auto max-h-[calc(100vh-12rem)]">
               <table className="w-full text-left border-separate border-spacing-0 min-w-[800px]">
                 <thead className="sticky top-0 z-30">
                   <tr className="shadow-xs">
@@ -619,6 +670,7 @@ export function ItemMaster() {
                 </tbody>
               </table>
             </div>
+            </>
           )}
         </div>
       </div>

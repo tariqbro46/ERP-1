@@ -448,7 +448,8 @@ export function PayrollManagement() {
         showNotification(t('payWb.msg.attendanceSaved'));
       }
 
-      await loadInitialData(true);
+      syncPayrollFromCache('attendance');
+      syncPayrollFromCache('salary_sheets');
     } catch (err) {
       console.error('Error saving attendance register:', err);
       showNotification(t('payWb.msg.loadError'), 'error');
@@ -468,7 +469,7 @@ export function PayrollManagement() {
       } else {
         showNotification(t('payWb.msg.noDuplicates'), 'info');
       }
-      await loadInitialData(true);
+      syncPayrollFromCache('salary_sheets');
     } catch (err) {
       console.error('Error cleaning duplicates:', err);
       showNotification(t('payWb.msg.loadError'), 'error');
@@ -588,7 +589,7 @@ export function PayrollManagement() {
         amount: '',
         notes: ''
       });
-      await loadInitialData(true);
+      syncPayrollFromCache('employees');
     } catch (err) {
       showNotification('Failed to save salary increment', 'error');
     } finally {
@@ -608,7 +609,7 @@ export function PayrollManagement() {
       });
       showNotification('Employee service details updated successfully');
       setIsServiceHistoryModalOpen(false);
-      await loadInitialData(true);
+      syncPayrollFromCache('employees');
     } catch (err) {
       showNotification('Failed to update service details', 'error');
     } finally {
@@ -793,7 +794,7 @@ export function PayrollManagement() {
       }
 
       showNotification(`${t('payWb.msg.processed')} (${targetEmployees.length})`);
-      await loadInitialData(true);
+      syncPayrollFromCache('salary_sheets');
     } catch (err) {
       console.error('Error processing monthly payroll:', err);
       showNotification(t('payWb.msg.loadError'), 'error');
@@ -845,7 +846,8 @@ export function PayrollManagement() {
       );
 
       showNotification(`${t('payWb.msg.journalPosted')} #${(result as any)?.v_no || result?.serial_no || 'JV'}`);
-      await loadInitialData(true);
+      syncPayrollFromCache('salary_sheets');
+      syncPayrollFromCache('ledgers');
     } catch (err) {
       console.error('Error posting journal voucher:', err);
       showNotification(t('payWb.msg.journalError'), 'error');
@@ -916,7 +918,10 @@ export function PayrollManagement() {
 
       showNotification(`${t('payWb.msg.disbursed')} ${selectedLedger?.name || ''} (${formatCurrency(totalAmount, baseCurrencySymbol)})`);
       setIsDisbursementModalOpen(false);
-      await loadInitialData(true);
+      syncPayrollFromCache('salary_sheets');
+      syncPayrollFromCache('advances');
+      syncPayrollFromCache('loans');
+      syncPayrollFromCache('ledgers');
     } catch (err) {
       console.error('Error disbursing payroll:', err);
       showNotification(t('payWb.msg.disburseError'), 'error');
@@ -963,7 +968,7 @@ export function PayrollManagement() {
         expenseLedgerId: '',
         description: ''
       });
-      await loadInitialData(true);
+      syncPayrollFromCache('pay_heads');
     } catch (err) {
       showNotification('Failed to save pay component', 'error');
     } finally {
@@ -981,7 +986,7 @@ export function PayrollManagement() {
         try {
           await erpService.deletePayHead(id, user?.companyId);
           showNotification(t('payWb.msg.payHeadDeleted'));
-          await loadInitialData(true);
+          syncPayrollFromCache('pay_heads');
         } finally {
           setLoading(false);
         }
@@ -1003,7 +1008,7 @@ export function PayrollManagement() {
       showNotification('Employee Group created');
       setIsGroupModalOpen(false);
       setGroupForm({ name: '', description: '' });
-      await loadInitialData(true);
+      syncPayrollFromCache('employee_groups');
     } catch (err: any) {
       showNotification(err.message || 'Failed to create group', 'error');
     } finally {
@@ -1037,21 +1042,18 @@ export function PayrollManagement() {
   const handleSaveStructure = async () => {
     if (!user?.companyId || !structureTargetId) return;
 
-    setLoading(true);
-    try {
-      const oldEntries = salaryStructures.filter(s => 
-        structureTargetType === 'Group' 
-          ? s.targetType === 'Group' && s.groupId === structureTargetId 
-          : (s.targetType === 'Employee' && s.employeeId === structureTargetId) || (s.employeeId === structureTargetId)
-      );
+    const oldEntries = salaryStructures.filter(s =>
+      structureTargetType === 'Group'
+        ? s.targetType === 'Group' && s.groupId === structureTargetId
+        : (s.targetType === 'Employee' && s.employeeId === structureTargetId) || (s.employeeId === structureTargetId)
+    );
+    const oldIds = oldEntries.map(old => old.id).filter(Boolean);
 
-      for (const old of oldEntries) {
-        await erpService.deleteSalaryStructure(old.id, user.companyId);
-      }
-
-      for (const entry of structureEntries) {
+    const newPayloads = structureEntries
+      .filter(entry => entry.payHeadId)
+      .map(entry => {
         const ph = payHeads.find(p => p.id === entry.payHeadId);
-        await erpService.createSalaryStructure(user.companyId, {
+        return {
           targetType: structureTargetType,
           groupId: structureTargetType === 'Group' ? structureTargetId : null,
           employeeId: structureTargetType === 'Employee' ? structureTargetId : null,
@@ -1060,14 +1062,22 @@ export function PayrollManagement() {
           amount: Number(entry.amount) || 0,
           percentage: Number(entry.percentage) || 0,
           effectiveFrom: format(new Date(), 'yyyy-MM-dd')
-        });
-      }
+        };
+      });
 
-      showNotification('Salary structure saved successfully');
+    if (oldIds.length === 0 && newPayloads.length === 0) {
+      showNotification(t('payWb.msg.structureEmpty'), 'warning');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      await erpService.replaceSalaryStructures(user.companyId, oldIds, newPayloads);
+      syncPayrollFromCache('salary_structures');
+      showNotification(t('payWb.msg.structureSaved'));
       setIsStructureModalOpen(false);
-      await loadInitialData(true);
-    } catch (err) {
-      showNotification('Failed to save salary structure', 'error');
+    } catch (err: any) {
+      showNotification(err?.message || t('payWb.msg.structureSaveError'), 'error');
     } finally {
       setLoading(false);
     }
@@ -1092,7 +1102,7 @@ export function PayrollManagement() {
       showNotification('Staff Advance recorded');
       setIsAdvanceModalOpen(false);
       setAdvanceForm({ employeeId: '', amount: '', date: format(new Date(), 'yyyy-MM-dd'), reason: '' });
-      await loadInitialData(true);
+      syncPayrollFromCache('advances');
     } catch (err) {
       showNotification('Failed to record advance', 'error');
     } finally {
@@ -1131,7 +1141,7 @@ export function PayrollManagement() {
       showNotification('Employee Loan recorded');
       setIsLoanModalOpen(false);
       setLoanForm({ employeeId: '', amount: '', date: format(new Date(), 'yyyy-MM-dd'), interestRate: '0', emiDuration: '12', monthlyEMI: '' });
-      await loadInitialData(true);
+      syncPayrollFromCache('loans');
     } catch (err) {
       showNotification('Failed to record loan', 'error');
     } finally {
@@ -1142,49 +1152,116 @@ export function PayrollManagement() {
   // --- GENERATE FESTIVAL BONUSES ---
   const handleGenerateBonuses = async () => {
     if (!user?.companyId) return;
+    const targetDate = bonusDate ? new Date(bonusDate) : null;
+    if (!targetDate || Number.isNaN(targetDate.getTime())) {
+      showNotification(t('payWb.msg.bonusInvalidDate'), 'error');
+      return;
+    }
+
+    const targetMonth = format(targetDate, 'yyyy-MM');
+    const existingBonusEmpIds = new Set(
+      salarySheets
+        .filter(
+          s =>
+            s.type === 'Bonus' &&
+            s.month === targetMonth &&
+            String(s.bonusType || '') === String(bonusType || '') &&
+            s.employeeId
+        )
+        .map(s => String(s.employeeId))
+    );
+
+    let skippedDuplicates = 0;
+    let skippedMissingJoining = 0;
+
     setLoading(true);
     try {
-      const batch = employees.map(emp => {
-        const salary = parseFloat(emp.salary || emp.basicSalary || '0');
-        const joiningDate = emp.joining_date ? new Date(emp.joining_date) : new Date();
-        const targetDate = new Date(bonusDate);
-        const daysServed = Math.max(0, differenceInDays(targetDate, joiningDate));
+      const batch: any[] = [];
+      for (const emp of employees) {
+        const empId = String(emp.id || '');
+        if (!empId) continue;
+        if (existingBonusEmpIds.has(empId)) {
+          skippedDuplicates++;
+          continue;
+        }
+
+        const salary = Number(emp.salary ?? emp.basicSalary ?? 0);
+        if (!Number.isFinite(salary) || salary <= 0) continue;
 
         let baseBonus = salary;
-        if (bonusBasis === 'Half') baseBonus = salary / 2;
-        if (bonusBasis === 'Pro-rata') {
+        if (bonusBasis === 'Half') {
+          baseBonus = salary / 2;
+        } else if (bonusBasis === 'Pro-rata') {
+          if (!emp.joining_date) {
+            skippedMissingJoining++;
+            continue;
+          }
+          const joiningDate = new Date(emp.joining_date);
+          if (Number.isNaN(joiningDate.getTime())) {
+            skippedMissingJoining++;
+            continue;
+          }
+          const daysServed = Math.max(0, differenceInDays(targetDate, joiningDate));
           baseBonus = daysServed >= 365 ? salary : (salary * (daysServed / 365));
         }
 
-        if (baseBonus <= 0) return null;
+        if (!Number.isFinite(baseBonus) || baseBonus <= 0) continue;
 
-        return {
+        existingBonusEmpIds.add(empId);
+        const roundedBonus = parseFloat(baseBonus.toFixed(2));
+        batch.push({
           companyId: user.companyId,
           employeeId: emp.id,
           employeeName: emp.name,
-          month: format(new Date(bonusDate), 'yyyy-MM'),
+          month: targetMonth,
           basicSalary: salary,
-          allowances: parseFloat(baseBonus.toFixed(2)),
+          allowances: roundedBonus,
           deductions: 0,
           advanceDeduction: 0,
           loanDeduction: 0,
-          netSalary: parseFloat(baseBonus.toFixed(2)),
+          netSalary: roundedBonus,
           paymentStatus: 'Pending',
           type: 'Bonus',
           bonusType: bonusType,
           paymentDate: bonusDate
-        };
-      }).filter(Boolean);
+        });
+      }
 
-      for (const b of batch as any[]) {
+      if (batch.length === 0) {
+        if (skippedDuplicates > 0 && skippedMissingJoining === 0) {
+          showNotification(t('payWb.msg.bonusDuplicateAll'), 'info');
+        } else {
+          showNotification(
+            t('payWb.msg.bonusNoEligible', {
+              duplicates: skippedDuplicates,
+              missingJoining: skippedMissingJoining
+            }),
+            'warning'
+          );
+        }
+        return;
+      }
+
+      for (const b of batch) {
         await erpService.createSalarySheet(user.companyId, b);
       }
 
-      showNotification(`${batch.length} Festival bonuses generated successfully`);
+      syncPayrollFromCache('salary_sheets');
+      if (skippedDuplicates > 0 || skippedMissingJoining > 0) {
+        showNotification(
+          t('payWb.msg.bonusGeneratedWithSkips', {
+            count: batch.length,
+            duplicates: skippedDuplicates,
+            missingJoining: skippedMissingJoining
+          }),
+          'success'
+        );
+      } else {
+        showNotification(t('payWb.msg.bonusGenerated', { count: batch.length }));
+      }
       setActiveTab('processing');
-      await loadInitialData(true);
-    } catch (err) {
-      showNotification('Failed to generate festival bonuses', 'error');
+    } catch (err: any) {
+      showNotification(err?.message || t('payWb.msg.bonusGenerateError'), 'error');
     } finally {
       setLoading(false);
     }

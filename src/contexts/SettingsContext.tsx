@@ -801,7 +801,7 @@ const normalizeSystemConfig = (raw: Record<string, any> | null | undefined): Par
 const SettingsContext = createContext<SettingsContextType>(defaultSettings);
 
 export function SettingsProvider({ children }: { children: React.ReactNode }) {
-  const { user, loading: authLoading } = useAuth();
+  const { user, loading: authLoading, isAdmin, isFounder } = useAuth();
   const prevManifestBlobUrlRef = React.useRef<string | null>(null);
   const systemConfigCacheRef = React.useRef<Record<string, any>>((() => {
     try {
@@ -1004,50 +1004,29 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     });
 
     return () => unsubscribeUser();
-  }, [user?.uid, authLoading]);    // Cache for global settings to avoid redundant fetches across tabs/sessions
-    const globalConfigLoaded = React.useRef(false);
+  }, [user?.uid, authLoading]);
+
+  // Global system config, app identity, plans & features (mount-once with proper listener cleanup & 30m TTL cache)
+  useEffect(() => {
+    if (localStorage.getItem('erp_is_demo_mode') === 'true') {
+      return;
+    }
+
+    const SYSTEM_CACHE_TTL_MS = 30 * 60 * 1000;
+    const isOfflineOrCooldown = () => {
+      try {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+        const cooldownUntil = Number(localStorage.getItem('erp_quota_cooldown_until') || '0');
+        return Number.isFinite(cooldownUntil) && cooldownUntil > Date.now();
+      } catch {
+        return false;
+      }
+    };
+
     let unsubSystem: (() => void) | null = null;
     let unsubAppIdentity: (() => void) | null = null;
+    let cancelled = false;
 
-    useEffect(() => {
-      if (localStorage.getItem('erp_is_demo_mode') === 'true') {
-        const companyId = user?.companyId || 'demo_company_id';
-        let companySettings: Record<string, any> = { ...defaultSettings };
-        try {
-          const persisted = localStorage.getItem(`swr_settings_${companyId}`);
-          if (persisted) {
-            companySettings = { ...companySettings, ...sanitizeCompanySettingsPayload(JSON.parse(persisted)) };
-          }
-        } catch (e) {}
-        let demoIdentity = DEFAULT_APP_BRANDING;
-        try {
-          const persistedIdentity = localStorage.getItem(APP_IDENTITY_STORAGE_KEY);
-          if (persistedIdentity) {
-            demoIdentity = resolveAppBranding(JSON.parse(persistedIdentity));
-          }
-        } catch (e) {}
-
-        setSettings(prev => ({
-          ...prev,
-          ...companySettings,
-          appIdentity: demoIdentity,
-          systemLogo: demoIdentity.appLogoUrl,
-          systemFavicon: demoIdentity.faviconUrl,
-          systemLogoBgColor: demoIdentity.appLogoBgColor,
-          developerContactText: demoIdentity.softwareFooterText,
-          developerContactAlignment: demoIdentity.softwareFooterAlignment,
-          appFeatures: APP_FEATURES,
-          subscriptionPlans: [],
-          loading: false,
-          updateSettings: prev.updateSettings,
-          updateSystemSettings: prev.updateSystemSettings,
-          updateAppIdentity: prev.updateAppIdentity,
-          updateFeaturesSettings: prev.updateFeaturesSettings,
-        }));
-        return;
-      }
-
-    // Fetch global system config & app identity - Live subscription to reflect updates immediately
     const fetchSystemConfig = () => {
       try {
         const persisted = localStorage.getItem('swr_system_config');
@@ -1075,26 +1054,27 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         }
       } catch (e) {}
 
+      if (isOfflineOrCooldown()) return;
+
       try {
         const appIdentityRef = doc(db, 'system', 'app_identity');
         unsubAppIdentity = onSnapshot(appIdentityRef, (snap) => {
-          if (snap.exists()) {
-            const identityData = snap.data() as Partial<AppBrandingConfig>;
-            appIdentityDocCacheRef.current = identityData;
-            try {
-              localStorage.setItem(APP_IDENTITY_STORAGE_KEY, JSON.stringify(identityData));
-            } catch (e) {}
-            const resolvedIdentity = resolveAppBranding(identityData, systemConfigCacheRef.current);
-            setSettings(prev => ({
-              ...prev,
-              appIdentity: resolvedIdentity,
-              systemLogo: resolvedIdentity.appLogoUrl,
-              systemFavicon: resolvedIdentity.faviconUrl,
-              systemLogoBgColor: resolvedIdentity.appLogoBgColor,
-              developerContactText: resolvedIdentity.softwareFooterText,
-              developerContactAlignment: resolvedIdentity.softwareFooterAlignment,
-            }));
-          }
+          if (cancelled || !snap.exists()) return;
+          const identityData = snap.data() as Partial<AppBrandingConfig>;
+          appIdentityDocCacheRef.current = identityData;
+          try {
+            localStorage.setItem(APP_IDENTITY_STORAGE_KEY, JSON.stringify(identityData));
+          } catch (e) {}
+          const resolvedIdentity = resolveAppBranding(identityData, systemConfigCacheRef.current);
+          setSettings(prev => ({
+            ...prev,
+            appIdentity: resolvedIdentity,
+            systemLogo: resolvedIdentity.appLogoUrl,
+            systemFavicon: resolvedIdentity.faviconUrl,
+            systemLogoBgColor: resolvedIdentity.appLogoBgColor,
+            developerContactText: resolvedIdentity.softwareFooterText,
+            developerContactAlignment: resolvedIdentity.softwareFooterAlignment,
+          }));
         }, (error) => {
           if (!error.message?.includes('Quota exceeded') && !error.message?.includes('offline') && !error.message?.includes('backend')) {
             console.warn("App identity fetch notice:", error);
@@ -1105,37 +1085,35 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       try {
         const systemRef = doc(db, 'system', 'config');
         unsubSystem = onSnapshot(systemRef, (snap) => {
-          if (snap.exists()) {
-            const data = snap.data();
-            systemConfigCacheRef.current = data;
-            const resolvedIdentity = resolveAppBranding(appIdentityDocCacheRef.current, data);
-            const incomingVer = data.appVersion;
-            const effectiveVer = incomingVer && compareSemVer(incomingVer, LATEST_VERSION) > 0 ? incomingVer : LATEST_VERSION;
-            try {
-              localStorage.setItem('swr_system_config', JSON.stringify(data));
-              localStorage.setItem('swr_app_version', effectiveVer);
-              localStorage.setItem('tallyflow_active_version', effectiveVer);
-            } catch (e) {}
-            const normalizedData = normalizeSystemConfig(data);
-            setSettings(prev => ({
-              ...prev,
-              ...normalizedData,
-              systemConfig: data,
-              appIdentity: resolvedIdentity,
-              developerContactText: resolvedIdentity.softwareFooterText,
-              developerContactAlignment: resolvedIdentity.softwareFooterAlignment,
-              appVersion: effectiveVer,
-              systemLogo: resolvedIdentity.appLogoUrl,
-              systemLogoBgColor: resolvedIdentity.appLogoBgColor,
-              logoBgColor: data.logoBgColor || resolvedIdentity.appLogoBgColor,
-              systemFavicon: resolvedIdentity.faviconUrl,
-              systemUiStyle: data.uiStyle || undefined,
-              systemMenuBarStyle: data.menuBarStyle || undefined,
-              globalDashboardDesign: data.dashboardDesign || undefined,
-              heroDesignStyle: normalizedData.heroDesignStyle || prev.heroDesignStyle || 'monochrome-parallax',
-            }));
-            globalConfigLoaded.current = true;
-          }
+          if (cancelled || !snap.exists()) return;
+          const data = snap.data();
+          systemConfigCacheRef.current = data;
+          const resolvedIdentity = resolveAppBranding(appIdentityDocCacheRef.current, data);
+          const incomingVer = data.appVersion;
+          const effectiveVer = incomingVer && compareSemVer(incomingVer, LATEST_VERSION) > 0 ? incomingVer : LATEST_VERSION;
+          try {
+            localStorage.setItem('swr_system_config', JSON.stringify(data));
+            localStorage.setItem('swr_app_version', effectiveVer);
+            localStorage.setItem('tallyflow_active_version', effectiveVer);
+          } catch (e) {}
+          const normalizedData = normalizeSystemConfig(data);
+          setSettings(prev => ({
+            ...prev,
+            ...normalizedData,
+            systemConfig: data,
+            appIdentity: resolvedIdentity,
+            developerContactText: resolvedIdentity.softwareFooterText,
+            developerContactAlignment: resolvedIdentity.softwareFooterAlignment,
+            appVersion: effectiveVer,
+            systemLogo: resolvedIdentity.appLogoUrl,
+            systemLogoBgColor: resolvedIdentity.appLogoBgColor,
+            logoBgColor: data.logoBgColor || resolvedIdentity.appLogoBgColor,
+            systemFavicon: resolvedIdentity.faviconUrl,
+            systemUiStyle: data.uiStyle || undefined,
+            systemMenuBarStyle: data.menuBarStyle || undefined,
+            globalDashboardDesign: data.dashboardDesign || undefined,
+            heroDesignStyle: normalizedData.heroDesignStyle || prev.heroDesignStyle || 'monochrome-parallax',
+          }));
         }, (error) => {
           if (!error.message?.includes('Quota exceeded') && !error.message?.includes('offline') && !error.message?.includes('backend')) {
             console.warn("System settings fetch notice:", error);
@@ -1144,14 +1122,35 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       } catch (error) {}
     };
 
-    // Fetch subscription plans - One-time fetch
+    // Fetch subscription plans - Cache-first with 30-min TTL & offline/cooldown short-circuit
     const fetchPlans = async () => {
+      let hasCachedPlans = false;
+      try {
+        const cachedRaw = localStorage.getItem('swr_subscription_plans');
+        const cachedTs = Number(localStorage.getItem('swr_subscription_plans_ts') || '0');
+        if (cachedRaw) {
+          const parsedPlans = JSON.parse(cachedRaw);
+          if (Array.isArray(parsedPlans)) {
+            hasCachedPlans = true;
+            setSettings(prev => ({ ...prev, subscriptionPlans: parsedPlans }));
+            if (Date.now() - cachedTs < SYSTEM_CACHE_TTL_MS) {
+              return;
+            }
+          }
+        }
+      } catch {}
+
+      if (isOfflineOrCooldown() && hasCachedPlans) return;
+      if (isOfflineOrCooldown()) return;
+
       try {
         const plansRef = collection(db, 'subscription_plans');
         const snap = await getDocs(plansRef);
-        const plans = snap.docs.map(doc => ({ id: doc.id, ...doc.data() } as SubscriptionPlan));
+        if (cancelled) return;
+        const plans = snap.docs.map(d => ({ id: d.id, ...d.data() } as SubscriptionPlan));
         try {
           localStorage.setItem('swr_subscription_plans', JSON.stringify(plans));
+          localStorage.setItem('swr_subscription_plans_ts', String(Date.now()));
         } catch {}
         setSettings(prev => ({ ...prev, subscriptionPlans: plans }));
       } catch (error: any) {
@@ -1161,32 +1160,99 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       }
     };
 
-    // Fetch app features config - One-time fetch
+    // Fetch app features config - Cache-first with 30-min TTL & offline/cooldown short-circuit
     const fetchFeatures = async () => {
+      let hasCachedFeatures = false;
+      try {
+        const cachedRaw = localStorage.getItem('swr_system_features');
+        const cachedTs = Number(localStorage.getItem('swr_system_features_ts') || '0');
+        if (cachedRaw) {
+          const parsedFeatures = JSON.parse(cachedRaw);
+          if (parsedFeatures) {
+            hasCachedFeatures = true;
+            setSettings(prev => ({ ...prev, appFeatures: parsedFeatures }));
+            if (Date.now() - cachedTs < SYSTEM_CACHE_TTL_MS) {
+              return;
+            }
+          }
+        }
+      } catch {}
+
+      if (isOfflineOrCooldown()) return;
+
       try {
         const featuresRef = doc(db, 'system', 'features');
         const snap = await getDoc(featuresRef);
+        if (cancelled) return;
         if (snap.exists()) {
           const data = snap.data();
           const cats = data.categories || APP_FEATURES;
           try {
             localStorage.setItem('swr_system_features', JSON.stringify(cats));
+            localStorage.setItem('swr_system_features_ts', String(Date.now()));
           } catch {}
           setSettings(prev => ({ ...prev, appFeatures: cats }));
-        } else {
+        } else if (!hasCachedFeatures) {
           setSettings(prev => ({ ...prev, appFeatures: APP_FEATURES }));
         }
       } catch (error: any) {
         if (!error.message?.includes('Quota exceeded') && !error.message?.includes('offline') && !error.message?.includes('backend') && !error.message?.includes('Failed to get document')) {
           console.warn("Features configuration fetch notice:", error);
         }
-        setSettings(prev => ({ ...prev, appFeatures: APP_FEATURES }));
+        if (!hasCachedFeatures) {
+          setSettings(prev => ({ ...prev, appFeatures: APP_FEATURES }));
+        }
       }
     };
 
     fetchSystemConfig();
     fetchPlans();
     fetchFeatures();
+
+    return () => {
+      cancelled = true;
+      if (unsubSystem) unsubSystem();
+      if (unsubAppIdentity) unsubAppIdentity();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (localStorage.getItem('erp_is_demo_mode') === 'true') {
+      const companyId = user?.companyId || 'demo_company_id';
+      let companySettings: Record<string, any> = { ...defaultSettings };
+      try {
+        const persisted = localStorage.getItem(`swr_settings_${companyId}`);
+        if (persisted) {
+          companySettings = { ...companySettings, ...sanitizeCompanySettingsPayload(JSON.parse(persisted)) };
+        }
+      } catch (e) {}
+      let demoIdentity = DEFAULT_APP_BRANDING;
+      try {
+        const persistedIdentity = localStorage.getItem(APP_IDENTITY_STORAGE_KEY);
+        if (persistedIdentity) {
+          demoIdentity = resolveAppBranding(JSON.parse(persistedIdentity));
+        }
+      } catch (e) {}
+
+      setSettings(prev => ({
+        ...prev,
+        ...companySettings,
+        appIdentity: demoIdentity,
+        systemLogo: demoIdentity.appLogoUrl,
+        systemFavicon: demoIdentity.faviconUrl,
+        systemLogoBgColor: demoIdentity.appLogoBgColor,
+        developerContactText: demoIdentity.softwareFooterText,
+        developerContactAlignment: demoIdentity.softwareFooterAlignment,
+        appFeatures: APP_FEATURES,
+        subscriptionPlans: [],
+        loading: false,
+        updateSettings: prev.updateSettings,
+        updateSystemSettings: prev.updateSystemSettings,
+        updateAppIdentity: prev.updateAppIdentity,
+        updateFeaturesSettings: prev.updateFeaturesSettings,
+      }));
+      return;
+    }
 
     if (authLoading) return;
 
@@ -1318,12 +1384,17 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     const unsubscribe = onSnapshot(ref, (snap) => {
       if (snap.exists()) {
         const rawSnapData = snap.data();
-        // If company document contained legacy appVersion, clean it up
+        // If company document contained legacy appVersion, clean it up (only for authorized admins/founders)
         if (rawSnapData.appVersion !== undefined) {
           delete rawSnapData.appVersion;
-          try {
-            updateDoc(ref, { appVersion: deleteField() }).catch(() => {});
-          } catch (e) {}
+          if (isAdmin || isFounder) {
+            try {
+              const cooldownUntil = Number(localStorage.getItem('erp_quota_cooldown_until') || '0');
+              if (navigator.onLine !== false && !(Number.isFinite(cooldownUntil) && cooldownUntil > Date.now())) {
+                updateDoc(ref, { appVersion: deleteField() }).catch(() => {});
+              }
+            } catch (e) {}
+          }
         }
         const snapData = sanitizeCompanySettingsPayload(rawSnapData);
         try {
@@ -1453,10 +1524,8 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
 
     return () => {
       if (unsubscribe) unsubscribe();
-      if (unsubSystem) unsubSystem();
-      if (unsubAppIdentity) unsubAppIdentity();
     };
-  }, [user?.companyId, authLoading]);
+  }, [user?.companyId, authLoading, isAdmin, isFounder]);
 
   // Synchronize browser title, OG metadata, favicon, and PWA Manifest strictly with App Identity (never tenant companyName)
   useEffect(() => {

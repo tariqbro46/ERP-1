@@ -180,11 +180,13 @@ export function LedgerStatement() {
       setOpeningBalance((l?.opening_balance || 0) + movementBefore);
       
       const processed = data.map((v: any) => {
-        // Find the specific entry for our selected ledger
-        const mainEntry = v.voucher_entries.find((e: any) => e.ledger_id === selectedLedger);
+        // Sum all entries for our selected ledger (handles compound vouchers cleanly)
+        const matchingEntries = (v.voucher_entries || []).filter((e: any) => e.ledger_id === selectedLedger);
+        const totalDebit = matchingEntries.reduce((sum: number, e: any) => sum + (Number(e.debit) || 0), 0);
+        const totalCredit = matchingEntries.reduce((sum: number, e: any) => sum + (Number(e.credit) || 0), 0);
         
         // Find the "other side" particulars from all_entries
-        const otherEntries = v.voucher_entries.filter((e: any) => e.ledger_id !== selectedLedger);
+        const otherEntries = (v.voucher_entries || []).filter((e: any) => e.ledger_id !== selectedLedger);
         
         let particulars = 'Self';
         if (otherEntries.length === 1) {
@@ -196,8 +198,8 @@ export function LedgerStatement() {
 
         return {
           id: v.id,
-          debit: mainEntry?.debit || 0,
-          credit: mainEntry?.credit || 0,
+          debit: totalDebit,
+          credit: totalCredit,
           vouchers: v,
           particulars
         };
@@ -207,7 +209,6 @@ export function LedgerStatement() {
       setEntries(processed);
     } catch (err) {
       console.error('LedgerStatement Error:', err);
-      setEntries([]);
     } finally {
       setLoading(false);
     }

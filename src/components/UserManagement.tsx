@@ -28,7 +28,7 @@ export const UserManagement: React.FC = () => {
   const settings = useSettings();
   const { uiStyle, usersPageUiStyle, appFeatures, baseCurrencySymbol } = settings;
   const { t } = useLanguage();
-  const { checkLimit, isFeatureEnabled } = useSubscription();
+  const { checkLimit, isFeatureEnabled, isUnlimitedLimit } = useSubscription();
   const { showNotification } = useNotification();
 
   const [profiles, setProfiles] = useState<Profile[]>([]);
@@ -211,10 +211,12 @@ export const UserManagement: React.FC = () => {
 
     setAddLoading(true);
     try {
-      const count = await erpService.getCollectionCount('users', user.companyId);
-      if (!checkLimit('users', count)) {
-        setAddLoading(false);
-        return;
+      if (!isUnlimitedLimit('users')) {
+        const count = await erpService.getCollectionCount('users', user.companyId);
+        if (!checkLimit('users', count)) {
+          setAddLoading(false);
+          return;
+        }
       }
 
       const res = await erpService.adminAddUser({

@@ -15,6 +15,13 @@ export async function getClientIpAddress(): Promise<string> {
 
   ipFetchPromise = (async () => {
     try {
+      if (
+        (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+        (typeof localStorage !== 'undefined' && localStorage.getItem('erp_is_demo_mode') === 'true')
+      ) {
+        cachedIpAddress = '103.145.74.' + Math.floor(10 + Math.random() * 80);
+        return cachedIpAddress;
+      }
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 1800);
       const res = await fetch('https://api.ipify.org?format=json', { signal: controller.signal });
@@ -354,7 +361,18 @@ function generateSeedAuditLogs(): SystemAuditLog[] {
 class SecurityAuditService {
   private _cachedLogs: SystemAuditLog[] | null = null;
   private _cacheTimestamp: number = 0;
-  private readonly CACHE_TTL = 30000; // 30 seconds
+  private readonly CACHE_TTL = 60000; // 60 seconds
+  private _recentEventTimestamps: Map<string, number> = new Map();
+
+  private isQuotaBlockedOrOffline(): boolean {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+    if (typeof localStorage !== 'undefined') {
+      if (localStorage.getItem('erp_is_demo_mode') === 'true') return true;
+      const cooldownUntil = Number(localStorage.getItem('erp_quota_cooldown_until') || '0');
+      if (cooldownUntil > Date.now()) return true;
+    }
+    return false;
+  }
 
   /**
    * Log an audit event with IP, User-Agent, and DB change diff
@@ -375,6 +393,23 @@ class SecurityAuditService {
     customActor?: Partial<SystemAuditLog['actor']>;
   }): Promise<void> {
     try {
+      if (!auth.currentUser || this.isQuotaBlockedOrOffline()) {
+        return;
+      }
+
+      // Deduplicate identical burst audit writes within a 10-second window
+      const dedupeKey = `${params.eventType}::${params.collectionName}::${params.documentId}::${params.operation}::${params.action}`;
+      const now = Date.now();
+      const lastLoggedAt = this._recentEventTimestamps.get(dedupeKey) || 0;
+      if (now - lastLoggedAt < 10000) {
+        return;
+      }
+      if (this._recentEventTimestamps.size >= 200) {
+        const oldestKey = this._recentEventTimestamps.keys().next().value;
+        if (oldestKey) this._recentEventTimestamps.delete(oldestKey);
+      }
+      this._recentEventTimestamps.set(dedupeKey, now);
+
       const ip = await getClientIpAddress();
       const uaInfo = parseUserAgent();
 
@@ -455,13 +490,10 @@ class SecurityAuditService {
       // Invalidate memory cache so next read gets newest event
       this._cachedLogs = null;
 
-      // Persist to Firestore system_audit_logs if online and authenticated
-      if (auth.currentUser) {
-        await addDoc(collection(db, 'system_audit_logs'), {
-          ...logEntry,
-          createdAt: serverTimestamp()
-        });
-      }
+      await addDoc(collection(db, 'system_audit_logs'), {
+        ...logEntry,
+        createdAt: serverTimestamp()
+      });
     } catch (e) {
       console.warn('[SECURITY AUDIT] Failed to save system audit log:', e);
     }
@@ -474,11 +506,15 @@ class SecurityAuditService {
     limitCount?: number;
     forceRefresh?: boolean;
   }): Promise<SystemAuditLog[]> {
-    const limitNum = options?.limitCount || 100;
+    const limitNum = Math.min(options?.limitCount || 100, 200);
     const now = Date.now();
 
     if (!options?.forceRefresh && this._cachedLogs && (now - this._cacheTimestamp < this.CACHE_TTL)) {
       return this._cachedLogs;
+    }
+
+    if (this.isQuotaBlockedOrOffline()) {
+      return this._cachedLogs || generateSeedAuditLogs();
     }
 
     try {
@@ -526,6 +562,7 @@ class SecurityAuditService {
       }
     } catch (err) {
       console.warn('[SECURITY AUDIT] Firestore query fallback to baseline logs:', err);
+      if (this._cachedLogs) return this._cachedLogs;
     }
 
     // If Firestore has no records yet or user is in development / fallback state, provide baseline logs

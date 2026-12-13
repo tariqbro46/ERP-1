@@ -20,7 +20,7 @@ import { useCacheSync } from '../hooks/useCacheSync';
 export function GodownMaster() {
   const { user, company } = useAuth();
   const { t } = useLanguage();
-  const { checkLimit } = useSubscription();
+  const { checkLimit, isUnlimitedLimit } = useSubscription();
   const settings = useSettings();
   const isWorkbenchMode =
     settings.itemPageUiStyle === 'workbench' || settings.alterPageUiStyle === 'workbench';
@@ -170,7 +170,7 @@ export function GodownMaster() {
 
     setSaving(true);
     try {
-      if (!editingGodown) {
+      if (!editingGodown && !isUnlimitedLimit('godowns')) {
         const count = await erpService.getCollectionCount('godowns', user.companyId);
         if (!checkLimit('godowns', count)) {
           setSaving(false);
@@ -390,9 +390,9 @@ export function GodownMaster() {
           isModalOpen={isModalOpen || Boolean(pendingDeleteGodown)}
         />
       ) : (
-        <div className="p-4 lg:p-6 bg-background min-h-screen transition-colors">
-          <div className="space-y-6">
-            <div className="flex flex-col md:flex-row justify-between items-start md:items-end border-b border-border pb-4 gap-4">
+        <div className="h-[calc(100dvh-3.5rem)] flex flex-col overflow-hidden bg-background transition-colors">
+          <div className="shrink-0 p-4 lg:px-6 lg:pt-6 pb-4 border-b border-border bg-background/95 backdrop-blur-md z-20">
+            <div className="flex flex-col md:flex-row justify-between items-start md:items-end gap-4">
               <h1 className="text-xl lg:text-2xl font-bold text-foreground uppercase tracking-tight">{t('godown.title')}</h1>
               <button
                 onClick={openCreateModal}
@@ -401,7 +401,9 @@ export function GodownMaster() {
                 <Plus className="w-3.5 h-3.5" /> {t('godown.add')}
               </button>
             </div>
+          </div>
 
+          <div className="flex-1 min-h-0 overflow-y-auto p-4 lg:p-6">
             {loading && godowns.length === 0 ? (
               <SkeletonLoader type="cards" pageKey="inventory" isFullPage={false} />
             ) : (

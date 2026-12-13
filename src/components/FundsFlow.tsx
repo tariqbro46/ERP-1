@@ -66,13 +66,13 @@ export function FundsFlow() {
   const effectiveFrom = dateRange.from <= dateRange.to ? dateRange.from : dateRange.to;
   const effectiveTo = dateRange.from <= dateRange.to ? dateRange.to : dateRange.from;
 
-  const fetchFundsFlow = useCallback(async () => {
+  const fetchFundsFlow = useCallback(async (forceRefresh = false) => {
     if (!user?.companyId) return;
     setLoading(true);
     try {
       const [ledgers, vEntries] = await Promise.all([
-        erpService.getLedgers(user.companyId),
-        erpService.getVoucherEntriesByDate(user.companyId, effectiveTo),
+        erpService.getLedgers(user.companyId, forceRefresh),
+        erpService.getVoucherEntriesByDate(user.companyId, effectiveTo, forceRefresh),
       ]);
 
       const fromDate = parseEntryDate(effectiveFrom, null);
@@ -90,12 +90,32 @@ export function FundsFlow() {
       const sourceItems: any[] = [];
       const applicationItems: any[] = [];
 
-      const nonCurrentGroups = ['Fixed Assets', 'Investments', 'Capital Account', 'Loans (Liability)'];
-      const nonCurrentIds = new Set(
-        ledgers
-          .filter((l) => nonCurrentGroups.some((g) => l.group_name?.includes(g)))
-          .map((l) => l.id)
-      );
+      const isNonCurrentCapitalOrAssetLedger = (l: any): boolean => {
+        const nat = String(l.nature || l.ledger_groups?.nature || '').trim();
+        const gName = String(l.group_name || l.ledger_groups?.name || '').toLowerCase().trim();
+        if (!gName || nat === 'Expense' || nat === 'Income' || gName.includes('expense') || gName.includes('income')) {
+          return false;
+        }
+        if ((nat === 'Asset' || !nat) && (gName.includes('fixed asset') || gName.includes('investment'))) {
+          return true;
+        }
+        if (
+          (nat === 'Liability' || !nat) &&
+          !gName.includes('loans & advances') &&
+          (
+            gName.includes('capital account') ||
+            gName.includes('capital') ||
+            gName.includes('reserve') ||
+            gName.includes('loans (liability)') ||
+            gName.includes('secured loan') ||
+            gName.includes('unsecured loan')
+          )
+        ) {
+          return true;
+        }
+        return false;
+      };
+      const nonCurrentIds = new Set(ledgers.filter(isNonCurrentCapitalOrAssetLedger).map((l) => l.id));
 
       let income = 0;
       let expense = 0;
@@ -115,9 +135,10 @@ export function FundsFlow() {
           }
         }
 
-        if (ledger.nature === 'Income') {
+        const ledgerNature = String(ledger.nature || ledger.ledger_groups?.nature || '').trim();
+        if (ledgerNature === 'Income') {
           income += credit - debit;
-        } else if (ledger.nature === 'Expense') {
+        } else if (ledgerNature === 'Expense') {
           expense += debit - credit;
         }
       });
@@ -309,7 +330,7 @@ export function FundsFlow() {
         workingCapitalChange={workingCapitalChange}
         stripeView={stripeView}
         onToggleStripeView={toggleStripeView}
-        onRefresh={fetchFundsFlow}
+        onRefresh={() => fetchFundsFlow(true)}
         onPrint={handlePrint}
         onDownloadPDF={handleDownloadPDF}
         onDownloadExcel={handleDownloadExcel}
@@ -357,7 +378,7 @@ export function FundsFlow() {
               />
             </div>
             <button
-              onClick={fetchFundsFlow}
+              onClick={() => fetchFundsFlow(true)}
               className="flex items-center gap-2 px-3 py-2 text-xs font-semibold text-foreground bg-card border border-border rounded-lg hover:bg-muted transition-colors"
               title={t('wb.refresh')}
             >

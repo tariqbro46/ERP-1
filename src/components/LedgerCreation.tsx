@@ -64,7 +64,7 @@ export function LedgerCreation() {
   const { user } = useAuth();
   const { t } = useLanguage();
   const { showNotification } = useNotification();
-  const { checkLimit } = useSubscription();
+  const { checkLimit, isUnlimitedLimit } = useSubscription();
   const {
     notifications,
     companyName,
@@ -364,7 +364,7 @@ export function LedgerCreation() {
 
     setLoading(true);
     try {
-      if (!isEdit) {
+      if (!isEdit && !isUnlimitedLimit('ledgers')) {
         const count = await erpService.getCollectionCount('ledgers', user.companyId);
         if (!checkLimit('ledgers', count)) {
           setLoading(false);

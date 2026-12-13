@@ -328,6 +328,8 @@ export function Dashboard() {
               const bankLedgerIds = new Set<string>();
               const expenseMap: Record<string, number> = {};
 
+              let hasExpenseLedgerBalances = false;
+
               ledgers.forEach((l: any) => {
                 const bal = Number(
                   l.current_balance !== undefined && l.current_balance !== null
@@ -336,13 +338,34 @@ export function Dashboard() {
                 );
                 const gName = (l.group_name || l.ledger_groups?.name || '').toLowerCase();
                 const lName = (l.name || '').toLowerCase();
+                const nat = (l.nature || l.ledger_groups?.nature || '').trim().toLowerCase();
 
                 if (needDueAlerts) {
+                  const isExcludedFromDebtor =
+                    nat === 'expense' ||
+                    nat === 'income' ||
+                    nat === 'liability' ||
+                    gName.includes('cash') ||
+                    gName.includes('bank') ||
+                    gName.includes('fixed') ||
+                    gName.includes('investment') ||
+                    gName.includes('stock') ||
+                    gName.includes('deposit') ||
+                    gName.includes('loan') ||
+                    gName.includes('tax') ||
+                    gName.includes('duty') ||
+                    gName.includes('duties') ||
+                    gName.includes('expense') ||
+                    gName.includes('income');
                   const isDebtor =
-                    gName.includes('debtor') ||
-                    gName.includes('customer') ||
-                    gName.includes('client') ||
-                    (l.nature === 'Asset' && bal > 0);
+                    !isExcludedFromDebtor &&
+                    (l.group_id === 'g_debtors' ||
+                      gName.includes('debtor') ||
+                      gName.includes('customer') ||
+                      gName.includes('receivable') ||
+                      gName.includes('client') ||
+                      gName.includes('দেনাদার') ||
+                      gName.includes('গ্রাহক'));
                   if (isDebtor && bal > 0) {
                     dueSum += bal;
                     dueCusts += 1;
@@ -350,7 +373,30 @@ export function Dashboard() {
                 }
 
                 if (needCashBank || needTopExpenses) {
-                  const isCash =
+                  const isNonLiquid =
+                    nat === 'expense' ||
+                    nat === 'income' ||
+                    nat === 'liability' ||
+                    gName.includes('expense') ||
+                    gName.includes('expence') ||
+                    gName.includes('income') ||
+                    gName.includes('loan') ||
+                    gName.includes('bank od') ||
+                    gName.includes('bank occ') ||
+                    gName.includes('overdraft') ||
+                    lName.includes('charge') ||
+                    lName.includes('fee') ||
+                    lName.includes('interest') ||
+                    lName.includes('expense') ||
+                    lName.includes('expence');
+                  const isAssetOrLiquidGroup =
+                    nat === 'asset' ||
+                    (nat === '' &&
+                      (gName.includes('cash-in-hand') ||
+                        gName.includes('cash in hand') ||
+                        gName.includes('bank accounts') ||
+                        gName.includes('bank account')));
+                  const isCashMatch =
                     gName.includes('cash-in-hand') ||
                     gName.includes('cash in hand') ||
                     gName.includes('cash') ||
@@ -360,7 +406,7 @@ export function Dashboard() {
                     lName.includes('নগদ') ||
                     lName.includes('ক্যাশ') ||
                     lName.includes('petty');
-                  const isBank =
+                  const isBankMatch =
                     gName.includes('bank') ||
                     lName.includes('bank') ||
                     lName.includes('islami') ||
@@ -378,6 +424,9 @@ export function Dashboard() {
                     lName.includes('janata') ||
                     lName.includes('agrani') ||
                     lName.includes('pubali');
+
+                  const isCash = !isNonLiquid && isAssetOrLiquidGroup && isCashMatch;
+                  const isBank = !isNonLiquid && isAssetOrLiquidGroup && !isCash && isBankMatch;
 
                   if (isCash) {
                     cashLedgerIds.add(l.id);
@@ -410,6 +459,7 @@ export function Dashboard() {
                     lName.includes('travel');
 
                   if (isExpense && Math.abs(bal) > 0) {
+                    hasExpenseLedgerBalances = true;
                     const cleanName = l.name.trim();
                     expenseMap[cleanName] = (expenseMap[cleanName] || 0) + Math.abs(bal);
                   }
@@ -442,7 +492,7 @@ export function Dashboard() {
                     (v.party_ledger_id && bankLedgerIds.has(v.party_ledger_id));
 
                   if (vType === 'Payment') {
-                    if (needTopExpenses) {
+                    if (needTopExpenses && !hasExpenseLedgerBalances) {
                       let expName = (
                         v.party_ledger_name ||
                         v.particulars ||
@@ -459,7 +509,7 @@ export function Dashboard() {
                     if (isBankTx) voucherBankNet -= amt;
                     else voucherCashNet -= amt;
                   } else if (vType === 'Purchase') {
-                    if (needTopExpenses) {
+                    if (needTopExpenses && !hasExpenseLedgerBalances) {
                       const pName = (v.party_ledger_name || v.particulars || '').trim();
                       if (
                         pName &&
