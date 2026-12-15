@@ -95,7 +95,7 @@ export function EnterpriseSaaSHero({ content, onOpenDemoModal, showExploreLiveDe
             </span>
             <span className="text-blue-400">·</span>
             <span className="text-xs font-medium text-blue-700 hidden sm:inline">
-              {isBn ? 'ক্লাউড ইআরপি v1.9.9' : 'Cloud ERP v1.9.9'}
+              {isBn ? 'ক্লাউড ইআরপি v1.9.9.53' : 'Cloud ERP v1.9.9.53'}
             </span>
           </motion.div>
 

@@ -55,26 +55,103 @@ export const NegativeReports: React.FC<NegativeReportsProps> = ({ type }) => {
           erpService.getLedgerGroups(company.id),
         ]);
         const groupMap = new Map<string, any>();
-        groups.forEach((g) => groupMap.set(g.id, g));
+        const groupNameMap = new Map<string, any>();
+        groups.forEach((g: any) => {
+          if (g?.id) groupMap.set(g.id, g);
+          if (g?.name) groupNameMap.set(String(g.name).toLowerCase().trim(), g);
+        });
+
+        const resolveNature = (ledger: any): string => {
+          const visited = new Set<string>();
+          let cur: any =
+            (ledger.group_id && groupMap.get(ledger.group_id)) ||
+            groupNameMap.get(String(ledger.group_name || ledger.ledger_groups?.name || '').toLowerCase().trim());
+          let foundNature = '';
+          const names: string[] = [];
+
+          while (cur && !visited.has(cur.id)) {
+            visited.add(cur.id);
+            if (cur.name) names.push(String(cur.name).toLowerCase());
+            if (!foundNature && cur.nature) foundNature = String(cur.nature);
+            cur = cur.parent_id ? groupMap.get(cur.parent_id) : null;
+          }
+
+          const resolved = foundNature || String(ledger.nature || ledger.ledger_groups?.nature || '');
+          if (resolved) return resolved;
+
+          const hint = `${String(ledger.group_name || '').toLowerCase()} ${names.join(' ')}`;
+          if (hint.includes('sales') || hint.includes('income')) return 'Income';
+          if (hint.includes('purchase') || hint.includes('expense')) return 'Expense';
+          if (hint.includes('capital') || hint.includes('loan') || hint.includes('creditor') || hint.includes('liabilit') || hint.includes('duties') || hint.includes('provision')) return 'Liability';
+          return 'Asset';
+        };
 
         const negativeLedgers = ledgers.filter((ledger) => {
-          const group = groupMap.get(ledger.group_id);
           const balance = Number(ledger.current_balance ?? ledger.opening_balance ?? 0);
-
-          if (!group || balance === 0) return false;
+          if (Math.abs(balance) < 0.001) return false;
+          const nature = resolveNature(ledger);
+          if (!nature) return false;
 
           // Assets and Expenses are normally Debit (+)
           // Liabilities and Incomes are normally Credit (-)
-          if (group.nature === 'Asset' || group.nature === 'Expense') {
-            return balance < 0;
+          if (nature === 'Asset' || nature === 'Expense') {
+            return balance < -0.001;
           }
-          return balance > 0;
+          return balance > 0.001;
         });
         setItems(negativeLedgers);
       } else {
-        const stockItems = await erpService.getItems(company.id);
-        const negativeStock = stockItems.filter((item) => Number(item.current_stock ?? 0) < 0);
-        setItems(negativeStock);
+        const [stockItems, godownStockRows, godowns] = await Promise.all([
+          erpService.getItems(company.id),
+          erpService.getCollection('godown_stock', company.id, 5000).catch(() => []),
+          erpService.getGodowns(company.id).catch(() => []),
+        ]);
+        const itemMap = new Map<string, any>();
+        stockItems.forEach((it: any) => {
+          if (it?.id) itemMap.set(it.id, it);
+        });
+        const godownMap = new Map<string, any>();
+        (godowns || []).forEach((g: any) => {
+          if (g?.id) godownMap.set(g.id, g);
+        });
+
+        const negativeRows: any[] = [];
+        stockItems.forEach((item: any) => {
+          const qty = Number(item.current_stock ?? 0);
+          if (qty < -0.001) {
+            negativeRows.push({
+              ...item,
+              itemId: item.id,
+              rowKey: `item_${item.id}`,
+              negativeQty: qty,
+            });
+          }
+        });
+
+        (godownStockRows || []).forEach((gs: any) => {
+          const gQty = Number(gs.current_stock ?? 0);
+          if (gQty < -0.001) {
+            const masterItem = itemMap.get(gs.item_id);
+            const gName = godownMap.get(gs.godown_id)?.name || gs.godown_name || 'Godown';
+            const baseName = masterItem?.name || gs.item_name || 'Unknown Item';
+            negativeRows.push({
+              ...(masterItem || {}),
+              id: gs.item_id || gs.id,
+              itemId: gs.item_id || gs.id,
+              rowKey: `gs_${gs.item_id}_${gs.godown_id}`,
+              name: `${baseName} (${gName})`,
+              alias: masterItem?.alias || '',
+              category: masterItem?.category || gName,
+              unit: masterItem?.unit_name || masterItem?.unit || 'Pcs',
+              unit_name: masterItem?.unit_name || masterItem?.unit || 'Pcs',
+              current_stock: gQty,
+              negativeQty: gQty,
+              godownName: gName,
+            });
+          }
+        });
+
+        setItems(negativeRows);
       }
     } catch (error) {
       console.error('Error fetching negative reports:', error);
@@ -106,8 +183,8 @@ export const NegativeReports: React.FC<NegativeReportsProps> = ({ type }) => {
       const bal = Number(item.current_balance ?? item.opening_balance ?? 0);
       return `${formatCurrency(Math.abs(bal))} ${bal < 0 ? 'Cr' : 'Dr'}`;
     }
-    const unitLabel = item.unit || 'Pcs';
-    return `${formatQuantity(Number(item.current_stock ?? 0), unitLabel)} ${unitLabel}`;
+    const unitLabel = item.unit_name || item.unit || 'Pcs';
+    return `${formatQuantity(Number(item.negativeQty ?? item.current_stock ?? 0), unitLabel)} ${unitLabel}`;
   };
 
   const buildNegativePrintHtml = () => {
@@ -181,8 +258,8 @@ export const NegativeReports: React.FC<NegativeReportsProps> = ({ type }) => {
             item_name: item.name || '',
             alias: item.alias || '',
             category: getGroupOrCategory(item),
-            quantity: Number(formatQuantity(Number(item.current_stock ?? 0), item.unit || 'Pcs')),
-            unit: item.unit || 'Pcs',
+            quantity: Number(formatQuantity(Number(item.negativeQty ?? item.current_stock ?? 0), item.unit_name || item.unit || 'Pcs')),
+            unit: item.unit_name || item.unit || 'Pcs',
           }
     );
 
@@ -212,7 +289,7 @@ export const NegativeReports: React.FC<NegativeReportsProps> = ({ type }) => {
   };
 
   const handleOpenItem = (item: any) => {
-    navigate(type === 'ledger' ? `/reports/ledger?ledgerId=${item.id}` : `/reports/stock-item?id=${item.id}`);
+    navigate(type === 'ledger' ? `/reports/ledger?ledgerId=${item.id}` : `/reports/stock-item?id=${item.itemId || item.id}`);
   };
 
   if (isWorkbenchMode) {
@@ -336,7 +413,7 @@ export const NegativeReports: React.FC<NegativeReportsProps> = ({ type }) => {
                 <tbody className="divide-y divide-border/60">
                   {filteredItems.length > 0 ? (
                     filteredItems.map((item) => (
-                      <tr key={item.id} className="hover:bg-rose-500/5 transition-colors">
+                      <tr key={item.rowKey || item.id} className="hover:bg-rose-500/5 transition-colors">
                         <td className="px-6 py-3.5 align-middle">
                           <div className="font-semibold text-sm text-foreground">{item.name}</div>
                           {item.alias && <div className="text-xs text-muted-foreground">{item.alias}</div>}

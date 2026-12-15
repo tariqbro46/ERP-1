@@ -849,117 +849,137 @@ export default function QuotaDashboardModal({
             </div>
           )}
 
-          {activeTab === 'modules' && (
-            <div className="space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-sm font-bold text-foreground tracking-tight">
-                    {t('quotaDash.moduleDistTitle')}
-                  </h3>
-                  <p className="text-xs text-muted-foreground">
-                    {t('quotaDash.moduleDistSubtitle')}
-                  </p>
+          {activeTab === 'modules' && (() => {
+            const weights = [
+              cachedCounts.vouchers || 0,
+              cachedCounts.items || 0,
+              cachedCounts.ledgers || 0,
+              visibleUsers.length || 0,
+            ];
+            const weightSum = weights.reduce((acc, val) => acc + val, 0);
+            let pcts = [0, 0, 0, 0];
+            if (totalOps > 0 && weightSum > 0) {
+              pcts = weights.map((w) => Math.round((w / weightSum) * 100));
+              const diff = 100 - pcts.reduce((a, b) => a + b, 0);
+              if (diff !== 0) {
+                const maxIdx = weights.indexOf(Math.max(...weights));
+                pcts[maxIdx] = Math.max(0, pcts[maxIdx] + diff);
+              }
+            }
+            const [voucherPct, stockPct, ledgerPct, systemPct] = pcts;
+
+            return (
+              <div className="space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-foreground tracking-tight">
+                      {t('quotaDash.moduleDistTitle')}
+                    </h3>
+                    <p className="text-xs text-muted-foreground">
+                      {t('quotaDash.moduleDistSubtitle')}
+                    </p>
+                  </div>
+                  <span className="text-xs font-mono font-bold text-primary bg-primary/10 px-2.5 py-1 rounded border border-primary/20">
+                    {t('quotaDash.totalOpsBadge', { count: totalOps.toLocaleString() })}
+                  </span>
                 </div>
-                <span className="text-xs font-mono font-bold text-primary bg-primary/10 px-2.5 py-1 rounded border border-primary/20">
-                  {t('quotaDash.totalOpsBadge', { count: totalOps.toLocaleString() })}
-                </span>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="bg-card border border-border p-5 rounded-xl shadow-xs space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-foreground flex items-center gap-2">
+                        <span className="w-2.5 h-2.5 rounded-full bg-primary" />
+                        {t('quotaDash.modVouchers')}
+                      </span>
+                      <span className="text-xs font-mono font-bold text-primary">
+                        {t('quotaDash.pctTraffic', { pct: String(voucherPct) })}
+                      </span>
+                    </div>
+                    <p className="text-xs text-muted-foreground">{t('quotaDash.modVouchersDesc')}</p>
+                    <div className="w-full bg-muted h-2 rounded-full overflow-hidden">
+                      <div className="bg-primary h-full rounded-full" style={{ width: `${voucherPct}%` }} />
+                    </div>
+                    <div className="flex justify-between items-center text-xs font-mono text-muted-foreground pt-1">
+                      <span>
+                        {t('quotaDash.inMemoryVouchers', { count: String(cachedCounts.vouchers) })}
+                      </span>
+                      <span>{t('quotaDash.writeFreqHigh')}</span>
+                    </div>
+                  </div>
+
+                  <div className="bg-card border border-border p-5 rounded-xl shadow-xs space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-foreground flex items-center gap-2">
+                        <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
+                        {t('quotaDash.modStock')}
+                      </span>
+                      <span className="text-xs font-mono font-bold text-emerald-500">
+                        {t('quotaDash.pctTraffic', { pct: String(stockPct) })}
+                      </span>
+                    </div>
+                    <p className="text-xs text-muted-foreground">{t('quotaDash.modStockDesc')}</p>
+                    <div className="w-full bg-muted h-2 rounded-full overflow-hidden">
+                      <div className="bg-emerald-500 h-full rounded-full" style={{ width: `${stockPct}%` }} />
+                    </div>
+                    <div className="flex justify-between items-center text-xs font-mono text-muted-foreground pt-1">
+                      <span>{t('quotaDash.masterItems', { count: String(cachedCounts.items) })}</span>
+                      <span>{t('quotaDash.workloadMedium')}</span>
+                    </div>
+                  </div>
+
+                  <div className="bg-card border border-border p-5 rounded-xl shadow-xs space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-foreground flex items-center gap-2">
+                        <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
+                        {t('quotaDash.modLedgers')}
+                      </span>
+                      <span className="text-xs font-mono font-bold text-amber-500">
+                        {t('quotaDash.pctTraffic', { pct: String(ledgerPct) })}
+                      </span>
+                    </div>
+                    <p className="text-xs text-muted-foreground">{t('quotaDash.modLedgersDesc')}</p>
+                    <div className="w-full bg-muted h-2 rounded-full overflow-hidden">
+                      <div className="bg-amber-500 h-full rounded-full" style={{ width: `${ledgerPct}%` }} />
+                    </div>
+                    <div className="flex justify-between items-center text-xs font-mono text-muted-foreground pt-1">
+                      <span>
+                        {t('quotaDash.accountHeads', { count: String(cachedCounts.ledgers) })}
+                      </span>
+                      <span>{t('quotaDash.strategyPreAgg')}</span>
+                    </div>
+                  </div>
+
+                  <div className="bg-card border border-border p-5 rounded-xl shadow-xs space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-foreground flex items-center gap-2">
+                        <span className="w-2.5 h-2.5 rounded-full bg-purple-500" />
+                        {t('quotaDash.modSystem')}
+                      </span>
+                      <span className="text-xs font-mono font-bold text-purple-500">
+                        {t('quotaDash.pctTraffic', { pct: String(systemPct) })}
+                      </span>
+                    </div>
+                    <p className="text-xs text-muted-foreground">{t('quotaDash.modSystemDesc')}</p>
+                    <div className="w-full bg-muted h-2 rounded-full overflow-hidden">
+                      <div className="bg-purple-500 h-full rounded-full" style={{ width: `${systemPct}%` }} />
+                    </div>
+                    <div className="flex justify-between items-center text-xs font-mono text-muted-foreground pt-1">
+                      <span>{t('quotaDash.companyUsersCount', { count: String(visibleUsers.length) })}</span>
+                      <span>{t('quotaDash.zeroScanActive')}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="p-4 bg-muted/40 border border-border rounded-xl text-xs text-muted-foreground flex items-start gap-3">
+                  <Info className="w-4 h-4 text-primary shrink-0 mt-0.5" />
+                  <div>
+                    <span className="font-semibold text-foreground">{t('quotaDash.zeroScanRuleTitle')}</span>{' '}
+                    {t('quotaDash.zeroScanRuleDesc')}
+                  </div>
+                </div>
               </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="bg-card border border-border p-5 rounded-xl shadow-xs space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-foreground flex items-center gap-2">
-                      <span className="w-2.5 h-2.5 rounded-full bg-primary" />
-                      {t('quotaDash.modVouchers')}
-                    </span>
-                    <span className="text-xs font-mono font-bold text-primary">
-                      {t('quotaDash.pctTraffic', { pct: '55' })}
-                    </span>
-                  </div>
-                  <p className="text-xs text-muted-foreground">{t('quotaDash.modVouchersDesc')}</p>
-                  <div className="w-full bg-muted h-2 rounded-full overflow-hidden">
-                    <div className="bg-primary h-full rounded-full" style={{ width: '55%' }} />
-                  </div>
-                  <div className="flex justify-between items-center text-xs font-mono text-muted-foreground pt-1">
-                    <span>
-                      {t('quotaDash.inMemoryVouchers', { count: String(cachedCounts.vouchers) })}
-                    </span>
-                    <span>{t('quotaDash.writeFreqHigh')}</span>
-                  </div>
-                </div>
-
-                <div className="bg-card border border-border p-5 rounded-xl shadow-xs space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-foreground flex items-center gap-2">
-                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
-                      {t('quotaDash.modStock')}
-                    </span>
-                    <span className="text-xs font-mono font-bold text-emerald-500">
-                      {t('quotaDash.pctTraffic', { pct: '25' })}
-                    </span>
-                  </div>
-                  <p className="text-xs text-muted-foreground">{t('quotaDash.modStockDesc')}</p>
-                  <div className="w-full bg-muted h-2 rounded-full overflow-hidden">
-                    <div className="bg-emerald-500 h-full rounded-full" style={{ width: '25%' }} />
-                  </div>
-                  <div className="flex justify-between items-center text-xs font-mono text-muted-foreground pt-1">
-                    <span>{t('quotaDash.masterItems', { count: String(cachedCounts.items) })}</span>
-                    <span>{t('quotaDash.workloadMedium')}</span>
-                  </div>
-                </div>
-
-                <div className="bg-card border border-border p-5 rounded-xl shadow-xs space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-foreground flex items-center gap-2">
-                      <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
-                      {t('quotaDash.modLedgers')}
-                    </span>
-                    <span className="text-xs font-mono font-bold text-amber-500">
-                      {t('quotaDash.pctTraffic', { pct: '12' })}
-                    </span>
-                  </div>
-                  <p className="text-xs text-muted-foreground">{t('quotaDash.modLedgersDesc')}</p>
-                  <div className="w-full bg-muted h-2 rounded-full overflow-hidden">
-                    <div className="bg-amber-500 h-full rounded-full" style={{ width: '12%' }} />
-                  </div>
-                  <div className="flex justify-between items-center text-xs font-mono text-muted-foreground pt-1">
-                    <span>
-                      {t('quotaDash.accountHeads', { count: String(cachedCounts.ledgers) })}
-                    </span>
-                    <span>{t('quotaDash.strategyPreAgg')}</span>
-                  </div>
-                </div>
-
-                <div className="bg-card border border-border p-5 rounded-xl shadow-xs space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-foreground flex items-center gap-2">
-                      <span className="w-2.5 h-2.5 rounded-full bg-purple-500" />
-                      {t('quotaDash.modSystem')}
-                    </span>
-                    <span className="text-xs font-mono font-bold text-purple-500">
-                      {t('quotaDash.pctTraffic', { pct: '8' })}
-                    </span>
-                  </div>
-                  <p className="text-xs text-muted-foreground">{t('quotaDash.modSystemDesc')}</p>
-                  <div className="w-full bg-muted h-2 rounded-full overflow-hidden">
-                    <div className="bg-purple-500 h-full rounded-full" style={{ width: '8%' }} />
-                  </div>
-                  <div className="flex justify-between items-center text-xs font-mono text-muted-foreground pt-1">
-                    <span>{t('quotaDash.companyUsersCount', { count: String(visibleUsers.length) })}</span>
-                    <span>{t('quotaDash.zeroScanActive')}</span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="p-4 bg-muted/40 border border-border rounded-xl text-xs text-muted-foreground flex items-start gap-3">
-                <Info className="w-4 h-4 text-primary shrink-0 mt-0.5" />
-                <div>
-                  <span className="font-semibold text-foreground">{t('quotaDash.zeroScanRuleTitle')}</span>{' '}
-                  {t('quotaDash.zeroScanRuleDesc')}
-                </div>
-              </div>
-            </div>
-          )}
+            );
+          })()}
 
           {activeTab === 'users' && (
             <div className="space-y-5">

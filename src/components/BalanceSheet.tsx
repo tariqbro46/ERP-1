@@ -206,34 +206,86 @@ export function BalanceSheet() {
         });
 
         const groupIdByName: Record<string, string> = {};
+        const groupById: Record<string, any> = {};
+        const groupByName: Record<string, any> = {};
         (groupsData || []).forEach((g: any) => {
-          if (g?.id && g?.name) {
-            groupIdByName[g.name.toLowerCase().trim()] = g.id;
+          if (g?.id) groupById[g.id] = g;
+          if (g?.name) {
+            const k = g.name.toLowerCase().trim();
+            groupByName[k] = g;
+            if (g.id) groupIdByName[k] = g.id;
           }
         });
 
-        // 3. Define Standard Report Hierarchy and categorization logic
-        const catMap = {
-          'Capital Account': ['Capital Account', 'Reserves & Surplus'],
-          'Loans (Liability)': ['Loans (Liability)', 'Secured Loans', 'Unsecured Loans'],
-          'Current Liabilities': ['Current Liabilities', 'Sundry Creditors', 'Duties & Taxes', 'Provisions'],
-          'Fixed Assets': ['Fixed Assets'],
-          'Investments': ['Investments'],
-          'Current Assets': ['Current Assets', 'Bank Accounts', 'Cash-in-hand', 'Sundry Debtors', 'Loans & Advances (Asset)', 'Stock-in-hand', 'Deposits (Asset)']
-        };
+        const resolveLedgerHierarchy = (l: any) => {
+          const names: string[] = [];
+          const visited = new Set<string>();
+          let cur: any =
+            (l.group_id && groupById[l.group_id]) ||
+            groupByName[String(l.group_name || '').toLowerCase().trim()];
+          let explicitNature = '';
 
-        const getCategory = (l: any) => {
-          const gName = (l.group_name || '').toLowerCase();
-          for (const [cat, matches] of Object.entries(catMap)) {
-            if (matches.some(m => gName.includes(m.toLowerCase()))) return cat;
+          while (cur && !visited.has(cur.id)) {
+            visited.add(cur.id);
+            if (cur.name) names.push(String(cur.name));
+            if (!explicitNature && cur.nature) explicitNature = String(cur.nature);
+            cur = cur.parent_id ? groupById[cur.parent_id] : null;
           }
-          return l.nature === 'Asset' ? 'Current Assets' : 'Current Liabilities';
+
+          if (l.group_name && !names.some((n) => n.toLowerCase().trim() === String(l.group_name).toLowerCase().trim())) {
+            names.unshift(String(l.group_name));
+          }
+
+          let nature = explicitNature || String(l.nature || '');
+          const lowerChain = names.map((n) => n.toLowerCase());
+          if (!nature) {
+            if (lowerChain.some((n) => n.includes('sales') || n.includes('income'))) nature = 'Income';
+            else if (lowerChain.some((n) => n.includes('purchase') || n.includes('expense'))) nature = 'Expense';
+            else if (lowerChain.some((n) => n.includes('capital') || n.includes('loan') || n.includes('creditor') || n.includes('liabilit') || n.includes('duties') || n.includes('provisions'))) nature = 'Liability';
+            else nature = 'Asset';
+          }
+
+          return { chain: names, nature };
         };
 
-        // 4. Group data by Categories
+        // 3. Define Standard Report Hierarchy and categorization logic
+        const catEntries: Array<[string, string[]]> = [
+          ['Capital Account', ['Capital Account', 'Reserves & Surplus']],
+          ['Loans (Liability)', ['Loans (Liability)', 'Secured Loans', 'Unsecured Loans', 'Bank OD', 'Bank OCC']],
+          ['Current Liabilities', ['Current Liabilities', 'Sundry Creditors', 'Duties & Taxes', 'Provisions']],
+          ['Fixed Assets', ['Fixed Assets']],
+          ['Investments', ['Investments']],
+          ['Current Assets', ['Current Assets', 'Bank Accounts', 'Cash-in-hand', 'Sundry Debtors', 'Loans & Advances (Asset)', 'Stock-in-hand', 'Deposits (Asset)']]
+        ];
+
+        const getCategory = (chain: string[], nature: string) => {
+          for (const gNameRaw of chain) {
+            const gName = gNameRaw.toLowerCase();
+            for (const [cat, matches] of catEntries) {
+              if (matches.some(m => gName.includes(m.toLowerCase()))) return cat;
+            }
+          }
+          return nature === 'Asset' ? 'Current Assets' : 'Current Liabilities';
+        };
+
+        const plLedger = ledgers.find(l => {
+          const n = (l.name || '').toLowerCase();
+          return n.includes('profit & loss') || n.includes('profit and loss') || n.includes('p & l');
+        });
+
+        const ledgerMeta = new Map<string, { chain: string[]; nature: string }>();
+        ledgers.forEach(l => {
+          ledgerMeta.set(l.id, resolveLedgerHierarchy(l));
+        });
+
+        // 4. Group Asset/Liability data by Categories (strictly excluding Income, Expense, and P&L container ledger)
         const categories: Record<string, any> = {};
         ledgers.forEach(l => {
-          const cat = getCategory(l);
+          if (plLedger && l.id === plLedger.id) return;
+          const meta = ledgerMeta.get(l.id) || { chain: [l.group_name || 'Others'], nature: l.nature || 'Asset' };
+          if (meta.nature === 'Income' || meta.nature === 'Expense') return;
+
+          const cat = getCategory(meta.chain, meta.nature);
           if (!categories[cat]) {
             categories[cat] = {
               name: cat,
@@ -259,41 +311,63 @@ export function BalanceSheet() {
         });
 
         // 5. Special Sections (P&L, Stock)
-        const incomeL = ledgers.filter(l => l.nature === 'Income');
-        const expenseL = ledgers.filter(l => l.nature === 'Expense');
+        const incomeL = ledgers.filter(l => (ledgerMeta.get(l.id)?.nature || l.nature) === 'Income');
+        const expenseL = ledgers.filter(l => (ledgerMeta.get(l.id)?.nature || l.nature) === 'Expense');
         const totalIncome = incomeL.reduce((sum, l) => sum + (-(Number(ledgerBalances[l.id]) || 0)), 0);
         const totalExpense = expenseL.reduce((sum, l) => sum + (Number(ledgerBalances[l.id]) || 0), 0);
-        
-        const plLedger = ledgers.find(l => l.name.toLowerCase().includes('profit & loss') || l.name.toLowerCase().includes('p & l'));
-        const plOpeningBalance = plLedger ? (Number(plLedger.opening_balance) || 0) : 0;
-        const netProfit = (totalIncome + closingStockValue) - totalExpense;
 
-        // Assets
+        const openingStockValue = items.reduce((sum, itm) => {
+          const godownSum = Array.isArray(itm.opening_godowns)
+            ? itm.opening_godowns.reduce((s: number, g: any) => s + (Number(g.qty) || 0), 0)
+            : 0;
+          const qty = itm.opening_qty !== undefined ? (Number(itm.opening_qty) || 0) : godownSum;
+          const rate = Number(itm.opening_rate) || Number(itm.avg_cost) || 0;
+          const explicitVal = Number(itm.opening_value) || 0;
+          return sum + Math.max(0, explicitVal > 0 ? explicitVal : qty * rate);
+        }, 0);
+
+        const hasStockLedger = ledgers.some(l => {
+          const n = (l.name || '').toLowerCase();
+          const gn = (l.group_name || '').toLowerCase();
+          return n === 'opening stock' || n.includes('stock-in-hand') || gn.includes('stock-in-hand');
+        });
+
+        const plOpeningCredit = plLedger ? -(Number(plLedger.opening_balance) || 0) : 0;
+        const netProfit = (totalIncome + closingStockValue) - (totalExpense + (!hasStockLedger ? openingStockValue : 0));
+
+        // Assets (Debit-positive)
         const assetsFinal: any[] = [];
         ['Fixed Assets', 'Investments', 'Current Assets'].forEach(name => {
           const cat = categories[name];
-          if (!cat) return;
+          if (!cat && !(name === 'Current Assets' && closingStockValue > 0)) return;
+          const safeCat = cat || {
+            name,
+            groupId: groupIdByName[name.toLowerCase()] || '',
+            total: 0,
+            groups: {}
+          };
 
-          let subItems: any[] = Object.values(cat.groups).map((g: any) => ({
+          let subItems: any[] = Object.values(safeCat.groups).map((g: any) => ({
             name: g.name,
             balance: g.balance,
             groupId: g.groupId || groupIdByName[(g.name || '').toLowerCase().trim()] || ''
           }));
 
+          let catTotal = safeCat.total;
           if (name === 'Current Assets') {
             subItems.push({ name: 'Closing Stock', balance: closingStockValue, isSystem: true, type: 'Stock' });
-            cat.total += closingStockValue;
+            catTotal += closingStockValue;
           }
 
           assetsFinal.push({
-            name: cat.name,
-            groupId: cat.groupId || groupIdByName[cat.name.toLowerCase()] || '',
-            total: cat.total,
+            name: safeCat.name,
+            groupId: safeCat.groupId || groupIdByName[safeCat.name.toLowerCase()] || '',
+            total: catTotal,
             subItems
           });
         });
 
-        // Liabilities
+        // Liabilities (normalized to Credit-positive so contra debit balances subtract accurately)
         const liabilitiesFinal: any[] = [];
         ['Capital Account', 'Loans (Liability)', 'Current Liabilities'].forEach(name => {
           const cat = categories[name];
@@ -301,28 +375,30 @@ export function BalanceSheet() {
             liabilitiesFinal.push({
               name: cat.name,
               groupId: cat.groupId || groupIdByName[cat.name.toLowerCase()] || '',
-              total: cat.total,
+              total: -cat.total,
               subItems: Object.values(cat.groups).map((g: any) => ({
                 name: g.name,
-                balance: g.balance,
+                balance: -g.balance,
                 groupId: g.groupId || groupIdByName[(g.name || '').toLowerCase().trim()] || ''
               }))
             });
           }
         });
 
-        // P&L Container
+        // P&L Container (Profit is positive Credit, Loss is negative)
         liabilitiesFinal.push({ 
           name: 'Profit & Loss A/c', 
-          total: plOpeningBalance + netProfit, 
+          total: plOpeningCredit + netProfit, 
           subItems: [
-            { name: 'Opening Balance', balance: plOpeningBalance, isPLSub: true },
+            { name: 'Opening Balance', balance: plOpeningCredit, isPLSub: true },
             { name: 'Current Period', balance: netProfit, isPLSub: true }
           ],
           isPLContainer: true
         });
 
-        const totalOpeningDebit = ledgers.reduce((sum, l) => sum + (Number(l.opening_balance) > 0 ? Number(l.opening_balance) : 0), 0);
+        const totalOpeningDebit =
+          ledgers.reduce((sum, l) => sum + (Number(l.opening_balance) > 0 ? Number(l.opening_balance) : 0), 0) +
+          (!hasStockLedger ? openingStockValue : 0);
         const totalOpeningCredit = ledgers.reduce((sum, l) => sum + (Number(l.opening_balance) < 0 ? Math.abs(Number(l.opening_balance)) : 0), 0);
         const openingDiff = totalOpeningDebit - totalOpeningCredit;
 
@@ -355,13 +431,14 @@ export function BalanceSheet() {
     setExpandedGroups(newSet);
   };
 
-  const totalAssets = assetGroups.reduce((sum, g) => sum + g.total, 0);
-  const totalLiabilitiesCombined = liabilityGroups.reduce((sum, g) => sum + g.total, 0);
+  const totalAssets = assetGroups.reduce((sum, g) => sum + (Number(g.total) || 0), 0);
+  const totalLiabilitiesCombined = liabilityGroups.reduce((sum, g) => sum + (Number(g.total) || 0), 0);
   
-  // Final Balance Check
-  // Total must include opening difference if any
-  const absTotalAssets = totalAssets + (openingBalanceDiff > 0 ? openingBalanceDiff : 0);
-  const absTotalLiabilities = Math.abs(totalLiabilitiesCombined) + (openingBalanceDiff < 0 ? Math.abs(openingBalanceDiff) : 0);
+  // Final Balance Check (keep true side totals so imbalances are surfaced cleanly)
+  const absTotalAssets = totalAssets + (openingBalanceDiff < 0 ? Math.abs(openingBalanceDiff) : 0);
+  const absTotalLiabilities = totalLiabilitiesCombined + (openingBalanceDiff > 0 ? Math.abs(openingBalanceDiff) : 0);
+  const balanceMismatch = Number((absTotalAssets - absTotalLiabilities).toFixed(2));
+  const hasBalanceMismatch = Math.abs(balanceMismatch) > 0.01;
   
   const finalBalanceValue = Math.max(absTotalAssets, absTotalLiabilities);
 
@@ -446,7 +523,7 @@ export function BalanceSheet() {
                 <tfoot>
                   <tr style="font-weight: 800; border-top: 2px solid #000; border-bottom: 3px double #000; background-color: ${isLayout2 ? '#ffffff' : '#f9fafb'};">
                     <td style="border: 1px solid #111827; padding: 7px 8px; text-transform: uppercase; vertical-align: middle;">TOTAL LIABILITIES</td>
-                    <td style="border: 1px solid #111827; padding: 7px 8px; text-align: right; vertical-align: middle;">৳ ${formatPrintedAmount(finalBalanceValue)}</td>
+                    <td style="border: 1px solid #111827; padding: 7px 8px; text-align: right; vertical-align: middle;">৳ ${formatSignedBalanceHtml(absTotalLiabilities)}</td>
                   </tr>
                 </tfoot>
               </table>
@@ -471,12 +548,17 @@ export function BalanceSheet() {
                 <tfoot>
                   <tr style="font-weight: 800; border-top: 2px solid #000; border-bottom: 3px double #000; background-color: ${isLayout2 ? '#ffffff' : '#f9fafb'};">
                     <td style="border: 1px solid #111827; padding: 7px 8px; text-transform: uppercase; vertical-align: middle;">TOTAL ASSETS</td>
-                    <td style="border: 1px solid #111827; padding: 7px 8px; text-align: right; vertical-align: middle;">৳ ${formatPrintedAmount(finalBalanceValue)}</td>
+                    <td style="border: 1px solid #111827; padding: 7px 8px; text-align: right; vertical-align: middle;">৳ ${formatSignedBalanceHtml(absTotalAssets)}</td>
                   </tr>
                 </tfoot>
               </table>
             </div>
           </div>
+          ${hasBalanceMismatch ? `
+            <div style="margin-top: 10px; padding: 7px 10px; border: 1px solid #dc2626; background-color: #fef2f2; color: #991b1b; font-size: 9.5px; font-weight: 700;">
+              Balance Sheet Discrepancy Detected: Assets − Liabilities = ৳ ${formatSignedBalanceHtml(balanceMismatch)}
+            </div>
+          ` : ''}
           ${getPdfSignaturesHtml(settings)}
           ${getPdfFooterHtml(settings)}
         </body>
@@ -663,6 +745,9 @@ export function BalanceSheet() {
           assetGroups={assetGroups}
           openingBalanceDiff={openingBalanceDiff}
           finalBalanceValue={finalBalanceValue}
+          totalLiabilities={absTotalLiabilities}
+          totalAssets={absTotalAssets}
+          balanceMismatch={balanceMismatch}
           uiConfig={uiConfig}
           isModalOpen={isConfigOpen || !!fullPageHtml}
           onToggleStripeView={() =>
@@ -823,7 +908,9 @@ export function BalanceSheet() {
                       <span className="text-sm font-medium text-foreground uppercase tracking-tight">
                         {group.name}
                       </span>
-                      <span className="text-sm font-bold text-foreground tabular-nums">{formatNumber(Math.abs(group.total))}</span>
+                      <span className="text-sm font-bold text-foreground tabular-nums">
+                        {group.total < 0 ? `(-)${formatNumber(Math.abs(group.total))}` : formatNumber(group.total)}
+                      </span>
                     </div>
 
                     {group.subItems.map((item: any) => (
@@ -858,7 +945,9 @@ export function BalanceSheet() {
 
               <div className="mt-auto px-4 py-3 border-t border-border bg-muted/20 flex justify-between items-center">
                 <span className="text-sm font-black uppercase tracking-tight text-foreground pl-4">{t('common.total')}</span>
-                <span className="text-sm font-black text-foreground tabular-nums border-b-2 border-double border-foreground py-0.5">{formatNumber(finalBalanceValue)}</span>
+                <span className="text-sm font-black text-foreground tabular-nums border-b-2 border-double border-foreground py-0.5">
+                  {absTotalLiabilities < 0 ? `(-)${formatNumber(Math.abs(absTotalLiabilities))}` : formatNumber(absTotalLiabilities)}
+                </span>
               </div>
             </div>
 
@@ -879,7 +968,9 @@ export function BalanceSheet() {
                       className="px-4 py-3 flex justify-between items-center transition-colors border-l-4 border-transparent cursor-pointer hover:bg-muted/80 hover:border-primary"
                     >
                       <span className="text-sm font-medium text-foreground uppercase tracking-tight">{group.name}</span>
-                      <span className="text-sm font-bold text-foreground tabular-nums">{formatNumber(Math.abs(group.total))}</span>
+                      <span className="text-sm font-bold text-foreground tabular-nums">
+                        {group.total < 0 ? `(-)${formatNumber(Math.abs(group.total))}` : formatNumber(group.total)}
+                      </span>
                     </div>
 
                     {group.subItems.map((item: any) => (
@@ -913,11 +1004,23 @@ export function BalanceSheet() {
 
               <div className="mt-auto px-4 py-3 border-t border-border bg-muted/20 flex justify-between items-center">
                 <span className="text-sm font-black uppercase tracking-tight text-foreground pl-4">{t('common.total')}</span>
-                <span className="text-sm font-black text-foreground tabular-nums border-b-2 border-double border-foreground py-0.5">{formatNumber(finalBalanceValue)}</span>
+                <span className="text-sm font-black text-foreground tabular-nums border-b-2 border-double border-foreground py-0.5">
+                  {absTotalAssets < 0 ? `(-)${formatNumber(Math.abs(absTotalAssets))}` : formatNumber(absTotalAssets)}
+                </span>
               </div>
             </div>
           </div>
-          
+          {hasBalanceMismatch && (
+            <div className="px-4 py-2.5 bg-rose-500/10 border-t border-rose-500/30 flex items-center justify-between gap-2 text-xs text-rose-600 dark:text-rose-400 font-semibold">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>Balance Sheet Mismatch (Assets − Liabilities)</span>
+              </div>
+              <span className="tabular-nums font-bold">
+                ৳ {balanceMismatch < 0 ? `(-)${formatNumber(Math.abs(balanceMismatch))}` : formatNumber(balanceMismatch)}
+              </span>
+            </div>
+          )}
         </div>
           )}
       </div>

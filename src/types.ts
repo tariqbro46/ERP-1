@@ -31,6 +31,15 @@ export interface Company {
   };
   createdBy?: string;
   ownerId?: string;
+  createdAt?: any;
+  created_at?: any;
+  companyCreatedAt?: any;
+  booksBeginningFrom?: string;
+  subscriptionStartDate?: any;
+  startDate?: any;
+  subscriptionEndDate?: any;
+  endDate?: any;
+  autoRenew?: boolean;
   quotaLimit?: number;
   quotaUsed?: number;
   quotaReads?: number;
@@ -113,6 +122,13 @@ export interface UserProfile {
   permissions?: string[]; // List of feature labels or route paths
   quotaLimit?: number;
   quotaUsed?: number;
+  accountCreatedAt?: any;
+  createdAt?: any;
+  created_at?: any;
+  lastLoginAt?: any;
+  lastActiveAt?: any;
+  status?: string;
+  emailVerified?: boolean;
 }
 
 export interface VoucherEntry {
@@ -495,8 +511,29 @@ export interface SubscriptionOrder {
   paymentMethod?: string;
   notes?: string;
   founderNotes?: string;
+  periodFrom?: string;
+  periodTo?: string;
+  approvedAt?: any;
+  currency?: string;
+  invoiceOrRefNo?: string;
   createdAt: any;
   updatedAt?: any;
+}
+
+export interface SubscriptionHistoryEntry {
+  id: string;
+  eventDate: string | null;
+  actionType: 'purchased' | 'renewed' | 'upgraded' | 'trial' | 'pending' | 'rejected' | 'cancelled' | 'active';
+  planName: string;
+  planType: string;
+  periodFrom: string | null;
+  periodTo: string | null;
+  amountPaid: number | null;
+  currency?: string;
+  paymentStatus: string;
+  invoiceOrRefNo: string;
+  notes?: string;
+  source: 'order' | 'company_record';
 }
 
 export interface MenuItemConfig {

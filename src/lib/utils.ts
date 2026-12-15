@@ -1,5 +1,6 @@
 import { type ClassValue, clsx } from "clsx";
 import { twMerge } from "tailwind-merge";
+import { format } from "date-fns";
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -44,6 +45,91 @@ export function formatVoucherNo(vNo?: string | null): string {
     return '-';
   }
   return trimmed;
+}
+
+export function parseOptionalDate(date: any): Date | null {
+  if (date === null || date === undefined || date === '') return null;
+
+  if (date && typeof date.toDate === 'function') {
+    try {
+      const d = date.toDate();
+      return d instanceof Date && !isNaN(d.getTime()) ? d : null;
+    } catch {
+      return null;
+    }
+  }
+
+  if (date && typeof date.seconds === 'number') {
+    const d = new Date(date.seconds * 1000);
+    return !isNaN(d.getTime()) ? d : null;
+  }
+
+  if (date instanceof Date) {
+    return !isNaN(date.getTime()) ? date : null;
+  }
+
+  if (typeof date === 'number') {
+    if (!Number.isFinite(date) || date <= 0) return null;
+    const d = new Date(date);
+    return !isNaN(d.getTime()) ? d : null;
+  }
+
+  if (typeof date === 'string') {
+    const trimmed = date.trim();
+    const lower = trimmed.toLowerCase();
+    if (!trimmed || trimmed === '—' || trimmed === '-' || lower === 'n/a' || lower === 'null' || lower === 'undefined') {
+      return null;
+    }
+
+    const ymdMatch = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(trimmed);
+    if (ymdMatch) {
+      const year = Number(ymdMatch[1]);
+      const month = Number(ymdMatch[2]) - 1;
+      const day = Number(ymdMatch[3]);
+      const d = new Date(year, month, day);
+      return !isNaN(d.getTime()) ? d : null;
+    }
+
+    const dmyMatch = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})$/.exec(trimmed);
+    if (dmyMatch) {
+      const day = Number(dmyMatch[1]);
+      const month = Number(dmyMatch[2]) - 1;
+      const rawYear = Number(dmyMatch[3]);
+      let year = rawYear;
+      if (rawYear < 50) year = 2000 + rawYear;
+      else if (rawYear < 100) year = 1900 + rawYear;
+      const d = new Date(year, month, day);
+      return !isNaN(d.getTime()) ? d : null;
+    }
+
+    const d = new Date(trimmed);
+    return !isNaN(d.getTime()) ? d : null;
+  }
+
+  return null;
+}
+
+export function formatOptionalDate(
+  date: any,
+  formatStr: string = 'dd MMM yyyy',
+  fallback: string = '—'
+): string {
+  const parsed = parseOptionalDate(date);
+  if (!parsed) return fallback;
+  try {
+    return format(parsed, formatStr);
+  } catch {
+    return fallback;
+  }
+}
+
+export function calculateRemainingDays(endDate: any): number | null {
+  const parsed = parseOptionalDate(endDate);
+  if (!parsed) return null;
+  const now = new Date();
+  const todayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  const endUtc = Date.UTC(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+  return Math.round((endUtc - todayUtc) / 86400000);
 }
 
 export function ensureDate(date: any): Date {

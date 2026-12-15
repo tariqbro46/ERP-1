@@ -8,6 +8,8 @@ import {
   CreditCard,
   FileSpreadsheet,
   HelpCircle,
+  History,
+  Lock,
   Mail,
   Printer,
   RotateCcw,
@@ -19,9 +21,9 @@ import {
   X,
 } from 'lucide-react';
 import { useLanguage } from '../../contexts/LanguageContext';
-import { SubscriptionOrder, SubscriptionPlan } from '../../types';
+import { SubscriptionOrder, SubscriptionPlan, SubscriptionHistoryEntry } from '../../types';
 import { FeatureCategory } from '../../constants/features';
-import { cn, formatNumber } from '../../lib/utils';
+import { cn, formatNumber, formatOptionalDate } from '../../lib/utils';
 import { SubscriptionUiConfig } from './SubscriptionConfigModal';
 
 export interface UsageRowMetric {
@@ -40,6 +42,14 @@ interface SubscriptionWorkbenchProps {
   appFeatures: FeatureCategory[];
   orders: SubscriptionOrder[];
   filteredOrders: SubscriptionOrder[];
+  historyEntries: SubscriptionHistoryEntry[];
+  filteredHistoryEntries: SubscriptionHistoryEntry[];
+  canViewBillingHistory: boolean;
+  companyCreatedText: string;
+  accountCreatedText: string;
+  subscriptionPeriodText: string;
+  remainingDaysText: string;
+  daysRemaining: number | null;
   usageMetrics: UsageRowMetric[];
   loading: boolean;
   isAdmin: boolean;
@@ -73,6 +83,14 @@ export const SubscriptionWorkbench: React.FC<SubscriptionWorkbenchProps> = ({
   appFeatures,
   orders,
   filteredOrders,
+  historyEntries,
+  filteredHistoryEntries,
+  canViewBillingHistory,
+  companyCreatedText,
+  accountCreatedText,
+  subscriptionPeriodText,
+  remainingDaysText,
+  daysRemaining,
   usageMetrics,
   loading,
   isAdmin,
@@ -148,13 +166,15 @@ export const SubscriptionWorkbench: React.FC<SubscriptionWorkbenchProps> = ({
   }, [isModalOpen, onOpenConfig]);
 
   const orderStats = useMemo(() => {
-    const pendingCount = orders.filter((o) => o.status === 'pending').length;
-    const approvedSpend = orders
-      .filter((o) => o.status === 'approved')
-      .reduce((sum, o) => sum + (Number(o.amount) || 0), 0);
-    const filteredTotalAmount = filteredOrders.reduce((sum, o) => sum + (Number(o.amount) || 0), 0);
+    const pendingCount = canViewBillingHistory ? orders.filter((o) => o.status === 'pending').length : 0;
+    const approvedSpend = canViewBillingHistory
+      ? orders.filter((o) => o.status === 'approved').reduce((sum, o) => sum + (Number(o.amount) || 0), 0)
+      : 0;
+    const filteredTotalAmount = canViewBillingHistory
+      ? filteredHistoryEntries.reduce((sum, h) => sum + (Number(h.amountPaid) || 0), 0)
+      : 0;
     return { pendingCount, approvedSpend, filteredTotalAmount };
-  }, [orders, filteredOrders]);
+  }, [orders, filteredHistoryEntries, canViewBillingHistory]);
 
   const currency = baseCurrencySymbol || '৳';
   const rowPad = uiConfig.compactRows ? 'py-2' : 'py-3';
@@ -162,7 +182,32 @@ export const SubscriptionWorkbench: React.FC<SubscriptionWorkbenchProps> = ({
   const statusBadgeText = (status?: string) => {
     if (status === 'approved') return t('subWb.statusApproved');
     if (status === 'pending') return t('subWb.statusPending');
+    if (status === 'trial') return t('subscription.trial');
+    if (status === 'active') return t('subscription.active');
     return t('subWb.statusRejected');
+  };
+
+  const actionLabel = (actionType: string) => {
+    switch (actionType) {
+      case 'purchased':
+        return t('subscription.actionPurchased');
+      case 'renewed':
+        return t('subscription.actionRenewed');
+      case 'upgraded':
+        return t('subscription.actionUpgraded');
+      case 'trial':
+        return t('subscription.actionTrial');
+      case 'active':
+        return t('subscription.actionActive');
+      case 'pending':
+        return t('subscription.actionPending');
+      case 'rejected':
+        return t('subscription.actionRejected');
+      case 'cancelled':
+        return t('subscription.actionCancelled');
+      default:
+        return actionType;
+    }
   };
 
   return (
@@ -206,7 +251,7 @@ export const SubscriptionWorkbench: React.FC<SubscriptionWorkbenchProps> = ({
                     : 'text-muted-foreground hover:text-foreground'
                 )}
               >
-                {t('subWb.tabOrders')}
+                {t('subscription.historyTitle')}
               </button>
             </div>
           </div>
@@ -410,28 +455,48 @@ export const SubscriptionWorkbench: React.FC<SubscriptionWorkbenchProps> = ({
             </div>
             <div className="px-3 py-2 rounded-lg bg-muted/40 border border-border/60 flex items-center justify-between gap-2">
               <span className="text-[11px] font-medium text-muted-foreground shrink-0">
-                {t('subscription.expiryDate')}
+                {t('subscription.subscriptionPeriod')}
               </span>
-              <span className="text-xs font-bold text-foreground truncate">
-                {company?.expiryDate ? formatSafeDate(company.expiryDate) : t('subscription.noExpiry')}
-              </span>
-            </div>
-            <div className="px-3 py-2 rounded-lg bg-muted/40 border border-border/60 flex items-center justify-between">
-              <span className="text-[11px] font-medium text-muted-foreground">
-                {t('subWb.pendingOrders')}
-              </span>
-              <span className="text-sm font-bold tabular-nums text-amber-600 dark:text-amber-400">
-                {orderStats.pendingCount}
+              <span className="text-xs font-bold text-foreground truncate tabular-nums">
+                {subscriptionPeriodText}
               </span>
             </div>
-            <div className="px-3 py-2 rounded-lg bg-muted/40 border border-border/60 flex items-center justify-between">
-              <span className="text-[11px] font-medium text-muted-foreground">
-                {t('subWb.approvedSpend')}
+            <div className="px-3 py-2 rounded-lg bg-muted/40 border border-border/60 flex items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-muted-foreground shrink-0">
+                {t('subscription.remainingDays')}
               </span>
-              <span className="text-sm font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
-                {currency} {formatNumber(orderStats.approvedSpend)}
+              <span
+                className={cn(
+                  'text-xs font-bold tabular-nums truncate',
+                  daysRemaining !== null && daysRemaining < 0
+                    ? 'text-rose-500'
+                    : daysRemaining !== null && daysRemaining <= 7
+                      ? 'text-amber-600 dark:text-amber-400'
+                      : 'text-emerald-600 dark:text-emerald-400'
+                )}
+              >
+                {remainingDaysText}
               </span>
             </div>
+            {canViewBillingHistory ? (
+              <div className="px-3 py-2 rounded-lg bg-muted/40 border border-border/60 flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-muted-foreground shrink-0">
+                  {t('subWb.approvedSpend')}
+                </span>
+                <span className="text-sm font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
+                  {currency} {formatNumber(orderStats.approvedSpend)}
+                </span>
+              </div>
+            ) : (
+              <div className="px-3 py-2 rounded-lg bg-muted/40 border border-border/60 flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-muted-foreground shrink-0">
+                  {t('subscription.companyCreated')}
+                </span>
+                <span className="text-xs font-bold tabular-nums text-foreground truncate">
+                  {companyCreatedText}
+                </span>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -479,11 +544,53 @@ export const SubscriptionWorkbench: React.FC<SubscriptionWorkbenchProps> = ({
                       /{company?.planType === 'yearly' ? t('subscription.perYearShort') : t('subscription.perMonthShort')}
                     </span>
                   </div>
-                  <div className="text-[11px] text-muted-foreground flex items-center justify-end gap-1 mt-0.5">
+                  <div className="text-[11px] text-muted-foreground flex items-center justify-end gap-1 mt-0.5 tabular-nums">
                     <Calendar className="w-3 h-3 text-primary" />
-                    <span>
-                      {company?.expiryDate ? formatSafeDate(company.expiryDate) : t('subscription.noExpiry')}
-                    </span>
+                    <span>{subscriptionPeriodText}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-3 border-t border-border/70">
+                <div className="p-2.5 rounded-lg bg-muted/35 border border-border/60">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                    {t('subscription.subscriptionPeriod')}
+                  </div>
+                  <div className="text-xs font-semibold text-foreground mt-0.5 tabular-nums">
+                    {subscriptionPeriodText}
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-lg bg-muted/35 border border-border/60">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                    {t('subscription.remainingDays')}
+                  </div>
+                  <div
+                    className={cn(
+                      'text-xs font-bold mt-0.5 tabular-nums',
+                      daysRemaining !== null && daysRemaining < 0
+                        ? 'text-rose-500'
+                        : daysRemaining !== null && daysRemaining <= 7
+                          ? 'text-amber-600 dark:text-amber-400'
+                          : 'text-emerald-600 dark:text-emerald-400'
+                    )}
+                  >
+                    {remainingDaysText}
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-lg bg-muted/35 border border-border/60">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                    {t('subscription.companyCreated')}
+                  </div>
+                  <div className="text-xs font-semibold text-foreground mt-0.5 tabular-nums">
+                    {companyCreatedText}
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-lg bg-muted/35 border border-border/60">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                    {t('subscription.accountCreated')}
+                  </div>
+                  <div className="text-xs font-semibold text-foreground mt-0.5 tabular-nums">
+                    {accountCreatedText}
                   </div>
                 </div>
               </div>
@@ -632,6 +739,105 @@ export const SubscriptionWorkbench: React.FC<SubscriptionWorkbenchProps> = ({
               </div>
             </div>
           )}
+
+          {/* Recent Subscription History Preview */}
+          <div className="bg-card border border-border rounded-xl overflow-hidden shadow-xs">
+            <div className="px-5 py-3 border-b border-border bg-muted/30 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <History className="w-4 h-4 text-primary" />
+                <h2 className="text-xs font-bold uppercase tracking-wider text-foreground">
+                  {t('subscription.historyTitle')}
+                </h2>
+              </div>
+              {canViewBillingHistory && (
+                <button
+                  type="button"
+                  onClick={() => onTabChange('orders')}
+                  className="text-[11px] font-semibold text-primary hover:underline cursor-pointer"
+                >
+                  {t('subscription.viewFullHistory')}
+                </button>
+              )}
+            </div>
+            {!canViewBillingHistory ? (
+              <div className="p-5 flex items-center gap-3 text-xs text-muted-foreground">
+                <Lock className="w-4 h-4 text-muted-foreground shrink-0" />
+                <div>
+                  <div className="font-semibold text-foreground">{t('subscription.historyRestrictedTitle')}</div>
+                  <div className="mt-0.5">{t('subscription.historyRestrictedDesc')}</div>
+                </div>
+              </div>
+            ) : historyEntries.length === 0 ? (
+              <div className="p-6 text-center text-xs text-muted-foreground italic">
+                {t('subscription.noHistory')}
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead className="bg-muted/60 text-[11px] uppercase tracking-wider text-muted-foreground border-b border-border">
+                    <tr>
+                      <th className="py-2.5 px-4" style={{ verticalAlign: 'middle' }}>{t('subscription.colAction')}</th>
+                      <th className="py-2.5 px-4" style={{ verticalAlign: 'middle' }}>{t('subscription.plan')}</th>
+                      <th className="py-2.5 px-4" style={{ verticalAlign: 'middle' }}>{t('subscription.colPeriod')}</th>
+                      <th className="py-2.5 px-4 text-right" style={{ verticalAlign: 'middle' }}>{t('subscription.amount')}</th>
+                      <th className="py-2.5 px-4 text-center" style={{ verticalAlign: 'middle' }}>{t('subscription.status')}</th>
+                      <th className="py-2.5 px-4" style={{ verticalAlign: 'middle' }}>{t('subscription.date')}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border/60">
+                    {historyEntries.slice(0, 5).map((entry) => (
+                      <tr key={entry.id} className="hover:bg-muted/25">
+                        <td className="py-2.5 px-4 font-semibold text-foreground" style={{ verticalAlign: 'middle' }}>
+                          {actionLabel(entry.actionType)}
+                        </td>
+                        <td className="py-2.5 px-4" style={{ verticalAlign: 'middle' }}>
+                          <span className="font-semibold text-foreground">{entry.planName}</span>
+                          <span className="text-[10px] text-muted-foreground ml-1 uppercase">({entry.planType})</span>
+                        </td>
+                        <td className="py-2.5 px-4 text-muted-foreground tabular-nums" style={{ verticalAlign: 'middle' }}>
+                          {entry.periodFrom || entry.periodTo
+                            ? `${formatOptionalDate(entry.periodFrom)} – ${formatOptionalDate(entry.periodTo)}`
+                            : '—'}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-semibold tabular-nums text-foreground" style={{ verticalAlign: 'middle' }}>
+                          {entry.amountPaid !== null ? `${currency} ${formatNumber(entry.amountPaid)}` : '—'}
+                        </td>
+                        <td className="py-2.5 px-4 text-center" style={{ verticalAlign: 'middle' }}>
+                          <span
+                            className={cn(
+                              'px-2 py-0.5 rounded text-[10px] font-bold uppercase',
+                              entry.paymentStatus === 'approved' || entry.paymentStatus === 'active'
+                                ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                                : entry.paymentStatus === 'pending' || entry.paymentStatus === 'trial'
+                                  ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                                  : 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                            )}
+                          >
+                            {statusBadgeText(entry.paymentStatus)}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-4 text-muted-foreground tabular-nums" style={{ verticalAlign: 'middle' }}>
+                          {formatSafeDate(entry.eventDate)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : !canViewBillingHistory ? (
+        <div className="flex-1 min-h-0 flex items-center justify-center p-6">
+          <div className="max-w-md w-full bg-card border border-border rounded-xl p-6 text-center space-y-3 shadow-xs">
+            <div className="w-10 h-10 rounded-lg bg-muted flex items-center justify-center mx-auto text-muted-foreground">
+              <Lock className="w-5 h-5" />
+            </div>
+            <h3 className="text-sm font-bold text-foreground">{t('subscription.historyRestrictedTitle')}</h3>
+            <p className="text-xs text-muted-foreground leading-relaxed">
+              {t('subscription.historyRestrictedDesc')}
+            </p>
+          </div>
         </div>
       ) : (
         <>
@@ -644,14 +850,17 @@ export const SubscriptionWorkbench: React.FC<SubscriptionWorkbenchProps> = ({
             }}
             className="flex-1 min-h-0 overflow-auto bg-background"
           >
-            <table className="w-full min-w-[820px] text-left border-collapse text-xs">
+            <table className="w-full min-w-[920px] text-left border-collapse text-xs">
               <thead className="sticky top-0 z-10 bg-muted/95 backdrop-blur-xs text-[11px] uppercase tracking-wider text-muted-foreground border-b border-border">
                 <tr>
                   <th className="py-3 px-3 text-center w-12" style={{ verticalAlign: 'middle' }}>
                     {t('subWb.colIndex')}
                   </th>
                   <th className="py-3 px-4" style={{ verticalAlign: 'middle' }}>
-                    {t('subscription.orderId')}
+                    {t('subscription.colRef')}
+                  </th>
+                  <th className="py-3 px-4" style={{ verticalAlign: 'middle' }}>
+                    {t('subscription.colAction')}
                   </th>
                   <th className="py-3 px-4" style={{ verticalAlign: 'middle' }}>
                     {t('subscription.plan')}
@@ -659,11 +868,9 @@ export const SubscriptionWorkbench: React.FC<SubscriptionWorkbenchProps> = ({
                   <th className="py-3 px-4" style={{ verticalAlign: 'middle' }}>
                     {t('subWb.colCycle')}
                   </th>
-                  {uiConfig.showRequestedByCol && (
-                    <th className="py-3 px-4" style={{ verticalAlign: 'middle' }}>
-                      {t('subWb.colRequestedBy')}
-                    </th>
-                  )}
+                  <th className="py-3 px-4" style={{ verticalAlign: 'middle' }}>
+                    {t('subscription.colPeriod')}
+                  </th>
                   <th className="py-3 px-4 text-right" style={{ verticalAlign: 'middle' }}>
                     {t('subscription.amount')}
                   </th>
@@ -681,80 +888,94 @@ export const SubscriptionWorkbench: React.FC<SubscriptionWorkbenchProps> = ({
               <tbody className="divide-y divide-border/60">
                 {loading ? (
                   <tr>
-                    <td colSpan={9} className="py-12 text-center text-muted-foreground" style={{ verticalAlign: 'middle' }}>
+                    <td colSpan={10} className="py-12 text-center text-muted-foreground" style={{ verticalAlign: 'middle' }}>
                       {t('subscription.loadingOrders')}
                     </td>
                   </tr>
-                ) : filteredOrders.length === 0 ? (
+                ) : filteredHistoryEntries.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="py-12 text-center text-muted-foreground" style={{ verticalAlign: 'middle' }}>
-                      {t('subscription.noOrders')}
+                    <td colSpan={10} className="py-12 text-center text-muted-foreground" style={{ verticalAlign: 'middle' }}>
+                      {t('subscription.noHistory')}
                     </td>
                   </tr>
                 ) : (
-                  filteredOrders.map((order, idx) => (
-                    <tr
-                      key={order.id}
-                      className={cn(
-                        'transition-colors',
-                        uiConfig.enableStripeView && idx % 2 === 1
-                          ? 'bg-muted/35 hover:bg-muted/55'
-                          : 'hover:bg-muted/35'
-                      )}
-                    >
-                      <td className={cn(rowPad, 'px-3 text-center text-muted-foreground tabular-nums')} style={{ verticalAlign: 'middle' }}>
-                        {idx + 1}
-                      </td>
-                      <td className={cn(rowPad, 'px-4 font-mono text-muted-foreground')} style={{ verticalAlign: 'middle' }}>
-                        #{order.id.slice(-6).toUpperCase()}
-                      </td>
-                      <td className={cn(rowPad, 'px-4 font-bold text-foreground')} style={{ verticalAlign: 'middle' }}>
-                        {order.planName}
-                      </td>
-                      <td className={cn(rowPad, 'px-4 uppercase text-muted-foreground')} style={{ verticalAlign: 'middle' }}>
-                        {order.planType === 'yearly' ? t('subscription.yearly') : t('subscription.monthly')}
-                      </td>
-                      {uiConfig.showRequestedByCol && (
-                        <td className={cn(rowPad, 'px-4 text-muted-foreground')} style={{ verticalAlign: 'middle' }}>
-                          {order.requestedByName || '—'}
-                        </td>
-                      )}
-                      <td className={cn(rowPad, 'px-4 text-right font-bold tabular-nums text-foreground')} style={{ verticalAlign: 'middle' }}>
-                        {currency} {formatNumber(Number(order.amount) || 0)}
-                      </td>
-                      <td className={cn(rowPad, 'px-4 text-center')} style={{ verticalAlign: 'middle' }}>
-                        <span
-                          className={cn(
-                            'px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider',
-                            order.status === 'approved'
-                              ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                              : order.status === 'pending'
-                                ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
-                                : 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
-                          )}
-                        >
-                          {statusBadgeText(order.status)}
-                        </span>
-                      </td>
-                      <td className={cn(rowPad, 'px-4 text-muted-foreground')} style={{ verticalAlign: 'middle' }}>
-                        {formatSafeDate(order.createdAt)}
-                      </td>
-                      <td className={cn(rowPad, 'px-4 text-right')} style={{ verticalAlign: 'middle' }}>
-                        {canCancelOrder(order) ? (
-                          <button
-                            type="button"
-                            onClick={() => onRequestCancelOrder(order)}
-                            title={t('subscription.cancelRequest')}
-                            className="p-1.5 rounded-md border border-border bg-background hover:bg-rose-500/10 hover:border-rose-500/30 text-muted-foreground hover:text-rose-500 transition-colors cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        ) : (
-                          <span className="text-muted-foreground">—</span>
+                  filteredHistoryEntries.map((entry, idx) => {
+                    const matchingOrder = entry.source === 'order' ? orders.find((o) => o.id === entry.id) : undefined;
+                    const periodStr =
+                      entry.periodFrom || entry.periodTo
+                        ? `${formatOptionalDate(entry.periodFrom)} – ${formatOptionalDate(entry.periodTo)}`
+                        : '—';
+                    return (
+                      <tr
+                        key={entry.id}
+                        className={cn(
+                          'transition-colors',
+                          uiConfig.enableStripeView && idx % 2 === 1
+                            ? 'bg-muted/35 hover:bg-muted/55'
+                            : 'hover:bg-muted/35'
                         )}
-                      </td>
-                    </tr>
-                  ))
+                      >
+                        <td className={cn(rowPad, 'px-3 text-center text-muted-foreground tabular-nums')} style={{ verticalAlign: 'middle' }}>
+                          {idx + 1}
+                        </td>
+                        <td className={cn(rowPad, 'px-4 font-mono text-muted-foreground')} style={{ verticalAlign: 'middle' }}>
+                          {entry.invoiceOrRefNo}
+                        </td>
+                        <td className={cn(rowPad, 'px-4')} style={{ verticalAlign: 'middle' }}>
+                          <span className="px-2 py-0.5 rounded bg-muted text-[10px] font-bold uppercase tracking-wider text-foreground">
+                            {actionLabel(entry.actionType)}
+                          </span>
+                        </td>
+                        <td className={cn(rowPad, 'px-4 font-bold text-foreground')} style={{ verticalAlign: 'middle' }}>
+                          {entry.planName}
+                        </td>
+                        <td className={cn(rowPad, 'px-4 uppercase text-muted-foreground')} style={{ verticalAlign: 'middle' }}>
+                          {entry.planType === 'yearly'
+                            ? t('subscription.yearly')
+                            : entry.planType === 'free'
+                              ? t('subscription.freePlan')
+                              : t('subscription.monthly')}
+                        </td>
+                        <td className={cn(rowPad, 'px-4 text-muted-foreground tabular-nums')} style={{ verticalAlign: 'middle' }}>
+                          {periodStr}
+                        </td>
+                        <td className={cn(rowPad, 'px-4 text-right font-bold tabular-nums text-foreground')} style={{ verticalAlign: 'middle' }}>
+                          {entry.amountPaid !== null ? `${currency} ${formatNumber(entry.amountPaid)}` : '—'}
+                        </td>
+                        <td className={cn(rowPad, 'px-4 text-center')} style={{ verticalAlign: 'middle' }}>
+                          <span
+                            className={cn(
+                              'px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider',
+                              entry.paymentStatus === 'approved' || entry.paymentStatus === 'active'
+                                ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                                : entry.paymentStatus === 'pending' || entry.paymentStatus === 'trial'
+                                  ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                                  : 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                            )}
+                          >
+                            {statusBadgeText(entry.paymentStatus)}
+                          </span>
+                        </td>
+                        <td className={cn(rowPad, 'px-4 text-muted-foreground tabular-nums')} style={{ verticalAlign: 'middle' }}>
+                          {formatSafeDate(entry.eventDate)}
+                        </td>
+                        <td className={cn(rowPad, 'px-4 text-right')} style={{ verticalAlign: 'middle' }}>
+                          {matchingOrder && canCancelOrder(matchingOrder) ? (
+                            <button
+                              type="button"
+                              onClick={() => onRequestCancelOrder(matchingOrder)}
+                              title={t('subscription.cancelRequest')}
+                              className="p-1.5 rounded-md border border-border bg-background hover:bg-rose-500/10 hover:border-rose-500/30 text-muted-foreground hover:text-rose-500 transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          ) : (
+                            <span className="text-muted-foreground">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -771,14 +992,14 @@ export const SubscriptionWorkbench: React.FC<SubscriptionWorkbenchProps> = ({
             style={{ paddingRight: scrollbarGutter }}
             className="shrink-0 border-t border-border bg-card overflow-x-auto no-scrollbar"
           >
-            <table className="w-full min-w-[820px] text-left border-collapse text-xs font-semibold">
+            <table className="w-full min-w-[920px] text-left border-collapse text-xs font-semibold">
               <tbody>
                 <tr className="bg-muted/40 text-foreground">
                   <td className="py-2.5 px-3 text-center w-12" style={{ verticalAlign: 'middle' }}>
                     —
                   </td>
-                  <td className="py-2.5 px-4" colSpan={uiConfig.showRequestedByCol ? 4 : 3} style={{ verticalAlign: 'middle' }}>
-                    {t('subWb.footerTotalOrders', { count: filteredOrders.length })}
+                  <td className="py-2.5 px-4" colSpan={5} style={{ verticalAlign: 'middle' }}>
+                    {t('subWb.footerTotalOrders', { count: filteredHistoryEntries.length })}
                   </td>
                   <td className="py-2.5 px-4 text-right tabular-nums" style={{ verticalAlign: 'middle' }}>
                     {currency} {formatNumber(orderStats.filteredTotalAmount)}

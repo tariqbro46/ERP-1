@@ -854,7 +854,7 @@ export const PayrollWorkbench: React.FC<PayrollWorkbenchProps> = ({
                               ) : (
                                 <>
                                   <span className="font-semibold text-foreground">
-                                    {sheet.presentDays ?? Math.min(26, totalMonthDays)}
+                                    {sheet.presentDays ?? 0}
                                   </span>
                                   <span className="text-muted-foreground"> / {sheet.totalDays ?? totalMonthDays}</span>
                                   {sheet.overtimeHours > 0 && (
@@ -923,7 +923,12 @@ export const PayrollWorkbench: React.FC<PayrollWorkbenchProps> = ({
                                   type="button"
                                   onClick={() => onRequestDeleteSalaryRow(sheet)}
                                   title={t('payWb.deleteRow')}
-                                  className="h-7 px-2 text-[11px] font-semibold rounded-md bg-rose-600 text-white hover:bg-rose-700 transition-colors cursor-pointer inline-flex items-center gap-1 shadow-2xs"
+                                  className={cn(
+                                    'h-7 px-2 text-[11px] font-semibold rounded-md text-white transition-colors cursor-pointer inline-flex items-center gap-1 shadow-2xs',
+                                    sheet.paymentStatus === 'Paid' || sheet.journalVoucherId
+                                      ? 'bg-rose-600/45 hover:bg-rose-600/60'
+                                      : 'bg-rose-600 hover:bg-rose-700'
+                                  )}
                                 >
                                   <Trash2 className="w-3 h-3" />
                                 </button>

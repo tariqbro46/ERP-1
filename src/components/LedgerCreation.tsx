@@ -360,10 +360,22 @@ export function LedgerCreation() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.name || !formData.group_id || !user?.companyId) return;
+    const trimmedName = String(formData.name || '').trim();
+    if (!trimmedName || !formData.group_id || !user?.companyId) return;
 
     setLoading(true);
     try {
+      const existingLedgers = await erpService.getLedgers(user.companyId);
+      const normalizedName = trimmedName.toLowerCase();
+      const duplicateLedger = (existingLedgers || []).find(
+        (l: any) => l.id !== id && String(l.name || '').trim().toLowerCase() === normalizedName
+      );
+      if (duplicateLedger) {
+        showNotification(t('ledgerForm.duplicateNameError', { name: trimmedName }), 'error');
+        setLoading(false);
+        return;
+      }
+
       if (!isEdit && !isUnlimitedLimit('ledgers')) {
         const count = await erpService.getCollectionCount('ledgers', user.companyId);
         if (!checkLimit('ledgers', count)) {
@@ -383,6 +395,7 @@ export function LedgerCreation() {
         provide_bank_details,
         opening_balance,
         opening_balance_type,
+        current_balance: _cb,
         ...cleanFormData
       } = formData as any;
 
@@ -391,6 +404,7 @@ export function LedgerCreation() {
 
       const payload = {
         ...cleanFormData,
+        name: trimmedName,
         group_id: formData.group_id,
         group_name: groupName,
         parent_group_id:
@@ -399,13 +413,12 @@ export function LedgerCreation() {
       };
 
       if (isEdit) {
-        const oldOpeningBalance = originalLedger?.opening_balance || 0;
+        const oldOpeningBalance = Number(originalLedger?.opening_balance) || 0;
         const balanceDiff = finalOpeningBalance - oldOpeningBalance;
-        const newCurrentBalance = (originalLedger?.current_balance || 0) + balanceDiff;
 
         await erpService.updateLedger(id!, {
           ...payload,
-          current_balance: newCurrentBalance,
+          current_balance_delta: balanceDiff,
         });
         showNotification(t('ledgerForm.updateSuccess'));
         navigate(-1);

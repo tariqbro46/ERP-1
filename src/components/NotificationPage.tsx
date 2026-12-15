@@ -19,7 +19,7 @@ import { useSettings } from '../contexts/SettingsContext';
 import { useNotification } from '../contexts/NotificationContext';
 import { AppNotification } from '../types';
 import { format } from 'date-fns';
-import { cn } from '../lib/utils';
+import { cn, ensureDate } from '../lib/utils';
 import { EnterpriseModal } from './ui/EnterpriseModal';
 import {
   NotificationReadFilter,
@@ -191,6 +191,16 @@ export default function NotificationPage() {
     }
   };
 
+  const formatNotifFullDate = (raw: any) => {
+    if (!raw) return '—';
+    try {
+      const d = ensureDate(raw);
+      return isNaN(d.getTime()) ? '—' : format(d, 'PPPP p');
+    } catch {
+      return '—';
+    }
+  };
+
   const unreadCount = notifications.filter((n) => !n.readBy?.includes(user?.uid || '')).length;
   const selectedIsRead = Boolean(selectedNotification?.readBy?.includes(user?.uid || ''));
 
@@ -280,9 +290,7 @@ export default function NotificationPage() {
                                 {n.title}
                               </h3>
                               <p className="text-[10px] text-muted-foreground font-mono uppercase tracking-widest">
-                                {n.sentAt
-                                  ? format(n.sentAt, 'PPPP p')
-                                  : format(n.createdAt, 'PPPP p')}
+                                {formatNotifFullDate(n.sentAt || n.createdAt)}
                               </p>
                             </div>
                             <div className="flex items-center gap-2">
@@ -387,9 +395,7 @@ export default function NotificationPage() {
               <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
                 <span className="inline-flex items-center gap-1.5">
                   <Clock className="w-3.5 h-3.5" />
-                  {selectedNotification.sentAt
-                    ? format(selectedNotification.sentAt, 'PPPP p')
-                    : format(selectedNotification.createdAt, 'PPPP p')}
+                  {formatNotifFullDate(selectedNotification.sentAt || selectedNotification.createdAt)}
                 </span>
                 <span className="px-2 py-0.5 bg-muted rounded text-[10px] font-bold uppercase tracking-widest border border-border">
                   {selectedNotification.type}

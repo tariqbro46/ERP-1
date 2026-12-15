@@ -73,7 +73,7 @@ interface TrialBalanceWorkbenchProps {
   onExpandAll: () => void;
   onCollapseAll: () => void;
   trialBalanceTree: TbPrimaryGroupItem[];
-  profitAndLossRow: { name: string; debit: number; credit: number } | null;
+  profitAndLossRow: { name: string; debit: number; credit: number; isExplicitLedger?: boolean } | null;
   totalsAndDiff: {
     diffDebit: number;
     diffCredit: number;
@@ -835,7 +835,7 @@ export const TrialBalanceWorkbench: React.FC<TrialBalanceWorkbenchProps> = ({
                       })
                     )}
 
-                    {profitAndLossRow && (
+                    {profitAndLossRow && profitAndLossRow.isExplicitLedger && (
                       <tr className="border-t border-border font-normal italic text-foreground hover:bg-muted/20">
                         <td className="px-4 py-2.5 border-r border-border align-middle">
                           <div className="flex items-center gap-2">
@@ -848,6 +848,20 @@ export const TrialBalanceWorkbench: React.FC<TrialBalanceWorkbenchProps> = ({
                         </td>
                         <td className="px-4 py-2.5 text-right font-semibold tabular-nums text-rose-700 dark:text-rose-400 align-middle">
                           {profitAndLossRow.credit > 0 ? formatNumber(profitAndLossRow.credit) : ''}
+                        </td>
+                      </tr>
+                    )}
+                    {profitAndLossRow && !profitAndLossRow.isExplicitLedger && (
+                      <tr className="border-t border-border bg-muted/15 text-muted-foreground italic">
+                        <td colSpan={3} className="px-4 py-2 text-[11px] align-middle">
+                          <div className="flex items-center justify-between gap-2">
+                            <span>{profitAndLossRow.name}</span>
+                            <span className="font-semibold tabular-nums text-foreground">
+                              {profitAndLossRow.credit > 0
+                                ? `Net Profit: ৳ ${formatNumber(profitAndLossRow.credit)}`
+                                : `Net Loss: ৳ ${formatNumber(profitAndLossRow.debit)}`}
+                            </span>
+                          </div>
                         </td>
                       </tr>
                     )}

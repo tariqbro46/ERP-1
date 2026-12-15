@@ -89,11 +89,63 @@ service cloud.firestore {
       );
     }
 
+    function isNonViewerMember(companyId) {
+      return isCompanyMember(companyId) && (
+        isCompanyAdmin(companyId) ||
+        (userExists() &&
+         getUserData().get('status', 'active') != 'disabled' &&
+         getUserData().get('role', 'Staff') != 'Viewer')
+      );
+    }
+
+    function isWithinCompanyQuota(companyId) {
+      let compPath = /databases/$(database)/documents/companies/$(companyId);
+      return !exists(compPath) || (
+        get(compPath).data.get('isAccessEnabled', true) == true &&
+        (
+          get(compPath).data.get('quotaLimit', 10000) == -1 ||
+          get(compPath).data.get('quotaUsed', 0) < get(compPath).data.get('quotaLimit', 10000)
+        )
+      );
+    }
+
+    function hasRolePermissionDoc(companyId) {
+      return exists(/databases/$(database)/documents/settings/$(companyId)/config/role_permissions);
+    }
+
+    function getRolePermissionList(companyId, role) {
+      return get(/databases/$(database)/documents/settings/$(companyId)/config/role_permissions).data.get(role, []);
+    }
+
+    function hasUserPermissionOrRoleDefault(companyId, perms) {
+      let u = getUserData();
+      let role = u.get('role', 'Staff');
+      let rpPath = /databases/$(database)/documents/settings/$(companyId)/config/role_permissions;
+      return u.get('status', 'active') != 'disabled' &&
+        role != 'Viewer' && (
+          u.get('permissions', []).hasAny(perms) ||
+          (exists(rpPath) && get(rpPath).data.get(role, []).hasAny(perms)) ||
+          (!exists(rpPath) && role == 'Manager' && perms.hasAny([
+            'acc_masters_create', 'acc_vouchers_create', 'inv_masters_create', 'inv_vouchers_create'
+          ]))
+        );
+    }
+
+    function hasAnyCompanyPermission(companyId, perms) {
+      return isFounder() || isCompanyAdmin(companyId) || (
+        isCompanyMember(companyId) && userExists() && hasUserPermissionOrRoleDefault(companyId, perms)
+      );
+    }
+
     function hasPermission(permission) {
       return isFounder() || (
         userExists() &&
         getUserData().get('status', 'active') != 'disabled' &&
-        permission in getUserData().get('permissions', [])
+        getUserData().get('role', 'Staff') != 'Viewer' &&
+        (
+          permission in getUserData().get('permissions', []) ||
+          (getUserCompanyId() != '' && hasRolePermissionDoc(getUserCompanyId()) && permission in getRolePermissionList(getUserCompanyId(), getUserData().get('role', 'Staff')))
+        )
       );
     }
 
@@ -212,38 +264,86 @@ service cloud.firestore {
     }
 
     function canCreateCompanyDoc() {
+      let cid = getCompanyId(request.resource.data);
       return isAuthenticated() && (
         isFounder() ||
-        (getCompanyId(request.resource.data) != '' && isCompanyMember(getCompanyId(request.resource.data))) ||
-        (getCompanyId(request.resource.data) == '' && isOwner(request.resource.data))
+        (cid != '' && isNonViewerMember(cid) && isWithinCompanyQuota(cid)) ||
+        (cid == '' &&
+         isOwner(request.resource.data) &&
+         userExists() &&
+         getUserData().get('status', 'active') != 'disabled' &&
+         getUserData().get('role', 'Staff') != 'Viewer' &&
+         (getUserCompanyId() == '' || isWithinCompanyQuota(getUserCompanyId())))
       );
     }
 
     function canUpdateCompanyDoc() {
+      let cid = resource != null ? getCompanyId(resource.data) : '';
       return isAuthenticated() && resource != null && (
         isFounder() ||
-        (getCompanyId(resource.data) != '' &&
-         getCompanyId(request.resource.data) == getCompanyId(resource.data) &&
-         isCompanyMember(getCompanyId(resource.data))) ||
-        (getCompanyId(resource.data) == '' &&
+        (cid != '' &&
+         getCompanyId(request.resource.data) == cid &&
+         isNonViewerMember(cid) &&
+         isWithinCompanyQuota(cid)) ||
+        (cid == '' &&
          getCompanyId(request.resource.data) == '' &&
          isOwner(resource.data) &&
-         isOwner(request.resource.data))
+         isOwner(request.resource.data) &&
+         userExists() &&
+         getUserData().get('status', 'active') != 'disabled' &&
+         getUserData().get('role', 'Staff') != 'Viewer' &&
+         (getUserCompanyId() == '' || isWithinCompanyQuota(getUserCompanyId())))
       );
     }
 
     function canDeleteCompanyDoc() {
+      let cid = resource != null ? getCompanyId(resource.data) : '';
       return isAuthenticated() && resource != null && (
         isFounder() ||
-        (getCompanyId(resource.data) != '' && isCompanyMember(getCompanyId(resource.data))) ||
-        (getCompanyId(resource.data) == '' && isOwner(resource.data))
+        (cid != '' && isNonViewerMember(cid) && isWithinCompanyQuota(cid)) ||
+        (cid == '' &&
+         isOwner(resource.data) &&
+         userExists() &&
+         getUserData().get('status', 'active') != 'disabled' &&
+         getUserData().get('role', 'Staff') != 'Viewer')
+      );
+    }
+
+    function canCreatePermissionedDoc(perms) {
+      let cid = getCompanyId(request.resource.data);
+      return isAuthenticated() && (
+        isFounder() ||
+        (cid != '' && isWithinCompanyQuota(cid) && hasAnyCompanyPermission(cid, perms))
+      );
+    }
+
+    function canUpdatePermissionedDoc(perms) {
+      let cid = resource != null ? getCompanyId(resource.data) : '';
+      return isAuthenticated() && resource != null && (
+        isFounder() ||
+        (cid != '' &&
+         getCompanyId(request.resource.data) == cid &&
+         isWithinCompanyQuota(cid) &&
+         hasAnyCompanyPermission(cid, perms))
+      );
+    }
+
+    function canDeletePermissionedDoc(perms) {
+      let cid = resource != null ? getCompanyId(resource.data) : '';
+      return isAuthenticated() && resource != null && (
+        isFounder() ||
+        (cid != '' &&
+         isWithinCompanyQuota(cid) &&
+         hasAnyCompanyPermission(cid, perms))
       );
     }
 
     function canCreateCompanyAdminDoc() {
       return isAuthenticated() && (
         isFounder() ||
-        (getCompanyId(request.resource.data) != '' && isCompanyAdmin(getCompanyId(request.resource.data)))
+        (getCompanyId(request.resource.data) != '' &&
+         isCompanyAdmin(getCompanyId(request.resource.data)) &&
+         isWithinCompanyQuota(getCompanyId(request.resource.data)))
       );
     }
 
@@ -252,14 +352,17 @@ service cloud.firestore {
         isFounder() ||
         (getCompanyId(resource.data) != '' &&
          getCompanyId(request.resource.data) == getCompanyId(resource.data) &&
-         isCompanyAdmin(getCompanyId(resource.data)))
+         isCompanyAdmin(getCompanyId(resource.data)) &&
+         isWithinCompanyQuota(getCompanyId(resource.data)))
       );
     }
 
     function canDeleteCompanyAdminDoc() {
       return isAuthenticated() && resource != null && (
         isFounder() ||
-        (getCompanyId(resource.data) != '' && isCompanyAdmin(getCompanyId(resource.data)))
+        (getCompanyId(resource.data) != '' &&
+         isCompanyAdmin(getCompanyId(resource.data)) &&
+         isWithinCompanyQuota(getCompanyId(resource.data)))
       );
     }
 
@@ -430,7 +533,7 @@ service cloud.firestore {
         uid != request.auth.uid &&
         getCompanyId(resource.data) != '' &&
         isCompanyAdmin(getCompanyId(resource.data)) &&
-        resource.data.get('role', '') != 'Founder'
+        !(resource.data.get('role', '') in ['Founder', 'Admin'])
       );
     }
 
@@ -446,91 +549,97 @@ service cloud.firestore {
 
     match /ledgers/{id} {
       allow read: if canReadCompanyDoc();
-      allow create: if canCreateCompanyDoc();
-      allow update: if canUpdateCompanyDoc();
-      allow delete: if canDeleteCompanyDoc();
+      allow create: if canCreatePermissionedDoc(['acc_masters_create', 'pay_masters', 'pay_transactions']);
+      allow update: if canUpdatePermissionedDoc(['acc_masters_alter']) || (
+        canUpdatePermissionedDoc(['acc_vouchers_create', 'acc_vouchers_alter', 'inv_vouchers_create', 'pay_transactions']) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['current_balance', 'updatedAt'])
+      );
+      allow delete: if canDeletePermissionedDoc(['acc_masters_alter']);
     }
 
     match /items/{id} {
       allow read: if canReadCompanyDoc();
-      allow create: if canCreateCompanyDoc();
-      allow update: if canUpdateCompanyDoc();
-      allow delete: if canDeleteCompanyDoc();
+      allow create: if canCreatePermissionedDoc(['inv_masters_create', 'mac_production']);
+      allow update: if canUpdatePermissionedDoc(['inv_masters_alter']) || (
+        canUpdatePermissionedDoc(['acc_vouchers_create', 'acc_vouchers_alter', 'inv_vouchers_create', 'mac_production']) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['current_stock', 'avg_cost', 'updatedAt'])
+      );
+      allow delete: if canDeletePermissionedDoc(['inv_masters_alter']);
     }
 
     match /vouchers/{id} {
       allow read: if canReadCompanyDoc();
-      allow create: if canCreateCompanyDoc();
-      allow update: if canUpdateCompanyDoc();
-      allow delete: if canDeleteCompanyDoc();
+      allow create: if canCreatePermissionedDoc(['acc_vouchers_create', 'inv_vouchers_create', 'pay_transactions', 'ord_create', 'ord_process', 'mac_production']);
+      allow update: if canUpdatePermissionedDoc(['acc_vouchers_alter', 'inv_vouchers_create', 'pay_transactions']);
+      allow delete: if canDeletePermissionedDoc(['acc_vouchers_alter', 'inv_vouchers_create', 'pay_transactions']);
     }
 
     match /voucher_entries/{id} {
       allow read: if canReadCompanyDoc();
-      allow create: if canCreateCompanyDoc();
-      allow update: if canUpdateCompanyDoc();
-      allow delete: if canDeleteCompanyDoc();
+      allow create: if canCreatePermissionedDoc(['acc_vouchers_create', 'inv_vouchers_create', 'pay_transactions', 'ord_create', 'ord_process']);
+      allow update: if canUpdatePermissionedDoc(['acc_vouchers_alter', 'inv_vouchers_create', 'pay_transactions']);
+      allow delete: if canDeletePermissionedDoc(['acc_vouchers_alter', 'inv_vouchers_create', 'pay_transactions']);
     }
 
     match /inventory_entries/{id} {
       allow read: if canReadCompanyDoc();
-      allow create: if canCreateCompanyDoc();
-      allow update: if canUpdateCompanyDoc();
-      allow delete: if canDeleteCompanyDoc();
+      allow create: if canCreatePermissionedDoc(['acc_vouchers_create', 'inv_vouchers_create', 'mac_production']);
+      allow update: if canUpdatePermissionedDoc(['acc_vouchers_alter', 'inv_vouchers_create', 'mac_production']);
+      allow delete: if canDeletePermissionedDoc(['acc_vouchers_alter', 'inv_vouchers_create', 'mac_production']);
     }
 
     match /units/{id} {
       allow read: if canReadCompanyDoc();
-      allow create: if canCreateCompanyDoc();
-      allow update: if canUpdateCompanyDoc();
-      allow delete: if canDeleteCompanyDoc();
+      allow create: if canCreatePermissionedDoc(['inv_masters_create']);
+      allow update: if canUpdatePermissionedDoc(['inv_masters_alter']);
+      allow delete: if canDeletePermissionedDoc(['inv_masters_alter']);
     }
 
     match /godowns/{id} {
       allow read: if canReadCompanyDoc();
-      allow create: if canCreateCompanyDoc();
-      allow update: if canUpdateCompanyDoc();
-      allow delete: if canDeleteCompanyDoc();
+      allow create: if canCreatePermissionedDoc(['inv_masters_create']);
+      allow update: if canUpdatePermissionedDoc(['inv_masters_alter']);
+      allow delete: if canDeletePermissionedDoc(['inv_masters_alter']);
     }
 
     match /godown_stock/{id} {
       allow get: if isAuthenticated() && (
         isFounder() ||
         (resource != null && isCompanyMember(getCompanyId(resource.data))) ||
-        (resource == null && userExists() && getUserCompanyId() != '' && getUserData().get('status', 'active') != 'disabled')
+        (resource == null && getUserCompanyId() != '' && isNonViewerMember(getUserCompanyId()))
       );
       allow list: if canReadCompanyDoc();
-      allow create: if canCreateCompanyDoc();
-      allow update: if canUpdateCompanyDoc();
-      allow delete: if canDeleteCompanyDoc();
+      allow create: if canCreatePermissionedDoc(['inv_masters_create', 'inv_masters_alter', 'acc_vouchers_create', 'acc_vouchers_alter', 'inv_vouchers_create', 'mac_production']);
+      allow update: if canUpdatePermissionedDoc(['inv_masters_alter', 'acc_vouchers_create', 'acc_vouchers_alter', 'inv_vouchers_create', 'mac_production']);
+      allow delete: if canDeletePermissionedDoc(['inv_masters_alter']);
     }
 
     match /employees/{id} {
       allow read: if canReadCompanyDoc();
-      allow create: if canCreateCompanyDoc();
-      allow update: if canUpdateCompanyDoc();
-      allow delete: if canDeleteCompanyDoc();
+      allow create: if canCreatePermissionedDoc(['pay_masters']);
+      allow update: if canUpdatePermissionedDoc(['pay_masters', 'pay_transactions']);
+      allow delete: if canDeletePermissionedDoc(['pay_masters']);
     }
 
     match /salary_sheets/{id} {
       allow read: if canReadCompanyDoc();
-      allow create: if canCreateCompanyDoc();
-      allow update: if canUpdateCompanyDoc();
-      allow delete: if canDeleteCompanyDoc();
+      allow create: if canCreatePermissionedDoc(['pay_transactions', 'pay_masters']);
+      allow update: if canUpdatePermissionedDoc(['pay_transactions', 'pay_masters']);
+      allow delete: if canDeletePermissionedDoc(['pay_transactions', 'pay_masters']);
     }
 
     match /advances/{id} {
       allow read: if canReadCompanyDoc();
-      allow create: if canCreateCompanyDoc();
-      allow update: if canUpdateCompanyDoc();
-      allow delete: if canDeleteCompanyDoc();
+      allow create: if canCreatePermissionedDoc(['pay_transactions', 'pay_masters']);
+      allow update: if canUpdatePermissionedDoc(['pay_transactions', 'pay_masters']);
+      allow delete: if canDeletePermissionedDoc(['pay_transactions', 'pay_masters']);
     }
 
     match /loans/{id} {
       allow read: if canReadCompanyDoc();
-      allow create: if canCreateCompanyDoc();
-      allow update: if canUpdateCompanyDoc();
-      allow delete: if canDeleteCompanyDoc();
+      allow create: if canCreatePermissionedDoc(['pay_transactions', 'pay_masters']);
+      allow update: if canUpdatePermissionedDoc(['pay_transactions', 'pay_masters']);
+      allow delete: if canDeletePermissionedDoc(['pay_transactions', 'pay_masters']);
     }
 
     match /stock_groups/{id} {

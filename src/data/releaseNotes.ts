@@ -22,10 +22,71 @@ export interface ReleaseVersion {
   bugFixes: ReleaseNoteItem[];
 }
 
-export const LATEST_VERSION = "v1.9.9.52";
+export const LATEST_VERSION = "v1.9.9.53";
 export const LAST_SEEN_VERSION_KEY = "tallyflow_last_seen_release_version";
 
 export const RELEASE_NOTES: ReleaseVersion[] = [
+  {
+    version: "v1.9.9.53",
+    releaseDate: "December 15, 2026",
+    bnReleaseDate: "১৫ ডিসেম্বর, ২০২৬",
+    title: "Enterprise Audit Hardening, Account & Company Lifecycle Dates, and Subscription History",
+    bnTitle: "এন্টারপ্রাইজ অডিট সুরক্ষা, অ্যাকাউন্ট ও কোম্পানির তারিখ তথ্য এবং সাবস্ক্রিপশন হিস্ট্রি",
+    summary: "Production release combining end-to-end security rules, API and XSS hardening, atomic inventory/finish-goods and master/order mutations, accurate Trial Balance/Balance Sheet/P&L hierarchy with weighted average cost, payroll posting guards, crash-safe notification timestamps and Print/PDF output, strict tenant cache isolation, and clear Account/Company Created Dates, Subscription Period, and role-gated Subscription History.",
+    bnSummary: "প্রোডাকশন রিলিজ: নিরাপত্তা নীতি, API ও XSS সুরক্ষা, অ্যাটমিক স্টক/ফিনিশড গুডস ও মাস্টার/অর্ডার সংরক্ষণ, ট্রায়াল ব্যালেন্স/ব্যালেন্স শিট/লাভ-ক্ষতি রিপোর্টের সঠিক গ্রুপ ও গড় মূল্য হিসাব, পেরোল পোস্টিং গার্ড, নিরাপদ প্রিন্ট/PDF ও নোটিফিকেশন তারিখ পার্সিং, টেন্যান্ট ক্যাশ আইসোলেশন এবং অ্যাকাউন্ট/কোম্পানি তৈরির তারিখ, সাবস্ক্রিপশন সময়কাল ও রোল-ভিত্তিক সাবস্ক্রিপশন হিস্ট্রি যুক্ত করা হয়েছে।",
+    isLatest: true,
+    newFeatures: [
+      {
+        id: "feat-account-company-dates-sub-history",
+        title: "Account & Company Created Dates, Subscription Period & Role-Gated History",
+        bnTitle: "অ্যাকাউন্ট ও কোম্পানি তৈরির তারিখ, সাবস্ক্রিপশন সময়কাল ও রোল-ভিত্তিক হিস্ট্রি",
+        description: "Added safe date resolution and display for Account Created Date, Last Login, Email Verification, Company Created Date, Books Beginning From, Subscription Period (From – To), Remaining Days, and Owner/Admin-gated Subscription History across Classic and Workbench Profile, Subscription, and Settings views.",
+        bnDescription: "প্রোফাইল, সাবস্ক্রিপশন ও সেটিংসের ক্লাসিক ও ওয়ার্কবেঞ্চ উভয় ভিউতে অ্যাকাউন্ট তৈরির তারিখ, শেষ লগইন, ইমেইল ভেরিফিকেশন, কোম্পানি তৈরির তারিখ, হিসাব শুরুর তারিখ, সাবস্ক্রিপশন সময়কাল, অবশিষ্ট দিন এবং মালিক/অ্যাডমিনদের জন্য সাবস্ক্রিপশন হিস্ট্রি যুক্ত করা হয়েছে।",
+        module: "Account & Billing",
+        badge: "NEW"
+      }
+    ],
+    improvements: [
+      {
+        id: "imp-security-api-xss-hardening",
+        title: "Security Rules, Backend API Auth & XSS Hardening",
+        bnTitle: "সিকিউরিটি রুলস, ব্যাকএন্ড API প্রমাণীকরণ ও XSS সুরক্ষা",
+        description: "Enforced strict role/permission checks in Firestore security rules against unauthorized direct SDK writes or deletes, secured backend invoice routes with Firebase token verification, and sanitized dynamic HTML/URL inputs across print and template rendering.",
+        bnDescription: "অননুমোদিত সরাসরি Firestore রাইট বা ডিলিট রোধে কঠোর রোল/পারমিশন যাচাই, Firebase টোকেনসহ ব্যাকএন্ড ইনভয়েস API সুরক্ষা এবং প্রিন্ট ও টেমপ্লেট রেন্ডারিংয়ে নিরাপদ HTML/URL স্যানিটাইজেশন নিশ্চিত করা হয়েছে।",
+        module: "Security & Rules",
+        badge: "SECURITY"
+      },
+      {
+        id: "imp-atomic-stock-avg-cost-reports",
+        title: "Atomic Stock, Finish Goods Conversion, Report Hierarchy & Weighted Average Cost",
+        bnTitle: "অ্যাটমিক স্টক, ফিনিশড গুডস রূপান্তর, রিপোর্ট শ্রেণিবিন্যাস ও গড় মূল্য",
+        description: "Hardened atomic stock and finish-goods conversions, eliminated double-counting across Trial Balance, Balance Sheet, and Profit & Loss group hierarchies, and improved weighted average cost valuation accuracy.",
+        bnDescription: "অ্যাটমিক স্টক ও ফিনিশড গুডস রূপান্তর সুরক্ষিত করা হয়েছে, ট্রায়াল ব্যালেন্স, ব্যালেন্স শিট ও লাভ-ক্ষতি রিপোর্টে ডাবল-কাউন্টিং দূর করা হয়েছে এবং ওয়েটেড অ্যাভারেজ কস্ট গণনা নির্ভুল করা হয়েছে।",
+        module: "Accounting & Inventory",
+        badge: "IMPROVEMENT"
+      },
+      {
+        id: "imp-payroll-cache-master-atomicity",
+        title: "Payroll Posting Guards, Tenant Cache Isolation, Backup Clarity & Master/Order Atomicity",
+        bnTitle: "পেরোল গার্ড, টেন্যান্ট ক্যাশ পৃথকীকরণ, স্বচ্ছ ব্যাকআপ ও অ্যাটমিক অর্ডার/মাস্টার",
+        description: "Added payroll posting validations and duplicate-submit protection, isolated browser/SWR caches per tenant company, clarified zero-quota settings-only JSON backup and restore behavior, and strengthened atomicity on master and order saves.",
+        bnDescription: "পেরোল পোস্টিং ও ডুপ্লিকেট সাবমিট গার্ড যোগ করা হয়েছে, কোম্পানি-ভিত্তিক ক্যাশ সম্পূর্ণ আলাদা করা হয়েছে, সেটিংস-ভিত্তিক JSON ব্যাকআপ ও রিস্টোর স্পষ্ট করা হয়েছে এবং মাস্টার ও অর্ডার সেভ অ্যাটমিক করা হয়েছে।",
+        module: "Payroll & Reliability",
+        badge: "IMPROVEMENT"
+      }
+    ],
+    bugFixes: [
+      {
+        id: "fix-print-pdf-notification-dates",
+        title: "Print/PDF Output Reliability & Notification Timestamp Crash Guard",
+        bnTitle: "প্রিন্ট/PDF নির্ভরযোগ্যতা ও নোটিফিকেশন তারিখ ক্র্যাশ সুরক্ষা",
+        description: "Eliminated popup-blocked window.open() print failures in favor of unified iframe/PDF printing and guarded notification timestamps with safe ensureDate() parsing so invalid Firestore timestamps never crash views.",
+        bnDescription: "পপআপ-ব্লক হওয়া window.open() প্রিন্টের বদলে নিরাপদ প্রিন্ট/PDF ব্যবহার নিশ্চিত করা হয়েছে এবং ত্রুটিপূর্ণ নোটিফিকেশন তারিখ থেকে হওয়া ক্র্যাশ দূর করা হয়েছে।",
+        module: "Print & Stability",
+        badge: "FIX"
+      }
+    ]
+  },
   {
     version: "v1.9.9.52",
     releaseDate: "December 13, 2026",
@@ -34,7 +95,7 @@ export const RELEASE_NOTES: ReleaseVersion[] = [
     bnTitle: "ডেটা সুরক্ষা, আর্থিক রিপোর্টের নির্ভুলতা, কোয়েরি/কোটা শৃঙ্খলা ও লেআউট উন্নয়ন",
     summary: "Comprehensive stability release consolidating Phase 1–3 hardening: preserving voucher IDs and atomic stock reversals, eliminating synthetic BI ratios and date-range discrepancies across financial and payroll reports, enforcing TTL caching and quota-cooldown guards across core ERP queries, and refining sticky-header scrolling and mobile card responsiveness.",
     bnSummary: "ফেজ ১–৩ অডিট অনুযায়ী ব্যাপক স্থিতিশীলতা আপডেট: ভাউচার আইডি ও স্টক রিভার্সাল সুরক্ষা, বিআই ও আর্থিক/পেরোল রিপোর্টের হিসাবের নির্ভুলতা, কোর ইআরপি কোয়েরিতে TTL ক্যাশ ও কোটা-কুলডাউন শৃঙ্খলা, এবং স্টিকি হেডার ও মোবাইল কার্ড লেআউট আরও উন্নত করা হয়েছে।",
-    isLatest: true,
+    isLatest: false,
     newFeatures: [],
     improvements: [
       {

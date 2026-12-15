@@ -266,9 +266,11 @@ export function VoucherEntry() {
     updateSettings({ features: newFeatures });
   };
 
+  const handleVoucherTypeChangeRef = useRef<(nextType: string) => void>(() => {});
+
   useEffect(() => {
     if (!isInventoryEnabled && (vType === 'Sales' || vType === 'Purchase')) {
-      setVType('Payment');
+      handleVoucherTypeChangeRef.current('Payment');
     }
   }, [isInventoryEnabled, vType]);
 
@@ -299,7 +301,7 @@ export function VoucherEntry() {
           return;
         }
         e.preventDefault();
-        setVType(targetVType);
+        handleVoucherTypeChangeRef.current(targetVType);
         showNotification(`${targetVType} Voucher Selected`, 'success');
       }
     };
@@ -381,19 +383,35 @@ export function VoucherEntry() {
   const [isQuickItemOpen, setIsQuickItemOpen] = useState(false);
   const [isVoucherSettingsOpen, setIsVoucherSettingsOpen] = useState(false);
   const [isClearModalOpen, setIsClearModalOpen] = useState(false);
+  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [quickLedgerHint, setQuickLedgerHint] = useState('');
   const [pendingRowIdx, setPendingRowIdx] = useState<number | null>(null);
   const [pendingField, setPendingField] = useState<'party' | 'sales' | 'account' | 'particulars' | null>(null);
   
-  // Common Header Fields
+  // Common Header Fields (tenant-scoped sticky voucher date)
+  const voucherDateStorageKey = user?.companyId
+    ? `lastVoucherDate_${user.companyId}`
+    : 'lastVoucherDate';
+  const prevVoucherDateKeyRef = useRef(voucherDateStorageKey);
+
   const [vDate, setVDate] = useState(() => {
-    return localStorage.getItem('lastVoucherDate') || new Date().toISOString().split('T')[0];
+    return localStorage.getItem(voucherDateStorageKey) || new Date().toISOString().split('T')[0];
   });
 
-  // Track sticky date
+  // Track sticky date scoped by active company without leaking prior company's date
   useEffect(() => {
-    localStorage.setItem('lastVoucherDate', vDate);
-  }, [vDate]);
+    if (prevVoucherDateKeyRef.current !== voucherDateStorageKey) {
+      prevVoucherDateKeyRef.current = voucherDateStorageKey;
+      if (!isEdit) {
+        const nextSaved = localStorage.getItem(voucherDateStorageKey);
+        setVDate(nextSaved || new Date().toISOString().split('T')[0]);
+      }
+      return;
+    }
+    if (!isEdit) {
+      localStorage.setItem(voucherDateStorageKey, vDate);
+    }
+  }, [vDate, voucherDateStorageKey, isEdit]);
   const [refNo, setRefNo] = useState('');
   const [partyLedgerId, setPartyLedgerId] = useState('');
   const [salesPurchaseLedgerId, setSalesPurchaseLedgerId] = useState('');
@@ -731,6 +749,67 @@ export function VoucherEntry() {
     }
   }, [ledgers, partyLedgerId, sourcePo]);
 
+  const handleVoucherTypeChange = (nextType: string) => {
+    if (!nextType) return;
+    if (!isInventoryEnabled && ['Sales', 'Purchase', 'Physical Stock', 'Stock Journal'].includes(nextType)) {
+      showNotification('Inventory is currently disabled in Features', 'error');
+      return;
+    }
+    if (nextType === vType) return;
+    setVType(nextType);
+    if (!isEdit) {
+      setPartyLedgerId('');
+      setSalesPurchaseLedgerId('');
+      setBankCashLedgerId('');
+      setNarration('');
+      setGlobalDiscount(0);
+      setGlobalDiscountType('fixed');
+      setSalespersonId('');
+      setSourceOrder(null);
+      setSourcePo(null);
+      setInventoryLoadIssue(null);
+      setBankDetails({
+        transaction_type: 'Cheque',
+        instrument_no: '',
+        instrument_date: new Date().toISOString().split('T')[0],
+        bank_name: ''
+      });
+      setAccEntries([
+        { ledger_id: '', debit: 0, credit: 0, amount: 0, type: nextType === 'Receipt' ? 'Cr' : 'Dr' }
+      ]);
+      const nextLower = nextType.toLowerCase();
+      const defaultDirection = ['sales', 'delivery note', 'rejection out', 'purchase return', 'material out', 'debit note'].includes(nextLower)
+        ? 'Outward'
+        : 'Inward';
+      setInvEntries([
+        {
+          item_id: '',
+          item_name: '',
+          isLegacyRow: false,
+          godown_id: '',
+          godown_name: '',
+          qty: 0,
+          free_qty: 0,
+          rate: 0,
+          disc_percent: 0,
+          tax_percent: 0,
+          amount: 0,
+          unit: 'pcs',
+          batch_no: '',
+          expiry_date: '',
+          entry_type: defaultDirection
+        }
+      ]);
+      setConsumptionEntries([
+        { item_id: '', godown_id: '', godown_name: '', qty: 0, rate: 0, amount: 0, unit: 'pcs', entry_type: 'Consumption' }
+      ]);
+      setProductionEntries([
+        { item_id: '', godown_id: '', godown_name: '', qty: 0, rate: 0, amount: 0, unit: 'pcs', entry_type: 'Production' }
+      ]);
+    }
+  };
+  handleVoucherTypeChangeRef.current = handleVoucherTypeChange;
+
   const handleClearVoucher = () => {
     setVDate(new Date().toISOString().split('T')[0]);
     setRefNo('');
@@ -746,8 +825,9 @@ export function VoucherEntry() {
     setSourceOrder(null);
     setSourcePo(null);
     setInventoryLoadIssue(null);
-    setAccEntries([{ ledger_id: '', debit: 0, credit: 0, amount: 0, type: 'Dr' }]);
-    setInvEntries([{ item_id: '', item_name: '', isLegacyRow: false, godown_id: '', godown_name: '', qty: 0, free_qty: 0, rate: 0, disc_percent: 0, tax_percent: 0, amount: 0, unit: 'pcs', batch_no: '', expiry_date: '', entry_type: vType === 'Sales' ? 'Outward' : 'Inward' }]);
+    setAccEntries([{ ledger_id: '', debit: 0, credit: 0, amount: 0, type: vType === 'Receipt' ? 'Cr' : 'Dr' }]);
+    const clearDirection = ['sales', 'delivery note', 'rejection out', 'purchase return', 'material out', 'debit note'].includes(vType.toLowerCase()) ? 'Outward' : 'Inward';
+    setInvEntries([{ item_id: '', item_name: '', isLegacyRow: false, godown_id: '', godown_name: '', qty: 0, free_qty: 0, rate: 0, disc_percent: 0, tax_percent: 0, amount: 0, unit: 'pcs', batch_no: '', expiry_date: '', entry_type: clearDirection }]);
     setIsClearModalOpen(false);
     showNotification('Voucher cleared successfully', 'success');
     focusRefNo();
@@ -1520,15 +1600,22 @@ export function VoucherEntry() {
     try {
       const data = await erpService.getItemByBarcode(user.companyId, code);
       if (data) {
+        const vTypeLower = vType.toLowerCase();
+        const isOutwardScan = ['sales', 'delivery note', 'rejection out', 'purchase return', 'material out', 'debit note'].includes(vTypeLower);
+        const scannedRate = vType === 'Sales'
+          ? Number((data as any).selling_price ?? (data as any).sales_rate ?? (data as any).sale_price ?? (data as any).rate ?? (data as any).mrp ?? data.opening_rate ?? data.avg_cost ?? 0)
+          : Number((data as any).purchase_price ?? data.opening_rate ?? 0);
+        const scannedTax = Number(data.tax_percent || 0);
+        const scannedAmount = calculateRowAmount(1, scannedRate, 0, scannedTax);
         const newItem = {
           item_id: data.id,
           godown_id: '',
           qty: 1,
           free_qty: 0,
-          rate: vType === 'Sales' ? data.avg_cost || 0 : 0,
+          rate: scannedRate,
           disc_percent: 0,
-          tax_percent: data.tax_percent || 0,
-          amount: vType === 'Sales' ? data.avg_cost || 0 : 0,
+          tax_percent: scannedTax,
+          amount: scannedAmount,
           unit: data.unit_name || 'pcs',
           batch_no: '',
           expiry_date: ''
@@ -1538,10 +1625,10 @@ export function VoucherEntry() {
         const last = invEntries[invEntries.length - 1];
         if (!last.item_id) {
           const next = [...invEntries];
-          next[invEntries.length - 1] = { ...newItem, entry_type: vType === 'Sales' ? 'Outward' : 'Inward' };
+          next[invEntries.length - 1] = { ...newItem, entry_type: isOutwardScan ? 'Outward' : 'Inward' };
           setInvEntries(next);
         } else {
-          setInvEntries([...invEntries, { ...newItem, entry_type: vType === 'Sales' ? 'Outward' : 'Inward' }]);
+          setInvEntries([...invEntries, { ...newItem, entry_type: isOutwardScan ? 'Outward' : 'Inward' }]);
         }
         setBarcodeInput('');
         showNotification(`Added ${data.name}`);
@@ -1819,6 +1906,102 @@ export function VoucherEntry() {
                          (isJournal && accEntries.some(e => isBankLedger(e.ledger_id))) ||
                          (vType === 'Contra' && (isBankLedger(bankCashLedgerId) || accEntries.some(e => isBankLedger(e.ledger_id))));
 
+  const buildInventoryAccEntries = () => {
+    const vTypeLower = vType.toLowerCase();
+    const isOutwardAcc = ['sales', 'delivery note', 'purchase return', 'debit note', 'material out'].includes(vTypeLower);
+    const partyLedger = ledgers.find(l => l.id === partyLedgerId);
+    const mainSalesPurchaseLedger = ledgers.find(l => l.id === salesPurchaseLedgerId);
+    const partyName = partyLedger?.name || 'Party';
+    const spName = mainSalesPurchaseLedger?.name || (isOutwardAcc ? 'Sales' : 'Purchase');
+
+    const netTotal = Number((Number(finalTotal) || 0).toFixed(2));
+    const roundedTax = Number((Number(totalTaxAmount) || 0).toFixed(2));
+    const rawDisc = Number(globalDiscount) || 0;
+    const effectiveGlobalDiscount = Number((globalDiscountType === 'percent' ? (totalInvAmount * rawDisc) / 100 : rawDisc).toFixed(2));
+
+    const eligibleLedgers = ledgers.filter(l => l.id !== partyLedgerId && l.id !== salesPurchaseLedgerId);
+    const taxLedger =
+      eligibleLedgers.find(l => {
+        const gName = String(l.group_name || l.ledger_groups?.name || '').toLowerCase();
+        return gName.includes('duties') || gName.includes('tax');
+      }) ||
+      eligibleLedgers.find(l => {
+        const lName = String(l.name || '').toLowerCase();
+        const nature = String(l.nature || l.ledger_groups?.nature || '').toLowerCase();
+        return (lName.includes('gst') || lName.includes('vat') || lName.includes('tax')) && nature !== 'asset' && nature !== 'income';
+      });
+
+    const discountLedger = eligibleLedgers.find(l => {
+      const lName = String(l.name || '').toLowerCase();
+      if (!lName.includes('discount')) return false;
+      return isOutwardAcc
+        ? (lName.includes('allowed') || String(l.nature || '').toLowerCase() === 'expense' || !lName.includes('received'))
+        : (lName.includes('received') || String(l.nature || '').toLowerCase() === 'income' || !lName.includes('allowed'));
+    });
+
+    const appliedTax = roundedTax > 0 && taxLedger ? roundedTax : 0;
+    const appliedDisc = effectiveGlobalDiscount > 0 && discountLedger ? effectiveGlobalDiscount : 0;
+    const goodsAmount = Number((netTotal - appliedTax + appliedDisc).toFixed(2));
+
+    if (goodsAmount < 0 || (!appliedTax && !appliedDisc)) {
+      return [
+        {
+          ledger_id: partyLedgerId,
+          ledger_name: partyName,
+          debit: isOutwardAcc ? netTotal : 0,
+          credit: !isOutwardAcc ? netTotal : 0,
+          entry_index: 0
+        },
+        {
+          ledger_id: salesPurchaseLedgerId,
+          ledger_name: spName,
+          debit: !isOutwardAcc ? netTotal : 0,
+          credit: isOutwardAcc ? netTotal : 0,
+          entry_index: 1
+        }
+      ];
+    }
+
+    const rows: Array<{ ledger_id: string; ledger_name: string; debit: number; credit: number; entry_index: number }> = [
+      {
+        ledger_id: partyLedgerId,
+        ledger_name: partyName,
+        debit: isOutwardAcc ? netTotal : 0,
+        credit: !isOutwardAcc ? netTotal : 0,
+        entry_index: 0
+      },
+      {
+        ledger_id: salesPurchaseLedgerId,
+        ledger_name: spName,
+        debit: !isOutwardAcc ? goodsAmount : 0,
+        credit: isOutwardAcc ? goodsAmount : 0,
+        entry_index: 1
+      }
+    ];
+
+    if (appliedTax > 0 && taxLedger) {
+      rows.push({
+        ledger_id: taxLedger.id,
+        ledger_name: taxLedger.name || 'Tax / VAT',
+        debit: !isOutwardAcc ? appliedTax : 0,
+        credit: isOutwardAcc ? appliedTax : 0,
+        entry_index: rows.length
+      });
+    }
+
+    if (appliedDisc > 0 && discountLedger) {
+      rows.push({
+        ledger_id: discountLedger.id,
+        ledger_name: discountLedger.name || (isOutwardAcc ? 'Discount Allowed' : 'Discount Received'),
+        debit: isOutwardAcc ? appliedDisc : 0,
+        credit: !isOutwardAcc ? appliedDisc : 0,
+        entry_index: rows.length
+      });
+    }
+
+    return rows;
+  };
+
   const handleSave = async () => {
     if (quotaLocked || isCompanyQuotaExceeded) {
       showNotification(
@@ -1941,22 +2124,7 @@ export function VoucherEntry() {
       
       let finalAccEntries = [];
       if (isInventory && !isPhysicalStock) {
-        const vTypeLower = vType.toLowerCase();
-        const isOutwardAcc = ['sales', 'delivery note', 'purchase return', 'debit note', 'material out'].includes(vTypeLower);
-        finalAccEntries = [
-          {
-            ledger_id: partyLedgerId,
-            debit: isOutwardAcc ? finalTotal : 0,
-            credit: !isOutwardAcc ? finalTotal : 0,
-            entry_index: 0
-          },
-          {
-            ledger_id: salesPurchaseLedgerId,
-            debit: !isOutwardAcc ? finalTotal : 0,
-            credit: isOutwardAcc ? finalTotal : 0,
-            entry_index: 1
-          }
-        ];
+        finalAccEntries = buildInventoryAccEntries().map(({ ledger_name: _ignoredName, ...entry }) => entry);
       } else if (isPhysicalStock) {
         // Physical Stock usually doesn't have accounting entries
         finalAccEntries = [];
@@ -2110,14 +2278,19 @@ export function VoucherEntry() {
       v_type: vType,
       narration,
       total_amount: finalTotal,
-      entries: isInventory ? [
-        { ledger_name: ledgers.find(l => l.id === partyLedgerId)?.name || 'Party', debit: vType === 'Sales' ? finalTotal : 0, credit: vType === 'Purchase' ? finalTotal : 0 },
-        { ledger_name: ledgers.find(l => l.id === salesPurchaseLedgerId)?.name || 'Sales/Purchase', debit: vType === 'Purchase' ? finalTotal : 0, credit: vType === 'Sales' ? finalTotal : 0 }
-      ] : accEntries.map(e => ({
-        ledger_name: ledgers.find(l => l.id === e.ledger_id)?.name || 'Unknown',
-        debit: e.debit,
-        credit: e.credit
-      }))
+      entries: isInventory && !isPhysicalStock
+        ? buildInventoryAccEntries().map(e => ({
+            ledger_name: e.ledger_name,
+            debit: e.debit,
+            credit: e.credit
+          }))
+        : (isInventory
+            ? []
+            : accEntries.map(e => ({
+                ledger_name: ledgers.find(l => l.id === e.ledger_id)?.name || 'Unknown',
+                debit: e.debit,
+                credit: e.credit
+              })))
     }, settings);
     doc.save(`Voucher_${refNo}.pdf`);
   };
@@ -2162,7 +2335,7 @@ export function VoucherEntry() {
       {isWorkbench ? (
         <VoucherWorkbench
           vType={vType}
-          setVType={setVType}
+          setVType={handleVoucherTypeChange}
           vDate={vDate}
           setVDate={setVDate}
           refNo={refNo}
@@ -2264,7 +2437,7 @@ export function VoucherEntry() {
           setIsVoucherSettingsOpen={setIsVoucherSettingsOpen}
           setIsClearModalOpen={setIsClearModalOpen}
           handleSave={handleSave}
-          handleDelete={handleDelete}
+          handleDelete={() => setIsDeleteModalOpen(true)}
           handleDownloadPDF={handleDownloadPDF}
           handleShare={handleShare}
           isBalanced={isBalanced}
@@ -2335,7 +2508,7 @@ export function VoucherEntry() {
               </div>
               <select
                 value={vType}
-                onChange={e => setVType(e.target.value)}
+                onChange={e => handleVoucherTypeChange(e.target.value)}
                 tabIndex={10}
                 className={cn(
                   "w-full bg-background border border-border rounded-lg px-2.5 py-1.5 text-xs outline-none focus:border-primary focus:ring-2 focus:ring-primary/15 font-bold uppercase",
@@ -2454,7 +2627,7 @@ export function VoucherEntry() {
               </div>
               <select
                 value={vType}
-                onChange={e => setVType(e.target.value)}
+                onChange={e => handleVoucherTypeChange(e.target.value)}
                 tabIndex={5}
                 className={cn(
                   inputPaddingClass,
@@ -4057,7 +4230,7 @@ export function VoucherEntry() {
                 {isEdit && (
                   <button 
                     type="button"
-                    onClick={handleDelete}
+                    onClick={() => setIsDeleteModalOpen(true)}
                     disabled={loading}
                     className={cn(
                       "flex-1 lg:flex-none rounded-lg border border-rose-500/30 text-[10px] font-semibold text-rose-500 uppercase tracking-wider hover:bg-rose-500/10 transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer",
@@ -4202,6 +4375,16 @@ export function VoucherEntry() {
       onConfirm={handleClearVoucher}
     />
 
+    <DeleteModal
+      isOpen={isDeleteModalOpen}
+      onClose={() => setIsDeleteModalOpen(false)}
+      onConfirm={() => {
+        setIsDeleteModalOpen(false);
+        handleDelete();
+      }}
+      loading={loading}
+    />
+
       {/* Voucher Settings Shortcut Modal */}
       <EnterpriseModal
         isOpen={isVoucherSettingsOpen}
@@ -4335,6 +4518,45 @@ function ClearModal({ isOpen, onClose, onConfirm }: { isOpen: boolean, onClose: 
     >
       <p className="text-sm text-muted-foreground leading-relaxed">
         {t('common.clearVoucherConfirm')}
+      </p>
+    </EnterpriseModal>
+  );
+}
+
+function DeleteModal({ isOpen, onClose, onConfirm, loading }: { isOpen: boolean, onClose: () => void, onConfirm: () => void, loading: boolean }) {
+  const { t, language } = useLanguage();
+  return (
+    <EnterpriseModal
+      isOpen={isOpen}
+      onClose={onClose}
+      title={t('common.warning')}
+      icon={<AlertTriangle className="w-4 h-4 text-rose-500" />}
+      size="md"
+      footer={
+        <div className="flex justify-end gap-3 w-full">
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={loading}
+            className="px-5 py-2 border border-border rounded-lg text-xs font-semibold uppercase tracking-wider hover:bg-muted transition-colors cursor-pointer disabled:opacity-50"
+          >
+            {t('common.back')}
+          </button>
+          <button
+            type="button"
+            onClick={onConfirm}
+            disabled={loading}
+            className="px-5 py-2 bg-rose-600 text-white rounded-lg text-xs font-bold uppercase tracking-wider hover:bg-rose-500 transition-colors cursor-pointer disabled:opacity-50"
+          >
+            {t('common.delete')}
+          </button>
+        </div>
+      }
+    >
+      <p className="text-sm text-muted-foreground leading-relaxed">
+        {language === 'bn'
+          ? 'আপনি কি নিশ্চিতভাবে এই ভাওচারটি মুছে ফেলতে চান? সংশ্লিষ্ট লেজার এবং স্টক ব্যালেন্স পূর্বাবস্থায় ফিরে যাবে।'
+          : 'Are you sure you want to delete this voucher? Linked ledger and stock balances will be reversed.'}
       </p>
     </EnterpriseModal>
   );

@@ -100,6 +100,7 @@ export function ItemCreation() {
   const deleteConfirmBtnRef = useRef<HTMLButtonElement>(null);
   const initialOpeningQtyRef = useRef<number>(0);
   const initialCurrentStockRef = useRef<number>(0);
+  const initialOpeningGodownsRef = useRef<Record<string, number>>({});
 
   useEffect(() => {
     async function init() {
@@ -178,6 +179,14 @@ export function ItemCreation() {
             iData.current_stock !== undefined && iData.current_stock !== null
               ? Number(iData.current_stock)
               : Number(iData.opening_qty) || 0;
+          const godownOpeningMap: Record<string, number> = {};
+          (Array.isArray(iData.opening_godowns) ? iData.opening_godowns : []).forEach((og: any) => {
+            if (og?.godown_id) {
+              godownOpeningMap[og.godown_id] =
+                (godownOpeningMap[og.godown_id] || 0) + (Number(og.qty) || 0);
+            }
+          });
+          initialOpeningGodownsRef.current = godownOpeningMap;
           setHasTransactions(hasTx);
           setFormData({
             ...getEmptyItemForm(),
@@ -423,10 +432,36 @@ export function ItemCreation() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.name || !formData.unit_id || !user?.companyId) return;
+    const trimmedName = String(formData.name || '').trim();
+    if (!trimmedName || !formData.unit_id || !user?.companyId) return;
 
     setLoading(true);
     try {
+      const existingItems = await erpService.getItems(user.companyId);
+      const normalizedName = trimmedName.toLowerCase();
+      const duplicateByName = (existingItems || []).find(
+        (i: any) => i.id !== id && String(i.name || '').trim().toLowerCase() === normalizedName
+      );
+      if (duplicateByName) {
+        showNotification(t('itemForm.duplicateNameError', { name: trimmedName }), 'error');
+        setLoading(false);
+        return;
+      }
+
+      const trimmedBarcode = String(formData.barcode || '').trim();
+      if (trimmedBarcode) {
+        const normalizedBarcode = trimmedBarcode.toLowerCase();
+        const duplicateByBarcode = (existingItems || []).find(
+          (i: any) =>
+            i.id !== id && String(i.barcode || '').trim().toLowerCase() === normalizedBarcode
+        );
+        if (duplicateByBarcode) {
+          showNotification(t('itemForm.duplicateBarcodeError', { barcode: trimmedBarcode }), 'error');
+          setLoading(false);
+          return;
+        }
+      }
+
       if (!isEdit && !isUnlimitedLimit('items')) {
         const count = await erpService.getCollectionCount('items', user.companyId);
         if (!checkLimit('items', count)) {
@@ -444,6 +479,8 @@ export function ItemCreation() {
         ...cleanData
       } = formData as any;
 
+      cleanData.name = trimmedName;
+      cleanData.barcode = trimmedBarcode;
       cleanData.low_stock_threshold = Number(
         formData.low_stock_threshold ?? formData.reorder_level ?? 0
       );
@@ -474,12 +511,35 @@ export function ItemCreation() {
       if (isEdit) {
         const newOpeningQty = Number(cleanData.opening_qty) || 0;
         const openingDelta = newOpeningQty - initialOpeningQtyRef.current;
-        if (openingDelta !== 0) {
-          cleanData.current_stock = initialCurrentStockRef.current + openingDelta;
-          initialOpeningQtyRef.current = newOpeningQty;
-          initialCurrentStockRef.current = cleanData.current_stock;
-        }
-        await erpService.updateItem(id!, cleanData);
+
+        const nextGodownMap: Record<string, number> = {};
+        (Array.isArray(cleanData.opening_godowns) ? cleanData.opening_godowns : []).forEach(
+          (og: any) => {
+            if (og?.godown_id) {
+              nextGodownMap[og.godown_id] =
+                (nextGodownMap[og.godown_id] || 0) + (Number(og.qty) || 0);
+            }
+          }
+        );
+        const allGodownIds = new Set([
+          ...Object.keys(initialOpeningGodownsRef.current),
+          ...Object.keys(nextGodownMap),
+        ]);
+        const godownOpeningDeltas: Array<{ godown_id: string; delta: number }> = [];
+        allGodownIds.forEach((gid) => {
+          const delta = (nextGodownMap[gid] || 0) - (initialOpeningGodownsRef.current[gid] || 0);
+          if (delta !== 0) {
+            godownOpeningDeltas.push({ godown_id: gid, delta });
+          }
+        });
+
+        await erpService.updateItem(id!, {
+          ...cleanData,
+          opening_qty_delta: openingDelta,
+          godown_opening_deltas: godownOpeningDeltas,
+        });
+        initialOpeningQtyRef.current = newOpeningQty;
+        initialOpeningGodownsRef.current = nextGodownMap;
         showNotification(notifications.itemCreated.replace('added', 'updated'));
         navigate(-1);
       } else {

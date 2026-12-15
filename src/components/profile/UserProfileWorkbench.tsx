@@ -1,9 +1,13 @@
 import React from 'react';
 import {
+  AlertCircle,
   AlignLeft,
   Briefcase,
+  Building2,
+  Calendar,
   Camera,
   CheckCircle2,
+  Clock,
   CloudLightning,
   Globe,
   Loader2,
@@ -15,14 +19,22 @@ import {
   ShieldCheck,
   User,
 } from 'lucide-react';
-import { cn } from '../../lib/utils';
+import { cn, formatOptionalDate } from '../../lib/utils';
 import { useLanguage } from '../../contexts/LanguageContext';
 import { ResilientImage } from '../ImageNotFoundFrame';
 
 interface UserProfileWorkbenchProps {
+  userUid: string;
   userEmail: string;
   userRole: string;
   companyName?: string;
+  activeCompanyId?: string;
+  accountCreatedText: string;
+  lastLoginText: string;
+  emailVerified?: boolean;
+  accountStatus: string;
+  associatedCompanies: any[];
+  companiesLoading: boolean;
   displayName: string;
   onDisplayNameChange: (val: string) => void;
   phone: string;
@@ -58,9 +70,17 @@ interface UserProfileWorkbenchProps {
 }
 
 export const UserProfileWorkbench: React.FC<UserProfileWorkbenchProps> = ({
+  userUid,
   userEmail,
   userRole,
   companyName,
+  activeCompanyId,
+  accountCreatedText,
+  lastLoginText,
+  emailVerified,
+  accountStatus,
+  associatedCompanies,
+  companiesLoading,
   displayName,
   onDisplayNameChange,
   phone,
@@ -434,6 +454,125 @@ export const UserProfileWorkbench: React.FC<UserProfileWorkbenchProps> = ({
                   placeholder={t('profileWb.bioPlaceholder')}
                 />
               </div>
+            </div>
+          </div>
+
+          {/* Account Security Metadata & Associated Companies */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="bg-card border border-border rounded-xl p-4 sm:p-5 space-y-3.5 shadow-xs">
+              <div className="flex items-center gap-2 border-b border-border pb-2.5">
+                <ShieldCheck className="w-4 h-4 text-primary" />
+                <h3 className="text-xs font-bold uppercase tracking-wider text-foreground">
+                  {t('profileWb.accountMetaSection')}
+                </h3>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 text-xs">
+                <div className="p-3 rounded-lg bg-muted/40 border border-border/60 space-y-1">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1">
+                    <Calendar className="w-3 h-3 text-primary" />
+                    {t('profileWb.accountCreated')}
+                  </span>
+                  <div className="font-bold text-foreground tabular-nums">{accountCreatedText}</div>
+                </div>
+                <div className="p-3 rounded-lg bg-muted/40 border border-border/60 space-y-1">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1">
+                    <Clock className="w-3 h-3 text-primary" />
+                    {t('profileWb.lastLogin')}
+                  </span>
+                  <div className="font-bold text-foreground tabular-nums">{lastLoginText}</div>
+                </div>
+                <div className="p-3 rounded-lg bg-muted/40 border border-border/60 space-y-1">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block">
+                    {t('profileWb.emailStatus')}
+                  </span>
+                  {emailVerified === undefined ? (
+                    <span className="font-bold text-muted-foreground">—</span>
+                  ) : emailVerified ? (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 text-[10px] font-bold uppercase">
+                      <CheckCircle2 className="w-3 h-3" />
+                      {t('profileWb.verifiedBadge')}
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 text-[10px] font-bold uppercase">
+                      <AlertCircle className="w-3 h-3" />
+                      {t('profileWb.unverifiedBadge')}
+                    </span>
+                  )}
+                </div>
+                <div className="p-3 rounded-lg bg-muted/40 border border-border/60 space-y-1">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block">
+                    {t('profileWb.accountStatus')}
+                  </span>
+                  <span
+                    className={cn(
+                      'inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase',
+                      accountStatus === 'disabled'
+                        ? 'bg-rose-500/15 text-rose-500'
+                        : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                    )}
+                  >
+                    {accountStatus === 'disabled' ? t('profileWb.statusDisabled') : t('profileWb.statusActive')}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-card border border-border rounded-xl p-4 sm:p-5 space-y-3.5 shadow-xs">
+              <div className="flex items-center justify-between gap-2 border-b border-border pb-2.5">
+                <div className="flex items-center gap-2">
+                  <Building2 className="w-4 h-4 text-primary" />
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-foreground">
+                    {t('profileWb.associatedCompanies')}
+                  </h3>
+                </div>
+                <span className="text-[11px] font-mono font-bold text-muted-foreground">
+                  {associatedCompanies.length}
+                </span>
+              </div>
+
+              {companiesLoading ? (
+                <div className="flex items-center gap-2 text-xs text-muted-foreground py-4">
+                  <Loader2 className="w-4 h-4 animate-spin text-primary" />
+                  <span>{t('profileWb.loading')}</span>
+                </div>
+              ) : associatedCompanies.length === 0 ? (
+                <p className="text-xs text-muted-foreground italic py-3">{t('profileWb.noCompanies')}</p>
+              ) : (
+                <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                  {associatedCompanies.map((comp) => {
+                    const isCurrent = comp?.id === activeCompanyId;
+                    const isOwner = Boolean(userUid && (comp?.ownerId === userUid || comp?.createdBy === userUid));
+                    const compCreated = formatOptionalDate(comp?.companyCreatedAt || comp?.createdAt || comp?.created_at);
+                    return (
+                      <div
+                        key={comp.id}
+                        className={cn(
+                          'p-2.5 rounded-lg border flex items-center justify-between gap-3 text-xs',
+                          isCurrent ? 'bg-primary/5 border-primary/30' : 'bg-muted/30 border-border/60'
+                        )}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-bold text-foreground truncate">{comp.name || comp.id}</span>
+                            {isCurrent && (
+                              <span className="px-1.5 py-0.5 rounded bg-primary/15 text-primary text-[9px] font-bold uppercase">
+                                {t('profileWb.currentCompanyTag')}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[10px] text-muted-foreground mt-0.5 tabular-nums">
+                            {t('profileWb.createdLabel')}: {compCreated}
+                          </p>
+                        </div>
+                        <span className="px-2 py-0.5 rounded bg-background border border-border text-[9px] font-bold uppercase text-muted-foreground shrink-0">
+                          {isOwner ? t('profileWb.ownerTag') : userRole}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
         </div>

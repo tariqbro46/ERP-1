@@ -18,7 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { format } from 'date-fns';
-import { cn } from '../../lib/utils';
+import { cn, ensureDate } from '../../lib/utils';
 import { useLanguage } from '../../contexts/LanguageContext';
 import { AppNotification } from '../../types';
 import { SkeletonLoader } from '../SkeletonLoader';
@@ -144,6 +144,16 @@ export const NotificationWorkbench: React.FC<NotificationWorkbenchProps> = ({
         return 'bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border-indigo-500/20';
       default:
         return 'bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/20';
+    }
+  };
+
+  const formatNotifDate = (raw: any) => {
+    if (!raw) return '—';
+    try {
+      const d = ensureDate(raw);
+      return isNaN(d.getTime()) ? '—' : format(d, 'dd MMM yyyy, p');
+    } catch {
+      return '—';
     }
   };
 
@@ -576,7 +586,7 @@ export const NotificationWorkbench: React.FC<NotificationWorkbenchProps> = ({
                           <td className="px-3 py-2.5 text-xs text-muted-foreground tabular-nums align-middle whitespace-nowrap">
                             <span className="inline-flex items-center gap-1.5">
                               <Clock className="w-3 h-3 shrink-0" />
-                              {displayDate ? format(displayDate, 'dd MMM yyyy, p') : '—'}
+                              {formatNotifDate(displayDate)}
                             </span>
                           </td>
                           <td className="px-3 py-2.5 text-center align-middle">
@@ -699,7 +709,7 @@ export const NotificationWorkbench: React.FC<NotificationWorkbenchProps> = ({
                         </div>
                         <p className="text-[11px] text-muted-foreground line-clamp-1">{n.message}</p>
                         <p className="text-[10px] text-muted-foreground font-mono">
-                          {displayDate ? format(displayDate, 'dd MMM yyyy, p') : '—'}
+                          {formatNotifDate(displayDate)}
                         </p>
                       </button>
                       <div className="flex items-center gap-1 shrink-0 pt-0.5">

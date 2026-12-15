@@ -179,6 +179,7 @@ export function OrderManagement() {
       const selectedMachine = machines.find((m) => m.id === nextMachineId);
       const nextMachineName = selectedMachine?.name || '';
       const updates: Partial<PrintingOrder> = {};
+      const machineUpdates: Array<{ machineId: string; updates: Partial<PrintingMachine> }> = [];
 
       if (order.items && order.items.length > 0) {
         updates.items = order.items.map((it, idx) =>
@@ -193,27 +194,30 @@ export function OrderManagement() {
 
       if (order.status === 'Printing') {
         if (prevMachineId) {
-          await erpService.updateMachine(
-            prevMachineId,
-            { status: 'Idle', currentOrderId: '', currentOrderName: '' },
-            user.companyId
-          );
+          machineUpdates.push({
+            machineId: prevMachineId,
+            updates: { status: 'Idle', currentOrderId: '', currentOrderName: '' },
+          });
         }
         if (nextMachineId) {
           const firstItem = order.items?.[0];
-          await erpService.updateMachine(
-            nextMachineId,
-            {
+          machineUpdates.push({
+            machineId: nextMachineId,
+            updates: {
               status: 'Busy',
               currentOrderId: order.id,
               currentOrderName: `${order.clientName} - ${firstItem?.itemName || order.itemName || ''}`,
             },
-            user.companyId
-          );
+          });
         }
       }
 
-      await erpService.updateOrder(order.id, updates, user.companyId);
+      await erpService.assignMachineAndUpdateOrderBatch(
+        user.companyId,
+        order.id,
+        updates,
+        machineUpdates
+      );
       showNotification(t('prodWb.machineAssignedSuccess'));
       fetchData();
     } catch (err) {
@@ -223,18 +227,23 @@ export function OrderManagement() {
   };
 
   const handleStatusChange = async (order: PrintingOrder, newStatus: OrderStatus) => {
+    if (!user?.companyId) return;
     try {
       const updates: Partial<PrintingOrder> = { status: newStatus };
+      const machineUpdates: Array<{ machineId: string; updates: Partial<PrintingMachine> }> = [];
       const firstItem = order.items?.[0];
       const existingMachineId = order.items?.find(i => i.machineId)?.machineId || order.machineId || '';
 
       if (newStatus === 'Printing') {
         if (existingMachineId) {
-          await erpService.updateMachine(existingMachineId, {
-            status: 'Busy',
-            currentOrderId: order.id,
-            currentOrderName: `${order.clientName} - ${firstItem?.itemName || order.itemName || ''}`
-          }, user?.companyId);
+          machineUpdates.push({
+            machineId: existingMachineId,
+            updates: {
+              status: 'Busy',
+              currentOrderId: order.id,
+              currentOrderName: `${order.clientName} - ${firstItem?.itemName || order.itemName || ''}`
+            }
+          });
         } else if (machines.length > 0) {
           const idleMachine = machines.find(m => m.status === 'Idle');
           if (idleMachine) {
@@ -247,23 +256,29 @@ export function OrderManagement() {
               updates.machineName = idleMachine.name;
             }
 
-            await erpService.updateMachine(idleMachine.id, { 
-              status: 'Busy', 
-              currentOrderId: order.id,
-              currentOrderName: `${order.clientName} - ${firstItem?.itemName || order.itemName}`
-            }, user?.companyId);
+            machineUpdates.push({
+              machineId: idleMachine.id,
+              updates: {
+                status: 'Busy',
+                currentOrderId: order.id,
+                currentOrderName: `${order.clientName} - ${firstItem?.itemName || order.itemName || ''}`
+              }
+            });
           }
         }
       }
-      
+
       if (order.status === 'Printing' && newStatus !== 'Printing') {
         const machineId = order.items?.find(i => i.machineId)?.machineId || order.machineId;
         if (machineId) {
-          await erpService.updateMachine(machineId, { 
-            status: 'Idle', 
-            currentOrderId: '',
-            currentOrderName: ''
-          }, user?.companyId);
+          machineUpdates.push({
+            machineId,
+            updates: {
+              status: 'Idle',
+              currentOrderId: '',
+              currentOrderName: ''
+            }
+          });
           if (order.items && order.items.length > 0) {
             updates.items = order.items.map(it =>
               it.machineId === machineId ? { ...it, machineId: '', machineName: '' } : it
@@ -275,7 +290,12 @@ export function OrderManagement() {
         }
       }
 
-      await erpService.updateOrder(order.id, updates, user?.companyId);
+      await erpService.assignMachineAndUpdateOrderBatch(
+        user.companyId,
+        order.id,
+        updates,
+        machineUpdates
+      );
       showNotification(t('production.statusUpdateSuccess', { status: newStatus }));
       fetchData();
     } catch (err) {

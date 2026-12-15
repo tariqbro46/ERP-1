@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { useLanguage } from '../../contexts/LanguageContext';
+import { useSettings } from '../../contexts/SettingsContext';
 import { cn, formatNumber, formatQuantity } from '../../lib/utils';
 import { DateInput } from '../DateInput';
 import { SkeletonLoader } from '../SkeletonLoader';
@@ -133,6 +134,8 @@ export const StockSummaryWorkbench: React.FC<StockSummaryWorkbenchProps> = ({
   onNavigateItem,
 }) => {
   const { t } = useLanguage();
+  const { baseCurrencySymbol } = useSettings();
+  const currencySymbol = baseCurrencySymbol || '৳';
   const workbenchRef = useRef<HTMLDivElement>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -174,8 +177,8 @@ export const StockSummaryWorkbench: React.FC<StockSummaryWorkbenchProps> = ({
       flatRows.push({ kind: 'group', id: `G:${gName}`, groupName: gName });
       const isExpanded = expandedGroups.has(gName) || search.trim().length > 0;
       if (isExpanded) {
-        (byGroup[gName] || []).forEach((item) => {
-          flatRows.push({ kind: 'item', id: `I:${item.id}`, item, groupName: gName });
+        (byGroup[gName] || []).forEach((item, itemIdx) => {
+          flatRows.push({ kind: 'item', id: `I:${gName}__${item.id || itemIdx}`, item, groupName: gName });
         });
       }
     });
@@ -850,7 +853,7 @@ export const StockSummaryWorkbench: React.FC<StockSummaryWorkbenchProps> = ({
                           {t('repWb.rateAvg')}
                         </th>
                         <th className="px-4 py-2.5 text-right bg-muted border-b border-l border-border align-middle">
-                          {t('common.value')} (৳)
+                          {t('common.value')} ({currencySymbol})
                         </th>
                       </>
                     )}
@@ -1067,7 +1070,7 @@ export const StockSummaryWorkbench: React.FC<StockSummaryWorkbenchProps> = ({
                           —
                         </td>
                         <td className="px-4 py-2.5 text-right tabular-nums border-l border-border align-middle">
-                          ৳ {formatNumber(effectiveTotals.value)}
+                          {currencySymbol} {formatNumber(effectiveTotals.value)}
                         </td>
                       </>
                     )}

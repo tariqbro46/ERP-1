@@ -30,6 +30,9 @@ interface BalanceSheetWorkbenchProps {
   assetGroups: any[];
   openingBalanceDiff: number;
   finalBalanceValue: number;
+  totalLiabilities?: number;
+  totalAssets?: number;
+  balanceMismatch?: number;
   uiConfig: FinancialReportUiConfig;
   isModalOpen: boolean;
   onToggleStripeView: () => void;
@@ -65,6 +68,9 @@ export const BalanceSheetWorkbench: React.FC<BalanceSheetWorkbenchProps> = ({
   assetGroups,
   openingBalanceDiff,
   finalBalanceValue,
+  totalLiabilities,
+  totalAssets,
+  balanceMismatch = 0,
   uiConfig,
   isModalOpen,
   onToggleStripeView,
@@ -119,7 +125,8 @@ export const BalanceSheetWorkbench: React.FC<BalanceSheetWorkbenchProps> = ({
     const prefix = side === 'liability' ? 'L' : 'A';
 
     groups.forEach((group) => {
-      const groupAmt = Math.abs(Number(group.total || 0));
+      const rawGroupTotal = Number(group.total || 0);
+      const groupAmt = Math.abs(rawGroupTotal);
       const allSubs: any[] = Array.isArray(group.subItems) ? group.subItems : [];
       const visibleSubs = allSubs.filter((sub) => {
         if (uiConfig.hideZeroRows && Math.abs(Number(sub.balance || 0)) === 0) {
@@ -147,6 +154,7 @@ export const BalanceSheetWorkbench: React.FC<BalanceSheetWorkbenchProps> = ({
         side,
         name: group.name,
         amount: groupAmt,
+        isNegative: rawGroupTotal < 0,
         isPrimary: true,
         isSub: false,
         groupName: groupKey,
@@ -495,14 +503,19 @@ export const BalanceSheetWorkbench: React.FC<BalanceSheetWorkbenchProps> = ({
         </table>
       </div>
 
-      {/* Bottom Balanced Total Row (Pinned) */}
+      {/* Bottom Total Row (Pinned) */}
       <div className="flex-none mt-auto px-4 py-3 border-t border-border bg-muted/40 flex items-center justify-between">
         <span className="text-xs font-black uppercase tracking-tight text-foreground">
           {totalLabel}
         </span>
-        <span className="text-sm font-black text-foreground tabular-nums border-b-2 border-double border-foreground py-0.5">
-          ৳ {formatNumber(finalBalanceValue)}
-        </span>
+        {(() => {
+          const sideTotal = sideTotalOverride ?? finalBalanceValue;
+          return (
+            <span className="text-sm font-black text-foreground tabular-nums border-b-2 border-double border-foreground py-0.5">
+              ৳ {sideTotal < 0 ? `(-)${formatNumber(Math.abs(sideTotal))}` : formatNumber(sideTotal)}
+            </span>
+          );
+        })()}
       </div>
     </div>
   );
@@ -793,10 +806,18 @@ export const BalanceSheetWorkbench: React.FC<BalanceSheetWorkbenchProps> = ({
                 )}
               >
                 {sideFilter !== 'asset' &&
-                  renderSideTable(liabilityRows, t('finWb.liabilities'), t('common.total'), 0)}
+                  renderSideTable(liabilityRows, t('finWb.liabilities'), t('common.total'), 0, totalLiabilities)}
                 {sideFilter !== 'liability' &&
-                  renderSideTable(assetRows, t('finWb.assets'), t('common.total'), liabilityRows.length)}
+                  renderSideTable(assetRows, t('finWb.assets'), t('common.total'), liabilityRows.length, totalAssets)}
               </div>
+              {Math.abs(balanceMismatch) > 0.01 && (
+                <div className="px-4 py-2 bg-rose-500/10 border-t border-rose-500/30 flex items-center justify-between text-xs font-semibold text-rose-600 dark:text-rose-400">
+                  <span>Balance Sheet Discrepancy (Assets − Liabilities)</span>
+                  <span className="tabular-nums font-bold">
+                    ৳ {balanceMismatch < 0 ? `(-)${formatNumber(Math.abs(balanceMismatch))}` : formatNumber(balanceMismatch)}
+                  </span>
+                </div>
+              )}
             </div>
           )}
         </div>

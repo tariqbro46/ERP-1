@@ -95,9 +95,9 @@ export const EnterpriseLedgerHero: React.FC<EnterpriseLedgerHeroProps> = ({
 
   const activePlatformName = appIdentity?.appName || 'TallyFlow ERP';
   const activeTenantName = company?.name || settingsCompanyName || activePlatformName;
-  const resolvedVersion = (appVersion || LATEST_VERSION || 'v1.9.9.51').startsWith('v')
-    ? appVersion || LATEST_VERSION || 'v1.9.9.51'
-    : `v${appVersion || LATEST_VERSION || '1.9.9.51'}`;
+  const resolvedVersion = (appVersion || LATEST_VERSION || 'v1.9.9.53').startsWith('v')
+    ? appVersion || LATEST_VERSION || 'v1.9.9.53'
+    : `v${appVersion || LATEST_VERSION || '1.9.9.53'}`;
 
   const workspaceShortcuts = [
     {

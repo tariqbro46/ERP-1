@@ -18,6 +18,13 @@ export interface Profile {
   showSystemGuide?: boolean;
   quotaLimit?: number;
   quotaUsed?: number;
+  accountCreatedAt?: string | null;
+  createdAt?: any;
+  created_at?: any;
+  lastLoginAt?: string | null;
+  lastActiveAt?: any;
+  status?: string;
+  emailVerified?: boolean;
 }
 
 export interface CompanyData {
@@ -29,6 +36,19 @@ export interface CompanyData {
   expiryDate: string;
   isAccessEnabled: boolean;
   extraFeatures?: string[];
+  createdBy?: string;
+  ownerId?: string;
+  createdAt?: any;
+  created_at?: any;
+  companyCreatedAt?: string | null;
+  financial_year_start?: string;
+  financial_year_end?: string;
+  booksBeginningFrom?: string;
+  subscriptionStartDate?: string | null;
+  startDate?: any;
+  subscriptionEndDate?: string | null;
+  endDate?: any;
+  autoRenew?: boolean;
   quotaLimit?: number;
   quotaUsed?: number;
   quotaReads?: number;
@@ -160,12 +180,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (localStorage.getItem('erp_is_demo_mode') === 'true') {
       try {
         const visitor = JSON.parse(localStorage.getItem('erp_demo_visitor') || '{}');
+        const demoNow = new Date().toISOString();
         setUser({
           uid: 'demo_user_uid',
           email: visitor.email || 'demo@visitor.com',
           displayName: visitor.name || 'Demo Visitor',
           role: 'Admin',
-          companyId: 'demo_company_id'
+          companyId: 'demo_company_id',
+          accountCreatedAt: demoNow,
+          lastLoginAt: demoNow,
+          status: 'active',
+          emailVerified: true,
         });
         setCompany({
           id: 'demo_company_id',
@@ -174,6 +199,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           planType: 'free',
           expiryDate: '2030-12-31',
           isAccessEnabled: true,
+          createdBy: 'demo_user_uid',
+          ownerId: 'demo_user_uid',
+          companyCreatedAt: demoNow,
+          subscriptionStartDate: demoNow,
+          subscriptionEndDate: '2030-12-31',
+          financial_year_start: '2024-04-01',
+          booksBeginningFrom: '2024-04-01',
           customLimits: {
             vouchers: 1000,
             items: 1000,
@@ -219,7 +251,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         unsubProfile = onSnapshot(userRef, async (docSnap) => {
           try {
             if (docSnap.exists()) {
-              const userData = docSnap.data() as Profile;
+              const rawUserData = docSnap.data() as Profile;
+              const accountDateInfo = erpService.resolveUserAccountDates(rawUserData, fUser);
+              const userData: Profile = {
+                ...rawUserData,
+                accountCreatedAt: accountDateInfo.accountCreatedAt,
+                lastLoginAt: accountDateInfo.lastLoginAt,
+                emailVerified: accountDateInfo.emailVerified,
+                status: accountDateInfo.status,
+              };
               if (userData.role === 'Founder' && userData.email?.toLowerCase() !== 'sapientman46@gmail.com') {
                 userData.role = 'Admin';
                 updateDoc(userRef, { role: 'Admin' }).catch(err => console.error("Error sanitizing non-founder role:", err));
@@ -244,7 +284,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                   unsubCompany = onSnapshot(companyRef, (compSnap) => {
                     const activeUser = latestProfile || userData;
                     if (compSnap.exists()) {
-                      const compData = compSnap.data() as CompanyData;
+                      const rawCompData = compSnap.data() as CompanyData;
+                      const periodInfo = erpService.resolveCompanyPeriodInfo(rawCompData);
+                      const compData: CompanyData = {
+                        ...rawCompData,
+                        companyCreatedAt: periodInfo.companyCreatedAt,
+                        subscriptionStartDate: periodInfo.subscriptionStartDate,
+                        subscriptionEndDate: periodInfo.subscriptionEndDate,
+                        booksBeginningFrom: rawCompData.booksBeginningFrom || rawCompData.financial_year_start || undefined,
+                      };
                       
                       // Handle remote force refresh signal
                       if (compData.forceRefreshAt && compData.forceRefreshAt > appLoadedAt) {

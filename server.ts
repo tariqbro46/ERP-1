@@ -2,9 +2,6 @@ import express from "express";
 import { createServer as createViteServer } from "vite";
 import path from "path";
 import PDFDocument from "pdfkit";
-import bcrypt from "bcryptjs";
-import jwt from "jsonwebtoken";
-import db from "./db.ts";
 import admin from "firebase-admin";
 import { getFirestore } from "firebase-admin/firestore";
 import fs from "fs";
@@ -34,27 +31,15 @@ const getFirestoreInstance = () => {
   return getFirestore(app, firebaseConfig.firestoreDatabaseId);
 };
 
-const JWT_SECRET = process.env.JWT_SECRET || "super-secret-key";
-
 async function startServer() {
   const app = express();
   const PORT = 3000;
 
-  app.use(express.json());
+  if (process.env.NODE_ENV === "production" && !process.env.JWT_SECRET) {
+    console.warn("Notice: JWT_SECRET is not set; legacy JWT authentication remains disabled.");
+  }
 
-  // Middleware: Auth (for SQLite - if still used)
-  const authenticateToken = (req: any, res: any, next: any) => {
-    const authHeader = req.headers['authorization'];
-    const token = authHeader && authHeader.split(' ')[1];
-
-    if (!token) return res.status(401).json({ error: "Unauthorized" });
-
-    jwt.verify(token, JWT_SECRET, (err: any, user: any) => {
-      if (err) return res.status(403).json({ error: "Forbidden" });
-      req.user = user;
-      next();
-    });
-  };
+  app.use(express.json({ limit: "2mb" }));
 
   // Firebase Admin Auth Middleware
   const authenticateFirebase = async (req: any, res: any, next: any) => {
@@ -100,7 +85,7 @@ async function startServer() {
     const tokenEmail = typeof req.user?.email === "string" ? req.user.email.trim().toLowerCase() : "";
     const emailVerified = req.user?.email_verified === true;
     const configuredFounderEmail = (process.env.FOUNDER_EMAIL || "").trim().toLowerCase();
-    const hasFounderClaim = req.user?.role === "Founder";
+    const hasFounderClaim = emailVerified && req.user?.role === "Founder";
     const matchesConfiguredFounder = emailVerified && Boolean(configuredFounderEmail) && tokenEmail === configuredFounderEmail;
 
     let userData: Record<string, any> | null = null;
@@ -128,7 +113,7 @@ async function startServer() {
     const companyId = userData ? String(userData.companyId || userData.company_id || "").trim() : "";
     const status = userData ? String(userData.status || "active").toLowerCase() : "active";
 
-    const isFounder = hasFounderClaim || role === "Founder" || matchesConfiguredFounder;
+    const isFounder = hasFounderClaim || (emailVerified && role === "Founder") || matchesConfiguredFounder;
     const isCompanyAdmin = !isFounder && status !== "disabled" && role === "Admin" && Boolean(companyId);
 
     return {
@@ -341,66 +326,9 @@ async function startServer() {
     }
   });
 
-  // API: Auth - Register (SQLite - Left for compatibility)
-  app.post("/api/auth/register", async (req, res) => {
-    const { username, password } = req.body;
-    if (!username || !password) return res.status(400).json({ error: "Missing fields" });
-
-    try {
-      const hashedPassword = await bcrypt.hash(password, 10);
-      const stmt = db.prepare("INSERT INTO users (username, password) VALUES (?, ?)");
-      stmt.run(username, hashedPassword);
-      res.status(201).json({ message: "User created" });
-    } catch (err: any) {
-      if (err.message.includes("UNIQUE constraint failed")) {
-        res.status(400).json({ error: "Username already exists" });
-      } else {
-        res.status(500).json({ error: "Internal server error" });
-      }
-    }
-  });
-
-  // API: Auth - Login
-  app.post("/api/auth/login", async (req, res) => {
-    const { username, password } = req.body;
-    if (!username || !password) return res.status(400).json({ error: "Missing fields" });
-
-    const user: any = db.prepare("SELECT * FROM users WHERE username = ?").get(username);
-    if (!user) return res.status(400).json({ error: "Invalid credentials" });
-
-    const validPassword = await bcrypt.compare(password, user.password);
-    if (!validPassword) return res.status(400).json({ error: "Invalid credentials" });
-
-    const token = jwt.sign({ id: user.id, username: user.username, role: user.role }, JWT_SECRET, { expiresIn: '24h' });
-    res.json({ token, user: { id: user.id, username: user.username, role: user.role } });
-  });
-
-  // API: Auth - Me
-  app.get("/api/auth/me", authenticateToken, (req: any, res) => {
-    res.json({ user: req.user });
-  });
-
-  // API: Users - List
-  app.get("/api/users", authenticateToken, (req: any, res) => {
-    if (req.user.role !== 'admin') return res.status(403).json({ error: "Forbidden" });
-    const users = db.prepare("SELECT id, username, role, created_at FROM users").all();
-    res.json(users);
-  });
-
-  // API: Users - Update Role
-  app.patch("/api/users/:id/role", authenticateToken, (req: any, res) => {
-    if (req.user.role !== 'admin') return res.status(403).json({ error: "Forbidden" });
-    const { id } = req.params;
-    const { role } = req.body;
-    if (!role) return res.status(400).json({ error: "Missing role" });
-
-    try {
-      const stmt = db.prepare("UPDATE users SET role = ? WHERE id = ?");
-      stmt.run(role, id);
-      res.json({ message: "Role updated" });
-    } catch (err) {
-      res.status(500).json({ error: "Internal server error" });
-    }
+  // Legacy insecure SQLite auth/user endpoints permanently disabled
+  app.all(["/api/auth/*", "/api/users", "/api/users/*"], (_req, res) => {
+    res.status(410).json({ error: "Legacy SQLite authentication endpoints are disabled. Use Firebase Authentication." });
   });
 
   // API: Health Check
@@ -408,28 +336,60 @@ async function startServer() {
     res.json({ status: "ok", timestamp: new Date().toISOString() });
   });
 
-  // API: Generate Invoice PDF (Server-Side)
-  app.post("/api/reports/invoice", (req, res) => {
-    const { voucherNo, date, partyName, items, totalAmount, vatNo } = req.body;
+  // API: Generate Invoice PDF (Server-Side, Authenticated)
+  app.post("/api/reports/invoice", authenticateFirebase, async (req: any, res) => {
+    try {
+      await resolveVerifiedActor(req);
+    } catch (err: any) {
+      const status = err instanceof HttpError ? err.statusCode : 403;
+      return res.status(status).json({ error: err?.message || "Forbidden" });
+    }
+
+    const { voucherNo, date, partyName, items, totalAmount, vatNo, currency } = req.body || {};
+
+    if (items !== undefined && !Array.isArray(items)) {
+      return res.status(400).json({ error: "items must be an array" });
+    }
+
+    const hasExplicitTotal = totalAmount !== undefined && totalAmount !== null && totalAmount !== "";
+    const parsedTotal = hasExplicitTotal ? Number(totalAmount) : NaN;
+    if (hasExplicitTotal && !Number.isFinite(parsedTotal)) {
+      return res.status(400).json({ error: "totalAmount must be a valid finite number" });
+    }
+
+    const safeItems = Array.isArray(items) ? items : [];
+    const computedTotal = safeItems.reduce((sum: number, item: any) => {
+      const amt = Number(item?.amount);
+      return sum + (Number.isFinite(amt) ? amt : 0);
+    }, 0);
+    const safeTotalAmount = Number.isFinite(parsedTotal) ? parsedTotal : computedTotal;
+    const safeCurrency =
+      typeof currency === "string" && currency.trim()
+        ? currency.replace(/[\r\n\x00-\x1f]/g, "").trim().slice(0, 12)
+        : "BDT";
+    const safeVoucherNo = String(voucherNo || "INVOICE").replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 64) || "INVOICE";
+    const safeDateText = String(date || "").slice(0, 32);
+    const safePartyName = String(partyName || "Customer").slice(0, 200);
+    const safeVatNo = String(vatNo || "N/A").slice(0, 64);
 
     const doc = new PDFDocument({ margin: 50 });
-    
+
     // Set response headers
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename=invoice-${voucherNo}.pdf`);
+    res.setHeader('Content-Disposition', `attachment; filename=invoice-${safeVoucherNo}.pdf`);
 
     doc.pipe(res);
 
     // Header
     doc.fontSize(20).text("TAX INVOICE", { align: 'center' });
     doc.moveDown();
-    
-    doc.fontSize(10).text(`Voucher No: ${voucherNo}`);
-    doc.text(`Date: ${date}`);
-    doc.text(`VAT Reg No: ${vatNo || 'N/A'}`);
+
+    doc.fontSize(10).text(`Voucher No: ${String(voucherNo || "N/A").slice(0, 64)}`);
+    doc.text(`Date: ${safeDateText}`);
+    doc.text(`VAT Reg No: ${safeVatNo}`);
     doc.moveDown();
 
-    doc.text(`Bill To: ${partyName}`);
+    doc.text(`Bill To: ${safePartyName}`);
     doc.moveDown();
 
     // Table Header
@@ -439,17 +399,24 @@ async function startServer() {
     doc.text("Qty", 300, tableTop, { width: 50, align: 'right' });
     doc.text("Rate", 350, tableTop, { width: 70, align: 'right' });
     doc.text("Amount", 420, tableTop, { width: 100, align: 'right' });
-    
+
     doc.moveTo(50, tableTop + 15).lineTo(550, tableTop + 15).stroke();
     doc.font('Helvetica');
 
     // Table Rows
     let y = tableTop + 25;
-    (items || []).forEach((item: any) => {
-      doc.text(item.name || 'Item', 50, y);
-      doc.text((item.qty || 0).toString(), 300, y, { width: 50, align: 'right' });
-      doc.text((item.rate || 0).toFixed(2), 350, y, { width: 70, align: 'right' });
-      doc.text((item.amount || 0).toFixed(2), 420, y, { width: 100, align: 'right' });
+    safeItems.forEach((item: any) => {
+      const qtyNum = Number(item?.qty);
+      const rateNum = Number(item?.rate);
+      const amtNum = Number(item?.amount);
+      const safeQty = Number.isFinite(qtyNum) ? qtyNum : 0;
+      const safeRate = Number.isFinite(rateNum) ? rateNum : 0;
+      const safeAmt = Number.isFinite(amtNum) ? amtNum : 0;
+
+      doc.text(String(item?.name || 'Item').slice(0, 120), 50, y);
+      doc.text(safeQty.toString(), 300, y, { width: 50, align: 'right' });
+      doc.text(safeRate.toFixed(2), 350, y, { width: 70, align: 'right' });
+      doc.text(safeAmt.toFixed(2), 420, y, { width: 100, align: 'right' });
       y += 20;
     });
 
@@ -457,8 +424,8 @@ async function startServer() {
     y += 10;
 
     doc.font('Helvetica-Bold');
-    doc.text("Total Amount (BDT):", 300, y);
-    doc.text(totalAmount.toFixed(2), 420, y, { width: 100, align: 'right' });
+    doc.text(`Total Amount (${safeCurrency}):`, 280, y);
+    doc.text(safeTotalAmount.toFixed(2), 420, y, { width: 100, align: 'right' });
 
     doc.moveDown(4);
     doc.fontSize(8).text("This is a computer generated document.", { align: 'center' });

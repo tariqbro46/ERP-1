@@ -215,7 +215,7 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
         statusOnlineText: sc.statusOnlineText || statusOnlineText || 'Status: Online',
         statusOfflineText: sc.statusOfflineText || statusOfflineText || 'Status: Offline',
         statusErrorText: sc.statusErrorText || statusErrorText || 'Database Error',
-        appVersion: sc.appVersion || appVersion || LATEST_VERSION || 'v1.8.5',
+        appVersion: sc.appVersion || appVersion || LATEST_VERSION || 'v1.9.9.53',
         developerContactText: sc.developerContactText || developerContactText || appIdentity.softwareFooterText || DEFAULT_APP_BRANDING.softwareFooterText,
         developerContactAlignment: (sc.developerContactAlignment || developerContactAlignment || appIdentity.softwareFooterAlignment || 'center') as 'left' | 'center' | 'right',
         uiStyle: sc.uiStyle || uiStyle || 'UI/UX 1',
@@ -664,17 +664,28 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
     }
   };
 
-  const onDragEnd = (result: any) => {
+  const onDragEnd = async (result: any) => {
     if (!result.destination || !menuConfig) return;
     const { source, destination, type } = result;
+    const previousConfig = menuConfig;
+
     if (type === 'group') {
       const newGroups = Array.from(menuConfig.groups);
       const [removed] = newGroups.splice(source.index, 1);
       newGroups.splice(destination.index, 0, removed);
-      const newConfig = deduplicateMenuConfig({ ...menuConfig, groups: newGroups }) as MenuConfig;
+      const newConfig = deduplicateMenuConfig({
+        ...menuConfig,
+        groups: newGroups,
+        updatedAt: new Date(),
+      }) as MenuConfig;
       setMenuConfig(newConfig);
-      erpService.updateMenuConfig(newConfig);
-      showNotification('Menu groups reordered.', 'success');
+      try {
+        await erpService.updateMenuConfig(newConfig);
+        showNotification('Menu groups reordered.', 'success');
+      } catch {
+        setMenuConfig(previousConfig);
+        showNotification('Failed to reorder menu groups.', 'error');
+      }
       return;
     }
 
@@ -694,10 +705,19 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
     newGroups[sourceGroupIndex] = sourceGroup;
     newGroups[destGroupIndex] = destGroup;
 
-    const newConfig = deduplicateMenuConfig({ ...menuConfig, groups: newGroups }) as MenuConfig;
+    const newConfig = deduplicateMenuConfig({
+      ...menuConfig,
+      groups: newGroups,
+      updatedAt: new Date(),
+    }) as MenuConfig;
     setMenuConfig(newConfig);
-    erpService.updateMenuConfig(newConfig);
-    showNotification('Menu items reordered.', 'success');
+    try {
+      await erpService.updateMenuConfig(newConfig);
+      showNotification('Menu items reordered.', 'success');
+    } catch {
+      setMenuConfig(previousConfig);
+      showNotification('Failed to reorder menu items.', 'error');
+    }
   };
 
   const checkFilter = (labels: string[]) => {
@@ -2277,14 +2297,22 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                                   </button>
                                   <button
                                     type="button"
-                                    onClick={() => {
+                                    onClick={async () => {
+                                      if (!menuConfig) return;
+                                      const previousConfig = menuConfig;
                                       const newConfig = {
                                         ...menuConfig,
                                         groups: menuConfig.groups.filter((g) => g.id !== group.id),
+                                        updatedAt: new Date(),
                                       };
-                                      erpService.updateMenuConfig(newConfig);
                                       setMenuConfig(newConfig);
-                                      showNotification('Group removed.', 'success');
+                                      try {
+                                        await erpService.updateMenuConfig(newConfig);
+                                        showNotification('Group removed.', 'success');
+                                      } catch {
+                                        setMenuConfig(previousConfig);
+                                        showNotification('Failed to remove group.', 'error');
+                                      }
                                     }}
                                     className="p-2 hover:bg-rose-500/10 rounded-lg text-muted-foreground hover:text-rose-500"
                                   >
@@ -2344,16 +2372,27 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                                                 </button>
                                                 <button
                                                   type="button"
-                                                  onClick={() => {
+                                                  onClick={async () => {
+                                                    if (!menuConfig) return;
+                                                    const previousConfig = menuConfig;
                                                     const newGroups = menuConfig.groups.map((g) =>
                                                       g.id === group.id
                                                         ? { ...g, items: g.items.filter((i) => i.id !== item.id) }
                                                         : g
                                                     );
-                                                    const newConfig = { ...menuConfig, groups: newGroups };
-                                                    erpService.updateMenuConfig(newConfig);
+                                                    const newConfig = {
+                                                      ...menuConfig,
+                                                      groups: newGroups,
+                                                      updatedAt: new Date(),
+                                                    };
                                                     setMenuConfig(newConfig);
-                                                    showNotification('Item removed.', 'success');
+                                                    try {
+                                                      await erpService.updateMenuConfig(newConfig);
+                                                      showNotification('Item removed.', 'success');
+                                                    } catch {
+                                                      setMenuConfig(previousConfig);
+                                                      showNotification('Failed to remove item.', 'error');
+                                                    }
                                                   }}
                                                   className="p-1.5 hover:bg-rose-500/10 rounded-md text-muted-foreground hover:text-rose-500"
                                                 >
@@ -2602,11 +2641,16 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                             groups: menuConfig.groups.some((g) => g.id === editingGroup.id)
                               ? menuConfig.groups.map((g) => (g.id === editingGroup.id ? editingGroup : g))
                               : [...menuConfig.groups, editingGroup],
+                            updatedAt: new Date(),
                           };
-                      await erpService.updateMenuConfig(nextConfig);
-                      setMenuConfig(nextConfig);
-                      setEditingGroup(null);
-                      showNotification('Menu group saved.', 'success');
+                      try {
+                        await erpService.updateMenuConfig(nextConfig);
+                        setMenuConfig(nextConfig);
+                        setEditingGroup(null);
+                        showNotification('Menu group saved.', 'success');
+                      } catch {
+                        showNotification('Failed to save menu group.', 'error');
+                      }
                     }}
                     className="flex-1 py-2 bg-primary text-primary-foreground rounded-lg text-[10px] font-bold uppercase"
                   >
@@ -2746,11 +2790,15 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                             : [...g.items, editingMenuItem.item],
                         };
                       });
-                      const newConfig = { ...menuConfig, groups: newGroups };
-                      await erpService.updateMenuConfig(newConfig);
-                      setMenuConfig(newConfig);
-                      setEditingMenuItem(null);
-                      showNotification('Menu item saved.', 'success');
+                      const newConfig = { ...menuConfig, groups: newGroups, updatedAt: new Date() };
+                      try {
+                        await erpService.updateMenuConfig(newConfig);
+                        setMenuConfig(newConfig);
+                        setEditingMenuItem(null);
+                        showNotification('Menu item saved.', 'success');
+                      } catch {
+                        showNotification('Failed to save menu item.', 'error');
+                      }
                     }}
                     className="flex-1 py-2 bg-primary text-primary-foreground rounded-lg text-[10px] font-bold uppercase"
                   >

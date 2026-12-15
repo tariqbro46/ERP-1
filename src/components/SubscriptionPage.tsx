@@ -25,8 +25,8 @@ import { useAuth } from '../contexts/AuthContext';
 import { useSettings } from '../contexts/SettingsContext';
 import { useNotification } from '../contexts/NotificationContext';
 import { erpService } from '../services/erpService';
-import { SubscriptionPlan, SubscriptionOrder } from '../types';
-import { cn, ensureDate, formatNumber } from '../lib/utils';
+import { SubscriptionPlan, SubscriptionOrder, SubscriptionHistoryEntry } from '../types';
+import { cn, ensureDate, formatNumber, formatOptionalDate } from '../lib/utils';
 import { format } from 'date-fns';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useLanguage } from '../contexts/LanguageContext';
@@ -44,7 +44,7 @@ import {
 
 export function SubscriptionPage() {
   const navigate = useNavigate();
-  const { company, user, isAdmin, isSuperAdmin } = useAuth();
+  const { company, user, firebaseUser, isAdmin, isSuperAdmin } = useAuth();
   const settings = useSettings();
   const { subscriptionPlans, appFeatures, baseCurrencySymbol, subscriptionPageUiStyle, appIdentity } = settings;
   const { t } = useLanguage();
@@ -130,9 +130,20 @@ export function SubscriptionPage() {
     }
   }, [company?.id]);
 
+  const canViewBillingHistory = Boolean(
+    isSuperAdmin ||
+      isAdmin ||
+      (company?.ownerId && user?.uid && company.ownerId === user.uid) ||
+      (company?.createdBy && user?.uid && company.createdBy === user.uid)
+  );
+
   const fetchOrders = useCallback(
     async (forceRefresh = false) => {
-      if (!company?.id) return;
+      if (!company?.id || !canViewBillingHistory) {
+        setOrders([]);
+        setLoading(false);
+        return;
+      }
       try {
         setLoading(true);
         const data = await erpService.getSubscriptionOrders(company.id, forceRefresh);
@@ -143,7 +154,7 @@ export function SubscriptionPage() {
         setLoading(false);
       }
     },
-    [company?.id]
+    [company?.id, canViewBillingHistory]
   );
 
   useEffect(() => {
@@ -304,6 +315,101 @@ export function SubscriptionPage() {
     });
   }, [orders, searchTerm, statusFilter]);
 
+  const periodInfo = useMemo(() => erpService.resolveCompanyPeriodInfo(company), [company]);
+  const accountDateInfo = useMemo(
+    () => erpService.resolveUserAccountDates(user, firebaseUser),
+    [user, firebaseUser]
+  );
+
+  const companyCreatedText = useMemo(
+    () => formatOptionalDate(periodInfo.companyCreatedAt),
+    [periodInfo.companyCreatedAt]
+  );
+  const accountCreatedText = useMemo(
+    () => formatOptionalDate(accountDateInfo.accountCreatedAt),
+    [accountDateInfo.accountCreatedAt]
+  );
+  const subStartText = useMemo(
+    () => formatOptionalDate(periodInfo.subscriptionStartDate),
+    [periodInfo.subscriptionStartDate]
+  );
+  const subEndText = useMemo(
+    () =>
+      periodInfo.subscriptionEndDate
+        ? formatOptionalDate(periodInfo.subscriptionEndDate)
+        : t('subscription.noExpiry'),
+    [periodInfo.subscriptionEndDate, t]
+  );
+  const subscriptionPeriodText = useMemo(() => {
+    if (periodInfo.subscriptionStartDate && periodInfo.subscriptionEndDate) {
+      return `${subStartText} – ${subEndText}`;
+    }
+    if (periodInfo.subscriptionStartDate) {
+      return `${subStartText} – ${subEndText}`;
+    }
+    if (periodInfo.subscriptionEndDate) {
+      return `— – ${subEndText}`;
+    }
+    return '—';
+  }, [periodInfo.subscriptionStartDate, periodInfo.subscriptionEndDate, subStartText, subEndText]);
+
+  const daysRemaining = periodInfo.daysRemaining;
+  const remainingDaysText = useMemo(() => {
+    if (daysRemaining === null) {
+      return periodInfo.subscriptionEndDate ? '—' : t('subscription.noExpiry');
+    }
+    if (daysRemaining > 0) return t('subscription.daysLeftCount', { count: daysRemaining });
+    if (daysRemaining === 0) return t('subscription.expiresToday');
+    return t('subscription.expiredAgo', { count: Math.abs(daysRemaining) });
+  }, [daysRemaining, periodInfo.subscriptionEndDate, t]);
+
+  const historyEntries = useMemo<SubscriptionHistoryEntry[]>(() => {
+    if (!canViewBillingHistory) return [];
+    return erpService.buildSubscriptionHistoryFromRecords(orders, company, activePlan?.name);
+  }, [canViewBillingHistory, orders, company, activePlan?.name]);
+
+  const filteredHistoryEntries = useMemo(() => {
+    const q = searchTerm.toLowerCase().trim();
+    return historyEntries.filter((entry) => {
+      const matchesStatus = statusFilter === 'all' || entry.paymentStatus === statusFilter;
+      const matchesSearch =
+        !q ||
+        entry.id.toLowerCase().includes(q) ||
+        (entry.planName || '').toLowerCase().includes(q) ||
+        (entry.actionType || '').toLowerCase().includes(q) ||
+        (entry.paymentStatus || '').toLowerCase().includes(q) ||
+        (entry.invoiceOrRefNo || '').toLowerCase().includes(q) ||
+        (entry.notes || '').toLowerCase().includes(q);
+      return matchesStatus && matchesSearch;
+    });
+  }, [historyEntries, searchTerm, statusFilter]);
+
+  const historyActionLabel = useCallback(
+    (actionType: string) => {
+      switch (actionType) {
+        case 'purchased':
+          return t('subscription.actionPurchased');
+        case 'renewed':
+          return t('subscription.actionRenewed');
+        case 'upgraded':
+          return t('subscription.actionUpgraded');
+        case 'trial':
+          return t('subscription.actionTrial');
+        case 'active':
+          return t('subscription.actionActive');
+        case 'pending':
+          return t('subscription.actionPending');
+        case 'rejected':
+          return t('subscription.actionRejected');
+        case 'cancelled':
+          return t('subscription.actionCancelled');
+        default:
+          return actionType;
+      }
+    },
+    [t]
+  );
+
   const getTierIcon = (tier: number) => {
     switch (tier) {
       case 1:
@@ -320,53 +426,53 @@ export function SubscriptionPage() {
   };
 
   // Exports
-  const exportSubtitle = `${t('subscription.currentPlan')}: ${activePlan?.name || t('subscription.freePlan')} | ${t('subWb.totalOrders')}: ${filteredOrders.length}`;
+  const exportSubtitle = canViewBillingHistory
+    ? `${t('subscription.currentPlan')}: ${activePlan?.name || t('subscription.freePlan')} | ${t('subscription.subscriptionPeriod')}: ${subscriptionPeriodText} | ${t('subWb.totalOrders')}: ${filteredHistoryEntries.length}`
+    : `${t('subscription.currentPlan')}: ${activePlan?.name || t('subscription.freePlan')} | ${t('subscription.subscriptionPeriod')}: ${subscriptionPeriodText}`;
 
-  const buildSubscriptionPrintHtml = () =>
-    buildReportPrintHtml({
+  const buildSubscriptionPrintHtml = () => {
+    const visibleHistory = canViewBillingHistory ? filteredHistoryEntries : [];
+    return buildReportPrintHtml({
       title: t('subWb.exportTitle'),
       subtitle: exportSubtitle,
       settings,
       company,
       summaryCards: [
         { label: t('subscription.currentPlan'), value: activePlan?.name || t('subscription.freePlan') },
-        {
-          label: t('subscription.expiryDate'),
-          value: company?.expiryDate ? safeFormat(company.expiryDate) : t('subscription.noExpiry'),
-        },
-        { label: t('subWb.totalOrders'), value: String(filteredOrders.length) },
-        {
-          label: t('subWb.approvedSpend'),
-          value: `${currency} ${formatNumber(
-            orders.filter((o) => o.status === 'approved').reduce((s, o) => s + (Number(o.amount) || 0), 0)
-          )}`,
-        },
+        { label: t('subscription.subscriptionPeriod'), value: subscriptionPeriodText },
+        { label: t('subscription.remainingDays'), value: remainingDaysText },
+        { label: t('subscription.companyCreated'), value: companyCreatedText },
       ],
-      sections: [
-        {
-          columns: [
-            { label: '#', align: 'center', width: '6%' },
-            { label: t('subscription.orderId'), align: 'left', width: '16%' },
-            { label: t('subscription.plan'), align: 'left', width: '24%' },
-            { label: t('subWb.colCycle'), align: 'center', width: '14%' },
-            { label: t('subscription.amount'), align: 'right', width: '14%' },
-            { label: t('subscription.status'), align: 'center', width: '12%' },
-            { label: t('subscription.date'), align: 'left', width: '14%' },
-          ],
-          rows: filteredOrders.map((o, idx) => ({
-            cells: [
-              String(idx + 1),
-              `#${o.id.slice(-6).toUpperCase()}`,
-              o.planName || '—',
-              o.planType === 'yearly' ? t('subscription.yearly') : t('subscription.monthly'),
-              `${currency} ${formatNumber(Number(o.amount) || 0)}`,
-              o.status,
-              safeFormat(o.createdAt),
-            ],
-          })),
-        },
-      ],
+      sections: canViewBillingHistory
+        ? [
+            {
+              columns: [
+                { label: '#', align: 'center', width: '6%' },
+                { label: t('subscription.colRef'), align: 'left', width: '13%' },
+                { label: t('subscription.colAction'), align: 'center', width: '12%' },
+                { label: t('subscription.plan'), align: 'left', width: '21%' },
+                { label: t('subscription.colPeriod'), align: 'left', width: '22%' },
+                { label: t('subscription.amount'), align: 'right', width: '13%' },
+                { label: t('subscription.status'), align: 'center', width: '13%' },
+              ],
+              rows: visibleHistory.map((h, idx) => ({
+                cells: [
+                  String(idx + 1),
+                  h.invoiceOrRefNo || '—',
+                  historyActionLabel(h.actionType),
+                  `${h.planName || '—'} (${h.planType === 'yearly' ? t('subscription.yearly') : h.planType === 'free' ? t('subscription.freePlan') : t('subscription.monthly')})`,
+                  h.periodFrom || h.periodTo
+                    ? `${formatOptionalDate(h.periodFrom)} – ${formatOptionalDate(h.periodTo)}`
+                    : '—',
+                  h.amountPaid !== null ? `${currency} ${formatNumber(h.amountPaid)}` : '—',
+                  h.paymentStatus,
+                ],
+              })),
+            },
+          ]
+        : [],
     });
+  };
 
   const handlePrint = () => executePrint(buildSubscriptionPrintHtml());
 
@@ -382,28 +488,37 @@ export function SubscriptionPage() {
   };
 
   const handleDownloadExcel = () => {
-    const colOrderId = t('subscription.orderId');
+    if (!canViewBillingHistory) {
+      showNotification(t('subscription.historyRestrictedDesc'), 'info');
+      return;
+    }
+    const colRef = t('subscription.colRef');
+    const colAction = t('subscription.colAction');
     const colPlan = t('subscription.plan');
     const colCycle = t('subWb.colCycle');
-    const colReqBy = t('subWb.colRequestedBy');
+    const colPeriod = t('subscription.colPeriod');
     const colAmount = t('subscription.amount');
     const colStatus = t('subscription.status');
     const colDate = t('subscription.date');
 
-    const headers = ['#', colOrderId, colPlan, colCycle, colReqBy, colAmount, colStatus, colDate];
-    const rows = filteredOrders.map((o, idx) => ({
+    const headers = ['#', colRef, colAction, colPlan, colCycle, colPeriod, colAmount, colStatus, colDate];
+    const rows = filteredHistoryEntries.map((h, idx) => ({
       '#': idx + 1,
-      [colOrderId]: `#${o.id.slice(-6).toUpperCase()}`,
-      [colPlan]: o.planName || '—',
-      [colCycle]: o.planType === 'yearly' ? t('subscription.yearly') : t('subscription.monthly'),
-      [colReqBy]: o.requestedByName || '—',
-      [colAmount]: Number(o.amount) || 0,
-      [colStatus]: o.status,
-      [colDate]: safeFormat(o.createdAt),
+      [colRef]: h.invoiceOrRefNo || '—',
+      [colAction]: historyActionLabel(h.actionType),
+      [colPlan]: h.planName || '—',
+      [colCycle]: h.planType === 'yearly' ? t('subscription.yearly') : h.planType === 'free' ? t('subscription.freePlan') : t('subscription.monthly'),
+      [colPeriod]:
+        h.periodFrom || h.periodTo
+          ? `${formatOptionalDate(h.periodFrom)} – ${formatOptionalDate(h.periodTo)}`
+          : '—',
+      [colAmount]: h.amountPaid !== null ? h.amountPaid : 0,
+      [colStatus]: h.paymentStatus,
+      [colDate]: formatOptionalDate(h.eventDate),
     }));
     exportStructuredExcel({
       fileName: 'Subscription_Billing_Ledger',
-      sheetName: 'Orders',
+      sheetName: 'Subscription History',
       title: t('subWb.exportTitle'),
       subtitle: exportSubtitle,
       headers,
@@ -414,9 +529,9 @@ export function SubscriptionPage() {
   };
 
   const handleEmailReport = () => {
-    const approvedSpend = orders
-      .filter((o) => o.status === 'approved')
-      .reduce((s, o) => s + (Number(o.amount) || 0), 0);
+    const approvedSpend = canViewBillingHistory
+      ? orders.filter((o) => o.status === 'approved').reduce((s, o) => s + (Number(o.amount) || 0), 0)
+      : 0;
     shareReportViaEmail({
       title: t('subWb.exportTitle'),
       subtitle: exportSubtitle,
@@ -424,8 +539,15 @@ export function SubscriptionPage() {
       company,
       summaryLines: [
         `${t('subscription.currentPlan')}: ${activePlan?.name || t('subscription.freePlan')}`,
-        `${t('subWb.totalOrders')}: ${filteredOrders.length}`,
-        `${t('subWb.approvedSpend')}: ${currency} ${formatNumber(approvedSpend)}`,
+        `${t('subscription.subscriptionPeriod')}: ${subscriptionPeriodText}`,
+        `${t('subscription.remainingDays')}: ${remainingDaysText}`,
+        `${t('subscription.companyCreated')}: ${companyCreatedText}`,
+        ...(canViewBillingHistory
+          ? [
+              `${t('subWb.totalOrders')}: ${filteredHistoryEntries.length}`,
+              `${t('subWb.approvedSpend')}: ${currency} ${formatNumber(approvedSpend)}`,
+            ]
+          : []),
       ],
     });
   };
@@ -450,6 +572,14 @@ export function SubscriptionPage() {
           appFeatures={resolvedFeatures}
           orders={orders}
           filteredOrders={filteredOrders}
+          historyEntries={historyEntries}
+          filteredHistoryEntries={filteredHistoryEntries}
+          canViewBillingHistory={canViewBillingHistory}
+          companyCreatedText={companyCreatedText}
+          accountCreatedText={accountCreatedText}
+          subscriptionPeriodText={subscriptionPeriodText}
+          remainingDaysText={remainingDaysText}
+          daysRemaining={daysRemaining}
           usageMetrics={usageMetrics}
           loading={loading}
           isAdmin={isAdmin}
@@ -461,7 +591,7 @@ export function SubscriptionPage() {
           statusFilter={statusFilter}
           onStatusFilterChange={setStatusFilter}
           baseCurrencySymbol={currency}
-          formatSafeDate={(d) => safeFormat(d)}
+          formatSafeDate={(d) => formatOptionalDate(d)}
           uiConfig={uiConfig}
           isModalOpen={
             isUpgradeModalOpen ||
@@ -556,7 +686,7 @@ export function SubscriptionPage() {
                           </p>
                         </div>
 
-                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-6">
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-5">
                           <div className="space-y-1">
                             <p className="text-[10px] text-muted-foreground uppercase font-bold tracking-widest">
                               {t('subscription.planType')}
@@ -571,12 +701,29 @@ export function SubscriptionPage() {
                           </div>
                           <div className="space-y-1">
                             <p className="text-[10px] text-muted-foreground uppercase font-bold tracking-widest">
-                              {t('subscription.expiryDate')}
+                              {t('subscription.subscriptionPeriod')}
                             </p>
-                            <div className="flex items-center gap-2 text-sm font-bold text-foreground">
-                              <Calendar className="w-4 h-4 text-primary" />
-                              {company?.expiryDate ? safeFormat(company.expiryDate, 'dd MMM yyyy') : t('subscription.noExpiry')}
+                            <div className="flex items-center gap-1.5 text-sm font-bold text-foreground">
+                              <Calendar className="w-4 h-4 text-primary shrink-0" />
+                              <span className="tabular-nums">{subscriptionPeriodText}</span>
                             </div>
+                          </div>
+                          <div className="space-y-1">
+                            <p className="text-[10px] text-muted-foreground uppercase font-bold tracking-widest">
+                              {t('subscription.remainingDays')}
+                            </p>
+                            <p
+                              className={cn(
+                                'text-sm font-bold tabular-nums',
+                                daysRemaining !== null && daysRemaining < 0
+                                  ? 'text-rose-500'
+                                  : daysRemaining !== null && daysRemaining <= 7
+                                    ? 'text-amber-500'
+                                    : 'text-emerald-600 dark:text-emerald-400'
+                              )}
+                            >
+                              {remainingDaysText}
+                            </p>
                           </div>
                           <div className="space-y-1">
                             <p className="text-[10px] text-muted-foreground uppercase font-bold tracking-widest">
@@ -591,6 +738,18 @@ export function SubscriptionPage() {
                                 /{company?.planType === 'yearly' ? t('subscription.perYearShort') : t('subscription.perMonthShort')}
                               </span>
                             </p>
+                          </div>
+                          <div className="space-y-1">
+                            <p className="text-[10px] text-muted-foreground uppercase font-bold tracking-widest">
+                              {t('subscription.companyCreated')}
+                            </p>
+                            <p className="text-sm font-bold text-foreground tabular-nums">{companyCreatedText}</p>
+                          </div>
+                          <div className="space-y-1">
+                            <p className="text-[10px] text-muted-foreground uppercase font-bold tracking-widest">
+                              {t('subscription.accountCreated')}
+                            </p>
+                            <p className="text-sm font-bold text-foreground tabular-nums">{accountCreatedText}</p>
                           </div>
                         </div>
 
@@ -642,105 +801,137 @@ export function SubscriptionPage() {
                   </div>
                 </div>
 
-                {/* Order History */}
+                {/* Subscription History */}
                 <div className="bg-card border border-border rounded-2xl overflow-hidden shadow-sm">
                   <div className="p-6 border-b border-border flex items-center justify-between">
                     <div className="flex items-center gap-3">
                       <div className="p-2 bg-primary/10 rounded-lg">
                         <History className="w-5 h-5 text-primary" />
                       </div>
-                      <h2 className="text-lg font-bold uppercase tracking-widest">{t('subscription.orderHistory')}</h2>
+                      <h2 className="text-lg font-bold uppercase tracking-widest">{t('subscription.historyTitle')}</h2>
                     </div>
                   </div>
 
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left border-collapse">
-                      <thead>
-                        <tr className="bg-muted/30">
-                          <th className="px-6 py-4 text-[10px] font-bold uppercase tracking-widest text-muted-foreground" style={{ verticalAlign: 'middle' }}>
-                            {t('subscription.orderId')}
-                          </th>
-                          <th className="px-6 py-4 text-[10px] font-bold uppercase tracking-widest text-muted-foreground" style={{ verticalAlign: 'middle' }}>
-                            {t('subscription.plan')}
-                          </th>
-                          <th className="px-6 py-4 text-[10px] font-bold uppercase tracking-widest text-muted-foreground" style={{ verticalAlign: 'middle' }}>
-                            {t('subscription.amount')}
-                          </th>
-                          <th className="px-6 py-4 text-[10px] font-bold uppercase tracking-widest text-muted-foreground" style={{ verticalAlign: 'middle' }}>
-                            {t('subscription.status')}
-                          </th>
-                          <th className="px-6 py-4 text-[10px] font-bold uppercase tracking-widest text-muted-foreground" style={{ verticalAlign: 'middle' }}>
-                            {t('subscription.date')}
-                          </th>
-                          <th className="px-6 py-4 text-[10px] font-bold uppercase tracking-widest text-muted-foreground" style={{ verticalAlign: 'middle' }}>
-                            {t('subscription.actions')}
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-border">
-                        {loading ? (
-                          <tr>
-                            <td colSpan={6} className="px-6 py-12 text-center text-sm text-muted-foreground italic" style={{ verticalAlign: 'middle' }}>
-                              {t('subscription.loadingOrders')}
-                            </td>
+                  {!canViewBillingHistory ? (
+                    <div className="p-8 text-center space-y-2">
+                      <p className="text-sm font-bold text-foreground">{t('subscription.historyRestrictedTitle')}</p>
+                      <p className="text-xs text-muted-foreground max-w-md mx-auto">
+                        {t('subscription.historyRestrictedDesc')}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse">
+                        <thead>
+                          <tr className="bg-muted/30">
+                            <th className="px-5 py-4 text-[10px] font-bold uppercase tracking-widest text-muted-foreground" style={{ verticalAlign: 'middle' }}>
+                              {t('subscription.colRef')}
+                            </th>
+                            <th className="px-5 py-4 text-[10px] font-bold uppercase tracking-widest text-muted-foreground" style={{ verticalAlign: 'middle' }}>
+                              {t('subscription.colAction')}
+                            </th>
+                            <th className="px-5 py-4 text-[10px] font-bold uppercase tracking-widest text-muted-foreground" style={{ verticalAlign: 'middle' }}>
+                              {t('subscription.plan')}
+                            </th>
+                            <th className="px-5 py-4 text-[10px] font-bold uppercase tracking-widest text-muted-foreground" style={{ verticalAlign: 'middle' }}>
+                              {t('subscription.colPeriod')}
+                            </th>
+                            <th className="px-5 py-4 text-[10px] font-bold uppercase tracking-widest text-muted-foreground text-right" style={{ verticalAlign: 'middle' }}>
+                              {t('subscription.amount')}
+                            </th>
+                            <th className="px-5 py-4 text-[10px] font-bold uppercase tracking-widest text-muted-foreground text-center" style={{ verticalAlign: 'middle' }}>
+                              {t('subscription.status')}
+                            </th>
+                            <th className="px-5 py-4 text-[10px] font-bold uppercase tracking-widest text-muted-foreground" style={{ verticalAlign: 'middle' }}>
+                              {t('subscription.date')}
+                            </th>
+                            <th className="px-5 py-4 text-[10px] font-bold uppercase tracking-widest text-muted-foreground text-right" style={{ verticalAlign: 'middle' }}>
+                              {t('subscription.actions')}
+                            </th>
                           </tr>
-                        ) : orders.length === 0 ? (
-                          <tr>
-                            <td colSpan={6} className="px-6 py-12 text-center text-sm text-muted-foreground italic" style={{ verticalAlign: 'middle' }}>
-                              {t('subscription.noOrders')}
-                            </td>
-                          </tr>
-                        ) : (
-                          orders.map((order) => (
-                            <tr key={order.id} className="hover:bg-muted/20 transition-colors">
-                              <td className="px-6 py-4" style={{ verticalAlign: 'middle' }}>
-                                <p className="text-xs font-mono text-muted-foreground">#{order.id.slice(-6).toUpperCase()}</p>
-                              </td>
-                              <td className="px-6 py-4" style={{ verticalAlign: 'middle' }}>
-                                <div className="space-y-0.5">
-                                  <p className="text-xs font-bold text-foreground uppercase">{order.planName}</p>
-                                  <p className="text-[9px] text-muted-foreground uppercase">{order.planType}</p>
-                                </div>
-                              </td>
-                              <td className="px-6 py-4" style={{ verticalAlign: 'middle' }}>
-                                <p className="text-xs font-bold text-primary">
-                                  {order.amount} {currency}
-                                </p>
-                              </td>
-                              <td className="px-6 py-4" style={{ verticalAlign: 'middle' }}>
-                                <span
-                                  className={cn(
-                                    'px-2 py-1 rounded text-[8px] font-bold uppercase tracking-widest',
-                                    order.status === 'approved'
-                                      ? 'bg-emerald-500/10 text-emerald-500'
-                                      : order.status === 'pending'
-                                        ? 'bg-amber-500/10 text-amber-500'
-                                        : 'bg-rose-500/10 text-rose-500'
-                                  )}
-                                >
-                                  {order.status}
-                                </span>
-                              </td>
-                              <td className="px-6 py-4" style={{ verticalAlign: 'middle' }}>
-                                <p className="text-xs text-muted-foreground">{safeFormat(order.createdAt, 'dd MMM yyyy')}</p>
-                              </td>
-                              <td className="px-6 py-4" style={{ verticalAlign: 'middle' }}>
-                                {canCancelOrder(order) && (
-                                  <button
-                                    onClick={() => setCancelTarget(order)}
-                                    className="p-2 text-rose-500 hover:bg-rose-500/10 rounded-lg transition-colors"
-                                    title={t('subscription.cancelRequest')}
-                                  >
-                                    <Trash2 className="w-4 h-4" />
-                                  </button>
-                                )}
+                        </thead>
+                        <tbody className="divide-y divide-border">
+                          {loading ? (
+                            <tr>
+                              <td colSpan={8} className="px-6 py-12 text-center text-sm text-muted-foreground italic" style={{ verticalAlign: 'middle' }}>
+                                {t('subscription.loadingOrders')}
                               </td>
                             </tr>
-                          ))
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
+                          ) : historyEntries.length === 0 ? (
+                            <tr>
+                              <td colSpan={8} className="px-6 py-12 text-center text-sm text-muted-foreground italic" style={{ verticalAlign: 'middle' }}>
+                                {t('subscription.noHistory')}
+                              </td>
+                            </tr>
+                          ) : (
+                            historyEntries.map((entry) => {
+                              const matchingOrder = entry.source === 'order' ? orders.find((o) => o.id === entry.id) : undefined;
+                              const periodText =
+                                entry.periodFrom || entry.periodTo
+                                  ? `${formatOptionalDate(entry.periodFrom)} – ${formatOptionalDate(entry.periodTo)}`
+                                  : '—';
+                              return (
+                                <tr key={entry.id} className="hover:bg-muted/20 transition-colors">
+                                  <td className="px-5 py-4" style={{ verticalAlign: 'middle' }}>
+                                    <p className="text-xs font-mono text-muted-foreground">{entry.invoiceOrRefNo}</p>
+                                  </td>
+                                  <td className="px-5 py-4" style={{ verticalAlign: 'middle' }}>
+                                    <span className="px-2 py-0.5 rounded bg-muted text-[9px] font-bold uppercase tracking-wider text-foreground">
+                                      {historyActionLabel(entry.actionType)}
+                                    </span>
+                                  </td>
+                                  <td className="px-5 py-4" style={{ verticalAlign: 'middle' }}>
+                                    <div className="space-y-0.5">
+                                      <p className="text-xs font-bold text-foreground uppercase">{entry.planName}</p>
+                                      <p className="text-[9px] text-muted-foreground uppercase">{entry.planType}</p>
+                                    </div>
+                                  </td>
+                                  <td className="px-5 py-4 text-xs text-muted-foreground tabular-nums" style={{ verticalAlign: 'middle' }}>
+                                    {periodText}
+                                  </td>
+                                  <td className="px-5 py-4 text-right" style={{ verticalAlign: 'middle' }}>
+                                    <p className="text-xs font-bold text-primary tabular-nums">
+                                      {entry.amountPaid !== null ? `${formatNumber(entry.amountPaid)} ${currency}` : '—'}
+                                    </p>
+                                  </td>
+                                  <td className="px-5 py-4 text-center" style={{ verticalAlign: 'middle' }}>
+                                    <span
+                                      className={cn(
+                                        'px-2 py-1 rounded text-[8px] font-bold uppercase tracking-widest',
+                                        entry.paymentStatus === 'approved' || entry.paymentStatus === 'active'
+                                          ? 'bg-emerald-500/10 text-emerald-500'
+                                          : entry.paymentStatus === 'pending' || entry.paymentStatus === 'trial'
+                                            ? 'bg-amber-500/10 text-amber-500'
+                                            : 'bg-rose-500/10 text-rose-500'
+                                      )}
+                                    >
+                                      {entry.paymentStatus}
+                                    </span>
+                                  </td>
+                                  <td className="px-5 py-4" style={{ verticalAlign: 'middle' }}>
+                                    <p className="text-xs text-muted-foreground tabular-nums">{formatOptionalDate(entry.eventDate)}</p>
+                                  </td>
+                                  <td className="px-5 py-4 text-right" style={{ verticalAlign: 'middle' }}>
+                                    {matchingOrder && canCancelOrder(matchingOrder) ? (
+                                      <button
+                                        onClick={() => setCancelTarget(matchingOrder)}
+                                        className="p-2 text-rose-500 hover:bg-rose-500/10 rounded-lg transition-colors"
+                                        title={t('subscription.cancelRequest')}
+                                      >
+                                        <Trash2 className="w-4 h-4" />
+                                      </button>
+                                    ) : (
+                                      <span className="text-xs text-muted-foreground">—</span>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </div>
               </div>
 

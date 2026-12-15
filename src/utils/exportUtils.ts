@@ -15,6 +15,7 @@ import {
   resolveCompanyLegalIdentity,
   sanitizeAssetUrl
 } from '../constants/appIdentity';
+import { ensureDate } from '../lib/utils';
 
 export const exportToExcel = exportService.exportToExcel;
 export {
@@ -110,6 +111,14 @@ export async function downloadHtmlAsPDF(htmlContent: string, fileName: string) {
       pdf.addPage();
       pdf.addImage(imgData, 'JPEG', 0, position, imgWidth, imgHeight);
       heightLeft -= pageHeight;
+    }
+
+    const totalPages = (pdf as any).internal.getNumberOfPages();
+    for (let p = 1; p <= totalPages; p++) {
+      pdf.setPage(p);
+      pdf.setFontSize(8);
+      pdf.setTextColor(75, 85, 99);
+      pdf.text(`Page ${p} of ${totalPages}`, imgWidth - 8, 7, { align: 'right' });
     }
 
     pdf.save(cleanFileName);
@@ -279,23 +288,31 @@ export function exportToPDF(
 
     doc.setFontSize(14);
     doc.setFont('courier', 'bold');
+    const isExplicitLedgerTitle = title.toLowerCase().includes('ledger');
     const titleParts = title.split(':');
-    const ledgerName = titleParts[1]?.split('(')[0]?.trim() || '';
-    const ledgerNameWidth = doc.getTextWidth(ledgerName);
-    doc.text(ledgerName, (pageWidth - ledgerNameWidth) / 2, yPos);
+    const mainTitle = isExplicitLedgerTitle
+      ? (titleParts[1]?.split('(')[0]?.trim() || title.toUpperCase())
+      : title.toUpperCase();
+    const mainTitleWidth = doc.getTextWidth(mainTitle);
+    doc.text(mainTitle, (pageWidth - mainTitleWidth) / 2, yPos);
     yPos += 5;
 
     doc.setFontSize(9);
     doc.setFont('courier', 'normal');
-    const label = "Ledger Account";
-    const labelWidth = doc.getTextWidth(label);
-    doc.text(label, (pageWidth - labelWidth) / 2, yPos);
-    yPos += 4;
+    if (isExplicitLedgerTitle) {
+      const label = 'Ledger Account';
+      const labelWidth = doc.getTextWidth(label);
+      doc.text(label, (pageWidth - labelWidth) / 2, yPos);
+      yPos += 4;
+    }
 
     const period = titleParts[1]?.split('(')[1]?.replace(')', '') || '';
-    const periodWidth = doc.getTextWidth(period);
-    doc.text(period, (pageWidth - periodWidth) / 2, yPos);
-    yPos += 10;
+    if (period) {
+      const periodWidth = doc.getTextWidth(period);
+      doc.text(period, (pageWidth - periodWidth) / 2, yPos);
+      yPos += 6;
+    }
+    yPos += 4;
     
     y = yPos;
   } else {
@@ -420,7 +437,7 @@ export function exportToPDF(
         }
       }
     },
-    didDrawPage: (data) => {
+    didDrawPage: () => {
       // Footer
       if (settings.printFooter) {
         doc.setFontSize(8);
@@ -428,14 +445,16 @@ export function exportToPDF(
         const footerWidth = doc.getTextWidth(settings.printFooter);
         doc.text(settings.printFooter, (pageWidth - footerWidth) / 2, doc.internal.pageSize.height - 10);
       }
-      
-      // Page number
-      doc.setFontSize(8);
-      doc.setTextColor(150);
-      const pageNum = `Page ${data.pageNumber}`;
-      doc.text(pageNum, pageWidth - 25, doc.internal.pageSize.height - 10);
     }
   });
+
+  const totalPages = (doc as any).internal.getNumberOfPages();
+  for (let p = 1; p <= totalPages; p++) {
+    doc.setPage(p);
+    doc.setFontSize(8);
+    doc.setTextColor(80);
+    doc.text(`Page ${p} of ${totalPages}`, pageWidth - 14, 10, { align: 'right' });
+  }
 
   doc.save(`${filename}.pdf`);
 }
@@ -524,10 +543,13 @@ export function exportVoucherToPDF(voucher: any, settings: any = {}, company?: a
   doc.line(15, currentY + 1, pageWidth - 15, currentY + 1);
   currentY += 10;
   
+  const curr = settings?.baseCurrencySymbol || voucher?.currency || '৳';
+  const safeTotal = Number(voucher?.total_amount) || 0;
+
   // 3. Draw Bold Voucher Title (Centred & positioned below header)
   doc.setFont('courier', 'bold');
   doc.setFontSize(13);
-  const titleText = `${voucher.v_type.toUpperCase()} VOUCHER`;
+  const titleText = `${String(voucher?.v_type || 'Voucher').toUpperCase()} VOUCHER`;
   const titleWidth = doc.getTextWidth(titleText);
   // Draw small outline box around the bold title
   doc.rect((pageWidth - titleWidth) / 2 - 4, currentY - 4, titleWidth + 8, 7);
@@ -564,7 +586,7 @@ export function exportVoucherToPDF(voucher: any, settings: any = {}, company?: a
   let rightY = currentY;
   
   doc.setFont('courier', 'bold');
-  const dateStr = `Date: ${new Date(voucher.v_date).toLocaleDateString()}`;
+  const dateStr = `Date: ${voucher.v_date ? ensureDate(voucher.v_date).toLocaleDateString() : 'N/A'}`;
   doc.text(dateStr, col2X, rightY, { align: 'right' });
   rightY += 5;
   
@@ -574,7 +596,7 @@ export function exportVoucherToPDF(voucher: any, settings: any = {}, company?: a
     rightY += 5;
   }
   
-  const vNoStr = `Voucher No: ${voucher.v_no}`;
+  const vNoStr = `Voucher No: ${voucher.v_no || ''}`;
   doc.text(vNoStr, col2X, rightY, { align: 'right' });
   rightY += 5;
   
@@ -588,12 +610,13 @@ export function exportVoucherToPDF(voucher: any, settings: any = {}, company?: a
   
   // Helper to format quantity
   const formatQty = (q: number, u: string = '') => {
-    const norm = u.toLowerCase();
-    if (norm === 'pcs' || norm === 'pc' || norm === 'nos') return Math.round(q).toString();
-    return Number(q.toFixed(2)).toString();
+    const safeQ = Number(q) || 0;
+    const norm = (u || '').toLowerCase();
+    if (norm === 'pcs' || norm === 'pc' || norm === 'nos') return Math.round(safeQ).toString();
+    return Number(safeQ.toFixed(2)).toString();
   };
   
-  const formatAmt = (a: number) => a.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const formatAmt = (a: number) => (Number(a) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   
   // 5. Draw Table based on Voucher Type
   const type = voucher.v_type;
@@ -602,10 +625,10 @@ export function exportVoucherToPDF(voucher: any, settings: any = {}, company?: a
     // Generate Inventory Table without Location details in Item Description
     const headers = [['Item Description', 'Qty', 'Rate', 'Amount']];
     const body = (voucher.inventory || []).map((item: any) => [
-      item.item_name,
+      item.item_name || '',
       `${formatQty(item.qty, item.unit)} ${item.unit || ''}`,
       formatAmt(item.rate),
-      formatAmt(item.qty * item.rate)
+      formatAmt((Number(item.qty) || 0) * (Number(item.rate) || 0))
     ]);
     
     // Add Total row
@@ -613,7 +636,7 @@ export function exportVoucherToPDF(voucher: any, settings: any = {}, company?: a
       'TOTAL',
       '',
       '',
-      `৳ ${formatAmt(voucher.total_amount)}`
+      `${curr} ${formatAmt(safeTotal)}`
     ]);
     
     autoTable(doc, {
@@ -641,8 +664,8 @@ export function exportVoucherToPDF(voucher: any, settings: any = {}, company?: a
     // Stock Journal Layout is split. In PDF, we render Consumption and Production as two sub-tables without Location
     const consumption = (voucher.inventory || []).filter((i: any) => i.entry_type === 'Consumption');
     const production = (voucher.inventory || []).filter((i: any) => i.entry_type === 'Production');
-    const totalConsumption = consumption.reduce((acc: number, item: any) => acc + (item.qty * item.rate), 0);
-    const totalProduction = production.reduce((acc: number, item: any) => acc + (item.qty * item.rate), 0);
+    const totalConsumption = consumption.reduce((acc: number, item: any) => acc + ((Number(item.qty) || 0) * (Number(item.rate) || 0)), 0);
+    const totalProduction = production.reduce((acc: number, item: any) => acc + ((Number(item.qty) || 0) * (Number(item.rate) || 0)), 0);
     
     // Title row 1
     doc.setFont('courier', 'bold');
@@ -650,11 +673,11 @@ export function exportVoucherToPDF(voucher: any, settings: any = {}, company?: a
     currentY += 3;
     
     const consBody = consumption.map((item: any) => [
-      item.item_name,
+      item.item_name || '',
       `${formatQty(item.qty, item.unit)} ${item.unit || ''}`,
-      formatAmt(item.qty * item.rate)
+      formatAmt((Number(item.qty) || 0) * (Number(item.rate) || 0))
     ]);
-    consBody.push(['TOTAL CONSUMPTION', '', `৳ ${formatAmt(totalConsumption)}`]);
+    consBody.push(['TOTAL CONSUMPTION', '', `${curr} ${formatAmt(totalConsumption)}`]);
     
     autoTable(doc, {
       head: [['Item Name', 'Qty', 'Amount']],
@@ -684,11 +707,11 @@ export function exportVoucherToPDF(voucher: any, settings: any = {}, company?: a
     currentY += 3;
     
     const prodBody = production.map((item: any) => [
-      item.item_name,
+      item.item_name || '',
       `${formatQty(item.qty, item.unit)} ${item.unit || ''}`,
-      formatAmt(item.qty * item.rate)
+      formatAmt((Number(item.qty) || 0) * (Number(item.rate) || 0))
     ]);
-    prodBody.push(['TOTAL PRODUCTION', '', `৳ ${formatAmt(totalProduction)}`]);
+    prodBody.push(['TOTAL PRODUCTION', '', `${curr} ${formatAmt(totalProduction)}`]);
     
     autoTable(doc, {
       head: [['Item Name', 'Qty', 'Amount']],
@@ -714,15 +737,15 @@ export function exportVoucherToPDF(voucher: any, settings: any = {}, company?: a
     // Payment, Receipt, Journal, Contra Vouchers
     const headers = [['Particulars', 'Debit', 'Credit']];
     const body = (voucher.entries || []).map((entry: any) => [
-      entry.ledger_name + (entry.narration ? `\n(${entry.narration})` : ''),
-      entry.debit > 0 ? formatAmt(entry.debit) : '',
-      entry.credit > 0 ? formatAmt(entry.credit) : ''
+      (entry.ledger_name || '') + (entry.narration ? `\n(${entry.narration})` : ''),
+      Number(entry.debit) > 0 ? formatAmt(entry.debit) : '',
+      Number(entry.credit) > 0 ? formatAmt(entry.credit) : ''
     ]);
     
     body.push([
       'TOTAL',
-      `৳ ${formatAmt(voucher.total_amount)}`,
-      `৳ ${formatAmt(voucher.total_amount)}`
+      `${curr} ${formatAmt(safeTotal)}`,
+      `${curr} ${formatAmt(safeTotal)}`
     ]);
     
     autoTable(doc, {
@@ -753,7 +776,7 @@ export function exportVoucherToPDF(voucher: any, settings: any = {}, company?: a
   doc.setFont('courier', 'bold');
   doc.text('Amount in words:', 15, currentY);
   doc.setFont('courier', 'italic');
-  const amountStr = convertNumberToWords(voucher.total_amount);
+  const amountStr = convertNumberToWords(safeTotal, curr);
   const wordsLines = doc.splitTextToSize(amountStr, pageWidth - 30);
   wordsLines.forEach((line: string) => {
     currentY += 4;

@@ -28,6 +28,7 @@ export function StockSummary() {
   const { user, company } = useAuth();
   const { t } = useLanguage();
   const settings = useSettings();
+  const currencySymbol = settings.baseCurrencySymbol || '৳';
   const legal = resolveCompanyLegalIdentity(settings, company);
   const navigate = useNavigate();
   const location = useLocation();
@@ -198,16 +199,27 @@ export function StockSummary() {
           };
         });
 
-        const existingEntryIds = new Set(enrichedInv.map(e => e.id).filter(Boolean));
-        const existingPairs = new Set(enrichedInv.map(e => `${e.voucher_id}_${e.item_id}`));
+        const existingEntryIds = new Set(enrichedInv.map((e: any) => e.id).filter(Boolean));
+        const existingSignatures = new Set<string>();
+        const existingSigCounts: Record<string, number> = {};
+        enrichedInv.forEach((e: any) => {
+          const base = `${e.voucher_id || ''}_${e.item_id || ''}_${e.godown_id || ''}_${e.batch_no || ''}_${e.qty ?? ''}`;
+          const occ = existingSigCounts[base] || 0;
+          existingSigCounts[base] = occ + 1;
+          existingSignatures.add(`${base}_${occ}`);
+        });
         (allVouchers || []).forEach((v: any) => {
           const embeddedInv = v.inventory || v.inventory_entries;
           if (Array.isArray(embeddedInv)) {
+            const voucherSigCounts: Record<string, number> = {};
             embeddedInv.forEach((e: any, idx: number) => {
               if (e.item_id) {
-                const pairKey = `${v.id}_${e.item_id}`;
+                const base = `${v.id}_${e.item_id}_${e.godown_id || ''}_${e.batch_no || ''}_${e.qty ?? ''}`;
+                const occ = voucherSigCounts[base] || 0;
+                voucherSigCounts[base] = occ + 1;
+                const sigKey = `${base}_${occ}`;
                 const pseudoId = e.id || `${v.id}_inv_${idx}`;
-                if (!existingEntryIds.has(pseudoId) && !existingPairs.has(pairKey)) {
+                if (!existingEntryIds.has(pseudoId) && !existingSignatures.has(sigKey)) {
                   const vType = (e.v_type || v.v_type || '').toString();
                   const dateStr = e.date || v.v_date || v.date || '';
                   const movementData = {
@@ -224,7 +236,7 @@ export function StockSummary() {
                     created_at: e.created_at || v.created_at,
                     m_type: getMovementType(movementData)
                   });
-                  existingPairs.add(pairKey);
+                  existingSignatures.add(sigKey);
                   existingEntryIds.add(pseudoId);
                 }
               }
@@ -305,15 +317,26 @@ export function StockSummary() {
       });
 
       const existingEntryIds = new Set(enrichedInv.map((e: any) => e.id).filter(Boolean));
-      const existingPairs = new Set(enrichedInv.map((e: any) => `${e.voucher_id}_${e.item_id}`));
+      const existingSignatures = new Set<string>();
+      const existingSigCounts: Record<string, number> = {};
+      enrichedInv.forEach((e: any) => {
+        const base = `${e.voucher_id || ''}_${e.item_id || ''}_${e.godown_id || ''}_${e.batch_no || ''}_${e.qty ?? ''}`;
+        const occ = existingSigCounts[base] || 0;
+        existingSigCounts[base] = occ + 1;
+        existingSignatures.add(`${base}_${occ}`);
+      });
       (allVouchers || []).forEach((v: any) => {
         const embeddedInv = v.inventory || v.inventory_entries;
         if (Array.isArray(embeddedInv)) {
+          const voucherSigCounts: Record<string, number> = {};
           embeddedInv.forEach((e: any, idx: number) => {
             if (e.item_id) {
-              const pairKey = `${v.id}_${e.item_id}`;
+              const base = `${v.id}_${e.item_id}_${e.godown_id || ''}_${e.batch_no || ''}_${e.qty ?? ''}`;
+              const occ = voucherSigCounts[base] || 0;
+              voucherSigCounts[base] = occ + 1;
+              const sigKey = `${base}_${occ}`;
               const pseudoId = e.id || `${v.id}_inv_${idx}`;
-              if (!existingEntryIds.has(pseudoId) && !existingPairs.has(pairKey)) {
+              if (!existingEntryIds.has(pseudoId) && !existingSignatures.has(sigKey)) {
                 const vType = (e.v_type || v.v_type || '').toString();
                 const dateStr = e.date || v.v_date || v.date || '';
                 const movementData = {
@@ -330,7 +353,7 @@ export function StockSummary() {
                   created_at: e.created_at || v.created_at,
                   m_type: getMovementType(movementData)
                 });
-                existingPairs.add(pairKey);
+                existingSignatures.add(sigKey);
                 existingEntryIds.add(pseudoId);
               }
             }
@@ -602,7 +625,7 @@ export function StockSummary() {
           formatQuantity(grandOutward, grandAggregateUnit || undefined),
           formatQuantity(grandClosing, grandAggregateUnit || undefined),
           '-',
-          `৳ ${formatNumber(totalStockValue)}`
+          `${currencySymbol} ${formatNumber(totalStockValue)}`
         ],
         isTotal: true
       }
@@ -616,7 +639,7 @@ export function StockSummary() {
       summaryCards: [
         { label: 'Total Stock Items', value: String(finalFilteredItems.length) },
         { label: 'Total Closing Qty', value: formatQuantity(grandClosing, grandAggregateUnit || undefined) },
-        { label: 'Total Stock Value', value: `৳ ${formatNumber(totalStockValue)}` },
+        { label: 'Total Stock Value', value: `${currencySymbol} ${formatNumber(totalStockValue)}` },
         {
           label: 'Scope',
           value: effectiveGodownId ? (godowns.find(g => g.id === effectiveGodownId)?.name || 'Location') : 'All Locations'
@@ -633,7 +656,7 @@ export function StockSummary() {
             { label: 'Outward', align: 'right', width: '9%' },
             { label: 'Closing Qty', align: 'right', width: '11%' },
             { label: 'Rate (Avg)', align: 'right', width: '10%' },
-            { label: 'Value (৳)', align: 'right', width: '12%' }
+            { label: `Value (${currencySymbol})`, align: 'right', width: '12%' }
           ],
           rows: printRows,
           emptyMessage: 'No stock items recorded for the selected filters'
@@ -748,14 +771,14 @@ export function StockSummary() {
     const summaryLines = [
       `Total Stock Items: ${finalFilteredItems.length}`,
       `Total Closing Quantity: ${formatQuantity(grandClosing, grandAggregateUnit || undefined)}`,
-      `Total Stock Valuation: ৳ ${formatNumber(totalStockValue)}`,
+      `Total Stock Valuation: ${currencySymbol} ${formatNumber(totalStockValue)}`,
       ...(topItems.length > 0 ? [
         '',
         'Top Stock Items by Value:',
         ...topItems.map(item => {
           const unit = getItemUnit(item);
           const val = (item.displayStock || 0) * (item.avg_cost || item.opening_rate || 0);
-          return `- ${item.name} (${formatQuantity(item.displayStock, unit)} ${unit}): ৳ ${formatNumber(val)}`;
+          return `- ${item.name} (${formatQuantity(item.displayStock, unit)} ${unit}): ${currencySymbol} ${formatNumber(val)}`;
         })
       ] : [])
     ];
@@ -899,7 +922,7 @@ export function StockSummary() {
                 <div className="text-left sm:text-right">
                   <p className="text-[9px] text-muted-foreground uppercase tracking-widest">{t('common.totalValue')}</p>
                   <p className="text-lg text-foreground font-bold tabular-nums">
-                    {loading ? '—' : `৳ ${formatNumber(totalStockValue)}`}
+                    {loading ? '—' : `${currencySymbol} ${formatNumber(totalStockValue)}`}
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2 w-full sm:w-auto justify-end">
@@ -1063,14 +1086,14 @@ export function StockSummary() {
                     </div>
                     <div className="text-right">
                       <p className="text-[10px] text-muted-foreground uppercase">{t('common.totalValue')}</p>
-                      <p className="text-xs font-bold text-foreground tabular-nums">৳ {formatNumber(groupValue)}</p>
+                      <p className="text-xs font-bold text-foreground tabular-nums">{currencySymbol} {formatNumber(groupValue)}</p>
                     </div>
                   </div>
                   {isExpanded && groupItems.map((item, idx) => {
                     const itemUnit = getItemUnit(item);
                     return (
                     <div 
-                      key={item.id} 
+                      key={`${groupName}__${item.id || idx}`} 
                       onClick={() => {
                         navigate(`/reports/stock-item?id=${item.id}&from=${startDate}&to=${endDate}`);
                       }}
@@ -1102,7 +1125,7 @@ export function StockSummary() {
                           )}
                           {uiConfig.showValuation && (
                             <div className="text-[9px] text-muted-foreground uppercase text-right font-bold text-foreground">
-                              {t('common.value')}: <span className="tabular-nums">৳ {formatNumber(item.displayStock * (item.avg_cost || item.opening_rate || 0))}</span>
+                              {t('common.value')}: <span className="tabular-nums">{currencySymbol} {formatNumber(item.displayStock * (item.avg_cost || item.opening_rate || 0))}</span>
                             </div>
                           )}
                         </div>
@@ -1120,7 +1143,7 @@ export function StockSummary() {
             <div className="p-4 bg-muted/40 flex justify-between items-center font-bold">
               <span className="text-[10px] text-muted-foreground uppercase tracking-widest">{t('common.grandTotal')}</span>
               <div className="text-right">
-                <p className="text-sm text-foreground tabular-nums">৳ {formatNumber(totalStockValue)}</p>
+                <p className="text-sm text-foreground tabular-nums">{currencySymbol} {formatNumber(totalStockValue)}</p>
               </div>
             </div>
           </div>
@@ -1142,7 +1165,7 @@ export function StockSummary() {
                   {uiConfig.showValuation && (
                     <>
                       <th className="px-4 py-3 font-medium text-right w-28 border-b border-border sticky top-0 bg-inherit border-l align-middle">{t('repWb.rateAvg')}</th>
-                      <th className="px-4 py-3 font-medium text-right w-32 border-b border-border sticky top-0 bg-inherit border-l align-middle">{t('common.value')} (৳)</th>
+                      <th className="px-4 py-3 font-medium text-right w-32 border-b border-border sticky top-0 bg-inherit border-l align-middle">{t('common.value')} ({currencySymbol})</th>
                     </>
                   )}
                 </tr>
@@ -1203,7 +1226,7 @@ export function StockSummary() {
                         const itemUnit = getItemUnit(item);
                         return (
                         <tr 
-                          key={item.id} 
+                          key={`${groupName}__${item.id || idx}`} 
                           onClick={() => {
                             navigate(`/reports/stock-item?id=${item.id}&from=${startDate}&to=${endDate}`);
                           }}
@@ -1290,7 +1313,7 @@ export function StockSummary() {
                         -
                       </td>
                       <td className="px-4 py-3 text-right tabular-nums border-l border-border bg-background align-middle">
-                        <span>৳ {formatNumber(totalStockValue)}</span>
+                        <span>{currencySymbol} {formatNumber(totalStockValue)}</span>
                       </td>
                     </>
                   )}

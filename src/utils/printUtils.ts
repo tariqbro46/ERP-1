@@ -4,6 +4,7 @@ import {
   resolveCompanyLegalIdentity,
   sanitizeAssetUrl
 } from '../constants/appIdentity';
+import { ensureDate } from '../lib/utils';
 
 const getSignatureHtml = (settings: any) => {
   const alignment = settings.signatureAlignment || 'spread';
@@ -91,7 +92,6 @@ const getHeaderHtml = (settings: any, title: string, subtitle?: string, company?
 
   return `
     <div class="header" style="position: relative; display: flex; align-items: center; justify-content: center; border-bottom: 2px solid #000; padding-bottom: 10px; margin-bottom: 16px; text-align: left;">
-      <div style="position: absolute; top: 0; right: 0; font-size: 10px; font-weight: 700; color: #374151; font-family: monospace;">Page 1</div>
       ${logoHtml}
       <div style="flex: 1; text-align: center;">
         ${legal.companyName ? `<div class="company-name">${escapeHtml(legal.companyName)}</div>` : ''}
@@ -106,8 +106,31 @@ const getHeaderHtml = (settings: any, title: string, subtitle?: string, company?
   `;
 };
 
-export function convertNumberToWords(num: number): string {
-  if (num === 0) return 'Zero Taka Only';
+function resolveCurrencyNames(currencyInput: string = '৳'): { major: string; minor: string; useSouthAsianGrouping: boolean } {
+  const raw = String(currencyInput || '৳').trim();
+  const upper = raw.toUpperCase();
+  if (!raw || raw === '৳' || upper === 'BDT' || upper === 'TAKA') {
+    return { major: 'Taka', minor: 'Paisa', useSouthAsianGrouping: true };
+  }
+  if (raw === '₹' || upper === 'INR') {
+    return { major: 'Rupees', minor: 'Paise', useSouthAsianGrouping: true };
+  }
+  if (raw === '$' || upper === 'USD') {
+    return { major: 'Dollars', minor: 'Cents', useSouthAsianGrouping: false };
+  }
+  if (raw === '€' || upper === 'EUR') {
+    return { major: 'Euros', minor: 'Cents', useSouthAsianGrouping: false };
+  }
+  if (raw === '£' || upper === 'GBP') {
+    return { major: 'Pounds', minor: 'Pence', useSouthAsianGrouping: false };
+  }
+  return { major: upper, minor: 'Cents', useSouthAsianGrouping: false };
+}
+
+export function convertNumberToWords(num: number, currencyInput: string = '৳'): string {
+  const numericVal = Number(num) || 0;
+  const { major, minor, useSouthAsianGrouping } = resolveCurrencyNames(currencyInput);
+  if (numericVal === 0) return `Zero ${major} Only`;
   
   const ones = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
   const tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
@@ -129,55 +152,75 @@ export function convertNumberToWords(num: number): string {
     return str.trim();
   };
 
-  const convert = (n: number): string => {
+  const convertSouthAsian = (n: number): string => {
     if (n === 0) return '';
     let result = '';
-    
-    // Crore (10,000,000)
     if (n >= 10000000) {
-      result += convert(Math.floor(n / 10000000)) + ' Crore ';
+      result += convertSouthAsian(Math.floor(n / 10000000)) + ' Crore ';
       n %= 10000000;
     }
-    // Lakh (100,000)
     if (n >= 100000) {
       result += convertLessThanOneThousand(Math.floor(n / 100000)) + ' Lakh ';
       n %= 100000;
     }
-    // Thousand (1,000)
     if (n >= 1000) {
       result += convertLessThanOneThousand(Math.floor(n / 1000)) + ' Thousand ';
       n %= 1000;
     }
-    // Hundreds, Tens, Ones
     if (n > 0) {
       result += convertLessThanOneThousand(n) + ' ';
     }
-    
     return result.trim();
   };
 
-  const parts = Math.abs(num).toString().split('.');
-  const integerPart = Math.floor(Math.abs(num));
-  const decimalPart = parts[1] ? parseInt(parts[1].substring(0, 2).padEnd(2, '0')) : 0;
+  const convertInternational = (n: number): string => {
+    if (n === 0) return '';
+    let result = '';
+    if (n >= 1000000000) {
+      result += convertInternational(Math.floor(n / 1000000000)) + ' Billion ';
+      n %= 1000000000;
+    }
+    if (n >= 1000000) {
+      result += convertLessThanOneThousand(Math.floor(n / 1000000)) + ' Million ';
+      n %= 1000000;
+    }
+    if (n >= 1000) {
+      result += convertLessThanOneThousand(Math.floor(n / 1000)) + ' Thousand ';
+      n %= 1000;
+    }
+    if (n > 0) {
+      result += convertLessThanOneThousand(n) + ' ';
+    }
+    return result.trim();
+  };
+
+  const absNum = Math.abs(numericVal);
+  const roundedStr = absNum.toFixed(2);
+  const [intStr, decStr] = roundedStr.split('.');
+  const integerPart = parseInt(intStr, 10) || 0;
+  const decimalPart = parseInt(decStr || '0', 10) || 0;
   
-  let words = convert(integerPart) + ' Taka';
+  const converter = useSouthAsianGrouping ? convertSouthAsian : convertInternational;
+  let words = integerPart > 0 ? `${converter(integerPart)} ${major}` : `Zero ${major}`;
   if (decimalPart > 0) {
-    words += ' and ' + convertLessThanOneThousand(decimalPart) + ' Paisa';
+    words += ' and ' + convertLessThanOneThousand(decimalPart) + ' ' + minor;
   }
   words += ' Only';
-  return words.replace(/\s+/g, ' ');
+  return words.replace(/\s+/g, ' ').trim();
 }
 
 export function formatPrintedQuantity(qty: number, unit: string = ''): string {
-  const normUnit = unit.toLowerCase();
+  const safeQty = Number(qty) || 0;
+  const normUnit = (unit || '').toLowerCase();
   if (normUnit === 'pcs' || normUnit === 'pc' || normUnit === 'nos') {
-    return Math.round(qty).toString();
+    return Math.round(safeQty).toString();
   }
-  return Number(qty.toFixed(2)).toString();
+  return Number(safeQty.toFixed(2)).toString();
 }
 
 export function formatPrintedAmount(amt: number): string {
-  return amt.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const safeAmt = Number(amt) || 0;
+  return safeAmt.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 // Separate print layout storage as requested by user for easy future editing
@@ -202,9 +245,9 @@ export function getVoucherMetaHtml(voucher: any, partyLabel: string = 'Party Nam
       
       <!-- Right side: Date, Serial, Voucher No, Ref No -->
       <div style="text-align: right; line-height: 1.4; font-size: 11px;">
-        <div><strong>Date:</strong> ${escapeHtml(new Date(voucher.v_date).toLocaleDateString())}</div>
+        <div><strong>Date:</strong> ${escapeHtml(voucher.v_date ? ensureDate(voucher.v_date).toLocaleDateString() : 'N/A')}</div>
         ${serialVal ? `<div style="margin-top: 3px;"><strong>Serial No:</strong> ${serialVal}</div>` : ''}
-        <div style="margin-top: 3px;"><strong>Voucher No:</strong> ${escapeHtml(voucher.v_no)}</div>
+        <div style="margin-top: 3px;"><strong>Voucher No:</strong> ${escapeHtml(voucher.v_no || '')}</div>
         ${voucher.reference_no ? `<div style="margin-top: 3px;"><strong>Ref No:</strong> ${escapeHtml(voucher.reference_no)}</div>` : ''}
       </div>
     </div>
@@ -212,6 +255,8 @@ export function getVoucherMetaHtml(voucher: any, partyLabel: string = 'Party Nam
 }
 
 export function getSalesVoucherHtml(voucher: any, settings: any) {
+  const curr = escapeHtml(settings?.baseCurrencySymbol || voucher?.currency || '৳');
+  const safeTotal = Number(voucher?.total_amount) || 0;
   return `
     ${getVoucherMetaHtml(voucher, 'Party:')}
     
@@ -228,18 +273,18 @@ export function getSalesVoucherHtml(voucher: any, settings: any) {
         ${(voucher.inventory || []).map((item: any) => `
           <tr>
             <td>
-              <strong>${escapeHtml(item.item_name)}</strong>
+              <strong>${escapeHtml(item.item_name || '')}</strong>
             </td>
             <td class="text-right">${formatPrintedQuantity(item.qty, item.unit)} ${escapeHtml(item.unit || '')}</td>
             <td class="text-right">${formatPrintedAmount(item.rate)}</td>
-            <td class="text-right">${formatPrintedAmount(item.qty * item.rate)}</td>
+            <td class="text-right">${formatPrintedAmount((Number(item.qty) || 0) * (Number(item.rate) || 0))}</td>
           </tr>
         `).join('')}
       </tbody>
       <tfoot>
         <tr style="font-weight: bold;">
           <td colspan="3" class="text-right" style="font-size: 12px; text-transform: uppercase;">Total:</td>
-          <td class="text-right" style="font-size: 12px;">৳ ${formatPrintedAmount(voucher.total_amount)}</td>
+          <td class="text-right" style="font-size: 12px;">${curr} ${formatPrintedAmount(safeTotal)}</td>
         </tr>
       </tfoot>
     </table>
@@ -247,6 +292,8 @@ export function getSalesVoucherHtml(voucher: any, settings: any) {
 }
 
 export function getPurchaseVoucherHtml(voucher: any, settings: any) {
+  const curr = escapeHtml(settings?.baseCurrencySymbol || voucher?.currency || '৳');
+  const safeTotal = Number(voucher?.total_amount) || 0;
   return `
     ${getVoucherMetaHtml(voucher, 'Party:')}
     
@@ -263,18 +310,18 @@ export function getPurchaseVoucherHtml(voucher: any, settings: any) {
         ${(voucher.inventory || []).map((item: any) => `
           <tr>
             <td>
-              <strong>${escapeHtml(item.item_name)}</strong>
+              <strong>${escapeHtml(item.item_name || '')}</strong>
             </td>
             <td class="text-right">${formatPrintedQuantity(item.qty, item.unit)} ${escapeHtml(item.unit || '')}</td>
             <td class="text-right">${formatPrintedAmount(item.rate)}</td>
-            <td class="text-right">${formatPrintedAmount(item.qty * item.rate)}</td>
+            <td class="text-right">${formatPrintedAmount((Number(item.qty) || 0) * (Number(item.rate) || 0))}</td>
           </tr>
         `).join('')}
       </tbody>
       <tfoot>
         <tr style="font-weight: bold;">
           <td colspan="3" class="text-right" style="font-size: 12px; text-transform: uppercase;">Total:</td>
-          <td class="text-right" style="font-size: 12px;">৳ ${formatPrintedAmount(voucher.total_amount)}</td>
+          <td class="text-right" style="font-size: 12px;">${curr} ${formatPrintedAmount(safeTotal)}</td>
         </tr>
       </tfoot>
     </table>
@@ -282,6 +329,8 @@ export function getPurchaseVoucherHtml(voucher: any, settings: any) {
 }
 
 export function getPaymentVoucherHtml(voucher: any, settings: any) {
+  const curr = escapeHtml(settings?.baseCurrencySymbol || voucher?.currency || '৳');
+  const safeTotal = Number(voucher?.total_amount) || 0;
   return `
     ${getVoucherMetaHtml(voucher, 'Paid To (Party):')}
     
@@ -289,27 +338,27 @@ export function getPaymentVoucherHtml(voucher: any, settings: any) {
       <thead>
         <tr>
           <th>Particulars</th>
-          <th style="width: 25%;" class="text-right">Debit (৳)</th>
-          <th style="width: 25%;" class="text-right">Credit (৳)</th>
+          <th style="width: 25%;" class="text-right">Debit (${curr})</th>
+          <th style="width: 25%;" class="text-right">Credit (${curr})</th>
         </tr>
       </thead>
       <tbody>
         ${(voucher.entries || []).map((entry: any) => `
           <tr>
             <td>
-              <strong>${escapeHtml(entry.ledger_name)}</strong>
+              <strong>${escapeHtml(entry.ledger_name || '')}</strong>
               ${entry.narration ? `<div style="font-size: 9px; color: #555; margin-top: 2px; font-style: italic;">(${escapeHtml(entry.narration)})</div>` : ''}
             </td>
-            <td class="text-right">${entry.debit > 0 ? formatPrintedAmount(entry.debit) : ''}</td>
-            <td class="text-right">${entry.credit > 0 ? formatPrintedAmount(entry.credit) : ''}</td>
+            <td class="text-right">${Number(entry.debit) > 0 ? formatPrintedAmount(entry.debit) : ''}</td>
+            <td class="text-right">${Number(entry.credit) > 0 ? formatPrintedAmount(entry.credit) : ''}</td>
           </tr>
         `).join('')}
       </tbody>
       <tfoot>
         <tr style="font-weight: bold;">
           <td class="text-right" style="font-size: 12px; text-transform: uppercase;">Total:</td>
-          <td class="text-right" style="font-size: 12px;">৳ ${formatPrintedAmount(voucher.total_amount)}</td>
-          <td class="text-right" style="font-size: 12px;">৳ ${formatPrintedAmount(voucher.total_amount)}</td>
+          <td class="text-right" style="font-size: 12px;">${curr} ${formatPrintedAmount(safeTotal)}</td>
+          <td class="text-right" style="font-size: 12px;">${curr} ${formatPrintedAmount(safeTotal)}</td>
         </tr>
       </tfoot>
     </table>
@@ -317,6 +366,8 @@ export function getPaymentVoucherHtml(voucher: any, settings: any) {
 }
 
 export function getReceiptVoucherHtml(voucher: any, settings: any) {
+  const curr = escapeHtml(settings?.baseCurrencySymbol || voucher?.currency || '৳');
+  const safeTotal = Number(voucher?.total_amount) || 0;
   return `
     ${getVoucherMetaHtml(voucher, 'Received From (Party):')}
     
@@ -324,27 +375,27 @@ export function getReceiptVoucherHtml(voucher: any, settings: any) {
       <thead>
         <tr>
           <th>Particulars</th>
-          <th style="width: 25%;" class="text-right">Debit (৳)</th>
-          <th style="width: 25%;" class="text-right">Credit (৳)</th>
+          <th style="width: 25%;" class="text-right">Debit (${curr})</th>
+          <th style="width: 25%;" class="text-right">Credit (${curr})</th>
         </tr>
       </thead>
       <tbody>
         ${(voucher.entries || []).map((entry: any) => `
           <tr>
             <td>
-              <strong>${escapeHtml(entry.ledger_name)}</strong>
+              <strong>${escapeHtml(entry.ledger_name || '')}</strong>
               ${entry.narration ? `<div style="font-size: 9px; color: #555; margin-top: 2px; font-style: italic;">(${escapeHtml(entry.narration)})</div>` : ''}
             </td>
-            <td class="text-right">${entry.debit > 0 ? formatPrintedAmount(entry.debit) : ''}</td>
-            <td class="text-right">${entry.credit > 0 ? formatPrintedAmount(entry.credit) : ''}</td>
+            <td class="text-right">${Number(entry.debit) > 0 ? formatPrintedAmount(entry.debit) : ''}</td>
+            <td class="text-right">${Number(entry.credit) > 0 ? formatPrintedAmount(entry.credit) : ''}</td>
           </tr>
         `).join('')}
       </tbody>
       <tfoot>
         <tr style="font-weight: bold;">
           <td class="text-right" style="font-size: 12px; text-transform: uppercase;">Total:</td>
-          <td class="text-right" style="font-size: 12px;">৳ ${formatPrintedAmount(voucher.total_amount)}</td>
-          <td class="text-right" style="font-size: 12px;">৳ ${formatPrintedAmount(voucher.total_amount)}</td>
+          <td class="text-right" style="font-size: 12px;">${curr} ${formatPrintedAmount(safeTotal)}</td>
+          <td class="text-right" style="font-size: 12px;">${curr} ${formatPrintedAmount(safeTotal)}</td>
         </tr>
       </tfoot>
     </table>
@@ -352,6 +403,8 @@ export function getReceiptVoucherHtml(voucher: any, settings: any) {
 }
 
 export function getJournalVoucherHtml(voucher: any, settings: any) {
+  const curr = escapeHtml(settings?.baseCurrencySymbol || voucher?.currency || '৳');
+  const safeTotal = Number(voucher?.total_amount) || 0;
   return `
     ${getVoucherMetaHtml(voucher, 'Particulars / Note:')}
     
@@ -359,27 +412,27 @@ export function getJournalVoucherHtml(voucher: any, settings: any) {
       <thead>
         <tr>
           <th>Particulars</th>
-          <th style="width: 25%;" class="text-right">Debit (৳)</th>
-          <th style="width: 25%;" class="text-right">Credit (৳)</th>
+          <th style="width: 25%;" class="text-right">Debit (${curr})</th>
+          <th style="width: 25%;" class="text-right">Credit (${curr})</th>
         </tr>
       </thead>
       <tbody>
         ${(voucher.entries || []).map((entry: any) => `
           <tr>
             <td>
-              <strong>${escapeHtml(entry.ledger_name)}</strong>
+              <strong>${escapeHtml(entry.ledger_name || '')}</strong>
               ${entry.narration ? `<div style="font-size: 9px; color: #555; margin-top: 2px; font-style: italic;">(${escapeHtml(entry.narration)})</div>` : ''}
             </td>
-            <td class="text-right">${entry.debit > 0 ? formatPrintedAmount(entry.debit) : ''}</td>
-            <td class="text-right">${entry.credit > 0 ? formatPrintedAmount(entry.credit) : ''}</td>
+            <td class="text-right">${Number(entry.debit) > 0 ? formatPrintedAmount(entry.debit) : ''}</td>
+            <td class="text-right">${Number(entry.credit) > 0 ? formatPrintedAmount(entry.credit) : ''}</td>
           </tr>
         `).join('')}
       </tbody>
       <tfoot>
         <tr style="font-weight: bold;">
           <td class="text-right" style="font-size: 12px; text-transform: uppercase;">Total:</td>
-          <td class="text-right" style="font-size: 12px;">৳ ${formatPrintedAmount(voucher.total_amount)}</td>
-          <td class="text-right" style="font-size: 12px;">৳ ${formatPrintedAmount(voucher.total_amount)}</td>
+          <td class="text-right" style="font-size: 12px;">${curr} ${formatPrintedAmount(safeTotal)}</td>
+          <td class="text-right" style="font-size: 12px;">${curr} ${formatPrintedAmount(safeTotal)}</td>
         </tr>
       </tfoot>
     </table>
@@ -387,10 +440,11 @@ export function getJournalVoucherHtml(voucher: any, settings: any) {
 }
 
 export function getStockJournalVoucherHtml(voucher: any, settings: any) {
+  const curr = escapeHtml(settings?.baseCurrencySymbol || voucher?.currency || '৳');
   const consumption = (voucher.inventory || []).filter((i: any) => i.entry_type === 'Consumption');
   const production = (voucher.inventory || []).filter((i: any) => i.entry_type === 'Production');
-  const totalConsumption = consumption.reduce((acc: number, item: any) => acc + (item.qty * item.rate), 0);
-  const totalProduction = production.reduce((acc: number, item: any) => acc + (item.qty * item.rate), 0);
+  const totalConsumption = consumption.reduce((acc: number, item: any) => acc + ((Number(item.qty) || 0) * (Number(item.rate) || 0)), 0);
+  const totalProduction = production.reduce((acc: number, item: any) => acc + ((Number(item.qty) || 0) * (Number(item.rate) || 0)), 0);
 
   return `
     ${getVoucherMetaHtml(voucher, 'Note:')}
@@ -414,13 +468,13 @@ export function getStockJournalVoucherHtml(voucher: any, settings: any) {
               consumption.map((item: any) => `
                 <tr>
                   <td>
-                    <strong>${escapeHtml(item.item_name)}</strong>
+                    <strong>${escapeHtml(item.item_name || '')}</strong>
                     ${item.godown_name ? `<div style="font-size: 8px; color: #555; margin-top: 1px;">Loc: ${escapeHtml(item.godown_name)}</div>` : ''}
                   </td>
                   <td class="text-right">${formatPrintedQuantity(item.qty, item.unit)} ${escapeHtml(item.unit || '')}</td>
                   <td class="text-right">
                     ${formatPrintedAmount(item.rate)}<br/>
-                    <span style="font-size: 10px; font-weight: bold;">${formatPrintedAmount(item.qty * item.rate)}</span>
+                    <span style="font-size: 10px; font-weight: bold;">${formatPrintedAmount((Number(item.qty) || 0) * (Number(item.rate) || 0))}</span>
                   </td>
                 </tr>
               `).join('')
@@ -429,7 +483,7 @@ export function getStockJournalVoucherHtml(voucher: any, settings: any) {
           <tfoot>
             <tr style="font-weight: bold;">
               <td colspan="2" class="text-right">Total:</td>
-              <td class="text-right">৳ ${formatPrintedAmount(totalConsumption)}</td>
+              <td class="text-right">${curr} ${formatPrintedAmount(totalConsumption)}</td>
             </tr>
           </tfoot>
         </table>
@@ -453,13 +507,13 @@ export function getStockJournalVoucherHtml(voucher: any, settings: any) {
               production.map((item: any) => `
                 <tr>
                   <td>
-                    <strong>${escapeHtml(item.item_name)}</strong>
+                    <strong>${escapeHtml(item.item_name || '')}</strong>
                     ${item.godown_name ? `<div style="font-size: 8px; color: #555; margin-top: 1px;">Loc: ${escapeHtml(item.godown_name)}</div>` : ''}
                   </td>
                   <td class="text-right">${formatPrintedQuantity(item.qty, item.unit)} ${escapeHtml(item.unit || '')}</td>
                   <td class="text-right">
                     ${formatPrintedAmount(item.rate)}<br/>
-                    <span style="font-size: 10px; font-weight: bold;">${formatPrintedAmount(item.qty * item.rate)}</span>
+                    <span style="font-size: 10px; font-weight: bold;">${formatPrintedAmount((Number(item.qty) || 0) * (Number(item.rate) || 0))}</span>
                   </td>
                 </tr>
               `).join('')
@@ -468,7 +522,7 @@ export function getStockJournalVoucherHtml(voucher: any, settings: any) {
           <tfoot>
             <tr style="font-weight: bold;">
               <td colspan="2" class="text-right">Total:</td>
-              <td class="text-right">৳ ${formatPrintedAmount(totalProduction)}</td>
+              <td class="text-right">${curr} ${formatPrintedAmount(totalProduction)}</td>
             </tr>
           </tfoot>
         </table>
@@ -478,10 +532,9 @@ export function getStockJournalVoucherHtml(voucher: any, settings: any) {
 }
 
 export function printVoucher(voucher: any, settings: any = {}) {
-  const printWindow = window.open('', '_blank');
-  if (!printWindow) return;
-
-  const type = voucher.v_type;
+  const type = voucher?.v_type || 'Voucher';
+  const safeTotal = Number(voucher?.total_amount) || 0;
+  const currencyRef = settings?.baseCurrencySymbol || voucher?.currency || '৳';
   let voucherDetailsHtml = '';
   if (type === 'Sales') {
     voucherDetailsHtml = getSalesVoucherHtml(voucher, settings);
@@ -696,7 +749,7 @@ export function printVoucher(voucher: any, settings: any = {}) {
 
             <!-- Bold and padded Voucher Title centered and placed slightly below the header -->
             <div class="voucher-title-container">
-              <span class="voucher-title">${escapeHtml(voucher.v_type.toUpperCase())} VOUCHER</span>
+              <span class="voucher-title">${escapeHtml(type.toUpperCase())} VOUCHER</span>
             </div>
 
             <!-- Main voucher details layout for that specific type -->
@@ -704,7 +757,7 @@ export function printVoucher(voucher: any, settings: any = {}) {
 
             <!-- Amount in words (above narration) -->
             <div class="amount-words-section">
-              <strong>Amount in words:</strong> <span style="font-style: italic; text-transform: capitalize;">${escapeHtml(convertNumberToWords(voucher.total_amount))}</span>
+              <strong>Amount in words:</strong> <span style="font-style: italic; text-transform: capitalize;">${escapeHtml(convertNumberToWords(safeTotal, currencyRef))}</span>
             </div>
 
             <!-- Narration section (below amount in words with some spacing) -->
@@ -744,18 +797,11 @@ export function printVoucher(voucher: any, settings: any = {}) {
             </div>
           </div>
         </div>
-
-        <script>
-          window.onload = () => {
-            window.print();
-          };
-        </script>
       </body>
     </html>
   `;
 
-  printWindow.document.write(html);
-  printWindow.document.close();
+  executePrint(html);
 }
 
 export function printProfitAndLoss(data: any, settings: any = {}) {
@@ -1153,7 +1199,16 @@ export function buildReportPrintHtml(options: BuildReportPrintHtmlOptions): stri
           }
           @media print {
             .no-print { display: none; }
-            @page { margin: 10mm; }
+            @page {
+              margin: 10mm;
+              @top-right {
+                content: "Page " counter(page) " of " counter(pages);
+                font-size: 9px;
+                font-weight: 700;
+                color: #374151;
+                font-family: monospace;
+              }
+            }
           }
         </style>
       </head>

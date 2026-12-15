@@ -8,7 +8,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useSubscription } from '../hooks/useSubscription';
 import { erpService } from '../services/erpService';
 import { useNavigate, Link } from 'react-router-dom';
-import { cn, ensureDate, formatNumber } from '../lib/utils';
+import { cn, ensureDate, formatNumber, formatOptionalDate } from '../lib/utils';
 import { NAV_ITEMS } from '../constants/navigation';
 import { AVAILABLE_FEATURES } from '../constants/features';
 import { MenuConfig, SubscriptionPlan } from '../types';
@@ -533,17 +533,89 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
 
   const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      if (file.size > 1024 * 1024) { // 1MB limit for Base64
-        showNotification('Logo size should be less than 1MB', 'error');
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      showNotification('Logo file is too large (max 5MB source file)', 'error');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!dataUrl) {
+        showNotification('Failed to read image file', 'error');
         return;
       }
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setLocalCompanyLogo(reader.result as string);
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const MAX_BYTES = 100 * 1024;
+          const dimensions = [512, 360, 256, 192];
+          const qualities = [0.85, 0.72, 0.58, 0.45];
+          const canvas = document.createElement('canvas');
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            if (dataUrl.length <= MAX_BYTES) {
+              setLocalCompanyLogo(dataUrl);
+            } else {
+              showNotification('Logo could not be compressed below 100KB', 'error');
+            }
+            return;
+          }
+
+          let compressed = '';
+          const isPngLike = file.type === 'image/png' || file.type === 'image/svg+xml' || file.type === 'image/webp';
+          outer: for (const maxDim of dimensions) {
+            const scale = Math.min(1, maxDim / Math.max(img.width || maxDim, img.height || maxDim));
+            canvas.width = Math.max(1, Math.round((img.width || maxDim) * scale));
+            canvas.height = Math.max(1, Math.round((img.height || maxDim) * scale));
+
+            if (isPngLike && maxDim === 512) {
+              ctx.clearRect(0, 0, canvas.width, canvas.height);
+              ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+              const pngOut = canvas.toDataURL('image/png');
+              if (pngOut.length <= MAX_BYTES) {
+                compressed = pngOut;
+                break outer;
+              }
+            }
+
+            for (const q of qualities) {
+              if (isPngLike) {
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                const webpOut = canvas.toDataURL('image/webp', q);
+                if (webpOut.startsWith('data:image/webp') && webpOut.length <= MAX_BYTES) {
+                  compressed = webpOut;
+                  break outer;
+                }
+              }
+              ctx.fillStyle = '#ffffff';
+              ctx.fillRect(0, 0, canvas.width, canvas.height);
+              ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+              const jpegOut = canvas.toDataURL('image/jpeg', q);
+              if (jpegOut.length <= MAX_BYTES) {
+                compressed = jpegOut;
+                break outer;
+              }
+            }
+          }
+
+          if (!compressed || compressed.length > MAX_BYTES) {
+            showNotification('Logo image could not be compressed under 100KB. Please choose a smaller image.', 'error');
+            return;
+          }
+          setLocalCompanyLogo(compressed);
+        } catch {
+          showNotification('Failed to process logo image', 'error');
+        }
       };
-      reader.readAsDataURL(file);
-    }
+      img.onerror = () => {
+        showNotification('Invalid image file', 'error');
+      };
+      img.src = dataUrl;
+    };
+    reader.readAsDataURL(file);
   };
 
   const handleSavePrint = () => {
@@ -744,7 +816,7 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
 
       const sizeKb = Math.max(1, Math.round(jsonString.length / 1024));
       appendBackupHistory({
-        type: 'JSON Full Backup',
+        type: 'JSON Settings & Cache Snapshot',
         format: 'JSON',
         status: 'Success',
         detail: `${sizeKb} KB`,
@@ -1091,6 +1163,59 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
     }
   }, [company?.expiryDate, t]);
 
+  const companyPeriodInfo = React.useMemo(
+    () => erpService.resolveCompanyPeriodInfo(company),
+    [company]
+  );
+
+  const companyCreatedText = React.useMemo(
+    () =>
+      formatOptionalDate(
+        companyPeriodInfo.companyCreatedAt ||
+          settingsContext.companyCreatedAt ||
+          company?.createdAt ||
+          company?.created_at
+      ) || '—',
+    [companyPeriodInfo.companyCreatedAt, settingsContext.companyCreatedAt, company?.createdAt, company?.created_at]
+  );
+
+  const companyCreatedByText = React.useMemo(() => {
+    const rawCreator = company?.createdBy || settingsContext.companyCreatedBy;
+    if (!rawCreator) return '—';
+    if (user?.uid && rawCreator === user.uid) {
+      return user.displayName || user.email || rawCreator;
+    }
+    return rawCreator;
+  }, [company?.createdBy, settingsContext.companyCreatedBy, user?.uid, user?.displayName, user?.email]);
+
+  const booksBeginningText = React.useMemo(
+    () =>
+      formatOptionalDate(
+        companyPeriodInfo.booksBeginningFrom ||
+          settingsContext.booksBeginningFrom ||
+          localFinancialYearStart
+      ) || '—',
+    [companyPeriodInfo.booksBeginningFrom, settingsContext.booksBeginningFrom, localFinancialYearStart]
+  );
+
+  const companySubscriptionPeriodText = React.useMemo(() => {
+    const startText = formatOptionalDate(companyPeriodInfo.subscriptionStartDate);
+    const endText = formatOptionalDate(companyPeriodInfo.subscriptionEndDate);
+    if (startText && endText) return `${startText} – ${endText}`;
+    if (startText) return `${startText} – ${t('subscription.noExpiry')}`;
+    if (endText) return `— – ${endText}`;
+    return '—';
+  }, [companyPeriodInfo.subscriptionStartDate, companyPeriodInfo.subscriptionEndDate, t]);
+
+  const companyRemainingDays = companyPeriodInfo.daysRemaining;
+
+  const companyRemainingDaysText = React.useMemo(() => {
+    if (companyRemainingDays === null) return t('subscription.noExpiry');
+    if (companyRemainingDays > 0) return t('subscription.daysLeftCount', { count: companyRemainingDays });
+    if (companyRemainingDays === 0) return t('subscription.expiresToday');
+    return t('subscription.expiredAgo', { count: Math.abs(companyRemainingDays) });
+  }, [companyRemainingDays, t]);
+
   const tabs = [
     { id: 'company', label: t('settings.companyInfo'), icon: Building2 },
     { id: 'ui', label: t('settings.uiCustomization'), icon: SettingsIcon },
@@ -1415,6 +1540,37 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                         <option value="DD.MM.YYYY">DD.MM.YYYY (e.g. 20.04.2026)</option>
                       </select>
                       <p className="text-[9px] text-gray-500 uppercase italic">{t('settings.systemDateFormatDesc')}</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div className="pt-6 border-t border-border space-y-3">
+                <h4 className="text-xs font-bold uppercase tracking-widest text-muted-foreground">
+                  {t('settingsWb.orgMetadataSection')}
+                </h4>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div className="p-3 bg-foreground/5 border border-border space-y-1">
+                    <div className="text-[10px] text-gray-500 uppercase font-bold tracking-widest">
+                      {t('settingsWb.companyCreatedAt')}
+                    </div>
+                    <div className="text-sm font-semibold text-foreground tabular-nums">
+                      {companyCreatedText}
+                    </div>
+                  </div>
+                  <div className="p-3 bg-foreground/5 border border-border space-y-1">
+                    <div className="text-[10px] text-gray-500 uppercase font-bold tracking-widest">
+                      {t('settingsWb.createdByLabel')}
+                    </div>
+                    <div className="text-sm font-semibold text-foreground truncate">
+                      {companyCreatedByText}
+                    </div>
+                  </div>
+                  <div className="p-3 bg-foreground/5 border border-border space-y-1">
+                    <div className="text-[10px] text-gray-500 uppercase font-bold tracking-widest">
+                      {t('settingsWb.booksBeginningFrom')}
+                    </div>
+                    <div className="text-sm font-semibold text-foreground tabular-nums">
+                      {booksBeginningText}
                     </div>
                   </div>
                 </div>
@@ -2435,9 +2591,9 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                   <div className="p-4 bg-emerald-500/10 border border-emerald-500/20 flex gap-4 rounded-xl">
                     <Cloud className="w-5 h-5 text-emerald-500 flex-shrink-0" />
                     <div>
-                      <h4 className="text-xs font-bold text-emerald-500 uppercase">Local & Cloud Snapshot Ready</h4>
+                      <h4 className="text-xs font-bold text-emerald-500 uppercase">Local Settings & Cached Snapshot Ready</h4>
                       <p className="text-[10px] text-emerald-500/80 uppercase tracking-widest mt-1">
-                        Export settings & cached company data instantaneously without consuming extra database quota.
+                        Export company settings & locally cached master snapshot instantaneously without extra database quota. JSON restore updates configuration settings only.
                       </p>
                     </div>
                   </div>
@@ -2449,7 +2605,7 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                     >
                       <Download className="w-5 h-5 text-primary transition-colors" />
                       <h4 className="text-xs font-bold uppercase tracking-widest">{t('settingsWb.manualBackupJson')}</h4>
-                      <p className="text-[10px] text-muted-foreground">Download company settings and cached ledgers/items as JSON.</p>
+                      <p className="text-[10px] text-muted-foreground">Download company settings and locally cached ledgers/items snapshot as JSON.</p>
                     </button>
                     <button
                       type="button"
@@ -2467,7 +2623,7 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                     >
                       <Upload className="w-5 h-5 text-amber-500 transition-colors" />
                       <h4 className="text-xs font-bold uppercase tracking-widest">{t('settingsWb.restoreBackup')}</h4>
-                      <p className="text-[10px] text-muted-foreground">Upload a validated TallyFlow JSON backup to restore settings.</p>
+                      <p className="text-[10px] text-muted-foreground">Upload a validated JSON snapshot to apply configuration settings only (Firestore records are untouched).</p>
                     </button>
                   </div>
                 </div>
@@ -2696,6 +2852,28 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                           </span>
                           <p className="text-[11px] text-muted-foreground">
                             {company?.planType === 'yearly' ? t('subscription.yearly') : t('subscription.monthly')} · {companyExpiryText}
+                          </p>
+                          <p className="text-[11px] text-muted-foreground tabular-nums">
+                            {t('subscription.subscriptionPeriod')}: <span className="font-semibold text-foreground">{companySubscriptionPeriodText}</span>
+                          </p>
+                          <p className="text-[11px] text-muted-foreground tabular-nums">
+                            {t('subscription.remainingDays')}:{' '}
+                            <span
+                              className={cn(
+                                'font-semibold',
+                                companyRemainingDays !== null
+                                  ? companyRemainingDays < 0
+                                    ? 'text-rose-500'
+                                    : companyRemainingDays <= 7
+                                      ? 'text-amber-500'
+                                      : 'text-emerald-500'
+                                  : 'text-foreground'
+                              )}
+                            >
+                              {companyRemainingDaysText}
+                            </span>
+                            {' · '}
+                            {t('subscription.companyCreated')}: <span className="font-semibold text-foreground">{companyCreatedText}</span>
                           </p>
                         </div>
                       </div>
@@ -3408,6 +3586,12 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
         companySubscriptionStatus={company?.subscriptionStatus}
         companyPlanType={company?.planType}
         companyExpiryText={companyExpiryText}
+        companyCreatedText={companyCreatedText}
+        companyCreatedByText={companyCreatedByText}
+        booksBeginningText={booksBeginningText}
+        companySubscriptionPeriodText={companySubscriptionPeriodText}
+        companyRemainingDaysText={companyRemainingDaysText}
+        companyRemainingDays={companyRemainingDays}
         companyCustomLimits={company?.customLimits}
         subscriptionFeaturesList={subscriptionFeaturesList}
         localNotifications={localNotifications}
@@ -3531,25 +3715,29 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
       >
         {pendingRestorePayload && (
           <div className="space-y-3 text-xs">
+            <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-300 text-[11px] leading-relaxed flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+              <span>{t('settingsWb.restoreSettingsOnlyWarning')}</span>
+            </div>
             <div className="p-3 rounded-xl bg-muted/40 border border-border space-y-1.5">
               <div className="flex justify-between gap-2">
-                <span className="text-muted-foreground">File:</span>
+                <span className="text-muted-foreground">{t('settingsWb.fileLabel')}:</span>
                 <span className="font-mono font-semibold text-foreground">{pendingRestorePayload.fileName}</span>
               </div>
               {pendingRestorePayload.companyName && (
                 <div className="flex justify-between gap-2">
-                  <span className="text-muted-foreground">Source Company:</span>
+                  <span className="text-muted-foreground">{t('settingsWb.sourceCompany')}:</span>
                   <span className="font-semibold text-foreground">{pendingRestorePayload.companyName}</span>
                 </div>
               )}
               {pendingRestorePayload.exportedAt && (
                 <div className="flex justify-between gap-2">
-                  <span className="text-muted-foreground">Exported At:</span>
+                  <span className="text-muted-foreground">{t('settingsWb.exportedAt')}:</span>
                   <span className="font-mono text-foreground">{pendingRestorePayload.exportedAt}</span>
                 </div>
               )}
               <div className="flex justify-between gap-2">
-                <span className="text-muted-foreground">Configuration Keys:</span>
+                <span className="text-muted-foreground">{t('settingsWb.configKeys')}:</span>
                 <span className="font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">{formatNumber(pendingRestorePayload.keyCount)}</span>
               </div>
             </div>

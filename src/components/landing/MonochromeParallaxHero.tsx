@@ -78,7 +78,7 @@ export const MonochromeParallaxHero: React.FC<MonochromeParallaxHeroProps> = ({
 
   const activeCompanyName = company?.name || settingsCompanyName || 'TallyFlow ERP';
   const activeCompanyLogo = (company as any)?.logo_url || settingsCompanyLogo || settingsSystemLogo;
-  const rawVersion = appVersion || LATEST_VERSION || 'v1.9.8';
+  const rawVersion = appVersion || LATEST_VERSION || 'v1.9.9.53';
   const cleanVersion = rawVersion.toLowerCase().startsWith('v') ? rawVersion : `v${rawVersion}`;
 
   const canvasMountRef = useRef<HTMLDivElement>(null);

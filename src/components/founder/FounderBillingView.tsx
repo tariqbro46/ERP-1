@@ -138,15 +138,22 @@ export const FounderBillingView: React.FC<FounderBillingViewProps> = ({
     setIsProcessingOrder(true);
     try {
       if (type === 'approve') {
-        await erpService.updateSubscriptionOrder(order.id, { status: 'approved' });
+        const now = new Date();
+        const periodFromIso = now.toISOString();
+        const durationDays = order.planType === 'yearly' ? 365 : 30;
+        const periodToIso = new Date(now.getTime() + durationDays * 24 * 60 * 60 * 1000).toISOString();
+        await erpService.updateSubscriptionOrder(order.id, {
+          status: 'approved',
+          approvedAt: periodFromIso,
+          periodFrom: periodFromIso,
+          periodTo: periodToIso,
+        });
         await erpService.updateCompanySubscription(order.companyId, {
           planId: order.planId,
           planType: order.planType,
           subscriptionStatus: 'active',
-          expiryDate:
-            order.planType === 'monthly'
-              ? new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString()
-              : new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
+          subscriptionStartDate: periodFromIso,
+          expiryDate: periodToIso,
         });
         showNotification('Order approved and company plan updated');
       } else if (type === 'reject') {

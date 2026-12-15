@@ -156,6 +156,9 @@ interface SettingsContextType {
   slogan: string;
   financialYearStart: string;
   financialYearEnd: string;
+  companyCreatedAt?: string;
+  companyCreatedBy?: string;
+  booksBeginningFrom?: string;
   printHeader: string;
   printFooter: string;
   printPhone: string;
@@ -801,7 +804,7 @@ const normalizeSystemConfig = (raw: Record<string, any> | null | undefined): Par
 const SettingsContext = createContext<SettingsContextType>(defaultSettings);
 
 export function SettingsProvider({ children }: { children: React.ReactNode }) {
-  const { user, loading: authLoading, isAdmin, isFounder } = useAuth();
+  const { user, company, loading: authLoading, isAdmin, isFounder } = useAuth();
   const prevManifestBlobUrlRef = React.useRef<string | null>(null);
   const systemConfigCacheRef = React.useRef<Record<string, any>>((() => {
     try {
@@ -865,7 +868,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
 
       const companyKey = (targetCompanyKey && localStorage.getItem(targetCompanyKey))
         ? targetCompanyKey
-        : Object.keys(localStorage).find(k => k.startsWith('swr_settings_'));
+        : undefined;
 
       const normalizedSystem = normalizeSystemConfig(cachedSystem);
 
@@ -1352,34 +1355,124 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
 
     const ref = doc(db, 'settings', user.companyId);
 
-    // Try to load cached settings for this company first to avoid layout flashing
+    // Try to load cached settings for this company first to avoid layout flashing,
+    // or reset tenant-specific settings to defaults when switching to an uncached company.
+    const preserveGlobalSystemFields = (prev: SettingsContextType) => ({
+      colourSystemMode: prev.colourSystemMode,
+      englishFont: prev.englishFont,
+      banglaFont: prev.banglaFont,
+      systemConfig: systemConfigCacheRef.current,
+      systemUiStyle: prev.systemUiStyle,
+      systemMenuBarStyle: prev.systemMenuBarStyle,
+      alterPageUiStyle: prev.alterPageUiStyle,
+      reportsPageUiStyle: prev.reportsPageUiStyle,
+      groupPageUiStyle: prev.groupPageUiStyle,
+      searchPageUiStyle: prev.searchPageUiStyle,
+      itemPageUiStyle: prev.itemPageUiStyle,
+      accountsPageUiStyle: prev.accountsPageUiStyle,
+      daybookPageUiStyle: prev.daybookPageUiStyle,
+      balanceSheetPageUiStyle: prev.balanceSheetPageUiStyle,
+      profitAndLossPageUiStyle: prev.profitAndLossPageUiStyle,
+      stockSummaryPageUiStyle: prev.stockSummaryPageUiStyle,
+      ratioAnalysisPageUiStyle: prev.ratioAnalysisPageUiStyle,
+      productionOrdersPageUiStyle: prev.productionOrdersPageUiStyle,
+      productionMachinesPageUiStyle: prev.productionMachinesPageUiStyle,
+      productionReportsPageUiStyle: prev.productionReportsPageUiStyle,
+      taxManagementPageUiStyle: prev.taxManagementPageUiStyle,
+      crmPageUiStyle: prev.crmPageUiStyle,
+      supplyChainPageUiStyle: prev.supplyChainPageUiStyle,
+      inventoryAdvancedPageUiStyle: prev.inventoryAdvancedPageUiStyle,
+      dataCenterPageUiStyle: prev.dataCenterPageUiStyle,
+      aiInsightsPageUiStyle: prev.aiInsightsPageUiStyle,
+      payrollPageUiStyle: prev.payrollPageUiStyle,
+      settingsPageUiStyle: prev.settingsPageUiStyle,
+      notesPageUiStyle: prev.notesPageUiStyle,
+      companiesPageUiStyle: prev.companiesPageUiStyle,
+      usersPageUiStyle: prev.usersPageUiStyle,
+      subscriptionPageUiStyle: prev.subscriptionPageUiStyle,
+      businessIntelligencePageUiStyle: prev.businessIntelligencePageUiStyle,
+      notificationPageUiStyle: prev.notificationPageUiStyle,
+      userProfilePageUiStyle: prev.userProfilePageUiStyle,
+      inventoryOverviewPageUiStyle: prev.inventoryOverviewPageUiStyle,
+      reportsColumnsPerRow: prev.reportsColumnsPerRow,
+      alterColumnsPerRow: prev.alterColumnsPerRow,
+      enableUserSortViewPref: prev.enableUserSortViewPref,
+      sidebarBgColor: prev.sidebarBgColor,
+      sidebarTextColor: prev.sidebarTextColor,
+      globalDashboardDesign: prev.globalDashboardDesign,
+      landingPageEnabled: prev.landingPageEnabled,
+      heroDesignStyle: prev.heroDesignStyle || 'monochrome-parallax',
+      heroThreeUiTheme: prev.heroThreeUiTheme,
+      heroThreeUiGlowColor: prev.heroThreeUiGlowColor,
+      heroThreeUiPerspective: prev.heroThreeUiPerspective,
+      heroThreeUiShowParticles: prev.heroThreeUiShowParticles,
+      heroThreeUiShowFloatingBadges: prev.heroThreeUiShowFloatingBadges,
+      heroThreeUiShowExperienceHubDemo: prev.heroThreeUiShowExperienceHubDemo,
+      heroThreeUiShowSimulateVoucher: prev.heroThreeUiShowSimulateVoucher,
+      heroThreeUiEnableTiltDefault: prev.heroThreeUiEnableTiltDefault,
+      heroShowExperienceHubDemo: prev.heroShowExperienceHubDemo,
+      heroShowExploreLiveDemo: prev.heroShowExploreLiveDemo,
+      heroShowFloatingQuickNav: prev.heroShowFloatingQuickNav,
+      heroEyebrowText: prev.heroEyebrowText,
+      heroTitleText: prev.heroTitleText,
+      heroSubtitleText: prev.heroSubtitleText,
+      heroCtaPrimaryText: prev.heroCtaPrimaryText,
+      heroCtaDemoText: prev.heroCtaDemoText,
+      heroNavActionText: prev.heroNavActionText,
+      heroMetric1Value: prev.heroMetric1Value,
+      heroMetric1Label: prev.heroMetric1Label,
+      heroMetric2Value: prev.heroMetric2Value,
+      heroMetric2Label: prev.heroMetric2Label,
+      heroMetric3Value: prev.heroMetric3Value,
+      heroMetric3Label: prev.heroMetric3Label,
+      maintenanceEnabled: prev.maintenanceEnabled,
+      maintenanceEndTime: prev.maintenanceEndTime,
+      maintenanceReason: prev.maintenanceReason,
+      maintenanceUpdates: prev.maintenanceUpdates,
+      appIdentity: prev.appIdentity,
+      systemLogo: prev.systemLogo,
+      systemLogoBgColor: prev.systemLogoBgColor,
+      systemFavicon: prev.systemFavicon,
+      developerContactText: prev.developerContactText,
+      developerContactAlignment: prev.developerContactAlignment,
+      appVersion: prev.appVersion,
+      updateSettings: prev.updateSettings,
+      updateSystemSettings: prev.updateSystemSettings,
+      updateAppIdentity: prev.updateAppIdentity,
+      updateFeaturesSettings: prev.updateFeaturesSettings,
+      appFeatures: prev.appFeatures,
+      subscriptionPlans: prev.subscriptionPlans,
+    });
+
     try {
       const persisted = localStorage.getItem(`swr_settings_${user.companyId}`);
+      const sysOverlay = normalizeSystemConfig(systemConfigCacheRef.current);
       if (persisted) {
         const cachedData = sanitizeCompanySettingsPayload(JSON.parse(persisted));
-        const sysOverlay = normalizeSystemConfig(systemConfigCacheRef.current);
         setSettings(prev => ({
-          ...prev,
+          ...defaultSettings,
           ...cachedData,
+          ...preserveGlobalSystemFields(prev),
           ...sysOverlay,
-          systemConfig: systemConfigCacheRef.current,
-          appIdentity: prev.appIdentity,
-          systemLogo: prev.systemLogo,
-          systemLogoBgColor: prev.systemLogoBgColor,
-          systemFavicon: prev.systemFavicon,
-          developerContactText: prev.developerContactText,
-          developerContactAlignment: prev.developerContactAlignment,
-          appVersion: prev.appVersion,
           loading: false,
-          updateSettings: prev.updateSettings,
-          updateSystemSettings: prev.updateSystemSettings,
-          updateAppIdentity: prev.updateAppIdentity,
-          updateFeaturesSettings: prev.updateFeaturesSettings,
-          appFeatures: prev.appFeatures,
-          subscriptionPlans: prev.subscriptionPlans
+        }));
+      } else {
+        setSettings(prev => ({
+          ...defaultSettings,
+          ...preserveGlobalSystemFields(prev),
+          ...sysOverlay,
+          loading: true,
         }));
       }
-    } catch (e) {}
+    } catch (e) {
+      const sysOverlay = normalizeSystemConfig(systemConfigCacheRef.current);
+      setSettings(prev => ({
+        ...defaultSettings,
+        ...preserveGlobalSystemFields(prev),
+        ...sysOverlay,
+        loading: true,
+      }));
+    }
 
     const unsubscribe = onSnapshot(ref, (snap) => {
       if (snap.exists()) {
@@ -1813,6 +1906,9 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     <SettingsContext.Provider value={{ 
       ...settings, 
       ...userSettings,
+      companyCreatedAt: company?.companyCreatedAt || (typeof company?.createdAt === 'string' ? company.createdAt : undefined) || '',
+      companyCreatedBy: company?.createdBy || company?.ownerId || '',
+      booksBeginningFrom: company?.booksBeginningFrom || company?.financial_year_start || settings.financialYearStart || '',
       alterPageUiStyle: settings.alterPageUiStyle || 'workbench',
       reportsPageUiStyle: settings.reportsPageUiStyle || 'workbench',
       groupPageUiStyle: settings.groupPageUiStyle || 'workbench',

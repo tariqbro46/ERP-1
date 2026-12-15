@@ -13,8 +13,9 @@ interface EditableHeaderProps {
 }
 
 export function EditableHeader({ pageId, defaultTitle, defaultSubtitle, className }: EditableHeaderProps) {
-  const { user } = useAuth();
+  const { user, isAdmin, isSuperAdmin, isFounder } = useAuth();
   const { showNotification } = useNotification();
+  const canEditHeader = Boolean(isAdmin || isSuperAdmin || isFounder);
   const [isEditing, setIsEditing] = useState(false);
   const [title, setTitle] = useState(defaultTitle);
   const [subtitle, setSubtitle] = useState(defaultSubtitle || '');
@@ -59,7 +60,7 @@ export function EditableHeader({ pageId, defaultTitle, defaultSubtitle, classNam
   }, [user?.companyId, pageId, defaultTitle, defaultSubtitle]);
 
   const handleSave = async () => {
-    if (!user?.companyId) return;
+    if (!canEditHeader || !user?.companyId) return;
     setLoading(true);
     try {
       const settings = await erpService.getSettings(user.companyId) || {};
@@ -78,7 +79,7 @@ export function EditableHeader({ pageId, defaultTitle, defaultSubtitle, classNam
 
   return (
     <div className={cn("group relative", className)}>
-      {isEditing ? (
+      {canEditHeader && isEditing ? (
         <div className="space-y-2 bg-white p-4 rounded-lg border border-primary/20 shadow-lg animate-in fade-in slide-in-from-top-2">
           <input
             type="text"
@@ -124,13 +125,15 @@ export function EditableHeader({ pageId, defaultTitle, defaultSubtitle, classNam
               </p>
             )}
           </div>
-          <button
-            onClick={() => setIsEditing(true)}
-            className="p-1.5 opacity-0 group-hover:opacity-100 hover:bg-gray-100 rounded-full transition-all text-gray-400 hover:text-primary"
-            title="Edit Header"
-          >
-            <Edit2 className="w-4 h-4" />
-          </button>
+          {canEditHeader && (
+            <button
+              onClick={() => setIsEditing(true)}
+              className="p-1.5 opacity-0 group-hover:opacity-100 hover:bg-gray-100 rounded-full transition-all text-gray-400 hover:text-primary"
+              title="Edit Header"
+            >
+              <Edit2 className="w-4 h-4" />
+            </button>
+          )}
         </div>
       )}
     </div>

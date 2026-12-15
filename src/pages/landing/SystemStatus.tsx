@@ -34,9 +34,9 @@ export const SystemStatus: React.FC = () => {
 
   const appName = appIdentity?.appName || 'TallyFlow ERP';
   const supportEmail = appIdentity.supportEmail;
-  const resolvedVersion = (appVersion || LATEST_VERSION || 'v1.9.9.50').startsWith('v')
-    ? appVersion || LATEST_VERSION || 'v1.9.9.50'
-    : `v${appVersion || LATEST_VERSION || '1.9.9.50'}`;
+  const resolvedVersion = (appVersion || LATEST_VERSION || 'v1.9.9.53').startsWith('v')
+    ? appVersion || LATEST_VERSION || 'v1.9.9.53'
+    : `v${appVersion || LATEST_VERSION || '1.9.9.53'}`;
 
   const subsystems = isBn
     ? [

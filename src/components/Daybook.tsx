@@ -360,18 +360,36 @@ export function Daybook() {
     let totalOutwardsQty = 0;
 
     const rowsHtml = vouchers.map((v, idx) => {
-      const isDebit = ['Sales', 'Payment', 'Debit Note'].includes(v.v_type);
-      const isCredit = ['Purchase', 'Receipt', 'Credit Note'].includes(v.v_type);
+      const vTypeLower = String(v.v_type || '').toLowerCase();
+      const attachedEntries = Array.isArray(v.entries)
+        ? v.entries
+        : Array.isArray(v.voucher_entries)
+          ? v.voucher_entries
+          : [];
+      const isDebit = ['sales', 'payment', 'debit note', 'purchase return'].includes(vTypeLower);
+      const isCredit = ['purchase', 'receipt', 'credit note', 'sales return'].includes(vTypeLower);
 
       let debitVal = 0;
       let creditVal = 0;
 
-      if (isDebit) {
-        debitVal = v.total_amount || 0;
+      if (vTypeLower === 'journal' || vTypeLower === 'contra') {
+        if (attachedEntries.length > 0) {
+          debitVal = attachedEntries.reduce((s: number, e: any) => s + (Number(e.debit) || 0), 0);
+          creditVal = attachedEntries.reduce((s: number, e: any) => s + (Number(e.credit) || 0), 0);
+        } else {
+          const amt = Number(v.total_amount) || 0;
+          debitVal = Number(v.debit) || amt;
+          creditVal = Number(v.credit) || amt;
+        }
+      } else if (isDebit) {
+        debitVal = Number(v.total_amount) || 0;
       } else if (isCredit) {
-        creditVal = v.total_amount || 0;
+        creditVal = Number(v.total_amount) || 0;
+      } else if (attachedEntries.length > 0) {
+        debitVal = attachedEntries.reduce((s: number, e: any) => s + (Number(e.debit) || 0), 0);
+        creditVal = attachedEntries.reduce((s: number, e: any) => s + (Number(e.credit) || 0), 0);
       } else {
-        debitVal = v.debit || v.total_amount || 0;
+        debitVal = Number(v.debit) || Number(v.total_amount) || 0;
       }
 
       totalDebit += debitVal;

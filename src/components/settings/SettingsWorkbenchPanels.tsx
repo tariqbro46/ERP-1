@@ -2,6 +2,7 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertCircle,
+  AlertTriangle,
   CheckCircle2,
   Cloud,
   CreditCard,
@@ -224,6 +225,12 @@ export interface SettingsWorkbenchPanelsProps {
   companySubscriptionStatus?: string;
   companyPlanType?: string;
   companyExpiryText: string;
+  companyCreatedText?: string;
+  companyCreatedByText?: string;
+  booksBeginningText?: string;
+  companySubscriptionPeriodText?: string;
+  companyRemainingDaysText?: string;
+  companyRemainingDays?: number | null;
   companyCustomLimits?: Record<string, number | boolean>;
   subscriptionFeaturesList: Array<{ id: string; label: string }>;
   // Notifications
@@ -521,6 +528,39 @@ export const SettingsWorkbenchPanels: React.FC<SettingsWorkbenchPanelsProps> = (
                 <option value="UTC+06:00 (Dhaka)">UTC+06:00 (Dhaka)</option>
                 <option value="UTC+05:30 (Kolkata)">UTC+05:30 (Kolkata)</option>
               </select>
+            </div>
+          </div>
+        </div>
+
+        {/* Organization Record Details */}
+        <div className="pt-5 border-t border-border space-y-4">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            {t('settingsWb.orgMetadataSection')}
+          </h3>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="p-3 rounded-lg border border-border bg-muted/20 space-y-1">
+              <div className="text-[11px] font-medium text-muted-foreground">
+                {t('settingsWb.companyCreatedAt')}
+              </div>
+              <div className="text-sm font-semibold text-foreground tabular-nums">
+                {props.companyCreatedText || '—'}
+              </div>
+            </div>
+            <div className="p-3 rounded-lg border border-border bg-muted/20 space-y-1">
+              <div className="text-[11px] font-medium text-muted-foreground">
+                {t('settingsWb.createdByLabel')}
+              </div>
+              <div className="text-sm font-semibold text-foreground truncate">
+                {props.companyCreatedByText || '—'}
+              </div>
+            </div>
+            <div className="p-3 rounded-lg border border-border bg-muted/20 space-y-1">
+              <div className="text-[11px] font-medium text-muted-foreground">
+                {t('settingsWb.booksBeginningFrom')}
+              </div>
+              <div className="text-sm font-semibold text-foreground tabular-nums">
+                {props.booksBeginningText || '—'}
+              </div>
             </div>
           </div>
         </div>
@@ -1766,10 +1806,43 @@ export const SettingsWorkbenchPanels: React.FC<SettingsWorkbenchPanelsProps> = (
                         {props.companyPlanType === 'yearly' ? t('subscription.yearly') : t('subscription.monthly')}
                       </span>
                     </div>
+                    {props.companySubscriptionPeriodText && (
+                      <div>
+                        {t('subscription.subscriptionPeriod')}:{' '}
+                        <span className="font-semibold text-foreground tabular-nums">
+                          {props.companySubscriptionPeriodText}
+                        </span>
+                      </div>
+                    )}
                     <div>
                       {t('subscription.expiryDate')}:{' '}
                       <span className="font-semibold text-foreground tabular-nums">{props.companyExpiryText}</span>
                     </div>
+                    {props.companyRemainingDaysText && (
+                      <div>
+                        {t('subscription.remainingDays')}:{' '}
+                        <span
+                          className={cn(
+                            'font-semibold tabular-nums',
+                            props.companyRemainingDays !== null && props.companyRemainingDays !== undefined
+                              ? props.companyRemainingDays < 0
+                                ? 'text-rose-500'
+                                : props.companyRemainingDays <= 7
+                                  ? 'text-amber-500'
+                                  : 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-foreground'
+                          )}
+                        >
+                          {props.companyRemainingDaysText}
+                        </span>
+                      </div>
+                    )}
+                    {props.companyCreatedText && (
+                      <div>
+                        {t('subscription.companyCreated')}:{' '}
+                        <span className="font-semibold text-foreground tabular-nums">{props.companyCreatedText}</span>
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -2143,6 +2216,13 @@ export const SettingsWorkbenchPanels: React.FC<SettingsWorkbenchPanelsProps> = (
             <div className="text-xs sm:text-sm font-semibold text-foreground">{t('settingsWb.restoreBackup')}</div>
             <p className="text-[11px] text-muted-foreground leading-relaxed">{t('settingsWb.restoreBackupDesc')}</p>
           </button>
+        </div>
+
+        <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-start gap-2.5">
+          <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+          <p className="text-[11px] text-amber-700 dark:text-amber-300 leading-relaxed">
+            {t('settingsWb.restoreSettingsOnlyWarning')}
+          </p>
         </div>
 
         <div className="space-y-3 pt-2">

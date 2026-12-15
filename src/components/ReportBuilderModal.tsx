@@ -10,6 +10,48 @@ import { useNotification } from '../contexts/NotificationContext';
 import { useLanguage } from '../contexts/LanguageContext';
 import { EnterpriseModal } from './ui/EnterpriseModal';
 import { cn } from '../lib/utils';
+import { escapeHtml, sanitizeCssColor } from '../constants/appIdentity';
+
+const ALLOWED_CUSTOM_REPORT_TAGS = new Set([
+  'b', 'strong', 'i', 'em', 'u', 'br', 'p', 'span', 'small', 'div', 'ul', 'ol', 'li'
+]);
+const DROP_CUSTOM_REPORT_TAGS = new Set([
+  'script', 'style', 'iframe', 'frame', 'frameset', 'object', 'embed',
+  'svg', 'math', 'noscript', 'template', 'link', 'meta', 'base', 'form'
+]);
+
+function sanitizeReportCustomHtml(rawHtml: string): string {
+  if (!rawHtml || typeof rawHtml !== 'string') return '';
+  if (typeof DOMParser === 'undefined') {
+    return escapeHtml(rawHtml).replace(/\n/g, '<br/>');
+  }
+  try {
+    const parser = new DOMParser();
+    const parsed = parser.parseFromString(rawHtml, 'text/html');
+    const serializeNode = (node: Node): string => {
+      if (node.nodeType === Node.TEXT_NODE) {
+        return escapeHtml(node.textContent || '');
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE) {
+        return '';
+      }
+      const el = node as Element;
+      const tag = el.tagName.toLowerCase();
+      if (DROP_CUSTOM_REPORT_TAGS.has(tag)) {
+        return '';
+      }
+      const childrenHtml = Array.from(el.childNodes).map(serializeNode).join('');
+      if (!ALLOWED_CUSTOM_REPORT_TAGS.has(tag)) {
+        return childrenHtml;
+      }
+      if (tag === 'br') return '<br/>';
+      return `<${tag}>${childrenHtml}</${tag}>`;
+    };
+    return Array.from(parsed.body.childNodes).map(serializeNode).join('');
+  } catch {
+    return escapeHtml(rawHtml).replace(/\n/g, '<br/>');
+  }
+}
 
 const DEFAULT_SECTIONS: ReportSectionConfig[] = [
   {
@@ -286,51 +328,68 @@ export function ReportBuilderModal({ isOpen, onClose, onSave, sampleData }: Repo
   // Generate Sample HTML for live preview / print / PDF download
   const generatePreviewHtml = () => {
     const company = sampleData?.company || { name: t('reportBuilder.sampleOrg'), address: t('reportBuilder.sampleAddress'), phone: '', email: '' };
-    const ledgerName = sampleData?.ledgerName || t('reportBuilder.sampleLedger');
-    const period = sampleData?.period || '01-Apr-2026 to 03-Aug-2026';
+    const safeCompanyName = escapeHtml(company.name || '');
+    const safeCompanyAddress = escapeHtml(company.address || '');
+    const safeCompanyEmail = escapeHtml(company.email || '');
+    const safeCompanyPhone = escapeHtml(company.phone || '');
+    const safeLedgerName = escapeHtml(sampleData?.ledgerName || t('reportBuilder.sampleLedger'));
+    const safePeriod = escapeHtml(sampleData?.period || '01-Apr-2026 to 03-Aug-2026');
 
     let htmlSections = '';
 
     template.sections.forEach(sec => {
       if (!sec.visible) return;
 
-      const alignCss = sec.align ? `text-align: ${sec.align};` : '';
+      const safeAlign = sec.align === 'left' || sec.align === 'center' || sec.align === 'right' ? sec.align : '';
+      const alignCss = safeAlign ? `text-align: ${safeAlign};` : '';
       const fontCss = sec.fontFamily ? `font-family: ${sec.fontFamily === 'Courier' ? 'monospace' : sec.fontFamily === 'Times-Roman' ? 'serif' : 'sans-serif'};` : '';
-      const textColorCss = sec.textColor ? `color: ${sec.textColor};` : '';
-      const bgColorCss = sec.bgColor ? `background-color: ${sec.bgColor};` : '';
-      const borderCss = sec.borderStyle && sec.borderStyle !== 'none' ? `border: ${sec.borderWidth || 1}px ${sec.borderStyle} ${sec.borderColor || '#000000'};` : '';
-      const mbCss = sec.marginBottom ? `margin-bottom: ${sec.marginBottom}px;` : '';
-      const paddingCss = sec.paddingY ? `padding-top: ${sec.paddingY}px; padding-bottom: ${sec.paddingY}px;` : '';
+      const safeTextColor = sec.textColor ? sanitizeCssColor(sec.textColor, '#000000') : '';
+      const safeBgColor = sec.bgColor ? sanitizeCssColor(sec.bgColor, 'transparent') : '';
+      const safeBorderColor = sanitizeCssColor(sec.borderColor, '#000000');
+      const safeBorderStyle = sec.borderStyle && ['none', 'solid', 'double', 'dashed'].includes(sec.borderStyle) ? sec.borderStyle : 'none';
+      const safeBorderWidth = Number.isFinite(Number(sec.borderWidth)) && Number(sec.borderWidth) > 0 ? Math.min(Number(sec.borderWidth), 12) : 1;
+      const safeMarginBottom = Number.isFinite(Number(sec.marginBottom)) && Number(sec.marginBottom) >= 0 ? Math.min(Number(sec.marginBottom), 120) : 0;
+      const safePaddingY = Number.isFinite(Number(sec.paddingY)) && Number(sec.paddingY) >= 0 ? Math.min(Number(sec.paddingY), 80) : 0;
+
+      const textColorCss = safeTextColor ? `color: ${safeTextColor};` : '';
+      const bgColorCss = safeBgColor ? `background-color: ${safeBgColor};` : '';
+      const borderCss = safeBorderStyle !== 'none' ? `border: ${safeBorderWidth}px ${safeBorderStyle} ${safeBorderColor};` : '';
+      const mbCss = safeMarginBottom ? `margin-bottom: ${safeMarginBottom}px;` : '';
+      const paddingCss = safePaddingY ? `padding-top: ${safePaddingY}px; padding-bottom: ${safePaddingY}px;` : '';
 
       const styleString = `${alignCss} ${fontCss} ${textColorCss} ${bgColorCss} ${borderCss} ${mbCss} ${paddingCss}`.trim();
 
       if (sec.type === 'header') {
         htmlSections += `
           <div style="${styleString} padding: 10px; border-bottom: 2px solid #000; text-align: center;">
-            <h1 style="font-size: 18px; font-weight: bold; margin: 0; text-transform: uppercase;">${company.name}</h1>
-            <p style="font-size: 11px; margin: 3px 0; color: #334155;">${company.address}</p>
-            <p style="font-size: 10px; margin: 0; color: #475569;">${t('reportBuilder.sampleEmailLabel')}: ${company.email} | ${t('reportBuilder.samplePhoneLabel')}: ${company.phone}</p>
+            <h1 style="font-size: 18px; font-weight: bold; margin: 0; text-transform: uppercase;">${safeCompanyName}</h1>
+            <p style="font-size: 11px; margin: 3px 0; color: #334155;">${safeCompanyAddress}</p>
+            <p style="font-size: 10px; margin: 0; color: #475569;">${escapeHtml(t('reportBuilder.sampleEmailLabel'))}: ${safeCompanyEmail} | ${escapeHtml(t('reportBuilder.samplePhoneLabel'))}: ${safeCompanyPhone}</p>
           </div>
         `;
       } else if (sec.type === 'title_period') {
         htmlSections += `
           <div style="${styleString} margin-top: 10px; text-align: center;">
-            <h2 style="font-size: 14px; font-weight: bold; margin: 0; text-transform: uppercase; text-decoration: underline;">${t('reportBuilder.sampleStatementTitle', { name: ledgerName })}</h2>
-            <p style="font-size: 11px; margin: 4px 0 0 0; color: #475569;">${t('reportBuilder.samplePeriodLabel', { period })}</p>
+            <h2 style="font-size: 14px; font-weight: bold; margin: 0; text-transform: uppercase; text-decoration: underline;">${escapeHtml(t('reportBuilder.sampleStatementTitle', { name: safeLedgerName }))}</h2>
+            <p style="font-size: 11px; margin: 4px 0 0 0; color: #475569;">${escapeHtml(t('reportBuilder.samplePeriodLabel', { period: safePeriod }))}</p>
           </div>
         `;
       } else if (sec.type === 'summary_cards') {
         htmlSections += `
           <div style="${styleString} display: flex; justify-content: space-between; border: 1px solid #cbd5e1; border-radius: 4px; padding: 8px 12px; margin-top: 10px;">
-            <div><span style="font-size: 10px; color: #64748b;">${t('reportBuilder.sampleOpeningBalance')}</span> <strong style="font-size: 12px;">৳ 25,000.00 Cr</strong></div>
-            <div><span style="font-size: 10px; color: #64748b;">${t('reportBuilder.sampleTotalDebit')}</span> <strong style="font-size: 12px; color: #dc2626;">৳ 15,400.00</strong></div>
-            <div><span style="font-size: 10px; color: #64748b;">${t('reportBuilder.sampleTotalCredit')}</span> <strong style="font-size: 12px; color: #16a34a;">৳ 40,400.00</strong></div>
-            <div><span style="font-size: 10px; color: #64748b;">${t('reportBuilder.sampleClosingBalance')}</span> <strong style="font-size: 12px; color: #2563eb;">৳ 50,000.00 Cr</strong></div>
+            <div><span style="font-size: 10px; color: #64748b;">${escapeHtml(t('reportBuilder.sampleOpeningBalance'))}</span> <strong style="font-size: 12px;">৳ 25,000.00 Cr</strong></div>
+            <div><span style="font-size: 10px; color: #64748b;">${escapeHtml(t('reportBuilder.sampleTotalDebit'))}</span> <strong style="font-size: 12px; color: #dc2626;">৳ 15,400.00</strong></div>
+            <div><span style="font-size: 10px; color: #64748b;">${escapeHtml(t('reportBuilder.sampleTotalCredit'))}</span> <strong style="font-size: 12px; color: #16a34a;">৳ 40,400.00</strong></div>
+            <div><span style="font-size: 10px; color: #64748b;">${escapeHtml(t('reportBuilder.sampleClosingBalance'))}</span> <strong style="font-size: 12px; color: #2563eb;">৳ 50,000.00 Cr</strong></div>
           </div>
         `;
       } else if (sec.type === 'data_table') {
         const cols = sec.visibleColumns || { date: true, v_type: true, v_no: true, particulars: true, debit: true, credit: true, balance: true };
         const titles = sec.columnTitles || {};
+        const safeTableHeaderBg = sanitizeCssColor(sec.tableHeaderBg, '#f1f5f9');
+        const safeTableHeaderTextColor = sanitizeCssColor(sec.tableHeaderTextColor, '#000000');
+        const safeTableBorderColor = sanitizeCssColor(sec.tableBorderColor, '#cbd5e1');
+        const safeRowBorderColor = sanitizeCssColor(sec.tableBorderColor, '#e2e8f0');
 
         htmlSections += `
           <div style="${styleString} margin-top: 10px; width: 100%;">
@@ -339,48 +398,48 @@ export function ReportBuilderModal({ isOpen, onClose, onSave, sampleData }: Repo
             </style>
             <table class="report-builder-table" style="width: 100%; border-collapse: collapse; font-size: 11px;">
               <thead>
-                <tr style="background-color: ${sec.tableHeaderBg || '#f1f5f9'}; color: ${sec.tableHeaderTextColor || '#000'}; border-top: 1px solid #000; border-bottom: 1px solid #000;">
-                  ${cols.date ? `<th style="padding: 6px; text-align: left; border: 1px solid ${sec.tableBorderColor || '#cbd5e1'};">${titles.date || t('reportBuilder.sampleColDate')}</th>` : ''}
-                  ${cols.v_type ? `<th style="padding: 6px; text-align: left; border: 1px solid ${sec.tableBorderColor || '#cbd5e1'};">${titles.v_type || t('reportBuilder.sampleColVchType')}</th>` : ''}
-                  ${cols.v_no ? `<th style="padding: 6px; text-align: left; border: 1px solid ${sec.tableBorderColor || '#cbd5e1'};">${titles.v_no || t('reportBuilder.sampleColVchNo')}</th>` : ''}
-                  ${cols.particulars ? `<th style="padding: 6px; text-align: left; border: 1px solid ${sec.tableBorderColor || '#cbd5e1'};">${titles.particulars || t('reportBuilder.sampleColParticulars')}</th>` : ''}
-                  ${cols.debit ? `<th style="padding: 6px; text-align: right; border: 1px solid ${sec.tableBorderColor || '#cbd5e1'};">${titles.debit || t('reportBuilder.sampleColDebit')}</th>` : ''}
-                  ${cols.credit ? `<th style="padding: 6px; text-align: right; border: 1px solid ${sec.tableBorderColor || '#cbd5e1'};">${titles.credit || t('reportBuilder.sampleColCredit')}</th>` : ''}
-                  ${cols.balance ? `<th style="padding: 6px; text-align: right; border: 1px solid ${sec.tableBorderColor || '#cbd5e1'};">${titles.balance || t('reportBuilder.sampleColBalance')}</th>` : ''}
+                <tr style="background-color: ${safeTableHeaderBg}; color: ${safeTableHeaderTextColor}; border-top: 1px solid #000; border-bottom: 1px solid #000;">
+                  ${cols.date ? `<th style="padding: 6px; text-align: left; border: 1px solid ${safeTableBorderColor};">${escapeHtml(titles.date || t('reportBuilder.sampleColDate'))}</th>` : ''}
+                  ${cols.v_type ? `<th style="padding: 6px; text-align: left; border: 1px solid ${safeTableBorderColor};">${escapeHtml(titles.v_type || t('reportBuilder.sampleColVchType'))}</th>` : ''}
+                  ${cols.v_no ? `<th style="padding: 6px; text-align: left; border: 1px solid ${safeTableBorderColor};">${escapeHtml(titles.v_no || t('reportBuilder.sampleColVchNo'))}</th>` : ''}
+                  ${cols.particulars ? `<th style="padding: 6px; text-align: left; border: 1px solid ${safeTableBorderColor};">${escapeHtml(titles.particulars || t('reportBuilder.sampleColParticulars'))}</th>` : ''}
+                  ${cols.debit ? `<th style="padding: 6px; text-align: right; border: 1px solid ${safeTableBorderColor};">${escapeHtml(titles.debit || t('reportBuilder.sampleColDebit'))}</th>` : ''}
+                  ${cols.credit ? `<th style="padding: 6px; text-align: right; border: 1px solid ${safeTableBorderColor};">${escapeHtml(titles.credit || t('reportBuilder.sampleColCredit'))}</th>` : ''}
+                  ${cols.balance ? `<th style="padding: 6px; text-align: right; border: 1px solid ${safeTableBorderColor};">${escapeHtml(titles.balance || t('reportBuilder.sampleColBalance'))}</th>` : ''}
                 </tr>
               </thead>
               <tbody>
                 <tr style="background-color: #ffffff;">
-                  ${cols.date ? `<td style="padding: 5px; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">01-Apr-2026</td>` : ''}
-                  ${cols.v_type ? `<td style="padding: 5px; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">${t('reportBuilder.sampleOpeningType')}</td>` : ''}
-                  ${cols.v_no ? `<td style="padding: 5px; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">-</td>` : ''}
-                  ${cols.particulars ? `<td style="padding: 5px; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">${t('reportBuilder.sampleOpeningParticular')}</td>` : ''}
-                  ${cols.debit ? `<td style="padding: 5px; text-align: right; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">-</td>` : ''}
-                  ${cols.credit ? `<td style="padding: 5px; text-align: right; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">-</td>` : ''}
-                  ${cols.balance ? `<td style="padding: 5px; text-align: right; font-weight: bold; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">25,000.00 Cr</td>` : ''}
+                  ${cols.date ? `<td style="padding: 5px; border: 1px solid ${safeRowBorderColor};">01-Apr-2026</td>` : ''}
+                  ${cols.v_type ? `<td style="padding: 5px; border: 1px solid ${safeRowBorderColor};">${escapeHtml(t('reportBuilder.sampleOpeningType'))}</td>` : ''}
+                  ${cols.v_no ? `<td style="padding: 5px; border: 1px solid ${safeRowBorderColor};">-</td>` : ''}
+                  ${cols.particulars ? `<td style="padding: 5px; border: 1px solid ${safeRowBorderColor};">${escapeHtml(t('reportBuilder.sampleOpeningParticular'))}</td>` : ''}
+                  ${cols.debit ? `<td style="padding: 5px; text-align: right; border: 1px solid ${safeRowBorderColor};">-</td>` : ''}
+                  ${cols.credit ? `<td style="padding: 5px; text-align: right; border: 1px solid ${safeRowBorderColor};">-</td>` : ''}
+                  ${cols.balance ? `<td style="padding: 5px; text-align: right; font-weight: bold; border: 1px solid ${safeRowBorderColor};">25,000.00 Cr</td>` : ''}
                 </tr>
                 <tr style="background-color: ${sec.zebraStriping ? '#f8fafc' : '#ffffff'};">
-                  ${cols.date ? `<td style="padding: 5px; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">10-Apr-2026</td>` : ''}
-                  ${cols.v_type ? `<td style="padding: 5px; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">${t('reportBuilder.sampleSalesType')}</td>` : ''}
-                  ${cols.v_no ? `<td style="padding: 5px; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">SAL-1024</td>` : ''}
-                  ${cols.particulars ? `<td style="padding: 5px; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">${t('reportBuilder.sampleSalesParticular')}<br/><small style="color:#64748b;">${t('reportBuilder.sampleSalesSubtext')}</small></td>` : ''}
-                  ${cols.debit ? `<td style="padding: 5px; text-align: right; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">15,400.00</td>` : ''}
-                  ${cols.credit ? `<td style="padding: 5px; text-align: right; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">-</td>` : ''}
-                  ${cols.balance ? `<td style="padding: 5px; text-align: right; font-weight: bold; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">9,600.00 Cr</td>` : ''}
+                  ${cols.date ? `<td style="padding: 5px; border: 1px solid ${safeRowBorderColor};">10-Apr-2026</td>` : ''}
+                  ${cols.v_type ? `<td style="padding: 5px; border: 1px solid ${safeRowBorderColor};">${escapeHtml(t('reportBuilder.sampleSalesType'))}</td>` : ''}
+                  ${cols.v_no ? `<td style="padding: 5px; border: 1px solid ${safeRowBorderColor};">SAL-1024</td>` : ''}
+                  ${cols.particulars ? `<td style="padding: 5px; border: 1px solid ${safeRowBorderColor};">${escapeHtml(t('reportBuilder.sampleSalesParticular'))}<br/><small style="color:#64748b;">${escapeHtml(t('reportBuilder.sampleSalesSubtext'))}</small></td>` : ''}
+                  ${cols.debit ? `<td style="padding: 5px; text-align: right; border: 1px solid ${safeRowBorderColor};">15,400.00</td>` : ''}
+                  ${cols.credit ? `<td style="padding: 5px; text-align: right; border: 1px solid ${safeRowBorderColor};">-</td>` : ''}
+                  ${cols.balance ? `<td style="padding: 5px; text-align: right; font-weight: bold; border: 1px solid ${safeRowBorderColor};">9,600.00 Cr</td>` : ''}
                 </tr>
                 <tr style="background-color: #ffffff;">
-                  ${cols.date ? `<td style="padding: 5px; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">15-Apr-2026</td>` : ''}
-                  ${cols.v_type ? `<td style="padding: 5px; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">${t('reportBuilder.sampleReceiptType')}</td>` : ''}
-                  ${cols.v_no ? `<td style="padding: 5px; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">RCT-0588</td>` : ''}
-                  ${cols.particulars ? `<td style="padding: 5px; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">${t('reportBuilder.sampleReceiptParticular')}</td>` : ''}
-                  ${cols.debit ? `<td style="padding: 5px; text-align: right; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">-</td>` : ''}
-                  ${cols.credit ? `<td style="padding: 5px; text-align: right; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">40,400.00</td>` : ''}
-                  ${cols.balance ? `<td style="padding: 5px; text-align: right; font-weight: bold; border: 1px solid ${sec.tableBorderColor || '#e2e8f0'};">50,000.00 Cr</td>` : ''}
+                  ${cols.date ? `<td style="padding: 5px; border: 1px solid ${safeRowBorderColor};">15-Apr-2026</td>` : ''}
+                  ${cols.v_type ? `<td style="padding: 5px; border: 1px solid ${safeRowBorderColor};">${escapeHtml(t('reportBuilder.sampleReceiptType'))}</td>` : ''}
+                  ${cols.v_no ? `<td style="padding: 5px; border: 1px solid ${safeRowBorderColor};">RCT-0588</td>` : ''}
+                  ${cols.particulars ? `<td style="padding: 5px; border: 1px solid ${safeRowBorderColor};">${escapeHtml(t('reportBuilder.sampleReceiptParticular'))}</td>` : ''}
+                  ${cols.debit ? `<td style="padding: 5px; text-align: right; border: 1px solid ${safeRowBorderColor};">-</td>` : ''}
+                  ${cols.credit ? `<td style="padding: 5px; text-align: right; border: 1px solid ${safeRowBorderColor};">40,400.00</td>` : ''}
+                  ${cols.balance ? `<td style="padding: 5px; text-align: right; font-weight: bold; border: 1px solid ${safeRowBorderColor};">50,000.00 Cr</td>` : ''}
                 </tr>
               </tbody>
               <tfoot>
                 <tr style="background-color: #f1f5f9; font-weight: bold; border-top: 2px solid #000; border-bottom: 2px solid #000;">
-                  <td colspan="${(cols.date?1:0)+(cols.v_type?1:0)+(cols.v_no?1:0)+(cols.particulars?1:0)}" style="padding: 6px; text-align: right;">${t('reportBuilder.sampleTotalTransactions')}</td>
+                  <td colspan="${(cols.date?1:0)+(cols.v_type?1:0)+(cols.v_no?1:0)+(cols.particulars?1:0)}" style="padding: 6px; text-align: right;">${escapeHtml(t('reportBuilder.sampleTotalTransactions'))}</td>
                   ${cols.debit ? `<td style="padding: 6px; text-align: right;">৳ 15,400.00</td>` : ''}
                   ${cols.credit ? `<td style="padding: 6px; text-align: right;">৳ 40,400.00</td>` : ''}
                   ${cols.balance ? `<td style="padding: 6px; text-align: right;">৳ 50,000.00 Cr</td>` : ''}
@@ -392,21 +451,21 @@ export function ReportBuilderModal({ isOpen, onClose, onSave, sampleData }: Repo
       } else if (sec.type === 'custom_text') {
         htmlSections += `
           <div style="${styleString} font-size: 11px; padding: 6px 0; border-top: 1px dashed #cbd5e1; margin-top: 10px;">
-            ${sec.customHtml || ''}
+            ${sanitizeReportCustomHtml(sec.customHtml || '')}
           </div>
         `;
       } else if (sec.type === 'signatures') {
         htmlSections += `
           <div style="${styleString} margin-top: 35px; display: flex; justify-content: space-between; font-size: 11px;">
-            <div style="text-align: center; width: 180px; border-top: 1px solid #000; padding-top: 4px;">${t('reportBuilder.sigPreparedBy')}</div>
-            <div style="text-align: center; width: 180px; border-top: 1px solid #000; padding-top: 4px;">${t('reportBuilder.sigVerifiedAccountant')}</div>
-            <div style="text-align: center; width: 180px; border-top: 1px solid #000; padding-top: 4px;">${t('reportBuilder.sigAuthorizedSeal')}</div>
+            <div style="text-align: center; width: 180px; border-top: 1px solid #000; padding-top: 4px;">${escapeHtml(t('reportBuilder.sigPreparedBy'))}</div>
+            <div style="text-align: center; width: 180px; border-top: 1px solid #000; padding-top: 4px;">${escapeHtml(t('reportBuilder.sigVerifiedAccountant'))}</div>
+            <div style="text-align: center; width: 180px; border-top: 1px solid #000; padding-top: 4px;">${escapeHtml(t('reportBuilder.sigAuthorizedSeal'))}</div>
           </div>
         `;
       } else if (sec.type === 'footer') {
         htmlSections += `
           <div style="${styleString} margin-top: 20px; text-align: center; font-size: 10px; color: #64748b; border-top: 1px solid #e2e8f0; padding-top: 6px;">
-            ${t('reportBuilder.sampleFooterText')}
+            ${escapeHtml(t('reportBuilder.sampleFooterText'))}
           </div>
         `;
       } else if (sec.type === 'divider') {
@@ -421,7 +480,7 @@ export function ReportBuilderModal({ isOpen, onClose, onSave, sampleData }: Repo
       <html>
       <head>
         <meta charset="utf-8">
-        <title>${t('reportBuilder.samplePreviewTitle')}</title>
+        <title>${escapeHtml(t('reportBuilder.samplePreviewTitle'))}</title>
         <style>
           @page { size: A4 portrait; margin: 10mm; }
           body { font-family: ${template.fontFamily === 'Courier' ? 'monospace' : template.fontFamily === 'Times-Roman' ? 'serif' : 'sans-serif'}; background: #ffffff; color: #000000; padding: 15px; margin: 0; }

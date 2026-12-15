@@ -3,6 +3,19 @@ class SoundService {
   private volume: number = 0.5;
   private scheme: 'system' | 'custom' | 'off' = 'system';
   private customSounds: Record<string, string> = {};
+  private audioCtx: AudioContext | null = null;
+
+  private getAudioContext(): AudioContext | null {
+    const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
+    if (!AudioContextClass) return null;
+    if (!this.audioCtx || this.audioCtx.state === 'closed') {
+      this.audioCtx = new AudioContextClass();
+    }
+    if (this.audioCtx.state === 'suspended') {
+      this.audioCtx.resume().catch(() => {});
+    }
+    return this.audioCtx;
+  }
 
   setSettings(
     soundEnabled: boolean,
@@ -48,9 +61,8 @@ class SoundService {
 
   private playSynthesizedSound(event: string) {
     try {
-      const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
-      if (!AudioContextClass) return;
-      const ctx = new AudioContextClass();
+      const ctx = this.getAudioContext();
+      if (!ctx) return;
       
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();

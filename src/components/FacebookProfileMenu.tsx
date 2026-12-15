@@ -26,7 +26,7 @@ import { AppNotification } from '../types';
 import { doc, updateDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 import { format } from 'date-fns';
-import { cn } from '../lib/utils';
+import { cn, ensureDate } from '../lib/utils';
 import { ResilientImage } from './ImageNotFoundFrame';
 import { EnterpriseModal } from './ui/EnterpriseModal';
 
@@ -138,27 +138,39 @@ export default function FacebookProfileMenu({
     reader.onload = (event) => {
       const img = new Image();
       img.onload = async () => {
-        const canvas = document.createElement('canvas');
-        const max_size = 180;
-        let width = img.width;
-        let height = img.height;
-        if (width > height) {
-          if (width > max_size) {
-            height *= max_size / width;
-            width = max_size;
-          }
-        } else {
-          if (height > max_size) {
+        const maxBytes = 100 * 1024;
+        let max_size = 180;
+        let quality = 0.85;
+        let compressedBase64 = '';
+
+        for (let attempt = 0; attempt < 6; attempt++) {
+          const canvas = document.createElement('canvas');
+          let width = img.width;
+          let height = img.height;
+          if (width > height) {
+            if (width > max_size) {
+              height *= max_size / width;
+              width = max_size;
+            }
+          } else if (height > max_size) {
             width *= max_size / height;
             height = max_size;
           }
-        }
-        canvas.width = width;
-        canvas.height = height;
+          canvas.width = Math.max(1, Math.round(width));
+          canvas.height = Math.max(1, Math.round(height));
 
-        const ctx = canvas.getContext('2d');
-        ctx?.drawImage(img, 0, 0, width, height);
-        const compressedBase64 = canvas.toDataURL('image/jpeg', 0.85);
+          const ctx = canvas.getContext('2d');
+          ctx?.drawImage(img, 0, 0, canvas.width, canvas.height);
+          compressedBase64 = canvas.toDataURL('image/jpeg', quality);
+          if (compressedBase64.length < maxBytes) break;
+          quality = Math.max(0.3, quality - 0.15);
+          max_size = Math.max(96, Math.round(max_size * 0.8));
+        }
+
+        if (compressedBase64.length >= maxBytes) {
+          showNotification(t('profileMenu.avatarUploadFailed'), 'error');
+          return;
+        }
 
         try {
           setIsUploading(true);
@@ -734,7 +746,16 @@ export default function FacebookProfileMenu({
                             <p className="text-[10px] font-mono text-muted-foreground flex items-center gap-1 pt-1 tabular-nums">
                               <Clock className="w-3 h-3" />
                               <span>
-                                {n.sentAt ? format(n.sentAt, 'dd MMM, HH:mm') : format(n.createdAt, 'dd MMM, HH:mm')}
+                                {(() => {
+                                  const raw = n.sentAt || n.createdAt;
+                                  if (!raw) return '—';
+                                  try {
+                                    const d = ensureDate(raw);
+                                    return isNaN(d.getTime()) ? '—' : format(d, 'dd MMM, HH:mm');
+                                  } catch {
+                                    return '—';
+                                  }
+                                })()}
                               </span>
                             </p>
                           </div>

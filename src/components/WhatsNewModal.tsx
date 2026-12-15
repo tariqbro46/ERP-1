@@ -25,6 +25,8 @@ interface WhatsNewModalProps {
   defaultTab?: 'whats-new' | 'changelog';
 }
 
+const stripLeadingV = (ver: string) => String(ver || '').replace(/^v+/i, '');
+
 const getReleaseChanges = (rel: (typeof RELEASE_NOTES)[number]) => [
   ...(rel.newFeatures || []).map((item) => ({ ...item, type: 'feature' as const })),
   ...(rel.improvements || []).map((item) => ({ ...item, type: 'ui' as const })),
@@ -117,13 +119,13 @@ export const WhatsNewModal: React.FC<WhatsNewModalProps> = ({
       size="2xl"
       className="max-w-3xl"
       title={t('whatsNew.title')}
-      subtitle={t('whatsNew.subtitle', { version: LATEST_VERSION })}
+      subtitle={t('whatsNew.subtitle', { version: stripLeadingV(LATEST_VERSION) })}
       icon={<Sparkles className="w-4 h-4 text-primary" />}
       bodyClassName="p-0 flex flex-col min-h-0 overflow-hidden"
       headerExtra={
         <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 bg-primary/10 text-primary border border-primary/20 rounded-lg text-[10px] font-mono font-bold uppercase tracking-wider">
           <GitBranch className="w-3 h-3" />
-          <span>{t('whatsNew.releaseTag', { version: LATEST_VERSION })}</span>
+          <span>{t('whatsNew.releaseTag', { version: stripLeadingV(LATEST_VERSION) })}</span>
         </div>
       }
       footer={
@@ -207,7 +209,7 @@ export const WhatsNewModal: React.FC<WhatsNewModalProps> = ({
                     : 'bg-card text-muted-foreground border-border hover:bg-muted'
                 )}
               >
-                <span>v{rel.version}</span>
+                <span>v{stripLeadingV(rel.version)}</span>
                 {rel.version === LATEST_VERSION && (
                   <span
                     className={cn(
@@ -234,7 +236,7 @@ export const WhatsNewModal: React.FC<WhatsNewModalProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                 <div className="flex items-center gap-2">
                   <span className="px-2 py-0.5 bg-primary/10 text-primary border border-primary/20 rounded text-[11px] font-mono font-bold">
-                    v{activeRelease.version}
+                    v{stripLeadingV(activeRelease.version)}
                   </span>
                   <span className="text-[11px] text-muted-foreground flex items-center gap-1 font-mono">
                     <Calendar className="w-3 h-3" />
@@ -317,7 +319,7 @@ export const WhatsNewModal: React.FC<WhatsNewModalProps> = ({
 
                 <div className="flex items-center justify-between flex-wrap gap-2 mb-1.5">
                   <div className="flex items-center gap-2">
-                    <span className="text-xs font-mono font-bold text-foreground">v{rel.version}</span>
+                    <span className="text-xs font-mono font-bold text-foreground">v{stripLeadingV(rel.version)}</span>
                     <span className="text-[11px] font-mono text-muted-foreground">
                       {language === 'bn' && rel.bnReleaseDate ? rel.bnReleaseDate : rel.releaseDate}
                     </span>

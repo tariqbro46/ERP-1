@@ -12,6 +12,11 @@ import {
   CheckCircle2,
   CloudLightning,
   Globe,
+  Building2,
+  Calendar,
+  Clock,
+  ShieldCheck,
+  AlertCircle,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useSettings } from '../contexts/SettingsContext';
@@ -19,14 +24,14 @@ import { useLanguage } from '../contexts/LanguageContext';
 import { erpService } from '../services/erpService';
 import { doc, updateDoc, getDoc } from 'firebase/firestore';
 import { db } from '../firebase';
-import { cn } from '../lib/utils';
+import { cn, formatOptionalDate } from '../lib/utils';
 import { ResilientImage } from './ImageNotFoundFrame';
 import { UserProfileWorkbench } from './profile/UserProfileWorkbench';
 
 const PROFILE_EXT_TTL = 1800000; // 30 minutes
 
 export default function UserProfile() {
-  const { user, company } = useAuth();
+  const { user, company, firebaseUser } = useAuth();
   const settings = useSettings();
   const { t } = useLanguage();
   const isWorkbenchMode = settings.userProfilePageUiStyle !== 'classic';
@@ -52,10 +57,14 @@ export default function UserProfile() {
   const [successMsg, setSuccessMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [dragActive, setDragActive] = useState(false);
+  const [profileRawData, setProfileRawData] = useState<Record<string, any> | null>(null);
+  const [associatedCompanies, setAssociatedCompanies] = useState<any[]>([]);
+  const [companiesLoading, setCompaniesLoading] = useState(false);
 
   const applyProfileFields = useCallback(
     (data: Record<string, any> | null | undefined) => {
       const merged = { ...(user || {}), ...(data || {}) } as Record<string, any>;
+      setProfileRawData(merged);
       setDisplayName(merged.displayName || '');
       setPhone(merged.phone || '');
       setSecondaryPhone(merged.secondaryPhone || '');
@@ -103,6 +112,27 @@ export default function UserProfile() {
     []
   );
 
+  const loadAssociatedCompanies = useCallback(
+    async (forceRefresh = false) => {
+      if (!user?.uid) return;
+      setCompaniesLoading(true);
+      try {
+        const list = await erpService.getUserCompanies(user.uid, false, forceRefresh);
+        const items = Array.isArray(list) ? [...list] : [];
+        if (company?.id && !items.some((c: any) => c?.id === company.id)) {
+          items.unshift(company);
+        }
+        setAssociatedCompanies(items);
+      } catch (err) {
+        console.warn('Failed loading associated companies:', err);
+        setAssociatedCompanies(company?.id ? [company] : []);
+      } finally {
+        setCompaniesLoading(false);
+      }
+    },
+    [user?.uid, company]
+  );
+
   const loadProfileData = useCallback(
     async (forceRefresh = false) => {
       if (!user) return;
@@ -111,6 +141,8 @@ export default function UserProfile() {
       } else {
         setLoading(true);
       }
+
+      loadAssociatedCompanies(forceRefresh);
 
       try {
         if (!forceRefresh) {
@@ -165,7 +197,7 @@ export default function UserProfile() {
         setRefreshing(false);
       }
     },
-    [user, applyProfileFields, persistExtendedProfileCache]
+    [user, applyProfileFields, persistExtendedProfileCache, loadAssociatedCompanies]
   );
 
   useEffect(() => {
@@ -180,27 +212,39 @@ export default function UserProfile() {
     reader.onload = (event) => {
       const img = new Image();
       img.onload = async () => {
-        const canvas = document.createElement('canvas');
-        const max_size = 180;
-        let width = img.width;
-        let height = img.height;
-        if (width > height) {
-          if (width > max_size) {
-            height *= max_size / width;
-            width = max_size;
-          }
-        } else {
-          if (height > max_size) {
+        const maxBytes = 100 * 1024;
+        let max_size = 180;
+        let quality = 0.85;
+        let compressedBase64 = '';
+
+        for (let attempt = 0; attempt < 6; attempt++) {
+          const canvas = document.createElement('canvas');
+          let width = img.width;
+          let height = img.height;
+          if (width > height) {
+            if (width > max_size) {
+              height *= max_size / width;
+              width = max_size;
+            }
+          } else if (height > max_size) {
             width *= max_size / height;
             height = max_size;
           }
-        }
-        canvas.width = width;
-        canvas.height = height;
+          canvas.width = Math.max(1, Math.round(width));
+          canvas.height = Math.max(1, Math.round(height));
 
-        const ctx = canvas.getContext('2d');
-        ctx?.drawImage(img, 0, 0, width, height);
-        const compressedBase64 = canvas.toDataURL('image/jpeg', 0.85);
+          const ctx = canvas.getContext('2d');
+          ctx?.drawImage(img, 0, 0, canvas.width, canvas.height);
+          compressedBase64 = canvas.toDataURL('image/jpeg', quality);
+          if (compressedBase64.length < maxBytes) break;
+          quality = Math.max(0.3, quality - 0.15);
+          max_size = Math.max(96, Math.round(max_size * 0.8));
+        }
+
+        if (compressedBase64.length >= maxBytes) {
+          setSuccessMsg('Image is too large even after compression (must be under 100KB).');
+          return;
+        }
 
         try {
           setIsUploading(true);
@@ -313,12 +357,26 @@ export default function UserProfile() {
     );
   }
 
+  const accountMeta = erpService.resolveUserAccountDates(profileRawData || user, firebaseUser);
+  const accountCreatedText = formatOptionalDate(accountMeta.accountCreatedAt);
+  const lastLoginText = formatOptionalDate(accountMeta.lastLoginAt, 'dd MMM yyyy, hh:mm a');
+  const emailVerified = accountMeta.emailVerified;
+  const accountStatus = accountMeta.status || 'active';
+
   if (isWorkbenchMode) {
     return (
       <UserProfileWorkbench
+        userUid={user?.uid || ''}
         userEmail={user?.email || ''}
         userRole={user?.role || 'Staff'}
         companyName={company?.name}
+        activeCompanyId={company?.id}
+        accountCreatedText={accountCreatedText}
+        lastLoginText={lastLoginText}
+        emailVerified={emailVerified}
+        accountStatus={accountStatus}
+        associatedCompanies={associatedCompanies}
+        companiesLoading={companiesLoading}
         displayName={displayName}
         onDisplayNameChange={setDisplayName}
         phone={phone}
@@ -644,6 +702,121 @@ export default function UserProfile() {
                   className="w-full bg-background border border-border rounded-lg p-3 text-xs font-bold text-foreground focus:outline-hidden focus:border-primary transition-colors"
                   placeholder={t('profileWb.bioPlaceholder')}
                 />
+              </div>
+            </div>
+
+            {/* Account Metadata & Associated Companies */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+              <div className="bg-card border border-border rounded-xl p-4 md:p-5 space-y-3.5 shadow-sm">
+                <div className="flex items-center gap-2 border-b border-border pb-2.5">
+                  <ShieldCheck className="w-4 h-4 text-primary" />
+                  <h4 className="text-xs font-black uppercase tracking-wider text-foreground">
+                    {t('profileWb.accountMetaSection')}
+                  </h4>
+                </div>
+                <div className="grid grid-cols-2 gap-3 text-xs">
+                  <div className="p-3 rounded-lg bg-muted/40 border border-border/60 space-y-1">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1">
+                      <Calendar className="w-3 h-3 text-primary" />
+                      {t('profileWb.accountCreated')}
+                    </span>
+                    <p className="font-bold text-foreground tabular-nums">{accountCreatedText}</p>
+                  </div>
+                  <div className="p-3 rounded-lg bg-muted/40 border border-border/60 space-y-1">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1">
+                      <Clock className="w-3 h-3 text-primary" />
+                      {t('profileWb.lastLogin')}
+                    </span>
+                    <p className="font-bold text-foreground tabular-nums">{lastLoginText}</p>
+                  </div>
+                  <div className="p-3 rounded-lg bg-muted/40 border border-border/60 space-y-1">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block">
+                      {t('profileWb.emailStatus')}
+                    </span>
+                    {emailVerified === undefined ? (
+                      <p className="font-bold text-muted-foreground">—</p>
+                    ) : emailVerified ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[10px] font-bold uppercase">
+                        <CheckCircle2 className="w-3 h-3" />
+                        {t('profileWb.verifiedBadge')}
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 text-[10px] font-bold uppercase">
+                        <AlertCircle className="w-3 h-3" />
+                        {t('profileWb.unverifiedBadge')}
+                      </span>
+                    )}
+                  </div>
+                  <div className="p-3 rounded-lg bg-muted/40 border border-border/60 space-y-1">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block">
+                      {t('profileWb.accountStatus')}
+                    </span>
+                    <span className={cn(
+                      'inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase',
+                      accountStatus === 'disabled'
+                        ? 'bg-rose-500/10 text-rose-500'
+                        : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                    )}>
+                      {accountStatus === 'disabled' ? t('profileWb.statusDisabled') : t('profileWb.statusActive')}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-card border border-border rounded-xl p-4 md:p-5 space-y-3.5 shadow-sm">
+                <div className="flex items-center justify-between gap-2 border-b border-border pb-2.5">
+                  <div className="flex items-center gap-2">
+                    <Building2 className="w-4 h-4 text-primary" />
+                    <h4 className="text-xs font-black uppercase tracking-wider text-foreground">
+                      {t('profileWb.associatedCompanies')}
+                    </h4>
+                  </div>
+                  <span className="text-[10px] font-mono font-bold text-muted-foreground">
+                    {associatedCompanies.length}
+                  </span>
+                </div>
+                {companiesLoading ? (
+                  <div className="flex items-center gap-2 text-xs text-muted-foreground py-4">
+                    <Loader2 className="w-4 h-4 animate-spin text-primary" />
+                    <span>{t('profileWb.loading')}</span>
+                  </div>
+                ) : associatedCompanies.length === 0 ? (
+                  <p className="text-xs text-muted-foreground italic py-3">{t('profileWb.noCompanies')}</p>
+                ) : (
+                  <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                    {associatedCompanies.map((comp) => {
+                      const isCurrent = comp?.id === company?.id;
+                      const isOwner = Boolean(user?.uid && (comp?.ownerId === user.uid || comp?.createdBy === user.uid));
+                      const compCreated = formatOptionalDate(comp?.companyCreatedAt || comp?.createdAt || comp?.created_at);
+                      return (
+                        <div
+                          key={comp.id}
+                          className={cn(
+                            'p-2.5 rounded-lg border flex items-center justify-between gap-3 text-xs',
+                            isCurrent ? 'bg-primary/5 border-primary/30' : 'bg-muted/30 border-border/60'
+                          )}
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-bold text-foreground truncate">{comp.name || comp.id}</span>
+                              {isCurrent && (
+                                <span className="px-1.5 py-0.5 rounded bg-primary/15 text-primary text-[9px] font-bold uppercase">
+                                  {t('profileWb.currentCompanyTag')}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[10px] text-muted-foreground mt-0.5">
+                              {t('profileWb.createdLabel')}: {compCreated}
+                            </p>
+                          </div>
+                          <span className="px-2 py-0.5 rounded bg-background border border-border text-[9px] font-bold uppercase text-muted-foreground shrink-0">
+                            {isOwner ? t('profileWb.ownerTag') : (user?.role || t('profileWb.memberTag'))}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
 

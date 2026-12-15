@@ -504,7 +504,7 @@ export function TrialBalance() {
 
   // Profit & Loss calculation for Trial Balance
   const profitAndLossRow = useMemo(() => {
-    // 1. Look for explicit Profit & Loss ledger
+    // 1. Look for explicit Profit & Loss ledger (already excluded from trialBalanceTree)
     const explicitPnl = computedLedgers.find(l => {
       const n = l.name.toLowerCase();
       return n.includes('profit & loss') || n.includes('profit and loss');
@@ -514,11 +514,12 @@ export function TrialBalance() {
       return {
         name: explicitPnl.name,
         debit: explicitPnl.debit,
-        credit: explicitPnl.credit
+        credit: explicitPnl.credit,
+        isExplicitLedger: true
       };
     }
 
-    // 2. Calculate net profit from revenues vs expenses in Trial Balance
+    // 2. Derived net profit/loss from nominal groups (informational memo only — already counted in Income/Expense groups)
     let totalIncome = 0;
     let totalExpense = 0;
 
@@ -535,14 +536,15 @@ export function TrialBalance() {
       return {
         name: t('tbWb.plAccount'),
         debit: netProfit < 0 ? Math.abs(netProfit) : 0,
-        credit: netProfit > 0 ? netProfit : 0
+        credit: netProfit > 0 ? netProfit : 0,
+        isExplicitLedger: false
       };
     }
 
     return null;
   }, [computedLedgers, trialBalanceTree, t]);
 
-  // Difference in opening balances calculation to ensure 100% Grand Total balancing
+  // Difference in opening balances calculation without double-counting derived P&L
   const totalsAndDiff = useMemo(() => {
     let sumDebit = 0;
     let sumCredit = 0;
@@ -552,7 +554,7 @@ export function TrialBalance() {
       sumCredit += g.credit;
     });
 
-    if (profitAndLossRow) {
+    if (profitAndLossRow?.isExplicitLedger) {
       sumDebit += profitAndLossRow.debit;
       sumCredit += profitAndLossRow.credit;
     }
@@ -672,7 +674,7 @@ export function TrialBalance() {
       }
     });
 
-    if (profitAndLossRow) {
+    if (profitAndLossRow?.isExplicitLedger) {
       rows.push({
         level: 'P&L',
         particulars: profitAndLossRow.name,
@@ -756,7 +758,7 @@ export function TrialBalance() {
       {
         viewFormat,
         groups: trialBalanceTree,
-        profitAndLoss: profitAndLossRow,
+        profitAndLoss: profitAndLossRow?.isExplicitLedger ? profitAndLossRow : null,
         diff: totalsAndDiff,
         grandTotalDebit: totalsAndDiff.grandTotalDebit,
         grandTotalCredit: totalsAndDiff.grandTotalCredit,
@@ -1275,8 +1277,8 @@ export function TrialBalance() {
                 })
               )}
 
-              {/* 3. Profit & Loss A/c Row */}
-              {profitAndLossRow && (
+              {/* 3. Profit & Loss A/c Row (only explicit carried-forward ledger in totals; derived net profit shown as memo) */}
+              {profitAndLossRow && profitAndLossRow.isExplicitLedger && (
                 <tr className="border-t border-border font-normal italic text-foreground hover:bg-muted/20">
                   <td className="px-4 py-2.5 border-r border-border align-middle">
                     <div className="flex items-center gap-2">
@@ -1289,6 +1291,20 @@ export function TrialBalance() {
                   </td>
                   <td className="px-4 py-2.5 text-right font-semibold text-foreground tabular-nums align-middle">
                     {profitAndLossRow.credit > 0 ? formatNumber(profitAndLossRow.credit) : ''}
+                  </td>
+                </tr>
+              )}
+              {profitAndLossRow && !profitAndLossRow.isExplicitLedger && (
+                <tr className="border-t border-border bg-muted/15 text-muted-foreground italic">
+                  <td colSpan={3} className="px-4 py-2 text-[11px] align-middle">
+                    <div className="flex items-center justify-between gap-2">
+                      <span>{profitAndLossRow.name}</span>
+                      <span className="font-semibold tabular-nums text-foreground">
+                        {profitAndLossRow.credit > 0
+                          ? `Net Profit: ৳ ${formatNumber(profitAndLossRow.credit)}`
+                          : `Net Loss: ৳ ${formatNumber(profitAndLossRow.debit)}`}
+                      </span>
+                    </div>
                   </td>
                 </tr>
               )}

@@ -105,11 +105,12 @@ export function ProfitAndLoss() {
     }
 
       try {
-        const [ledgers, allItems, invEntries, vEntries] = await Promise.all([
+        const [ledgers, allItems, invEntries, vEntries, groupsData] = await Promise.all([
           erpService.getLedgers(user.companyId),
           erpService.getItems(user.companyId),
           erpService.getInventoryEntriesByDate(user.companyId, '1900-01-01', endDate),
           erpService.getVouchersByDateRange(user.companyId, startDate, endDate),
+          erpService.getLedgerGroups(user.companyId),
         ]);
 
         const cachedVouchers = erpService.getCachedCollectionSnapshot('vouchers', user.companyId) || [];
@@ -216,7 +217,10 @@ export function ProfitAndLoss() {
           }, 0);
         };
 
-        const openingStockValue = calculateStockValue(new Date(new Date(startDate).getTime() - 86400000).toISOString().split('T')[0]);
+        const [sy, sm, sd] = startDate.split('-').map(Number);
+        const prevDay = new Date(sy, (sm || 1) - 1, (sd || 1) - 1);
+        const openingStockDate = `${prevDay.getFullYear()}-${String(prevDay.getMonth() + 1).padStart(2, '0')}-${String(prevDay.getDate()).padStart(2, '0')}`;
+        const openingStockValue = calculateStockValue(openingStockDate);
         const closingStockValue = calculateStockValue(endDate);
 
         // 2. Extract Period Voucher Entries directly from getVouchersByDateRange (with cached fallback if legacy entry lacks embedded array)
@@ -232,13 +236,72 @@ export function ProfitAndLoss() {
                 return cachedEntries.filter((e: any) => voucherIdSet.has(e.voucher_id));
               })();
 
+        const groupById: Record<string, any> = {};
+        const groupByName: Record<string, any> = {};
+        (groupsData || []).forEach((g: any) => {
+          if (g?.id) groupById[g.id] = g;
+          if (g?.name) groupByName[g.name.toLowerCase().trim()] = g;
+        });
+
+        const resolvePlClassification = (l: any): { nature: string; bucket: string } => {
+          const chain: string[] = [];
+          const visited = new Set<string>();
+          let cur: any =
+            (l.group_id && groupById[l.group_id]) ||
+            groupByName[String(l.group_name || '').toLowerCase().trim()];
+          let explicitNature = '';
+
+          while (cur && !visited.has(cur.id)) {
+            visited.add(cur.id);
+            if (cur.name) chain.push(String(cur.name));
+            if (!explicitNature && cur.nature) explicitNature = String(cur.nature);
+            cur = cur.parent_id ? groupById[cur.parent_id] : null;
+          }
+
+          if (l.group_name && !chain.some(n => n.toLowerCase().trim() === String(l.group_name).toLowerCase().trim())) {
+            chain.unshift(String(l.group_name));
+          }
+
+          const lowerChain = chain.map(n => n.toLowerCase());
+          let nature = explicitNature || String(l.nature || '');
+          if (!nature) {
+            if (lowerChain.some(n => n.includes('sales') || n.includes('income'))) nature = 'Income';
+            else if (lowerChain.some(n => n.includes('purchase') || n.includes('expense'))) nature = 'Expense';
+            else if (lowerChain.some(n => n.includes('capital') || n.includes('loan') || n.includes('creditor') || n.includes('liabilit') || n.includes('duties'))) nature = 'Liability';
+            else nature = 'Asset';
+          }
+
+          if (nature === 'Asset' || nature === 'Liability') {
+            return { nature, bucket: 'non_pl' };
+          }
+
+          for (const raw of lowerChain) {
+            if (raw.includes('purchase')) return { nature: 'Expense', bucket: 'purchase' };
+            if (raw.includes('sales')) return { nature: 'Income', bucket: 'sales' };
+            if (raw.includes('direct expense') || raw === 'direct expenses') return { nature: 'Expense', bucket: 'direct_expense' };
+            if (raw.includes('direct income') || raw === 'direct incomes') return { nature: 'Income', bucket: 'direct_income' };
+            if (raw.includes('indirect expense') || raw === 'indirect expenses') return { nature: 'Expense', bucket: 'indirect_expense' };
+            if (raw.includes('indirect income') || raw === 'indirect incomes') return { nature: 'Income', bucket: 'indirect_income' };
+          }
+
+          if (nature === 'Income') return { nature, bucket: 'indirect_income' };
+          return { nature: 'Expense', bucket: 'indirect_expense' };
+        };
+
         const groups: Record<string, any> = {};
+        const ledgerClassMap = new Map<string, { nature: string; bucket: string }>();
         ledgers.forEach(l => {
+          const cls = resolvePlClassification(l);
+          ledgerClassMap.set(l.id, cls);
+          if (cls.bucket === 'non_pl') return;
+
           const groupName = l.group_name || 'Uncategorized';
-          if (!groups[groupName]) {
-            groups[groupName] = {
+          const groupKey = `${groupName}__${cls.bucket}`;
+          if (!groups[groupKey]) {
+            groups[groupKey] = {
               name: groupName,
-              nature: l.nature,
+              nature: cls.nature,
+              bucket: cls.bucket,
               balance: 0,
               groupId: l.group_id,
               ledgers: new Map()
@@ -249,15 +312,18 @@ export function ProfitAndLoss() {
         filteredVEntries.forEach((e: any) => {
           const ledger = ledgers.find(l => l.id === e.ledger_id);
           if (ledger) {
+            const cls = ledgerClassMap.get(ledger.id) || resolvePlClassification(ledger);
+            if (cls.bucket === 'non_pl') return;
             const groupName = ledger.group_name || 'Uncategorized';
+            const groupKey = `${groupName}__${cls.bucket}`;
             const change = (Number(e.debit) || 0) - (Number(e.credit) || 0);
             
-            if (groups[groupName]) {
-              groups[groupName].balance += change;
-              if (!groups[groupName].ledgers.has(ledger.id)) {
-                groups[groupName].ledgers.set(ledger.id, { ...ledger, balance: 0 });
+            if (groups[groupKey]) {
+              groups[groupKey].balance += change;
+              if (!groups[groupKey].ledgers.has(ledger.id)) {
+                groups[groupKey].ledgers.set(ledger.id, { ...ledger, balance: 0 });
               }
-              const lData = groups[groupName].ledgers.get(ledger.id);
+              const lData = groups[groupKey].ledgers.get(ledger.id);
               lData.balance += change;
             }
           }
@@ -268,14 +334,12 @@ export function ProfitAndLoss() {
           ledgers: Array.from(g.ledgers.values())
         }));
 
-        const purchaseG = gList.filter(g => g.name.toLowerCase().includes('purchase')).sort((a,b) => a.name.localeCompare(b.name));
-        const salesG = gList.filter(g => g.name.toLowerCase().includes('sales')).sort((a,b) => a.name.localeCompare(b.name));
-        const directExpG = gList.filter(g => g.name.toLowerCase().includes('direct expense')).sort((a,b) => a.name.localeCompare(b.name));
-        const directIncG = gList
-          .filter(g => g.name.toLowerCase().includes('direct income') || (g.nature === 'Income' && g.name.toLowerCase().includes('direct')))
-          .sort((a,b) => a.name.localeCompare(b.name));
-        const indirectExpG = gList.filter(g => g.nature === 'Expense' && !g.name.toLowerCase().includes('direct') && !g.name.toLowerCase().includes('purchase')).sort((a,b) => a.name.localeCompare(b.name));
-        const indirectIncG = gList.filter(g => g.nature === 'Income' && !g.name.toLowerCase().includes('direct') && !g.name.toLowerCase().includes('sales')).sort((a,b) => a.name.localeCompare(b.name));
+        const purchaseG = gList.filter(g => g.bucket === 'purchase').sort((a,b) => a.name.localeCompare(b.name));
+        const salesG = gList.filter(g => g.bucket === 'sales').sort((a,b) => a.name.localeCompare(b.name));
+        const directExpG = gList.filter(g => g.bucket === 'direct_expense').sort((a,b) => a.name.localeCompare(b.name));
+        const directIncG = gList.filter(g => g.bucket === 'direct_income').sort((a,b) => a.name.localeCompare(b.name));
+        const indirectExpG = gList.filter(g => g.bucket === 'indirect_expense').sort((a,b) => a.name.localeCompare(b.name));
+        const indirectIncG = gList.filter(g => g.bucket === 'indirect_income').sort((a,b) => a.name.localeCompare(b.name));
 
         const tradingPayload = {
           openingStock: openingStockValue,

@@ -107,11 +107,6 @@ export function getPdfHeaderHtml(
 
   return `
     <div style="position: relative; border-bottom: 2px solid #111827; padding-bottom: 12px; margin-bottom: 16px;">
-      <!-- Single Page Number strictly at top-right corner as per persistent instructions -->
-      <div style="position: absolute; top: 0; right: 0; font-size: 10px; font-weight: 700; color: #4b5563; font-family: monospace;">
-        Page 1
-      </div>
-
       <div style="display: flex; align-items: center; justify-content: center;">
         ${logoHtml}
         <div style="flex: 1; text-align: center;">
@@ -360,6 +355,14 @@ export async function printToPDF(options: PrintToPdfOptions): Promise<void> {
       heightLeft -= pageHeight;
     }
 
+    const totalPages = (pdf as any).internal.getNumberOfPages();
+    for (let p = 1; p <= totalPages; p++) {
+      pdf.setPage(p);
+      pdf.setFontSize(8);
+      pdf.setTextColor(75, 85, 99);
+      pdf.text(`Page ${p} of ${totalPages}`, pageWidth - 8, 7, { align: 'right' });
+    }
+
     pdf.save(cleanFileName);
     iframe.remove();
 
@@ -388,6 +391,7 @@ export async function printBalanceSheetToPDF(
   company?: any
 ): Promise<void> {
   const { liabilityGroups, assetGroups, totalLiabilities, totalAssets, openingBalanceDiff = 0, asOnDate } = data;
+  const curr = escapeHtml(settings?.baseCurrencySymbol || '৳');
   const absLiabilities = Math.abs(totalLiabilities) + (openingBalanceDiff < 0 ? Math.abs(openingBalanceDiff) : 0);
   const finalGrandTotal = Math.max(Math.abs(totalAssets), absLiabilities);
 
@@ -396,7 +400,7 @@ export async function printBalanceSheetToPDF(
       <thead>
         <tr>
           <th style="text-align: left; width: 65%; border: 1px solid #111; background-color: #f3f4f6; padding: 6px 8px; vertical-align: middle;">LIABILITIES</th>
-          <th style="text-align: right; width: 35%; border: 1px solid #111; background-color: #f3f4f6; padding: 6px 8px; vertical-align: middle;">AMOUNT (৳)</th>
+          <th style="text-align: right; width: 35%; border: 1px solid #111; background-color: #f3f4f6; padding: 6px 8px; vertical-align: middle;">AMOUNT (${curr})</th>
         </tr>
       </thead>
       <tbody>
@@ -422,7 +426,7 @@ export async function printBalanceSheetToPDF(
       <tfoot>
         <tr style="font-weight: 800; border-top: 2px solid #000; border-bottom: 3px double #000; background-color: #f9fafb;">
           <td style="border: 1px solid #111; padding: 7px 8px; text-transform: uppercase; vertical-align: middle;">TOTAL LIABILITIES</td>
-          <td style="border: 1px solid #111; padding: 7px 8px; text-align: right; vertical-align: middle;">৳ ${formatPrintedAmount(finalGrandTotal)}</td>
+          <td style="border: 1px solid #111; padding: 7px 8px; text-align: right; vertical-align: middle;">${curr} ${formatPrintedAmount(finalGrandTotal)}</td>
         </tr>
       </tfoot>
     </table>
@@ -433,7 +437,7 @@ export async function printBalanceSheetToPDF(
       <thead>
         <tr>
           <th style="text-align: left; width: 65%; border: 1px solid #111; background-color: #f3f4f6; padding: 6px 8px; vertical-align: middle;">ASSETS</th>
-          <th style="text-align: right; width: 35%; border: 1px solid #111; background-color: #f3f4f6; padding: 6px 8px; vertical-align: middle;">AMOUNT (৳)</th>
+          <th style="text-align: right; width: 35%; border: 1px solid #111; background-color: #f3f4f6; padding: 6px 8px; vertical-align: middle;">AMOUNT (${curr})</th>
         </tr>
       </thead>
       <tbody>
@@ -459,7 +463,7 @@ export async function printBalanceSheetToPDF(
       <tfoot>
         <tr style="font-weight: 800; border-top: 2px solid #000; border-bottom: 3px double #000; background-color: #f9fafb;">
           <td style="border: 1px solid #111; padding: 7px 8px; text-transform: uppercase; vertical-align: middle;">TOTAL ASSETS</td>
-          <td style="border: 1px solid #111; padding: 7px 8px; text-align: right; vertical-align: middle;">৳ ${formatPrintedAmount(finalGrandTotal)}</td>
+          <td style="border: 1px solid #111; padding: 7px 8px; text-align: right; vertical-align: middle;">${curr} ${formatPrintedAmount(finalGrandTotal)}</td>
         </tr>
       </tfoot>
     </table>
@@ -513,6 +517,7 @@ export async function printProfitAndLossToPDF(
   settings: any = {}
 ): Promise<void> {
   const { tradingData, plData, startDate, endDate } = data;
+  const curr = escapeHtml(settings?.baseCurrencySymbol || '৳');
 
   const totalPurchases = (tradingData.purchaseGroups || []).reduce((s: number, g: any) => s + g.balance, 0);
   const totalDirectExp = (tradingData.directExpenseGroups || []).reduce((s: number, g: any) => s + g.balance, 0);
@@ -549,7 +554,7 @@ export async function printProfitAndLossToPDF(
               <thead>
                 <tr>
                   <th style="text-align: left; width: 65%;">PARTICULARS (EXPENSES)</th>
-                  <th style="text-align: right; width: 35%;">AMOUNT (৳)</th>
+                  <th style="text-align: right; width: 35%;">AMOUNT (${curr})</th>
                 </tr>
               </thead>
               <tbody>
@@ -585,7 +590,7 @@ export async function printProfitAndLossToPDF(
               <tfoot>
                 <tr style="font-weight: 800; border-top: 2px solid #000; border-bottom: 3px double #000; background-color: #f9fafb;">
                   <td>TOTAL</td>
-                  <td style="text-align: right;">৳ ${formatPrintedAmount(grandTotal)}</td>
+                  <td style="text-align: right;">${curr} ${formatPrintedAmount(grandTotal)}</td>
                 </tr>
               </tfoot>
             </table>
@@ -597,7 +602,7 @@ export async function printProfitAndLossToPDF(
               <thead>
                 <tr>
                   <th style="text-align: left; width: 65%;">PARTICULARS (INCOMES)</th>
-                  <th style="text-align: right; width: 35%;">AMOUNT (৳)</th>
+                  <th style="text-align: right; width: 35%;">AMOUNT (${curr})</th>
                 </tr>
               </thead>
               <tbody>
@@ -627,7 +632,7 @@ export async function printProfitAndLossToPDF(
               <tfoot>
                 <tr style="font-weight: 800; border-top: 2px solid #000; border-bottom: 3px double #000; background-color: #f9fafb;">
                   <td>TOTAL</td>
-                  <td style="text-align: right;">৳ ${formatPrintedAmount(grandTotal)}</td>
+                  <td style="text-align: right;">${curr} ${formatPrintedAmount(grandTotal)}</td>
                 </tr>
               </tfoot>
             </table>
@@ -660,6 +665,7 @@ export async function printDaybookToPDF(
   getLedgerNameFn?: (v: any) => string
 ): Promise<void> {
   const totalDebit = vouchers.reduce((sum, v) => sum + (Number(v.total_amount) || 0), 0);
+  const curr = escapeHtml(settings?.baseCurrencySymbol || '৳');
 
   const contentHtml = `
     <!DOCTYPE html>
@@ -685,7 +691,7 @@ export async function printDaybookToPDF(
               <th style="width: 44%; text-align: left;">PARTICULARS</th>
               <th style="width: 14%; text-align: left;">VCH TYPE</th>
               <th style="width: 12%; text-align: left;">VCH NO</th>
-              <th style="width: 16%; text-align: right;">AMOUNT (৳)</th>
+              <th style="width: 16%; text-align: right;">AMOUNT (${curr})</th>
             </tr>
           </thead>
           <tbody>
@@ -700,7 +706,7 @@ export async function printDaybookToPDF(
                   </td>
                   <td style="text-transform: uppercase;">${escapeHtml(v.v_type)}</td>
                   <td>${escapeHtml(formatVoucherNo(v.v_no || v.reference_no))}</td>
-                  <td style="text-align: right; font-weight: 700;">${formatPrintedAmount(v.total_amount)}</td>
+                  <td style="text-align: right; font-weight: 700;">${formatPrintedAmount(Number(v.total_amount) || 0)}</td>
                 </tr>
               `;
             }).join('')}
@@ -708,7 +714,7 @@ export async function printDaybookToPDF(
           <tfoot>
             <tr style="font-weight: 800; border-top: 2px solid #000; border-bottom: 3px double #000; background-color: #f9fafb;">
               <td colspan="4" style="text-align: right; text-transform: uppercase;">TOTAL:</td>
-              <td style="text-align: right;">৳ ${formatPrintedAmount(totalDebit)}</td>
+              <td style="text-align: right;">${curr} ${formatPrintedAmount(totalDebit)}</td>
             </tr>
           </tfoot>
         </table>
@@ -732,8 +738,11 @@ export async function printDaybookToPDF(
  * 4. Voucher: Professional Offline Invoice / Voucher PDF
  */
 export async function printVoucherToPDF(voucher: any, settings: any = {}): Promise<void> {
-  const isInventory = (voucher.inventory && voucher.inventory.length > 0);
-  const amountInWords = convertNumberToWords(voucher.total_amount || 0);
+  const isInventory = Array.isArray(voucher?.inventory) && voucher.inventory.length > 0;
+  const rawCurrency = settings?.baseCurrencySymbol || voucher?.currency || '৳';
+  const curr = escapeHtml(rawCurrency);
+  const safeTotal = Number(voucher?.total_amount) || 0;
+  const amountInWords = convertNumberToWords(safeTotal, rawCurrency);
 
   const tableRowsHtml = isInventory ? `
     <thead>
@@ -741,43 +750,52 @@ export async function printVoucherToPDF(voucher: any, settings: any = {}): Promi
         <th style="width: 5%; text-align: center;">SL</th>
         <th style="width: 45%; text-align: left;">ITEM DESCRIPTION</th>
         <th style="width: 15%; text-align: right;">QUANTITY</th>
-        <th style="width: 15%; text-align: right;">RATE (৳)</th>
-        <th style="width: 20%; text-align: right;">AMOUNT (৳)</th>
+        <th style="width: 15%; text-align: right;">RATE (${curr})</th>
+        <th style="width: 20%; text-align: right;">AMOUNT (${curr})</th>
       </tr>
     </thead>
     <tbody>
-      ${voucher.inventory.map((item: any, idx: number) => `
+      ${voucher.inventory.map((item: any, idx: number) => {
+        const qty = Number(item?.qty) || 0;
+        const rate = Number(item?.rate) || 0;
+        const lineAmount = Number(item?.amount) || (qty * rate);
+        return `
         <tr>
           <td style="text-align: center;">${idx + 1}</td>
           <td>
-            <strong>${escapeHtml(item.item_name)}</strong>
-            ${item.godown_name ? `<div style="font-size: 8px; color: #555;">Location: ${escapeHtml(item.godown_name)}</div>` : ''}
+            <strong>${escapeHtml(item?.item_name)}</strong>
+            ${item?.godown_name ? `<div style="font-size: 8px; color: #555;">Location: ${escapeHtml(item.godown_name)}</div>` : ''}
           </td>
-          <td style="text-align: right;">${formatPrintedQuantity(item.qty, item.unit)} ${escapeHtml(item.unit || '')}</td>
-          <td style="text-align: right;">${formatPrintedAmount(item.rate)}</td>
-          <td style="text-align: right; font-weight: 700;">${formatPrintedAmount(item.qty * item.rate)}</td>
+          <td style="text-align: right;">${formatPrintedQuantity(qty, item?.unit)} ${escapeHtml(item?.unit || '')}</td>
+          <td style="text-align: right;">${formatPrintedAmount(rate)}</td>
+          <td style="text-align: right; font-weight: 700;">${formatPrintedAmount(lineAmount)}</td>
         </tr>
-      `).join('')}
+      `;
+      }).join('')}
     </tbody>
   ` : `
     <thead>
       <tr>
         <th style="width: 50%; text-align: left;">PARTICULARS</th>
-        <th style="width: 25%; text-align: right;">DEBIT (৳)</th>
-        <th style="width: 25%; text-align: right;">CREDIT (৳)</th>
+        <th style="width: 25%; text-align: right;">DEBIT (${curr})</th>
+        <th style="width: 25%; text-align: right;">CREDIT (${curr})</th>
       </tr>
     </thead>
     <tbody>
-      ${(voucher.entries || []).map((e: any) => `
+      ${(Array.isArray(voucher?.entries) ? voucher.entries : []).map((e: any) => {
+        const debit = Number(e?.debit) || 0;
+        const credit = Number(e?.credit) || 0;
+        return `
         <tr>
           <td>
-            <strong>${escapeHtml(e.ledger_name)}</strong>
-            ${e.narration ? `<div style="font-size: 8px; color: #555; font-style: italic;">(${escapeHtml(e.narration)})</div>` : ''}
+            <strong>${escapeHtml(e?.ledger_name)}</strong>
+            ${e?.narration ? `<div style="font-size: 8px; color: #555; font-style: italic;">(${escapeHtml(e.narration)})</div>` : ''}
           </td>
-          <td style="text-align: right;">${e.debit > 0 ? formatPrintedAmount(e.debit) : ''}</td>
-          <td style="text-align: right;">${e.credit > 0 ? formatPrintedAmount(e.credit) : ''}</td>
+          <td style="text-align: right;">${debit > 0 ? formatPrintedAmount(debit) : ''}</td>
+          <td style="text-align: right;">${credit > 0 ? formatPrintedAmount(credit) : ''}</td>
         </tr>
-      `).join('')}
+      `;
+      }).join('')}
     </tbody>
   `;
 
@@ -817,7 +835,7 @@ export async function printVoucherToPDF(voucher: any, settings: any = {}): Promi
           <tfoot>
             <tr style="font-weight: 800; border-top: 2px solid #000; border-bottom: 3px double #000; background-color: #f9fafb;">
               <td colspan="${isInventory ? 4 : 2}" style="text-align: right; text-transform: uppercase;">GRAND TOTAL:</td>
-              <td style="text-align: right;">৳ ${formatPrintedAmount(voucher.total_amount)}</td>
+              <td style="text-align: right;">${curr} ${formatPrintedAmount(safeTotal)}</td>
             </tr>
           </tfoot>
         </table>
@@ -859,6 +877,7 @@ export async function printLedgerStatementToPDF(
   endDate: string
 ): Promise<void> {
   const openingBalance = Number(ledger?.opening_balance || 0);
+  const curr = escapeHtml(settings?.baseCurrencySymbol || '৳');
   let runningBal = openingBalance;
 
   let totalDebit = 0;
@@ -911,9 +930,9 @@ export async function printLedgerStatementToPDF(
               <th style="width: 38%; text-align: left;">PARTICULARS</th>
               <th style="width: 12%; text-align: left;">VCH TYPE</th>
               <th style="width: 10%; text-align: left;">VCH NO</th>
-              <th style="width: 14%; text-align: right;">DEBIT (৳)</th>
-              <th style="width: 14%; text-align: right;">CREDIT (৳)</th>
-              <th style="width: 16%; text-align: right;">BALANCE (৳)</th>
+              <th style="width: 14%; text-align: right;">DEBIT (${curr})</th>
+              <th style="width: 14%; text-align: right;">CREDIT (${curr})</th>
+              <th style="width: 16%; text-align: right;">BALANCE (${curr})</th>
             </tr>
           </thead>
           <tbody>
@@ -927,13 +946,13 @@ export async function printLedgerStatementToPDF(
           <tfoot>
             <tr style="font-weight: 800; border-top: 2px solid #000; background-color: #f9fafb;">
               <td colspan="4" style="text-align: right; text-transform: uppercase;">PERIOD TOTALS:</td>
-              <td style="text-align: right;">৳ ${formatPrintedAmount(totalDebit)}</td>
-              <td style="text-align: right;">৳ ${formatPrintedAmount(totalCredit)}</td>
+              <td style="text-align: right;">${curr} ${formatPrintedAmount(totalDebit)}</td>
+              <td style="text-align: right;">${curr} ${formatPrintedAmount(totalCredit)}</td>
               <td></td>
             </tr>
             <tr style="font-weight: 800; border-bottom: 3px double #000; background-color: #f3f4f6;">
               <td colspan="4" style="text-align: right; text-transform: uppercase;">CLOSING BALANCE:</td>
-              <td colspan="3" style="text-align: right;">৳ ${formatPrintedAmount(Math.abs(runningBal))} ${runningBal >= 0 ? 'Dr' : 'Cr'}</td>
+              <td colspan="3" style="text-align: right;">${curr} ${formatPrintedAmount(Math.abs(runningBal))} ${runningBal >= 0 ? 'Dr' : 'Cr'}</td>
             </tr>
           </tfoot>
         </table>
@@ -974,6 +993,7 @@ export async function printTrialBalanceToPDF(
 ): Promise<void> {
   const isHierarchical = !!(options && options.groups && options.groups.length > 0);
   const viewFormat = options?.viewFormat || 'condensed';
+  const curr = escapeHtml(settings?.baseCurrencySymbol || '৳');
 
   let tableHtml = '';
 
@@ -1058,8 +1078,8 @@ export async function printTrialBalanceToPDF(
             <th colspan="2" style="width: 45%; text-align: center; border-bottom: 1px solid #111;">CLOSING BALANCE</th>
           </tr>
           <tr>
-            <th style="width: 22.5%; text-align: right;">DEBIT (৳)</th>
-            <th style="width: 22.5%; text-align: right;">CREDIT (৳)</th>
+            <th style="width: 22.5%; text-align: right;">DEBIT (${curr})</th>
+            <th style="width: 22.5%; text-align: right;">CREDIT (${curr})</th>
           </tr>
         </thead>
         <tbody>
@@ -1102,8 +1122,8 @@ export async function printTrialBalanceToPDF(
           <tr>
             <th style="width: 45%; text-align: left;">PARTICULARS</th>
             <th style="width: 25%; text-align: left;">GROUP</th>
-            <th style="width: 15%; text-align: right;">DEBIT (৳)</th>
-            <th style="width: 15%; text-align: right;">CREDIT (৳)</th>
+            <th style="width: 15%; text-align: right;">DEBIT (${curr})</th>
+            <th style="width: 15%; text-align: right;">CREDIT (${curr})</th>
           </tr>
         </thead>
         <tbody>
@@ -1112,8 +1132,8 @@ export async function printTrialBalanceToPDF(
         <tfoot>
           <tr style="font-weight: 800; border-top: 2px solid #000; border-bottom: 3px double #000; background-color: #f9fafb;">
             <td colspan="2" style="text-align: right; text-transform: uppercase;">TOTAL:</td>
-            <td style="text-align: right;">৳ ${formatPrintedAmount(totalDebit)}</td>
-            <td style="text-align: right;">৳ ${formatPrintedAmount(totalCredit)}</td>
+            <td style="text-align: right;">${curr} ${formatPrintedAmount(totalDebit)}</td>
+            <td style="text-align: right;">${curr} ${formatPrintedAmount(totalCredit)}</td>
           </tr>
         </tfoot>
       </table>

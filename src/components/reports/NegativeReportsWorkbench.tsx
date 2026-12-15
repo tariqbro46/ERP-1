@@ -369,7 +369,7 @@ export const NegativeReportsWorkbench: React.FC<NegativeReportsWorkbenchProps> =
                       const isStripe = stripeView && idx % 2 !== 0;
                       return (
                         <tr
-                          key={item.id || idx}
+                          key={item.rowKey || item.id || idx}
                           ref={(el) => { rowRefs.current[idx] = el; }}
                           onClick={() => onOpenItem(item)}
                           onMouseEnter={() => setActiveIdx(idx)}

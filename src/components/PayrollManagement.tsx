@@ -68,7 +68,7 @@ export function PayrollManagement() {
   const navigate = useNavigate();
   const { user, company } = useAuth();
   const { showNotification } = useNotification();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const settings = useSettings();
   const { baseCurrencySymbol = '৳', payrollPageUiStyle = 'classic' } = settings;
 
@@ -319,7 +319,7 @@ export function PayrollManagement() {
         }
       } else {
         newMap[emp.id] = {
-          presentDays: Math.min(26, totalMonthDays),
+          presentDays: 0,
           lwpDays: 0,
           overtimeHours: 0
         };
@@ -406,7 +406,7 @@ export function PayrollManagement() {
         .map(a => a.id);
 
       for (const emp of employees) {
-        const att = monthlyAttendanceMap[emp.id] || { presentDays: Math.min(26, totalMonthDays), lwpDays: 0, overtimeHours: 0 };
+        const att = monthlyAttendanceMap[emp.id] || { presentDays: 0, lwpDays: 0, overtimeHours: 0 };
         recordsToSave.push({
           employeeId: emp.id,
           employeeName: emp.name,
@@ -421,8 +421,10 @@ export function PayrollManagement() {
 
       await erpService.bulkCreateAttendance(user.companyId, recordsToSave, staleIdsToDelete);
 
-      // Auto-recalculate only regular salary sheets (never overwrite Bonus sheets)
-      const existingSheets = salarySheets.filter(s => s.month === selectedMonth && s.type !== 'Bonus');
+      // Auto-recalculate only unlocked regular salary sheets (never overwrite Bonus, Paid, or Journal-posted sheets)
+      const existingSheets = salarySheets.filter(
+        s => s.month === selectedMonth && s.type !== 'Bonus' && s.paymentStatus !== 'Paid' && !s.journalVoucherId
+      );
       if (existingSheets.length > 0) {
         for (const sheet of existingSheets) {
           const emp = employees.find(e => e.id === sheet.employeeId);
@@ -480,15 +482,29 @@ export function PayrollManagement() {
 
   const handleDeleteSalarySheetRow = (sheetId: string, empName: string) => {
     if (!user?.companyId) return;
+    const targetSheet = salarySheets.find(s => s.id === sheetId);
+    if (targetSheet && (targetSheet.paymentStatus === 'Paid' || targetSheet.journalVoucherId)) {
+      showNotification(
+        language === 'bn'
+          ? 'পরিশোধিত (Paid) বা জার্নাল পোস্টকৃত বেতন সারি মুছে ফেলা যাবে না।'
+          : 'Cannot delete a salary sheet that is already Paid or posted to a Journal Voucher.',
+        'warning'
+      );
+      return;
+    }
     setConfirmDialog({
       title: t('payWb.confirmTitle'),
       subtitle: empName,
       message: `${t('payWb.confirmDeleteSalaryRow')} "${empName}"?`,
       onConfirm: async () => {
         if (!user?.companyId) return;
-        await erpService.deleteSalarySheet(sheetId, user.companyId);
-        setSalarySheets(prev => prev.filter(s => s.id !== sheetId));
-        showNotification(`${t('payWb.msg.rowRemoved')} ${empName}`);
+        try {
+          await erpService.deleteSalarySheet(sheetId, user.companyId);
+          setSalarySheets(prev => prev.filter(s => s.id !== sheetId));
+          showNotification(`${t('payWb.msg.rowRemoved')} ${empName}`);
+        } catch (err: any) {
+          showNotification(err?.message || t('payWb.msg.loadError'), 'error');
+        }
       }
     });
   };
@@ -623,8 +639,30 @@ export function PayrollManagement() {
     const monthEnd = endOfMonth(monthStart);
     const totalMonthDays = monthEnd.getDate();
 
-    const att = monthlyAttendanceMap[emp.id] || { presentDays: 26, lwpDays: 0, overtimeHours: 0 };
+    const att = monthlyAttendanceMap[emp.id] || { presentDays: 0, lwpDays: 0, overtimeHours: 0 };
     const paidDays = att.presentDays;
+
+    const monthStartStr = format(monthStart, 'yyyy-MM-dd');
+    const monthEndStr = format(monthEnd, 'yyyy-MM-dd');
+    const isInactiveOrOutOfPeriod =
+      ((emp.status === 'Resigned' || emp.status === 'Inactive') && paidDays === 0) ||
+      (paidDays === 0 && ((emp.resignation_date && emp.resignation_date < monthStartStr) || (emp.joining_date && emp.joining_date > monthEndStr)));
+
+    if (isInactiveOrOutOfPeriod) {
+      return {
+        basicSalary: 0,
+        allowances: 0,
+        deductions: 0,
+        advanceDeduction: 0,
+        loanDeduction: 0,
+        overtimeHours: 0,
+        overtimeAmount: 0,
+        presentDays: 0,
+        totalDays: totalMonthDays,
+        netSalary: 0,
+        payBreakdown: []
+      };
+    }
 
     let structures = salaryStructures.filter(s => s.targetType === 'Employee' && s.employeeId === emp.id);
     if (structures.length === 0 && emp.groupId) {
@@ -742,15 +780,30 @@ export function PayrollManagement() {
       const sheetsToUpdate: any[] = [];
       const redundantDuplicatesToDelete: string[] = [];
 
+      const lockedRank = (s: any) => (s.paymentStatus === 'Paid' ? 2 : 0) + (s.journalVoucherId ? 1 : 0);
+
       for (const emp of targetEmployees) {
-        const calc = calculateEmployeeSalary(emp, selectedMonth);
-        const matchingExisting = existingSheets.filter(s => s.employeeId === emp.id);
+        const matchingExisting = existingSheets
+          .filter(s => s.employeeId === emp.id)
+          .sort((a, b) => lockedRank(b) - lockedRank(a));
         const primaryExisting = matchingExisting[0];
 
         if (matchingExisting.length > 1) {
           for (let i = 1; i < matchingExisting.length; i++) {
-            redundantDuplicatesToDelete.push(matchingExisting[i].id);
+            const dup = matchingExisting[i];
+            if (dup.paymentStatus !== 'Paid' && !dup.journalVoucherId) {
+              redundantDuplicatesToDelete.push(dup.id);
+            }
           }
+        }
+
+        if (primaryExisting && (primaryExisting.paymentStatus === 'Paid' || primaryExisting.journalVoucherId)) {
+          continue;
+        }
+
+        const calc = calculateEmployeeSalary(emp, selectedMonth);
+        if (!primaryExisting && (emp.status === 'Resigned' || emp.status === 'Inactive') && calc.presentDays === 0 && calc.netSalary === 0) {
+          continue;
         }
 
         const sheetPayload = {
@@ -833,7 +886,7 @@ export function PayrollManagement() {
         user.companyId,
         {
           month: selectedMonth,
-          date: `${selectedMonth}-28`,
+          date: format(endOfMonth(new Date(`${selectedMonth}-01`)), 'yyyy-MM-dd'),
           totalGross,
           totalNet,
           totalAdvanceDeduction: totalAdvance,
@@ -1921,7 +1974,7 @@ export function PayrollManagement() {
                     </tr>
                   ) : (
                     employees.map((emp, index) => {
-                      const att = monthlyAttendanceMap[emp.id] || { presentDays: Math.min(26, totalMonthDays), lwpDays: 0, overtimeHours: 0 };
+                      const att = monthlyAttendanceMap[emp.id] || { presentDays: 0, lwpDays: 0, overtimeHours: 0 };
                       const group = employeeGroups.find(g => g.id === emp.groupId);
                       return (
                         <tr key={emp.id} className="hover:bg-muted/30 transition-colors">
@@ -3119,7 +3172,7 @@ export function PayrollManagement() {
                                 <div className="text-[11px] text-muted-foreground">{emp?.designation || 'Staff'}</div>
                               </td>
                               <td className="py-2.5 px-4 text-center tabular-nums" style={{ verticalAlign: 'middle' }}>
-                                <span className="font-semibold">{sheet.presentDays ?? Math.min(26, totalMonthDays)}</span>
+                                <span className="font-semibold">{sheet.presentDays ?? 0}</span>
                                 <span className="text-muted-foreground"> / {sheet.totalDays ?? totalMonthDays}</span>
                                 {sheet.overtimeHours > 0 && (
                                   <div className="text-[10px] text-indigo-500 font-medium">+{sheet.overtimeHours}h OT</div>
@@ -3175,8 +3228,13 @@ export function PayrollManagement() {
                                   </button>
                                   <button
                                     onClick={() => handleDeleteSalarySheetRow(sheet.id, sheet.employeeName)}
-                                    title="Delete this employee salary row"
-                                    className="p-1 text-rose-500 hover:text-rose-600 transition-colors hover:bg-rose-500/10 rounded cursor-pointer"
+                                    title={sheet.paymentStatus === 'Paid' || sheet.journalVoucherId ? (language === 'bn' ? 'পরিশোধিত বা জার্নাল পোস্টকৃত সারি লক করা আছে' : 'Locked: Paid or Journal-posted row') : 'Delete this employee salary row'}
+                                    className={cn(
+                                      "p-1 transition-colors rounded cursor-pointer",
+                                      sheet.paymentStatus === 'Paid' || sheet.journalVoucherId
+                                        ? "text-muted-foreground/50 hover:bg-muted/60"
+                                        : "text-rose-500 hover:text-rose-600 hover:bg-rose-500/10"
+                                    )}
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
                                   </button>
@@ -3573,7 +3631,7 @@ export function PayrollManagement() {
                 <div className="text-muted-foreground mt-1">Department: <span className="font-semibold text-foreground">{payslipData.employee?.department || '—'}</span></div>
               </div>
               <div>
-                <div className="text-muted-foreground">Days Worked: <span className="font-bold text-foreground tabular-nums">{payslipData.presentDays ?? Math.min(26, totalMonthDays)} / {payslipData.totalDays ?? totalMonthDays} Days</span></div>
+                <div className="text-muted-foreground">Days Worked: <span className="font-bold text-foreground tabular-nums">{payslipData.presentDays ?? 0} / {payslipData.totalDays ?? totalMonthDays} Days</span></div>
                 {payslipData.overtimeHours > 0 && (
                   <div className="text-muted-foreground mt-1">Overtime: <span className="font-semibold text-foreground tabular-nums">{payslipData.overtimeHours} Hours</span></div>
                 )}
