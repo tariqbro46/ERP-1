@@ -18,9 +18,14 @@ import { useSettings } from '../contexts/SettingsContext';
 import { useLanguage } from '../contexts/LanguageContext';
 import { formatCurrency, formatNumber, cn, parseEntryDate } from '../lib/utils';
 import { formatDate as formatReportDate } from '../utils/dateUtils';
-import { buildReportPrintHtml, executePrint } from '../utils/printUtils';
+import { buildReportPrintHtml, executePrint, type ReportPrintRow } from '../utils/printUtils';
 import { printToPDF } from '../utils/pdfExportService';
 import { exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
+import {
+  formatStatementDate,
+  resolveReportCurrency,
+  sanitizeFileSegment,
+} from '../utils/reports/financialStatementReports';
 import { DateInput } from './DateInput';
 import { CashFlowWorkbench } from './reports/CashFlowWorkbench';
 
@@ -280,19 +285,22 @@ export function CashFlow() {
   const totalFinancing = financingActivities.reduce((sum, item) => sum + item.amount, 0);
   const netCashFlow = totalOperating + totalInvesting + totalFinancing;
 
-  const periodSubtitle = `${formatReportDate(effectiveFrom, settings.dateFormat)} ${t('common.to')} ${formatReportDate(effectiveTo, settings.dateFormat)}`;
+  const reportCurrency = resolveReportCurrency(settings, company);
+  const periodSubtitle = `${formatStatementDate(effectiveFrom, settings.dateFormat)} ${t('common.to')} ${formatStatementDate(effectiveTo, settings.dateFormat)}`;
 
   const buildCashFlowPrintHtml = () => {
-    const mapSectionRows = (items: any[], totalLabel: string, totalVal: number) => {
-      const rows = items.map((item) => ({
-        cells: [item.name, formatCurrency(item.amount)],
-        tone: (item.amount >= 0 ? 'positive' : 'negative') as 'positive' | 'negative',
+    const mapSectionRows = (items: any[], totalLabel: string, totalVal: number): ReportPrintRow[] => {
+      const rows: ReportPrintRow[] = items.map((item) => ({
+        cells: [item.name, formatCurrency(item.amount, reportCurrency)],
+        tone: item.amount >= 0 ? 'positive' : 'negative',
       }));
-      rows.push({
-        cells: [totalLabel, formatCurrency(totalVal)],
-        isTotal: true,
-        tone: (totalVal >= 0 ? 'positive' : 'negative') as 'positive' | 'negative',
-      } as any);
+      if (items.length > 0) {
+        rows.push({
+          cells: [totalLabel, formatCurrency(totalVal, reportCurrency)],
+          isTotal: true,
+          tone: totalVal >= 0 ? 'positive' : 'negative',
+        });
+      }
       return rows;
     };
 
@@ -301,17 +309,18 @@ export function CashFlow() {
       subtitle: periodSubtitle,
       settings,
       company,
+      orientation: 'portrait',
       summaryCards: [
-        { label: t('cfWb.openingBalance'), value: formatCurrency(openingBalance) },
-        { label: t('cfWb.netCashFlow'), value: formatCurrency(netCashFlow) },
-        { label: t('cfWb.closingBalance'), value: formatCurrency(closingBalance) },
+        { label: t('cfWb.openingBalance'), value: formatCurrency(openingBalance, reportCurrency) },
+        { label: t('cfWb.netCashFlow'), value: formatCurrency(netCashFlow, reportCurrency) },
+        { label: t('cfWb.closingBalance'), value: formatCurrency(closingBalance, reportCurrency) },
       ],
       sections: [
         {
           heading: t('cfWb.operatingTitle'),
           columns: [
             { label: t('cfWb.particulars'), width: '72%' },
-            { label: t('cfWb.amount'), align: 'right', width: '28%' },
+            { label: `${t('cfWb.amount')} (${reportCurrency})`, align: 'right', width: '28%' },
           ],
           rows: mapSectionRows(operatingActivities, t('cfWb.netOperating'), totalOperating),
           emptyMessage: t('cfWb.noOperating'),
@@ -320,7 +329,7 @@ export function CashFlow() {
           heading: t('cfWb.investingTitle'),
           columns: [
             { label: t('cfWb.particulars'), width: '72%' },
-            { label: t('cfWb.amount'), align: 'right', width: '28%' },
+            { label: `${t('cfWb.amount')} (${reportCurrency})`, align: 'right', width: '28%' },
           ],
           rows: mapSectionRows(investingActivities, t('cfWb.netInvesting'), totalInvesting),
           emptyMessage: t('cfWb.noInvesting'),
@@ -329,10 +338,29 @@ export function CashFlow() {
           heading: t('cfWb.financingTitle'),
           columns: [
             { label: t('cfWb.particulars'), width: '72%' },
-            { label: t('cfWb.amount'), align: 'right', width: '28%' },
+            { label: `${t('cfWb.amount')} (${reportCurrency})`, align: 'right', width: '28%' },
           ],
           rows: mapSectionRows(financingActivities, t('cfWb.netFinancing'), totalFinancing),
           emptyMessage: t('cfWb.noFinancing'),
+        },
+        {
+          heading: 'Cash Flow Summary',
+          columns: [
+            { label: t('cfWb.particulars'), width: '72%' },
+            { label: `${t('cfWb.amount')} (${reportCurrency})`, align: 'right', width: '28%' },
+          ],
+          rows: [
+            { cells: [t('cfWb.openingBalance'), formatCurrency(openingBalance, reportCurrency)] },
+            {
+              cells: [t('cfWb.netCashFlow'), formatCurrency(netCashFlow, reportCurrency)],
+              tone: netCashFlow >= 0 ? 'positive' : 'negative',
+            },
+            {
+              cells: [t('cfWb.closingBalance'), formatCurrency(closingBalance, reportCurrency)],
+              isTotal: true,
+              tone: closingBalance >= 0 ? 'positive' : 'negative',
+            },
+          ],
         },
       ],
     });
@@ -346,8 +374,10 @@ export function CashFlow() {
     printToPDF({
       title: t('cfWb.title'),
       subtitle: periodSubtitle,
-      fileName: `Cash_Flow_${effectiveFrom}_to_${effectiveTo}`,
+      fileName: `Cash_Flow_${sanitizeFileSegment(effectiveFrom)}_to_${sanitizeFileSegment(effectiveTo)}`,
       htmlContent: buildCashFlowPrintHtml(),
+      orientation: 'portrait',
+      fitToOnePageIfClose: true,
       settings,
       company,
     });

@@ -41,7 +41,13 @@ import { DateInput } from './DateInput';
 import { formatDate as formatReportDate } from '../utils/dateUtils';
 import { exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
 import { printToPDF } from '../utils/pdfExportService';
-import { buildReportPrintHtml, executePrint } from '../utils/printUtils';
+import { buildReportPrintHtml, executePrint, type ReportPrintRow } from '../utils/printUtils';
+import {
+  formatStatementDate,
+  normalizeStatementDatePair,
+  resolveReportCurrency,
+  sanitizeFileSegment,
+} from '../utils/reports/financialStatementReports';
 import {
   MovementAnalysisWorkbench,
   MovementMatrixRow,
@@ -2216,7 +2222,12 @@ export function MovementAnalysis() {
       .join(', ');
   }, [selectedEntityIds, selectorOptions]);
 
-  const periodSubtitle = `${formatReportDate(dateRange.from, settings.dateFormat)} ${t('common.to')} ${formatReportDate(dateRange.to, settings.dateFormat)}`;
+  const reportCurrency = resolveReportCurrency(settings, company);
+  const { effectiveStart: normalizedFrom, effectiveEnd: normalizedTo } = normalizeStatementDatePair(
+    dateRange.from,
+    dateRange.to
+  );
+  const periodSubtitle = `${formatStatementDate(normalizedFrom, settings.dateFormat)} ${t('common.to')} ${formatStatementDate(normalizedTo, settings.dateFormat)}`;
   const detailSubtitle = [selectedEntitySummary, selectedCategoryItemDrill?.name, periodSubtitle]
     .filter(Boolean)
     .join(' · ');
@@ -2227,17 +2238,20 @@ export function MovementAnalysis() {
       title: t('movementHub.directoryTitle'),
       subtitle: company?.name || t('movementHub.directorySubtitle'),
       settings,
+      company,
+      orientation: 'landscape',
       sections: [
         {
           columns: [
-            { label: '#', align: 'center' },
-            { label: t('groupWb.col.section'), align: 'left' },
-            { label: t('groupWb.col.description'), align: 'left' },
-            { label: t('groupWb.col.route'), align: 'left' },
+            { label: '#', align: 'center', width: '6%' },
+            { label: t('groupWb.col.section'), align: 'left', width: '28%' },
+            { label: t('groupWb.col.description'), align: 'left', width: '44%' },
+            { label: t('groupWb.col.route'), align: 'left', width: '22%' },
           ],
           rows: flatHubRows.map((row) => ({
             cells: [String(row.rowNumber), `${row.sectionTitle} · ${t(row.titleKey)}`, t(row.descKey), row.path],
           })),
+          emptyMessage: 'No movement reports found',
         },
       ],
     });
@@ -2249,7 +2263,9 @@ export function MovementAnalysis() {
       fileName: 'Movement_Analysis_Directory',
       htmlContent: buildHubPrintDoc(),
       orientation: 'landscape',
+      fitToOnePageIfClose: true,
       settings,
+      company,
     });
   };
 
@@ -2268,6 +2284,7 @@ export function MovementAnalysis() {
         row.path,
       ]),
       settings,
+      company,
     });
   };
 
@@ -2277,6 +2294,7 @@ export function MovementAnalysis() {
       subtitle: company?.name || t('movementHub.directorySubtitle'),
       summaryLines: flatHubRows.slice(0, 12).map((row) => `${row.rowNumber}. ${t(row.titleKey)} (${row.path})`),
       settings,
+      company,
     });
   };
 
@@ -2292,10 +2310,42 @@ export function MovementAnalysis() {
       const formatWithUnit = (qty: number, unitName?: string) =>
         unitName ? `${formatQuantity(qty, unitName)} ${unitName}` : formatQuantity(qty);
 
+      const classicRows: ReportPrintRow[] = filteredItems.map((i) => ({
+        cells: [
+          i.name,
+          formatWithUnit(i.openingQty, i.unitName),
+          formatWithUnit(i.inwardQty, i.unitName),
+          formatCurrency(i.effectiveRateIn, reportCurrency),
+          formatCurrency(i.inwardValue, reportCurrency),
+          formatWithUnit(i.outwardQty, i.unitName),
+          formatCurrency(i.effectiveRateOut, reportCurrency),
+          formatCurrency(i.outwardValue, reportCurrency),
+          formatWithUnit(i.closingQty, i.unitName),
+        ],
+      }));
+      if (filteredItems.length > 0) {
+        classicRows.push({
+          isTotal: true,
+          cells: [
+            t('common.grandTotal'),
+            formatQuantity(totOpen),
+            formatQuantity(totInQ),
+            '—',
+            formatCurrency(totInV, reportCurrency),
+            formatQuantity(totOutQ),
+            '—',
+            formatCurrency(totOutV, reportCurrency),
+            formatQuantity(totClose),
+          ],
+        });
+      }
+
       return buildReportPrintHtml({
         title: t('invWb.movementTitle'),
         subtitle: periodSubtitle,
         settings,
+        company,
+        orientation: 'landscape',
         sections: [
           {
             columns: [
@@ -2309,35 +2359,8 @@ export function MovementAnalysis() {
               { label: `${t('stockItem.outward')} ${t('stockItem.val')}`, align: 'right' },
               { label: t('invWb.closingQty'), align: 'right' },
             ],
-            rows: [
-              ...filteredItems.map((i) => ({
-                cells: [
-                  i.name,
-                  formatWithUnit(i.openingQty, i.unitName),
-                  formatWithUnit(i.inwardQty, i.unitName),
-                  formatCurrency(i.effectiveRateIn),
-                  formatCurrency(i.inwardValue),
-                  formatWithUnit(i.outwardQty, i.unitName),
-                  formatCurrency(i.effectiveRateOut),
-                  formatCurrency(i.outwardValue),
-                  formatWithUnit(i.closingQty, i.unitName),
-                ],
-              })),
-              {
-                isTotal: true,
-                cells: [
-                  t('common.grandTotal'),
-                  formatQuantity(totOpen),
-                  formatQuantity(totInQ),
-                  '—',
-                  formatCurrency(totInV),
-                  formatQuantity(totOutQ),
-                  '—',
-                  formatCurrency(totOutV),
-                  formatQuantity(totClose),
-                ],
-              },
-            ],
+            rows: classicRows,
+            emptyMessage: 'No stock movement records found for the selected period',
           },
         ],
       });
@@ -2353,10 +2376,34 @@ export function MovementAnalysis() {
         const effRate = totQty > 0 ? totVal / totQty : 0;
         const unitName = selectedPartyDrill.party.unitName;
 
+        const partyRows: ReportPrintRow[] = txns.map((tx) => ({
+          cells: [
+            formatStatementDate(tx.date, settings.dateFormat),
+            tx.voucherNo ? `${tx.particulars} (#${tx.voucherNo})` : tx.particulars,
+            unitName ? `${formatQuantity(tx.qty, unitName)} ${unitName}` : formatQuantity(tx.qty),
+            formatCurrency(tx.totalValue, reportCurrency),
+            formatCurrency(tx.effectiveRate, reportCurrency),
+          ],
+        }));
+        if (txns.length > 0) {
+          partyRows.push({
+            isTotal: true,
+            cells: [
+              t('movementRep.total'),
+              '',
+              unitName ? `${formatQuantity(totQty, unitName)} ${unitName}` : formatQuantity(totQty),
+              formatCurrency(totVal, reportCurrency),
+              formatCurrency(effRate, reportCurrency),
+            ],
+          });
+        }
+
         return buildReportPrintHtml({
           title: `${activeModeTitle} · ${selectedPartyDrill.party.name}`,
           subtitle: detailSubtitle,
           settings,
+          company,
+          orientation: 'landscape',
           sections: [
             {
               columns: [
@@ -2366,51 +2413,32 @@ export function MovementAnalysis() {
                 { label: t('movementRep.totalValue'), align: 'right' },
                 { label: t('movementRep.effectiveRate'), align: 'right' },
               ],
-              rows: [
-                ...txns.map((tx) => ({
-                  cells: [
-                    formatReportDate(tx.date, settings.dateFormat),
-                    tx.voucherNo ? `${tx.particulars} (#${tx.voucherNo})` : tx.particulars,
-                    unitName ? `${formatQuantity(tx.qty, unitName)} ${unitName}` : formatQuantity(tx.qty),
-                    formatCurrency(tx.totalValue),
-                    formatCurrency(tx.effectiveRate),
-                  ],
-                })),
-                {
-                  isTotal: true,
-                  cells: [
-                    t('movementRep.total'),
-                    '',
-                    unitName ? `${formatQuantity(totQty, unitName)} ${unitName}` : formatQuantity(totQty),
-                    formatCurrency(totVal),
-                    formatCurrency(effRate),
-                  ],
-                },
-              ],
+              rows: partyRows,
+              emptyMessage: 'No transactions recorded for this party',
             },
           ],
         });
       }
 
-      const buildSideRows = (parties: StockItemPartyRow[], sideLabel: string) => {
+      const buildSideRows = (parties: StockItemPartyRow[], sideLabel: string): ReportPrintRow[] => {
         const totQty = parties.reduce((s, p) => s + p.qty, 0);
         const totVal = parties.reduce((s, p) => s + p.value, 0);
         const eff = totQty > 0 ? totVal / totQty : 0;
         const unit = parties[0]?.unitName;
-        return [
-          ...parties.map((p) => {
-            const cells: string[] = [p.name];
-            if (reportConfig.showQuantity) {
-              cells.push(p.unitName ? `${formatQuantity(p.qty, p.unitName)} ${p.unitName}` : formatQuantity(p.qty));
-            }
-            if (reportConfig.showRates) {
-              cells.push(formatCurrency(p.basicRate));
-              cells.push(formatCurrency(p.effectiveRate));
-            }
-            if (reportConfig.showValue) cells.push(formatCurrency(p.value));
-            return { cells };
-          }),
-          {
+        const rows: ReportPrintRow[] = parties.map((p) => {
+          const cells: string[] = [p.name];
+          if (reportConfig.showQuantity) {
+            cells.push(p.unitName ? `${formatQuantity(p.qty, p.unitName)} ${p.unitName}` : formatQuantity(p.qty));
+          }
+          if (reportConfig.showRates) {
+            cells.push(formatCurrency(p.basicRate, reportCurrency));
+            cells.push(formatCurrency(p.effectiveRate, reportCurrency));
+          }
+          if (reportConfig.showValue) cells.push(formatCurrency(p.value, reportCurrency));
+          return { cells };
+        });
+        if (parties.length > 0) {
+          rows.push({
             isTotal: true,
             cells: (() => {
               const cells: string[] = [`${t('movementRep.total')} (${sideLabel})`];
@@ -2419,13 +2447,14 @@ export function MovementAnalysis() {
               }
               if (reportConfig.showRates) {
                 cells.push('—');
-                cells.push(formatCurrency(eff));
+                cells.push(formatCurrency(eff, reportCurrency));
               }
-              if (reportConfig.showValue) cells.push(formatCurrency(totVal));
+              if (reportConfig.showValue) cells.push(formatCurrency(totVal, reportCurrency));
               return cells;
             })(),
-          },
-        ];
+          });
+        }
+        return rows;
       };
 
       const cols: Array<{ label: string; align: 'left' | 'right' | 'center' }> = [
@@ -2450,13 +2479,15 @@ export function MovementAnalysis() {
       const sections: Array<{
         heading: string;
         columns: Array<{ label: string; align: 'left' | 'right' | 'center' }>;
-        rows: Array<{ cells: string[]; isTotal?: boolean }>;
+        rows: ReportPrintRow[];
+        emptyMessage?: string;
       }> = [];
       if (reportConfig.showSuppliers) {
         sections.push({
           heading: t('movementRep.movementInwardSuppliers'),
           columns: cols,
           rows: buildSideRows(inwardParties.filter((p) => !p.bucket || p.bucket === 'suppliers'), t('movementRep.suppliers')),
+          emptyMessage: 'No movement records in this category',
         });
       }
       if (reportConfig.showTransfersInwardProduction) {
@@ -2464,6 +2495,7 @@ export function MovementAnalysis() {
           heading: t('movementRep.transfersInwardProduction'),
           columns: cols,
           rows: buildSideRows(inwardParties.filter((p) => p.bucket === 'transfers_in'), t('movementRep.inward')),
+          emptyMessage: 'No movement records in this category',
         });
       }
       if (reportConfig.showJobWorkTransferInward) {
@@ -2471,6 +2503,7 @@ export function MovementAnalysis() {
           heading: t('movementRep.jobWorkTransferInward'),
           columns: cols,
           rows: buildSideRows(inwardParties.filter((p) => p.bucket === 'jobwork_in'), t('movementRep.inward')),
+          emptyMessage: 'No movement records in this category',
         });
       }
       if (reportConfig.showBuyers) {
@@ -2478,6 +2511,7 @@ export function MovementAnalysis() {
           heading: t('movementRep.movementOutwardBuyers'),
           columns: cols,
           rows: buildSideRows(outwardParties.filter((p) => !p.bucket || p.bucket === 'buyers'), t('movementRep.buyers')),
+          emptyMessage: 'No movement records in this category',
         });
       }
       if (reportConfig.showTransfersOutwardConsumption) {
@@ -2485,6 +2519,7 @@ export function MovementAnalysis() {
           heading: t('movementRep.transfersOutwardConsumption'),
           columns: cols,
           rows: buildSideRows(outwardParties.filter((p) => p.bucket === 'transfers_out'), t('movementRep.outward')),
+          emptyMessage: 'No movement records in this category',
         });
       }
       if (reportConfig.showJobWorkTransferOutward) {
@@ -2492,6 +2527,7 @@ export function MovementAnalysis() {
           heading: t('movementRep.jobWorkTransferOutward'),
           columns: cols,
           rows: buildSideRows(outwardParties.filter((p) => p.bucket === 'jobwork_out'), t('movementRep.outward')),
+          emptyMessage: 'No movement records in this category',
         });
       }
 
@@ -2499,6 +2535,8 @@ export function MovementAnalysis() {
         title: selectedCategoryItemDrill ? `${activeModeTitle} · ${selectedCategoryItemDrill.name}` : activeModeTitle,
         subtitle: detailSubtitle,
         settings,
+        company,
+        orientation: 'landscape',
         sections,
       });
     }
@@ -2521,19 +2559,19 @@ export function MovementAnalysis() {
       if (reportConfig.showValue) columns.push({ label: `${secondaryLabel} ${t('movementRep.value')}`, align: 'right' });
     }
 
-    const flatPrintRows: Array<{ cells: string[]; isTotal?: boolean }> = [];
+    const flatPrintRows: ReportPrintRow[] = [];
     const appendRow = (r: MovementMatrixRow, prefix = '') => {
       const cells: string[] = [`${prefix}${r.name}`];
       const fmtQ = (q: number) => (r.unitName ? `${formatQuantity(q, r.unitName)} ${r.unitName}` : formatQuantity(q));
       if (reportConfig.showPrimarySide) {
         if (reportConfig.showQuantity) cells.push(fmtQ(r.primaryQty));
-        if (reportConfig.showEffectiveRate) cells.push(formatCurrency(r.primaryRate));
-        if (reportConfig.showValue) cells.push(formatCurrency(r.primaryValue));
+        if (reportConfig.showEffectiveRate) cells.push(formatCurrency(r.primaryRate, reportCurrency));
+        if (reportConfig.showValue) cells.push(formatCurrency(r.primaryValue, reportCurrency));
       }
       if (reportConfig.showSecondarySide) {
         if (reportConfig.showQuantity) cells.push(fmtQ(r.secondaryQty));
-        if (reportConfig.showEffectiveRate) cells.push(formatCurrency(r.secondaryRate));
-        if (reportConfig.showValue) cells.push(formatCurrency(r.secondaryValue));
+        if (reportConfig.showEffectiveRate) cells.push(formatCurrency(r.secondaryRate, reportCurrency));
+        if (reportConfig.showValue) cells.push(formatCurrency(r.secondaryValue, reportCurrency));
       }
       flatPrintRows.push({ cells });
       const showKids =
@@ -2547,29 +2585,39 @@ export function MovementAnalysis() {
     };
     activeMatrixRows.forEach((r) => appendRow(r));
 
-    const totPQty = activeMatrixRows.reduce((s, r) => s + r.primaryQty, 0);
-    const totPVal = activeMatrixRows.reduce((s, r) => s + r.primaryValue, 0);
-    const totSQty = activeMatrixRows.reduce((s, r) => s + r.secondaryQty, 0);
-    const totSVal = activeMatrixRows.reduce((s, r) => s + r.secondaryValue, 0);
+    if (activeMatrixRows.length > 0) {
+      const totPQty = activeMatrixRows.reduce((s, r) => s + r.primaryQty, 0);
+      const totPVal = activeMatrixRows.reduce((s, r) => s + r.primaryValue, 0);
+      const totSQty = activeMatrixRows.reduce((s, r) => s + r.secondaryQty, 0);
+      const totSVal = activeMatrixRows.reduce((s, r) => s + r.secondaryValue, 0);
 
-    const totalCells: string[] = [t('movementRep.grandTotal')];
-    if (reportConfig.showPrimarySide) {
-      if (reportConfig.showQuantity) totalCells.push(formatQuantity(totPQty));
-      if (reportConfig.showEffectiveRate) totalCells.push('—');
-      if (reportConfig.showValue) totalCells.push(formatCurrency(totPVal));
+      const totalCells: string[] = [t('movementRep.grandTotal')];
+      if (reportConfig.showPrimarySide) {
+        if (reportConfig.showQuantity) totalCells.push(formatQuantity(totPQty));
+        if (reportConfig.showEffectiveRate) totalCells.push('—');
+        if (reportConfig.showValue) totalCells.push(formatCurrency(totPVal, reportCurrency));
+      }
+      if (reportConfig.showSecondarySide) {
+        if (reportConfig.showQuantity) totalCells.push(formatQuantity(totSQty));
+        if (reportConfig.showEffectiveRate) totalCells.push('—');
+        if (reportConfig.showValue) totalCells.push(formatCurrency(totSVal, reportCurrency));
+      }
+      flatPrintRows.push({ isTotal: true, cells: totalCells });
     }
-    if (reportConfig.showSecondarySide) {
-      if (reportConfig.showQuantity) totalCells.push(formatQuantity(totSQty));
-      if (reportConfig.showEffectiveRate) totalCells.push('—');
-      if (reportConfig.showValue) totalCells.push(formatCurrency(totSVal));
-    }
-    flatPrintRows.push({ isTotal: true, cells: totalCells });
 
     return buildReportPrintHtml({
       title: activeModeTitle,
       subtitle: detailSubtitle,
       settings,
-      sections: [{ columns, rows: flatPrintRows }],
+      company,
+      orientation: 'landscape',
+      sections: [
+        {
+          columns,
+          rows: flatPrintRows,
+          emptyMessage: 'No stock movement records found for the selected period',
+        },
+      ],
     });
   };
 
@@ -2579,10 +2627,12 @@ export function MovementAnalysis() {
     printToPDF({
       title: isWorkbenchMode && activeMode ? activeModeTitle : t('invWb.movementTitle'),
       subtitle: isWorkbenchMode ? detailSubtitle : periodSubtitle,
-      fileName: `Movement_Analysis_${activeMode || 'Report'}`,
+      fileName: `Movement_Analysis_${sanitizeFileSegment(activeMode || 'Report', 'Report')}_${sanitizeFileSegment(normalizedFrom)}_to_${sanitizeFileSegment(normalizedTo)}`,
       htmlContent: buildDetailPrintDoc(),
       orientation: 'landscape',
+      fitToOnePageIfClose: true,
       settings,
+      company,
     });
   };
 

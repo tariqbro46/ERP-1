@@ -8,7 +8,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useSubscription } from '../hooks/useSubscription';
 import { erpService } from '../services/erpService';
 import { useNavigate, Link } from 'react-router-dom';
-import { cn, ensureDate, formatNumber, formatOptionalDate } from '../lib/utils';
+import { cn, ensureDate, formatNumber, formatOptionalDate, formatOptionalDateRange } from '../lib/utils';
 import { NAV_ITEMS } from '../constants/navigation';
 import { AVAILABLE_FEATURES } from '../constants/features';
 import { MenuConfig, SubscriptionPlan } from '../types';
@@ -1198,14 +1198,15 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
     [companyPeriodInfo.booksBeginningFrom, settingsContext.booksBeginningFrom, localFinancialYearStart]
   );
 
-  const companySubscriptionPeriodText = React.useMemo(() => {
-    const startText = formatOptionalDate(companyPeriodInfo.subscriptionStartDate);
-    const endText = formatOptionalDate(companyPeriodInfo.subscriptionEndDate);
-    if (startText && endText) return `${startText} – ${endText}`;
-    if (startText) return `${startText} – ${t('subscription.noExpiry')}`;
-    if (endText) return `— – ${endText}`;
-    return '—';
-  }, [companyPeriodInfo.subscriptionStartDate, companyPeriodInfo.subscriptionEndDate, t]);
+  const companySubscriptionPeriodText = React.useMemo(
+    () =>
+      formatOptionalDateRange(
+        companyPeriodInfo.subscriptionStartDate,
+        companyPeriodInfo.subscriptionEndDate,
+        { openEndLabel: t('subscription.noExpiry') }
+      ),
+    [companyPeriodInfo.subscriptionStartDate, companyPeriodInfo.subscriptionEndDate, t]
+  );
 
   const companyRemainingDays = companyPeriodInfo.daysRemaining;
 

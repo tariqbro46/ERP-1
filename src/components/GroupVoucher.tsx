@@ -10,8 +10,18 @@ import { formatCurrency, formatNumber, formatVoucherNo, cn } from '../lib/utils'
 import { formatDate as formatReportDate } from '../utils/dateUtils';
 import { EditableHeader } from './EditableHeader';
 import { ReportPrintHeader, ReportPrintFooter } from './ReportPrintHeader';
-import { printUtils } from '../utils/printUtils';
-import { exportUtils, exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
+import { buildReportPrintHtml, executePrint, type ReportPrintRow } from '../utils/printUtils';
+import { exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
+import { printToPDF } from '../utils/pdfExportService';
+import {
+  formatBdAmount,
+  formatStatementDate,
+  formatVoucherRefDisplay,
+  normalizeStatementDatePair,
+  resolveReportCurrency,
+  resolveVoucherDebitCredit,
+  sanitizeFileSegment,
+} from '../utils/reports/financialStatementReports';
 import { DateInput } from './DateInput';
 import { GroupVoucherWorkbench } from './reports/GroupVoucherWorkbench';
 
@@ -110,32 +120,45 @@ export function GroupVoucher() {
   }, [user?.companyId, selectedGroup, dateRange]);
 
   const getCounterpartyName = (v: any) => {
-    if (!v.entries || v.entries.length === 0) return v.party_ledger_name || t('grpVch.multipleLedgers');
+    const entries =
+      Array.isArray(v?.entries) && v.entries.length > 0
+        ? v.entries
+        : Array.isArray(v?.voucher_entries)
+          ? v.voucher_entries
+          : [];
+    if (entries.length === 0) return v.party_ledger_name || v.particulars || t('grpVch.multipleLedgers');
 
+    const visited = new Set<string>();
     const getChildGroupIds = (parentId: string): string[] => {
-      let ids = [parentId];
-      const children = groups.filter(g => g.parent_id === parentId);
+      const key = String(parentId || '');
+      if (!key || visited.has(key)) return [];
+      visited.add(key);
+      let ids = [key];
+      const children = groups.filter(g => String(g.parent_id || '') === key);
       children.forEach(child => {
-        ids = [...ids, ...getChildGroupIds(child.id)];
+        ids = [...ids, ...getChildGroupIds(String(child.id))];
       });
       return ids;
     };
-    const targetGroupIds = getChildGroupIds(selectedGroup);
-    const groupLedgerIds = ledgers.filter(l => targetGroupIds.includes(l.group_id)).map(l => l.id);
+    const targetGroupIds = new Set(getChildGroupIds(String(selectedGroup || '')));
+    const groupLedgerIds = new Set(
+      ledgers.filter(l => targetGroupIds.has(String(l.group_id || ''))).map(l => String(l.id))
+    );
+    const findLedger = (id: any) => ledgers.find(l => String(l.id) === String(id));
 
-    const inGroupEntries = (v.entries || []).filter((e: any) => groupLedgerIds.includes(e.ledger_id));
+    const inGroupEntries = entries.filter((e: any) => groupLedgerIds.has(String(e.ledger_id || '')));
     if (inGroupEntries.length === 1) {
-      return ledgers.find(l => l.id === inGroupEntries[0].ledger_id)?.name || inGroupEntries[0].ledger_name || t('grpVch.generalLedger');
+      return findLedger(inGroupEntries[0].ledger_id)?.name || inGroupEntries[0].ledger_name || t('grpVch.generalLedger');
     } else if (inGroupEntries.length > 1) {
-      const names = inGroupEntries.map((e: any) => ledgers.find(l => l.id === e.ledger_id)?.name || e.ledger_name).filter(Boolean);
+      const names = inGroupEntries.map((e: any) => findLedger(e.ledger_id)?.name || e.ledger_name).filter(Boolean);
       return names.length > 0 ? names.join(', ') : t('grpVch.multipleLedgers');
     }
 
-    const otherEntries = (v.entries || []).filter((e: any) => !groupLedgerIds.includes(e.ledger_id));
+    const otherEntries = entries.filter((e: any) => !groupLedgerIds.has(String(e.ledger_id || '')));
     if (otherEntries.length === 1) {
-      return ledgers.find(l => l.id === otherEntries[0].ledger_id)?.name || otherEntries[0].ledger_name || v.party_ledger_name || t('grpVch.generalLedger');
+      return findLedger(otherEntries[0].ledger_id)?.name || otherEntries[0].ledger_name || v.party_ledger_name || t('grpVch.generalLedger');
     } else if (otherEntries.length > 1) {
-      const names = otherEntries.map((e: any) => ledgers.find(l => l.id === e.ledger_id)?.name || e.ledger_name).filter(Boolean);
+      const names = otherEntries.map((e: any) => findLedger(e.ledger_id)?.name || e.ledger_name).filter(Boolean);
       return names.length > 0 ? names.join(', ') : t('grpVch.multipleLedgers');
     }
 
@@ -151,12 +174,100 @@ export function GroupVoucher() {
   const totalAmount = filteredVouchers.reduce((sum, v) => sum + (v.total_amount || 0), 0);
   const selectedGroupName = groups.find(g => g.id === selectedGroup)?.name || t('grpVch.title');
 
+  const reportCurrency = resolveReportCurrency(settings, company);
+  const { effectiveStart, effectiveEnd } = normalizeStatementDatePair(dateRange.from, dateRange.to);
+  const formattedFrom = formatStatementDate(effectiveStart, settings.dateFormat);
+  const formattedTo = formatStatementDate(effectiveEnd, settings.dateFormat);
+  const groupVoucherSubtitle = [
+    selectedGroup ? `Group: ${selectedGroupName}` : '',
+    `Period: ${formattedFrom} ${t('common.to')} ${formattedTo}`,
+    searchTerm.trim() ? `Search: ${searchTerm.trim()}` : '',
+  ]
+    .filter(Boolean)
+    .join(' | ');
+
+  const buildGroupVoucherHtml = () => {
+    let totalDebit = 0;
+    let totalCredit = 0;
+    const rows: ReportPrintRow[] = filteredVouchers.map((v) => {
+      const { debit, credit } = resolveVoucherDebitCredit(v);
+      totalDebit += debit;
+      totalCredit += credit;
+      return {
+        cells: [
+          formatStatementDate(v.v_date || v.date, settings.dateFormat),
+          getCounterpartyName(v),
+          String(v.v_type || v.type || '—'),
+          formatVoucherRefDisplay(v),
+          String(v.serial_no || v.auto_serial_no || '—'),
+          debit > 0.004 ? formatBdAmount(debit) : '—',
+          credit > 0.004 ? formatBdAmount(credit) : '—',
+        ],
+      };
+    });
+
+    if (filteredVouchers.length > 0) {
+      rows.push({
+        cells: [
+          '',
+          t('grpVch.total'),
+          String(filteredVouchers.length),
+          '',
+          '',
+          formatBdAmount(totalDebit),
+          formatBdAmount(totalCredit),
+        ],
+        isTotal: true,
+      });
+    }
+
+    return buildReportPrintHtml({
+      title: `${t('grpVch.title')} — ${selectedGroupName}`,
+      subtitle: groupVoucherSubtitle,
+      settings,
+      company,
+      orientation: 'portrait',
+      summaryCards: [
+        { label: 'Total Vouchers', value: String(filteredVouchers.length) },
+        { label: `Total Debit (${reportCurrency})`, value: `${reportCurrency} ${formatBdAmount(totalDebit)}` },
+        { label: `Total Credit (${reportCurrency})`, value: `${reportCurrency} ${formatBdAmount(totalCredit)}` },
+        { label: `Total Amount (${reportCurrency})`, value: `${reportCurrency} ${formatBdAmount(totalAmount)}` },
+      ],
+      sections: [
+        {
+          columns: [
+            { label: t('grpVch.date'), align: 'left', width: '10%' },
+            { label: t('grpVch.particulars'), align: 'left', width: '29%' },
+            { label: t('grpVch.voucherType'), align: 'left', width: '10%' },
+            { label: t('grpVch.voucherNo'), align: 'left', width: '13%' },
+            { label: 'Serial', align: 'center', width: '7%' },
+            { label: `Debit (${reportCurrency})`, align: 'right', width: '15.5%' },
+            { label: `Credit (${reportCurrency})`, align: 'right', width: '15.5%' },
+          ],
+          rows,
+          emptyMessage: !selectedGroup
+            ? 'Please select a ledger group'
+            : 'No vouchers match the selected filters',
+        },
+      ],
+    });
+  };
+
   const handlePrint = () => {
-    printUtils.printElement('group-voucher-report', `${t('grpVch.title')} - ${selectedGroupName}`, settings);
+    executePrint(buildGroupVoucherHtml());
   };
 
   const handleDownload = () => {
-    exportUtils.exportToPDF('group-voucher-report', 'Group_Voucher_Report');
+    printToPDF({
+      title: `${t('grpVch.title')} — ${selectedGroupName}`,
+      subtitle: groupVoucherSubtitle,
+      fileName: `Group_Voucher_${sanitizeFileSegment(selectedGroupName, 'Report')}_${sanitizeFileSegment(effectiveStart)}_to_${sanitizeFileSegment(effectiveEnd)}`,
+      htmlContent: buildGroupVoucherHtml(),
+      orientation: 'portrait',
+      fitToOnePageIfClose: true,
+      settings,
+      company,
+    });
   };
 
   const handleDownloadExcel = () => {
@@ -190,12 +301,12 @@ export function GroupVoucher() {
   const handleEmailReport = () => {
     shareReportViaEmail({
       title: `${t('grpVch.title')} — ${selectedGroupName}`,
-      subtitle: `${formatReportDate(dateRange.from, settings.dateFormat)} ${t('common.to')} ${formatReportDate(dateRange.to, settings.dateFormat)}`,
+      subtitle: groupVoucherSubtitle,
       settings,
       company,
       summaryLines: [
         `${t('grpVch.selectGroup')}: ${selectedGroupName}`,
-        `${t('grpVch.total')}: ${formatNumber(totalAmount)}`,
+        `${t('grpVch.total')}: ${reportCurrency} ${formatBdAmount(totalAmount)}`,
       ],
     });
   };

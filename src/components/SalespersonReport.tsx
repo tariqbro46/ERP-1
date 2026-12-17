@@ -9,6 +9,13 @@ import { formatDate as formatReportDate } from '../utils/dateUtils';
 import { buildReportPrintHtml, executePrint } from '../utils/printUtils';
 import { printToPDF } from '../utils/pdfExportService';
 import { exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
+import {
+  formatBdAmount,
+  formatStatementDate,
+  normalizeStatementDatePair,
+  resolveReportCurrency,
+  sanitizeFileSegment,
+} from '../utils/reports/financialStatementReports';
 import { SearchableSelect } from './SearchableSelect';
 import { ResilientImage } from './ImageNotFoundFrame';
 import { DateInput } from './DateInput';
@@ -20,6 +27,7 @@ import {
 export function SalespersonReport() {
   const { user, company } = useAuth();
   const settings = useSettings();
+  const curr = resolveReportCurrency(settings, company);
   const { t } = useLanguage();
   const isWorkbenchMode =
     settings.reportsPageUiStyle !== 'classic' &&
@@ -119,7 +127,24 @@ export function SalespersonReport() {
   const activeStaffCount = filteredStats.filter((s) => s.voucherCount > 0).length;
   const topPerformer = filteredStats.length > 0 ? filteredStats[0] : null;
 
-  const periodSubtitle = `${formatReportDate(startDate, settings.dateFormat)} — ${formatReportDate(endDate, settings.dateFormat)}`;
+  const { effectiveStart, effectiveEnd } = normalizeStatementDatePair(startDate, endDate);
+  const selectedSalespersonName =
+    selectedSalespersonId &&
+    selectedSalespersonId !== 'all' &&
+    selectedSalespersonId !== 'ALL'
+      ? stats.find(
+          (s) =>
+            String((s as any).id ?? (s as any).userId ?? s.email ?? s.name) ===
+            String(selectedSalespersonId)
+        )?.name || ''
+      : '';
+  const periodSubtitle = [
+    `${formatStatementDate(effectiveStart, settings.dateFormat)} — ${formatStatementDate(effectiveEnd, settings.dateFormat)}`,
+    selectedSalespersonName ? `Staff: ${selectedSalespersonName}` : '',
+    searchTerm.trim() ? `Search: ${searchTerm.trim()}` : '',
+  ]
+    .filter(Boolean)
+    .join(' | ');
 
   const buildSalespersonPrintHtml = () => {
     return buildReportPrintHtml({
@@ -127,29 +152,30 @@ export function SalespersonReport() {
       subtitle: periodSubtitle,
       settings,
       company,
+      orientation: 'portrait',
       summaryCards: [
-        { label: t('spWb.totalSales'), value: `৳ ${formatNumber(totalCompanySales)}` },
+        { label: t('spWb.totalSales'), value: `${curr} ${formatBdAmount(totalCompanySales)}` },
         { label: t('spWb.topPerformer'), value: topPerformer?.name || 'N/A' },
         { label: t('spWb.activeStaff'), value: `${activeStaffCount} / ${filteredStats.length}` },
-        { label: t('spWb.totalVouchers'), value: formatNumber(totalVouchersCount) },
+        { label: t('spWb.totalVouchers'), value: String(totalVouchersCount) },
       ],
       sections: [
         {
           columns: [
-            { label: t('spWb.salesperson'), align: 'left' },
-            { label: t('spWb.target'), align: 'right' },
-            { label: t('spWb.achieved'), align: 'right' },
-            { label: t('spWb.progress'), align: 'right' },
-            { label: t('spWb.vouchers'), align: 'right' },
+            { label: t('spWb.salesperson'), align: 'left', width: '36%' },
+            { label: `${t('spWb.target')} (${curr})`, align: 'right', width: '18%' },
+            { label: `${t('spWb.achieved')} (${curr})`, align: 'right', width: '18%' },
+            { label: t('spWb.progress'), align: 'right', width: '14%' },
+            { label: t('spWb.vouchers'), align: 'right', width: '14%' },
           ],
           rows: [
             ...filteredStats.map((stat) => ({
               cells: [
                 stat.email ? `${stat.name} (${stat.email})` : stat.name,
-                `৳ ${formatNumber(stat.target)}`,
-                `৳ ${formatNumber(stat.totalSales)}`,
+                formatBdAmount(stat.target),
+                formatBdAmount(stat.totalSales),
                 `${stat.achievement.toFixed(1)}%`,
-                formatNumber(stat.voucherCount),
+                String(stat.voucherCount),
               ],
             })),
             ...(filteredStats.length > 0
@@ -158,10 +184,10 @@ export function SalespersonReport() {
                     isTotal: true,
                     cells: [
                       t('common.total'),
-                      `৳ ${formatNumber(filteredStats.reduce((s, r) => s + r.target, 0))}`,
-                      `৳ ${formatNumber(totalCompanySales)}`,
+                      `${curr} ${formatBdAmount(filteredStats.reduce((s, r) => s + r.target, 0))}`,
+                      `${curr} ${formatBdAmount(totalCompanySales)}`,
                       '',
-                      formatNumber(totalVouchersCount),
+                      String(totalVouchersCount),
                     ],
                   },
                 ]
@@ -181,8 +207,10 @@ export function SalespersonReport() {
     printToPDF({
       title: t('spWb.title'),
       subtitle: periodSubtitle,
-      fileName: `Salesperson_Performance_${startDate}_to_${endDate}`,
+      fileName: `Salesperson_Performance_${sanitizeFileSegment(effectiveStart)}_to_${sanitizeFileSegment(effectiveEnd)}`,
       htmlContent: buildSalespersonPrintHtml(),
+      orientation: 'portrait',
+      fitToOnePageIfClose: true,
       settings,
       company,
     });
@@ -222,10 +250,10 @@ export function SalespersonReport() {
       settings,
       company,
       summaryLines: [
-        `${t('spWb.totalSales')}: ৳ ${formatNumber(totalCompanySales)}`,
+        `${t('spWb.totalSales')}: ${curr} ${formatNumber(totalCompanySales)}`,
         `${t('spWb.topPerformer')}: ${topPerformer?.name || 'N/A'}`,
         `${t('spWb.activeStaff')}: ${activeStaffCount} / ${filteredStats.length}`,
-        `${t('spWb.totalVouchers')}: ${formatNumber(totalVouchersCount)}`,
+        `${t('spWb.totalVouchers')}: ${String(totalVouchersCount)}`,
       ],
     });
   };
@@ -341,7 +369,7 @@ export function SalespersonReport() {
               {t('spWb.totalSales')}
             </p>
             <h3 className="text-sm lg:text-2xl font-bold text-foreground mt-1 truncate">
-              ৳ {formatNumber(totalCompanySales)}
+              {curr} {formatNumber(totalCompanySales)}
             </h3>
           </div>
         </div>
@@ -395,7 +423,7 @@ export function SalespersonReport() {
               {t('spWb.totalVouchers')}
             </p>
             <h3 className="text-sm lg:text-2xl font-bold text-foreground mt-1 truncate">
-              {formatNumber(totalVouchersCount)}
+              {String(totalVouchersCount)}
             </h3>
           </div>
         </div>
@@ -452,11 +480,11 @@ export function SalespersonReport() {
                       </div>
                     </td>
                     <td className="px-6 py-4 text-right text-sm font-bold text-foreground align-middle">
-                      ৳ {formatNumber(stat.target)}
+                      {curr} {formatNumber(stat.target)}
                     </td>
                     <td className="px-6 py-4 text-right align-middle">
                       <div className="flex flex-col items-end">
-                        <span className="text-sm font-bold text-foreground">৳ {formatNumber(stat.totalSales)}</span>
+                        <span className="text-sm font-bold text-foreground">{curr} {formatNumber(stat.totalSales)}</span>
                         <span
                           className={cn(
                             'text-[9px] font-bold flex items-center gap-0.5',
@@ -488,7 +516,7 @@ export function SalespersonReport() {
                       </div>
                     </td>
                     <td className="px-6 py-4 text-right text-sm font-bold text-muted-foreground align-middle">
-                      {formatNumber(stat.voucherCount)}
+                      {String(stat.voucherCount)}
                     </td>
                   </tr>
                 ))

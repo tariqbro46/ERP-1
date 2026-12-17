@@ -123,6 +123,34 @@ export function formatOptionalDate(
   }
 }
 
+export interface FormatOptionalDateRangeOptions {
+  formatStr?: string;
+  separator?: string;
+  openEndLabel?: string;
+  endOnlyPrefix?: string;
+  emptyFallback?: string;
+}
+
+export function formatOptionalDateRange(
+  startDate: any,
+  endDate: any,
+  options: FormatOptionalDateRangeOptions = {}
+): string {
+  const {
+    formatStr = 'dd MMM yyyy',
+    separator = ' - ',
+    openEndLabel,
+    endOnlyPrefix,
+    emptyFallback = '—',
+  } = options;
+  const startText = formatOptionalDate(startDate, formatStr, '');
+  const endText = formatOptionalDate(endDate, formatStr, '');
+  if (startText && endText) return `${startText}${separator}${endText}`;
+  if (startText) return openEndLabel ? `${startText}${separator}${openEndLabel}` : startText;
+  if (endText) return endOnlyPrefix ? `${endOnlyPrefix} ${endText}` : endText;
+  return emptyFallback;
+}
+
 export function calculateRemainingDays(endDate: any): number | null {
   const parsed = parseOptionalDate(endDate);
   if (!parsed) return null;
@@ -487,3 +515,61 @@ export function getFirestoreDailyResetWindow(nowInput: Date = new Date()): {
     };
   }
 }
+
+export interface DailyResetCountdown {
+  days: number;
+  hours: number;
+  totalHours: number;
+  minutes: number;
+  seconds: number;
+  totalMs: number;
+  nextReset: Date;
+  bstTimeLabelEn: string;
+  bstTimeLabelBn: string;
+}
+
+export function getDailyDatabaseResetCountdown(nowInput: Date = new Date()): DailyResetCountdown {
+  const now = nowInput instanceof Date && !isNaN(nowInput.getTime()) ? nowInput : new Date();
+  const windowInfo = getFirestoreDailyResetWindow(now);
+  const totalMs = Math.max(0, windowInfo.nextReset.getTime() - now.getTime());
+  const totalHours = Math.floor(totalMs / (1000 * 60 * 60));
+  const days = Math.floor(totalHours / 24);
+  const hours = totalHours % 24;
+  const minutes = Math.floor((totalMs % (1000 * 60 * 60)) / (1000 * 60));
+  const seconds = Math.floor((totalMs % (1000 * 60)) / 1000);
+  return {
+    days,
+    hours,
+    totalHours,
+    minutes,
+    seconds,
+    totalMs,
+    nextReset: windowInfo.nextReset,
+    bstTimeLabelEn: windowInfo.bstTimeLabelEn,
+    bstTimeLabelBn: windowInfo.bstTimeLabelBn,
+  };
+}
+
+export function isQuotaLimitErrorLike(err: unknown): boolean {
+  if (!err) return false;
+  const anyErr = err as any;
+  const code = String(anyErr?.code || '').toLowerCase();
+  const msg = String(anyErr?.message ?? err ?? '').toLowerCase();
+  return (
+    code.includes('resource-exhausted') ||
+    code.includes('resource_exhausted') ||
+    msg.includes('resource-exhausted') ||
+    msg.includes('resource_exhausted') ||
+    msg.includes('quota exceeded') ||
+    msg.includes('quota cooldown') ||
+    msg.includes('quota metric') ||
+    msg.includes('database quota') ||
+    msg.includes('daily usage limit')
+  );
+}
+
+export function containsDatabaseVendorName(text: string): boolean {
+  if (!text) return false;
+  return /\b(firestore|firebase|google\s*cloud|googleapis|gcp|cloud\s*firestore)\b/i.test(text);
+}
+

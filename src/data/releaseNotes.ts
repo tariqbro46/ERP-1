@@ -22,10 +22,71 @@ export interface ReleaseVersion {
   bugFixes: ReleaseNoteItem[];
 }
 
-export const LATEST_VERSION = "v1.9.9.53";
+export const LATEST_VERSION = "v1.9.9.54-alpha.1";
 export const LAST_SEEN_VERSION_KEY = "tallyflow_last_seen_release_version";
 
 export const RELEASE_NOTES: ReleaseVersion[] = [
+  {
+    version: "v1.9.9.54-alpha.1",
+    releaseDate: "December 17, 2026",
+    bnReleaseDate: "১৭ ডিসেম্বর, ২০২৬",
+    title: "Unified Selectable-Text Print & PDF Engine and Full-Width Daily Usage Limit Workbench",
+    bnTitle: "একীভূত সিলেক্টেবল-টেক্সট প্রিন্ট ও PDF ইঞ্জিন এবং পূর্ণ-প্রস্থ দৈনিক ব্যবহার সীমা ওয়ার্কবেঞ্চ",
+    summary: "Alpha release unifying Print and PDF output across vouchers and all reporting stages with real selectable/copyable text, crisp Bangla/Unicode and currency rendering, accurate Buyer (Bill to) resolution, consistent bottom footers, and a calm, full-width Enterprise Ledger & Workbench daily database usage limit view with a live reset countdown.",
+    bnSummary: "আলফা রিলিজ: ভাউচার ও সব ধাপের রিপোর্টে অভিন্ন প্রিন্ট ও PDF আউটপুট যুক্ত করা হয়েছে—যেখানে বাস্তব সিলেক্টেবল/কপিযোগ্য টেক্সট, পরিষ্কার বাংলা/ইউনিকোড ও মুদ্রার চিহ্ন, সঠিক Buyer (Bill to) তথ্য ও নিচের ফুটার এবং দৈনিক ডেটাবেস ব্যবহার সীমা পূর্ণ হলে লাইভ কাউন্টডাউনসহ পূর্ণ-প্রস্থ এন্টারপ্রাইজ লেজার ও ওয়ার্কবেঞ্চ ভিউ যুক্ত হয়েছে।",
+    isLatest: true,
+    newFeatures: [
+      {
+        id: "feat-unified-selectable-print-pdf",
+        title: "Unified TallyPrime-Style Print & Selectable-Text PDF Across All Reports",
+        bnTitle: "সব রিপোর্টে একীভূত ট্যালিপ্রাইম-স্টাইল প্রিন্ট ও সিলেক্টেবল-টেক্সট PDF",
+        description: "Standardized Print and PDF output across vouchers, Stage 1 (Ledger Statement, Stock Item, Production/Order), Stage 2 (Balance Sheet, Profit & Loss, Trial Balance, Daybook), and Final Stage (Stock Summary, Cash/Bank Books, Group Summary/Voucher, and remaining reports) with real selectable/copyable text, crisp Bangla/Unicode and currency glyphs, and visually matched thin-bordered layouts.",
+        bnDescription: "ভাউচারসহ স্টেজ ১ (লেজার স্টেটমেন্ট, স্টক আইটেম, প্রোডাকশন/অর্ডার), স্টেজ ২ (ব্যালেন্স শিট, লাভ-ক্ষতি, ট্রায়াল ব্যালেন্স, ডেবুক) এবং ফাইনাল স্টেজের (স্টক সামারি, ক্যাশ/ব্যাংক বুক, গ্রুপ সামারি/ভাউচার ও অবশিষ্ট রিপোর্ট) প্রিন্ট ও PDF-এ বাস্তব সিলেক্টেবল/কপিযোগ্য টেক্সট, বাংলা/ইউনিকোড ও মুদ্রার চিহ্ন এবং অভিন্ন লেআউট নিশ্চিত করা হয়েছে।",
+        module: "Print & PDF",
+        badge: "NEW"
+      },
+      {
+        id: "feat-daily-usage-limit-workbench-view",
+        title: "Full-Width Daily Database Usage Limit View with Live Countdown",
+        bnTitle: "লাইভ কাউন্টডাউনসহ পূর্ণ-প্রস্থ দৈনিক ডেটাবেস ব্যবহার সীমা ভিউ",
+        description: "Replaced plain \"Voucher not found\" messaging during active daily database usage limits or recovery cooldowns with a clean, full-width Enterprise Ledger & Workbench panel featuring a live HH:MM:SS reset countdown, scheduled BST and local reset time, and a concise data-safety note—while keeping the standard not-found screen when usage is within limits.",
+        bnDescription: "দৈনিক ডেটাবেস ব্যবহার সীমা পূর্ণ হলে বা রিকভারি কুলডাউনে থাকলে সাধারণ \"Voucher not found\" বার্তার বদলে লাইভ HH:MM:SS রিসেট কাউন্টডাউন, নির্ধারিত BST ও স্থানীয় রিসেট সময় এবং সংক্ষিপ্ত ডেটা নিরাপত্তা বার্তাসহ একটি পরিচ্ছন্ন পূর্ণ-প্রস্থ এন্টারপ্রাইজ ওয়ার্কবেঞ্চ প্যানেল যুক্ত করা হয়েছে; সীমার মধ্যে থাকলে স্বাভাবিক নট-ফাউন্ড স্ক্রিনই দেখাবে।",
+        module: "Voucher Detail & Reliability",
+        badge: "NEW"
+      }
+    ],
+    improvements: [
+      {
+        id: "imp-buyer-bill-to-and-print-footer",
+        title: "Buyer (Bill to) Address Accuracy & Consistent Bottom Print Footer",
+        bnTitle: "Buyer (Bill to) ঠিকানার নির্ভুলতা ও অভিন্ন নিচের প্রিন্ট ফুটার",
+        description: "Ensured Buyer (Bill to) / party blocks resolve real ledger street addresses (never falling back to mailing name) and render the configured print footer (defaulting to \"Thanks For your Business\") cleanly across vouchers and reports.",
+        bnDescription: "Buyer (Bill to) / পার্টি অংশে মেইলিং নামের বদলে প্রকৃত ঠিকানা প্রদর্শন নিশ্চিত করা হয়েছে এবং ভাউচার ও রিপোর্টের নিচে নির্ধারিত ফুটার (ডিফল্ট \"Thanks For your Business\") সামঞ্জস্যপূর্ণভাবে যুক্ত করা হয়েছে।",
+        module: "Invoicing & Reports",
+        badge: "IMPROVEMENT"
+      },
+      {
+        id: "imp-prerelease-version-alignment",
+        title: "Pre-Release Version Tagging & Upgrade Comparison Alignment",
+        bnTitle: "প্রি-রিলিজ ভার্সন ট্যাগিং ও আপগ্রেড তুলনা সামঞ্জস্য",
+        description: "Aligned version metadata and release fallbacks to v1.9.9.54-alpha.1 and added pre-release-aware semantic version comparison so future alpha and stable upgrades resolve cleanly without extra listeners or database reads.",
+        bnDescription: "ভার্সন মেটাডেটা ও ফলব্যাক মান v1.9.9.54-alpha.1-এ হালনাগাদ করা হয়েছে এবং ভবিষ্যতের আলফা ও স্থিতিশীল ভার্সন আপগ্রেড নির্বিঘ্ন রাখতে প্রি-রিলিজ-সচেতন ভার্সন তুলনা যুক্ত করা হয়েছে—কোনো অতিরিক্ত লিসেনার বা ডেটাবেস রিড ছাড়াই।",
+        module: "Release & Versioning",
+        badge: "IMPROVEMENT"
+      }
+    ],
+    bugFixes: [
+      {
+        id: "fix-pdf-trailing-blank-pages-clipping",
+        title: "Eliminated Trailing Blank PDF Pages & Numeric Clipping",
+        bnTitle: "PDF-এর শেষে ফাঁকা পেজ ও সংখ্যার ক্লিপিং সমাধান",
+        description: "Resolved trailing blank pages (such as empty Page 2 of 2), column alignment drift, and numeric clipping in exported PDFs and printed reports while preserving existing Classic and Workbench layouts, fonts, and colour tokens.",
+        bnDescription: "এক্সপোর্ট করা PDF ও প্রিন্টেড রিপোর্টের শেষে ফাঁকা পেজ (যেমন খালি Page 2 of 2), কলাম অ্যালাইনমেন্টের অসঙ্গতি ও সংখ্যা কেটে যাওয়ার সমস্যা সমাধান করা হয়েছে; বিদ্যমান ক্লাসিক ও ওয়ার্কবেঞ্চ লেআউট, ফন্ট ও কালার অপরিবর্তিত রয়েছে।",
+        module: "Print & Stability",
+        badge: "FIX"
+      }
+    ]
+  },
   {
     version: "v1.9.9.53",
     releaseDate: "December 15, 2026",
@@ -34,7 +95,7 @@ export const RELEASE_NOTES: ReleaseVersion[] = [
     bnTitle: "এন্টারপ্রাইজ অডিট সুরক্ষা, অ্যাকাউন্ট ও কোম্পানির তারিখ তথ্য এবং সাবস্ক্রিপশন হিস্ট্রি",
     summary: "Production release combining end-to-end security rules, API and XSS hardening, atomic inventory/finish-goods and master/order mutations, accurate Trial Balance/Balance Sheet/P&L hierarchy with weighted average cost, payroll posting guards, crash-safe notification timestamps and Print/PDF output, strict tenant cache isolation, and clear Account/Company Created Dates, Subscription Period, and role-gated Subscription History.",
     bnSummary: "প্রোডাকশন রিলিজ: নিরাপত্তা নীতি, API ও XSS সুরক্ষা, অ্যাটমিক স্টক/ফিনিশড গুডস ও মাস্টার/অর্ডার সংরক্ষণ, ট্রায়াল ব্যালেন্স/ব্যালেন্স শিট/লাভ-ক্ষতি রিপোর্টের সঠিক গ্রুপ ও গড় মূল্য হিসাব, পেরোল পোস্টিং গার্ড, নিরাপদ প্রিন্ট/PDF ও নোটিফিকেশন তারিখ পার্সিং, টেন্যান্ট ক্যাশ আইসোলেশন এবং অ্যাকাউন্ট/কোম্পানি তৈরির তারিখ, সাবস্ক্রিপশন সময়কাল ও রোল-ভিত্তিক সাবস্ক্রিপশন হিস্ট্রি যুক্ত করা হয়েছে।",
-    isLatest: true,
+    isLatest: false,
     newFeatures: [
       {
         id: "feat-account-company-dates-sub-history",

@@ -4,6 +4,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { cn } from '../lib/utils';
 import { useLanguage } from '../contexts/LanguageContext';
 import { resolveCompanyLegalIdentity } from '../constants/appIdentity';
+import { resolvePrintFooterText } from '../utils/printUtils';
 
 interface ReportPrintHeaderProps {
   title: string;
@@ -60,48 +61,57 @@ export function ReportPrintHeader({ title, subtitle, className }: ReportPrintHea
 
 export function ReportPrintFooter() {
   const settings = useSettings();
+  const { company } = useAuth();
 
   if (!settings) return null;
 
+  const legal = resolveCompanyLegalIdentity(settings, company);
+  const footerText = resolvePrintFooterText(settings, legal);
+  const hasSignatures = Boolean(
+    settings.showSignature1 || settings.showSignature2 || settings.showSignature3
+  );
+
   return (
-    <div className="hidden print:block mt-20 pt-10 border-t border-gray-100">
+    <div className="hidden print:block mt-10 pt-5 border-t border-gray-200 break-inside-avoid">
       {/* Signatures */}
-      <div className={cn(
-        "grid grid-cols-3 gap-12",
-        settings.signatureAlignment === 'right' ? "justify-items-end" : 
-        settings.signatureAlignment === 'center' ? "justify-items-center" : "justify-items-start"
-      )}>
-        {settings.showSignature1 && (
-          <div className="text-center space-y-2 w-48">
-            <div className="h-px bg-gray-300 w-full" />
-            <p className="text-[10px] font-bold uppercase tracking-widest text-gray-500">
-              {settings.printSignature1 || 'Authorized Signatory'}
-            </p>
-          </div>
-        )}
-        {settings.showSignature2 && (
-          <div className="text-center space-y-2 w-48">
-            <div className="h-px bg-gray-300 w-full" />
-            <p className="text-[10px] font-bold uppercase tracking-widest text-gray-500">
-              {settings.printSignature2 || 'Checked By'}
-            </p>
-          </div>
-        )}
-        {settings.showSignature3 && (
-          <div className="text-center space-y-2 w-48">
-            <div className="h-px bg-gray-300 w-full" />
-            <p className="text-[10px] font-bold uppercase tracking-widest text-gray-500">
-              {settings.printSignature3 || 'Receiver Signatory'}
-            </p>
-          </div>
-        )}
-      </div>
+      {hasSignatures && (
+        <div className={cn(
+          "grid grid-cols-3 gap-10 mb-6",
+          settings.signatureAlignment === 'right' ? "justify-items-end" :
+          settings.signatureAlignment === 'center' ? "justify-items-center" : "justify-items-start"
+        )}>
+          {settings.showSignature1 && (
+            <div className="text-center space-y-2 w-44">
+              <div className="h-px bg-gray-400 w-full" />
+              <p className="text-[10px] font-bold uppercase tracking-widest text-gray-600">
+                {settings.printSignature1 || 'Authorized Signatory'}
+              </p>
+            </div>
+          )}
+          {settings.showSignature2 && (
+            <div className="text-center space-y-2 w-44">
+              <div className="h-px bg-gray-400 w-full" />
+              <p className="text-[10px] font-bold uppercase tracking-widest text-gray-600">
+                {settings.printSignature2 || 'Checked By'}
+              </p>
+            </div>
+          )}
+          {settings.showSignature3 && (
+            <div className="text-center space-y-2 w-44">
+              <div className="h-px bg-gray-400 w-full" />
+              <p className="text-[10px] font-bold uppercase tracking-widest text-gray-600">
+                {settings.printSignature3 || 'Receiver Signatory'}
+              </p>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Footer Text */}
-      {settings.showPrintFooter && settings.printFooter && (
-        <div className="mt-12 text-center">
-          <p className="text-[9px] text-gray-400 font-medium leading-relaxed italic">
-            {settings.printFooter}
+      {footerText && (
+        <div className="pt-2.5 border-t border-gray-200 text-center" data-pdf-page-footer="true">
+          <p className="text-[10px] text-gray-700 font-semibold leading-relaxed tracking-wide">
+            {footerText}
           </p>
         </div>
       )}

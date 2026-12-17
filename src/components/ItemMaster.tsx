@@ -19,6 +19,12 @@ export function ItemMaster() {
   const { user, company } = useAuth();
   const { t } = useLanguage();
   const settings = useSettings();
+  const curr = settings.baseCurrencySymbol || '৳';
+  const getOptionalPrice = (raw: any): number | null => {
+    if (raw === undefined || raw === null || raw === '') return null;
+    const num = Number(raw);
+    return Number.isFinite(num) ? num : null;
+  };
   const [items, setItems] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -156,14 +162,16 @@ export function ItemMaster() {
             const unitName = item.units?.name || '';
             if (isPriceList) {
               const std = Number(item.standard_price || 0);
+              const wholesale = getOptionalPrice(item.wholesale_price ?? item.wholesalePrice);
+              const retail = getOptionalPrice(item.retail_price ?? item.retailPrice);
               return {
                 cells: [
                   String(idx + 1),
                   item.name || '',
                   item.category || '',
                   formatNumber(std),
-                  formatNumber(std * 0.9),
-                  formatNumber(std * 1.1),
+                  wholesale !== null ? formatNumber(wholesale) : '—',
+                  retail !== null ? formatNumber(retail) : '—',
                 ],
               };
             }
@@ -194,13 +202,15 @@ export function ItemMaster() {
       const unitName = item.units?.name || '';
       if (isPriceList) {
         const std = Number(item.standard_price || 0);
+        const wholesale = getOptionalPrice(item.wholesale_price ?? item.wholesalePrice);
+        const retail = getOptionalPrice(item.retail_price ?? item.retailPrice);
         return {
           '#': idx + 1,
           'Item Name': item.name || '',
           'Category': item.category || '',
           'Standard Price': Number(std.toFixed(2)),
-          'Wholesale Price': Number((std * 0.9).toFixed(2)),
-          'Retail Price': Number((std * 1.1).toFixed(2)),
+          'Wholesale Price': wholesale !== null ? Number(wholesale.toFixed(2)) : '',
+          'Retail Price': retail !== null ? Number(retail.toFixed(2)) : '',
           'Current Stock': formatQuantity(item.current_stock || 0, unitName),
           'Unit': unitName,
         };
@@ -260,8 +270,8 @@ export function ItemMaster() {
         ...filteredItems.slice(0, 15).map((item) => {
           const unitName = item.units?.name || '';
           return viewMode === 'pricelist'
-            ? `- ${item.name} (${item.category}): Std ৳ ${formatNumber(item.standard_price)}`
-            : `- ${item.name} (${item.category}): ${formatQuantity(item.current_stock || 0, unitName)} ${unitName} | Avg ৳ ${formatNumber(item.avg_cost)}`;
+            ? `- ${item.name} (${item.category}): Std ${curr} ${formatNumber(item.standard_price)}`
+            : `- ${item.name} (${item.category}): ${formatQuantity(item.current_stock || 0, unitName)} ${unitName} | Avg ${curr} ${formatNumber(item.avg_cost)}`;
         }),
         ...(filteredItems.length > 15 ? [`... and ${filteredItems.length - 15} more items`] : []),
       ],
@@ -468,8 +478,8 @@ export function ItemMaster() {
                     <div className="flex justify-between items-end">
                       <div className="space-y-1 tabular-nums">
                         <p className="text-[10px] text-muted-foreground uppercase tracking-wider">{t('item.partNo')}: {item.part_no || '---'}</p>
-                        <p className="text-[10px] text-muted-foreground uppercase tracking-wider">{t('item.openingQty')}: {formatNumber(item.opening_qty)} @ ৳ {formatNumber(item.opening_rate)}</p>
-                        <p className="text-[10px] text-muted-foreground uppercase tracking-wider">{t('item.avgCost')}: ৳ {formatNumber(item.avg_cost)}</p>
+                        <p className="text-[10px] text-muted-foreground uppercase tracking-wider">{t('item.openingQty')}: {formatQuantity(item.opening_qty || 0, item.units?.name)} @ {curr} {formatNumber(item.opening_rate)}</p>
+                        <p className="text-[10px] text-muted-foreground uppercase tracking-wider">{t('item.avgCost')}: {curr} {formatNumber(item.avg_cost)}</p>
                       </div>
                       <div className="text-right">
                         <p className="text-[10px] text-muted-foreground uppercase tracking-wider">{t('item.currentStock')}</p>
@@ -483,7 +493,7 @@ export function ItemMaster() {
                             "text-sm font-bold tabular-nums",
                             item.current_stock > 0 ? (isItemLowStock(item) ? "text-amber-600 dark:text-amber-400" : "text-emerald-500") : "text-rose-500"
                           )}>
-                            {formatNumber(item.current_stock)} <span className="text-[10px] uppercase">{item.units?.name}</span>
+                            {formatQuantity(item.current_stock || 0, item.units?.name)} <span className="text-[10px] uppercase">{item.units?.name}</span>
                           </p>
                         </div>
                       </div>
@@ -534,10 +544,10 @@ export function ItemMaster() {
                           {item.units?.name}
                         </td>
                         <td className="px-5 py-3.5 text-right text-xs text-muted-foreground tabular-nums align-middle">
-                          {formatNumber(item.opening_qty)}
+                          {formatQuantity(item.opening_qty || 0, item.units?.name)}
                         </td>
                         <td className="px-5 py-3.5 text-right text-xs text-muted-foreground tabular-nums align-middle">
-                          ৳ {formatNumber(item.opening_rate)}
+                          {curr} {formatNumber(item.opening_rate)}
                         </td>
                         <td className="px-5 py-3.5 text-right align-middle">
                           <div className="flex items-center justify-end gap-1.5">
@@ -550,12 +560,12 @@ export function ItemMaster() {
                               "text-xs font-bold tabular-nums",
                               item.current_stock > 0 ? (isItemLowStock(item) ? "text-amber-600 dark:text-amber-400" : "text-emerald-500") : "text-rose-500"
                             )}>
-                              {formatNumber(item.current_stock)}
+                              {formatQuantity(item.current_stock || 0, item.units?.name)}
                             </p>
                           </div>
                         </td>
                         <td className="px-5 py-3.5 text-right text-xs text-muted-foreground tabular-nums align-middle">
-                          ৳ {formatNumber(item.avg_cost)}
+                          {curr} {formatNumber(item.avg_cost)}
                         </td>
                         <td className="px-5 py-3.5 text-right align-middle">
                           <button 
@@ -608,15 +618,23 @@ export function ItemMaster() {
                     <div className="grid grid-cols-3 gap-2 pt-2 border-t border-border/50 tabular-nums">
                       <div>
                         <p className="text-[9px] text-muted-foreground uppercase tracking-wider">{t('item.standardPrice')}</p>
-                        <p className="text-xs font-semibold text-foreground mt-0.5">৳ {formatNumber(item.standard_price)}</p>
+                        <p className="text-xs font-semibold text-foreground mt-0.5">{curr} {formatNumber(item.standard_price)}</p>
                       </div>
                       <div>
                         <p className="text-[9px] text-muted-foreground uppercase tracking-wider">{t('item.wholesalePrice')}</p>
-                        <p className="text-xs font-semibold text-blue-500 mt-0.5">৳ {formatNumber((item.standard_price || 0) * 0.9)}</p>
+                        <p className="text-xs font-semibold text-blue-500 mt-0.5">
+                          {getOptionalPrice(item.wholesale_price ?? item.wholesalePrice) !== null
+                            ? `${curr} ${formatNumber(getOptionalPrice(item.wholesale_price ?? item.wholesalePrice))}`
+                            : '—'}
+                        </p>
                       </div>
                       <div className="text-right">
                         <p className="text-[9px] text-muted-foreground uppercase tracking-wider">{t('item.retailPrice')}</p>
-                        <p className="text-xs font-semibold text-emerald-500 mt-0.5">৳ {formatNumber((item.standard_price || 0) * 1.1)}</p>
+                        <p className="text-xs font-semibold text-emerald-500 mt-0.5">
+                          {getOptionalPrice(item.retail_price ?? item.retailPrice) !== null
+                            ? `${curr} ${formatNumber(getOptionalPrice(item.retail_price ?? item.retailPrice))}`
+                            : '—'}
+                        </p>
                       </div>
                     </div>
                   </div>
@@ -649,13 +667,17 @@ export function ItemMaster() {
                         </span>
                       </td>
                       <td className="px-5 py-3.5 text-right text-xs tabular-nums align-middle">
-                        ৳ {formatNumber(item.standard_price)}
+                        {curr} {formatNumber(item.standard_price)}
                       </td>
                       <td className="px-5 py-3.5 text-right text-xs tabular-nums text-blue-500 align-middle">
-                        ৳ {formatNumber(item.standard_price * 0.9)}
+                        {getOptionalPrice(item.wholesale_price ?? item.wholesalePrice) !== null
+                          ? `${curr} ${formatNumber(getOptionalPrice(item.wholesale_price ?? item.wholesalePrice))}`
+                          : '—'}
                       </td>
                       <td className="px-5 py-3.5 text-right text-xs tabular-nums text-emerald-500 align-middle">
-                        ৳ {formatNumber(item.standard_price * 1.1)}
+                        {getOptionalPrice(item.retail_price ?? item.retailPrice) !== null
+                          ? `${curr} ${formatNumber(getOptionalPrice(item.retail_price ?? item.retailPrice))}`
+                          : '—'}
                       </td>
                       <td className="px-5 py-3.5 text-right align-middle">
                         <button

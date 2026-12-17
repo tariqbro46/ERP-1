@@ -1,9 +1,11 @@
 import React from 'react';
 import {
   AlertCircle,
+  Download,
   Loader2,
   Mail,
   MessageSquare,
+  Printer,
   Scan,
   Share2,
   Trash,
@@ -62,6 +64,7 @@ export const VoucherWorkbenchFooter: React.FC<VoucherWorkbenchProps> = ({
   setIsClearModalOpen,
   handleSave,
   handleDelete,
+  handlePrint,
   handleDownloadPDF,
   handleShare,
   isBalanced,
@@ -406,12 +409,29 @@ export const VoucherWorkbenchFooter: React.FC<VoucherWorkbenchProps> = ({
 
               <button
                 type="button"
-                onClick={handleDownloadPDF}
+                onClick={() => {
+                  if (!loading) {
+                    if (handlePrint) handlePrint();
+                    else handleDownloadPDF?.();
+                  }
+                }}
                 disabled={loading || !isBalanced()}
                 tabIndex={5013}
-                className="px-3.5 py-2 rounded-lg border border-border bg-background text-xs font-semibold text-muted-foreground hover:text-foreground hover:bg-muted transition-colors disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                className="px-3.5 py-2 rounded-lg border border-border bg-background text-xs font-semibold text-muted-foreground hover:text-foreground hover:bg-muted transition-colors disabled:opacity-50 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
               >
-                {t('common.print')}
+                <Printer className="w-3.5 h-3.5" /> {t('common.print')}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (!loading) handleDownloadPDF?.();
+                }}
+                disabled={loading || !isBalanced()}
+                tabIndex={-1}
+                className="px-3.5 py-2 rounded-lg border border-border bg-background text-xs font-semibold text-muted-foreground hover:text-foreground hover:bg-muted transition-colors disabled:opacity-50 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" /> {t('vdWb.printToPdf')}
               </button>
 
               <button

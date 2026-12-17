@@ -6,10 +6,14 @@ import { useAuth } from '../contexts/AuthContext';
 import { cn, formatNumber, parseEntryDate, getMovementType } from '../lib/utils';
 import { useSettings } from '../contexts/SettingsContext';
 import { useLanguage } from '../contexts/LanguageContext';
-import { executePrint, formatPrintedAmount } from '../utils/printUtils';
+import { executePrint, resolveCurrencyDisplaySymbol } from '../utils/printUtils';
 import { exportToCSV, exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
-import { getPdfHeaderHtml, getPdfSignaturesHtml, getPdfFooterHtml, printToPDF } from '../utils/pdfExportService';
-import { escapeHtml, resolveCompanyLegalIdentity } from '../constants/appIdentity';
+import { printToPDF } from '../utils/pdfExportService';
+import { resolveCompanyLegalIdentity } from '../constants/appIdentity';
+import {
+  buildBalanceSheetPrintHtml,
+  formatStatementDate
+} from '../utils/reports/financialStatementReports';
 import { DateInput } from './DateInput';
 import { formatDate as formatReportDate } from '../utils/dateUtils';
 import { EditableHeader } from './EditableHeader';
@@ -442,128 +446,18 @@ export function BalanceSheet() {
   
   const finalBalanceValue = Math.max(absTotalAssets, absTotalLiabilities);
 
-  const formatSignedBalanceHtml = (balance: number) => {
-    const absText = formatPrintedAmount(Math.abs(balance));
-    return balance < 0 ? `(-)${absText}` : absText;
-  };
-
   const buildBalanceSheetHtml = () => {
-    const formattedAsOn = formatReportDate(asOnDate, settings.dateFormat);
-    const isLayout2 = settings?.reportLayout === 'Layout 2';
-
-    const liabilitiesRowsHtml = liabilityGroups.map((group: any) => `
-      <tr style="font-weight: 700; background-color: ${isLayout2 ? '#ffffff' : '#f9fafb'};">
-        <td style="border: 1px solid #111827; padding: 5px 8px; text-transform: uppercase; vertical-align: middle;">${escapeHtml(group.name)}</td>
-        <td style="border: 1px solid #111827; padding: 5px 8px; text-align: right; vertical-align: middle;">${formatPrintedAmount(Math.abs(group.total))}</td>
-      </tr>
-      ${(group.subItems || []).map((sub: any) => `
-        <tr style="color: #374151;">
-          <td style="border: 1px solid #e5e7eb; padding: 3px 8px 3px 20px; font-size: 8.5px; font-style: italic; vertical-align: middle;">• ${escapeHtml(sub.name)}</td>
-          <td style="border: 1px solid #e5e7eb; padding: 3px 8px; text-align: right; font-size: 8.5px; font-style: italic; vertical-align: middle;">${formatSignedBalanceHtml(Number(sub.balance || 0))}</td>
-        </tr>
-      `).join('')}
-    `).join('');
-
-    const assetsRowsHtml = assetGroups.map((group: any) => `
-      <tr style="font-weight: 700; background-color: ${isLayout2 ? '#ffffff' : '#f9fafb'};">
-        <td style="border: 1px solid #111827; padding: 5px 8px; text-transform: uppercase; vertical-align: middle;">${escapeHtml(group.name)}</td>
-        <td style="border: 1px solid #111827; padding: 5px 8px; text-align: right; vertical-align: middle;">${formatPrintedAmount(Math.abs(group.total))}</td>
-      </tr>
-      ${(group.subItems || []).map((sub: any) => `
-        <tr style="color: #374151;">
-          <td style="border: 1px solid #e5e7eb; padding: 3px 8px 3px 20px; font-size: 8.5px; font-style: italic; vertical-align: middle;">• ${escapeHtml(sub.name)}</td>
-          <td style="border: 1px solid #e5e7eb; padding: 3px 8px; text-align: right; font-size: 8.5px; font-style: italic; vertical-align: middle;">${formatSignedBalanceHtml(Number(sub.balance || 0))}</td>
-        </tr>
-      `).join('')}
-    `).join('');
-
-    return `
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <meta charset="utf-8" />
-          <title>Balance Sheet - ${escapeHtml(formattedAsOn)}</title>
-          <style>
-            * { box-sizing: border-box; }
-            body {
-              font-family: ${isLayout2 ? 'Arial, Helvetica, sans-serif' : "'JetBrains Mono', Courier, monospace"};
-              color: #000000;
-              background: #ffffff;
-              padding: 16px;
-              margin: 0;
-              font-size: 10px;
-            }
-            table { width: 100%; border-collapse: collapse; }
-            th, td { vertical-align: middle !important; }
-            @media print {
-              @page { margin: 10mm; }
-            }
-          </style>
-        </head>
-        <body>
-          ${getPdfHeaderHtml(settings, 'BALANCE SHEET', `As on ${formattedAsOn}`, company)}
-          <div style="display: flex; gap: 12px; width: 100%; align-items: stretch;">
-            <div style="flex: 1; display: flex; flex-direction: column;">
-              <table>
-                <thead>
-                  <tr>
-                    <th style="text-align: left; width: 65%; border: 1px solid #111827; background-color: ${isLayout2 ? '#ffffff' : '#f3f4f6'}; padding: 6px 8px; font-size: 10px; text-transform: uppercase;">LIABILITIES</th>
-                    <th style="text-align: right; width: 35%; border: 1px solid #111827; background-color: ${isLayout2 ? '#ffffff' : '#f3f4f6'}; padding: 6px 8px; font-size: 10px; text-transform: uppercase;">AMOUNT (৳)</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${liabilitiesRowsHtml}
-                  ${openingBalanceDiff > 0 ? `
-                    <tr style="color: #dc2626; font-style: italic;">
-                      <td style="border: 1px solid #111827; padding: 5px 8px; vertical-align: middle;">Difference in opening balances</td>
-                      <td style="border: 1px solid #111827; padding: 5px 8px; text-align: right; vertical-align: middle;">${formatPrintedAmount(Math.abs(openingBalanceDiff))}</td>
-                    </tr>
-                  ` : ''}
-                </tbody>
-                <tfoot>
-                  <tr style="font-weight: 800; border-top: 2px solid #000; border-bottom: 3px double #000; background-color: ${isLayout2 ? '#ffffff' : '#f9fafb'};">
-                    <td style="border: 1px solid #111827; padding: 7px 8px; text-transform: uppercase; vertical-align: middle;">TOTAL LIABILITIES</td>
-                    <td style="border: 1px solid #111827; padding: 7px 8px; text-align: right; vertical-align: middle;">৳ ${formatSignedBalanceHtml(absTotalLiabilities)}</td>
-                  </tr>
-                </tfoot>
-              </table>
-            </div>
-            <div style="flex: 1; display: flex; flex-direction: column;">
-              <table>
-                <thead>
-                  <tr>
-                    <th style="text-align: left; width: 65%; border: 1px solid #111827; background-color: ${isLayout2 ? '#ffffff' : '#f3f4f6'}; padding: 6px 8px; font-size: 10px; text-transform: uppercase;">ASSETS</th>
-                    <th style="text-align: right; width: 35%; border: 1px solid #111827; background-color: ${isLayout2 ? '#ffffff' : '#f3f4f6'}; padding: 6px 8px; font-size: 10px; text-transform: uppercase;">AMOUNT (৳)</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${assetsRowsHtml}
-                  ${openingBalanceDiff < 0 ? `
-                    <tr style="color: #dc2626; font-style: italic;">
-                      <td style="border: 1px solid #111827; padding: 5px 8px; vertical-align: middle;">Difference in opening balances</td>
-                      <td style="border: 1px solid #111827; padding: 5px 8px; text-align: right; vertical-align: middle;">${formatPrintedAmount(Math.abs(openingBalanceDiff))}</td>
-                    </tr>
-                  ` : ''}
-                </tbody>
-                <tfoot>
-                  <tr style="font-weight: 800; border-top: 2px solid #000; border-bottom: 3px double #000; background-color: ${isLayout2 ? '#ffffff' : '#f9fafb'};">
-                    <td style="border: 1px solid #111827; padding: 7px 8px; text-transform: uppercase; vertical-align: middle;">TOTAL ASSETS</td>
-                    <td style="border: 1px solid #111827; padding: 7px 8px; text-align: right; vertical-align: middle;">৳ ${formatSignedBalanceHtml(absTotalAssets)}</td>
-                  </tr>
-                </tfoot>
-              </table>
-            </div>
-          </div>
-          ${hasBalanceMismatch ? `
-            <div style="margin-top: 10px; padding: 7px 10px; border: 1px solid #dc2626; background-color: #fef2f2; color: #991b1b; font-size: 9.5px; font-weight: 700;">
-              Balance Sheet Discrepancy Detected: Assets − Liabilities = ৳ ${formatSignedBalanceHtml(balanceMismatch)}
-            </div>
-          ` : ''}
-          ${getPdfSignaturesHtml(settings)}
-          ${getPdfFooterHtml(settings)}
-        </body>
-      </html>
-    `;
+    const isWorkbench = settings.balanceSheetPageUiStyle === 'workbench';
+    return buildBalanceSheetPrintHtml({
+      liabilityGroups,
+      assetGroups,
+      openingBalanceDiff,
+      asOnDate,
+      settings,
+      company,
+      showSubGroups: isWorkbench ? uiConfig.showSubGroups : true,
+      hideZeroRows: isWorkbench ? uiConfig.hideZeroRows : false
+    });
   };
 
   const buildBalanceSheetExportRows = () => {
@@ -579,7 +473,7 @@ export function BalanceSheet() {
         side: 'Liabilities',
         levelGroup: 'Primary Group',
         particulars: g.name,
-        amount: Number(Math.abs(g.total).toFixed(2))
+        amount: Number((Number(g.total) || 0).toFixed(2))
       });
       (g.subItems || []).forEach((item: any) => {
         rows.push({
@@ -605,7 +499,7 @@ export function BalanceSheet() {
         side: 'Assets',
         levelGroup: 'Primary Group',
         particulars: g.name,
-        amount: Number(Math.abs(g.total).toFixed(2))
+        amount: Number((Number(g.total) || 0).toFixed(2))
       });
       (g.subItems || []).forEach((item: any) => {
         rows.push({
@@ -634,11 +528,14 @@ export function BalanceSheet() {
   };
 
   const handleDownloadPDF = () => {
+    const formattedAsOn = formatStatementDate(asOnDate, settings.dateFormat);
     printToPDF({
       title: 'Balance Sheet',
-      subtitle: `As on ${formatReportDate(asOnDate, settings.dateFormat)}`,
+      subtitle: `As on ${formattedAsOn}`,
       fileName: `Balance_Sheet_${asOnDate}`,
       htmlContent: buildBalanceSheetHtml(),
+      orientation: 'portrait',
+      fitToOnePageIfClose: true,
       settings,
       company
     });
@@ -706,24 +603,26 @@ export function BalanceSheet() {
 
   const handleEmailReport = () => {
     const legal = resolveCompanyLegalIdentity(settings, company);
+    const curr = resolveCurrencyDisplaySymbol(undefined, settings);
+    const formattedAsOn = formatStatementDate(asOnDate, settings.dateFormat);
     const summaryLines = [
-      `Total Liabilities: ৳ ${formatNumber(absTotalLiabilities)}`,
-      `Total Assets: ৳ ${formatNumber(absTotalAssets)}`,
-      `Balanced Statement Total: ৳ ${formatNumber(finalBalanceValue)}`,
-      ...(openingBalanceDiff !== 0
-        ? [`Difference in Opening Balances: ৳ ${formatNumber(Math.abs(openingBalanceDiff))}`]
+      `Total Liabilities: ${curr} ${formatNumber(absTotalLiabilities)}`,
+      `Total Assets: ${curr} ${formatNumber(absTotalAssets)}`,
+      `Balanced Statement Total: ${curr} ${formatNumber(finalBalanceValue)}`,
+      ...(Math.abs(openingBalanceDiff) > 0.005
+        ? [`Difference in Opening Balances: ${curr} ${formatNumber(Math.abs(openingBalanceDiff))}`]
         : []),
       '',
       'Liabilities Breakdown:',
-      ...liabilityGroups.map((g: any) => `- ${g.name}: ৳ ${formatNumber(Math.abs(g.total))}`),
+      ...liabilityGroups.map((g: any) => `- ${g.name}: ${curr} ${formatNumber(Number(g.total) || 0)}`),
       '',
       'Assets Breakdown:',
-      ...assetGroups.map((g: any) => `- ${g.name}: ৳ ${formatNumber(Math.abs(g.total))}`)
+      ...assetGroups.map((g: any) => `- ${g.name}: ${curr} ${formatNumber(Number(g.total) || 0)}`)
     ];
 
     shareReportViaEmail({
       title: 'Balance Sheet',
-      subtitle: `As on ${formatReportDate(asOnDate, settings.dateFormat)}`,
+      subtitle: `As on ${formattedAsOn}`,
       summaryLines,
       settings,
       company,

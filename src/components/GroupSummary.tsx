@@ -23,8 +23,17 @@ import { useSettings } from '../contexts/SettingsContext';
 import { formatCurrency, formatNumber, cn } from '../lib/utils';
 import { EditableHeader } from './EditableHeader';
 import { ReportPrintHeader, ReportPrintFooter } from './ReportPrintHeader';
-import { printUtils } from '../utils/printUtils';
-import { exportUtils, exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
+import { buildReportPrintHtml, executePrint, type ReportPrintRow } from '../utils/printUtils';
+import { exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
+import { printToPDF } from '../utils/pdfExportService';
+import {
+  formatBdAmount,
+  formatDrCrAmount,
+  formatStatementDate,
+  normalizeStatementDatePair,
+  resolveReportCurrency,
+  sanitizeFileSegment,
+} from '../utils/reports/financialStatementReports';
 import { DateInput } from './DateInput';
 import { GroupSummaryWorkbench } from './reports/GroupSummaryWorkbench';
 
@@ -252,12 +261,117 @@ export function GroupSummary() {
     return totalsLedgers.reduce((sum, l) => sum + (l.closingBalance ?? l.current_balance ?? 0), 0);
   }, [totalsLedgers]);
 
+  const reportCurrency = resolveReportCurrency(settings, company);
+  const { effectiveStart, effectiveEnd } = normalizeStatementDatePair(startDate, endDate);
+  const groupDisplayName = selectedGroupObj?.name || t('grpSum.title');
+  const groupSummarySubtitle = [
+    selectedGroup
+      ? `Group: ${groupDisplayName}${selectedGroupObj?.nature ? ` (${selectedGroupObj.nature})` : ''}`
+      : '',
+    `Period: ${formatStatementDate(effectiveStart, settings.dateFormat)} ${t('common.to')} ${formatStatementDate(effectiveEnd, settings.dateFormat)}`,
+    showZeroBalance ? 'Including Zero Balances' : '',
+    showNegativeOnly ? 'Negative Balances Only' : '',
+    searchTerm.trim() ? `Search: ${searchTerm.trim()}` : '',
+  ]
+    .filter(Boolean)
+    .join(' | ');
+
+  const buildGroupSummaryHtml = () => {
+    const rows: ReportPrintRow[] = filteredLedgers.map((l) => {
+      const op = Number(l.openingBalance || 0);
+      const dr = Number(l.debit || 0);
+      const cr = Number(l.credit || 0);
+      const cl = Number(l.closingBalance ?? l.current_balance ?? 0);
+      return {
+        cells: [
+          l.name || '—',
+          formatDrCrAmount(op),
+          dr > 0.004 ? formatBdAmount(dr) : '—',
+          cr > 0.004 ? formatBdAmount(cr) : '—',
+          formatDrCrAmount(cl),
+        ],
+      };
+    });
+
+    if (filteredLedgers.length > 0) {
+      rows.push({
+        isTotal: true,
+        cells: [
+          t('grpSum.grandTotal'),
+          formatDrCrAmount(totalOpening),
+          formatBdAmount(totalDebit),
+          formatBdAmount(totalCredit),
+          formatDrCrAmount(totalClosing),
+        ],
+      });
+    }
+
+    return buildReportPrintHtml({
+      title: groupDisplayName,
+      subtitle: groupSummarySubtitle,
+      settings,
+      company,
+      orientation: 'portrait',
+      summaryCards: [
+        {
+          label: 'Ledgers Shown',
+          value: String(filteredLedgers.length),
+          subValue:
+            totalsLedgers.length !== filteredLedgers.length
+              ? `${totalsLedgers.length} total matching`
+              : undefined,
+        },
+        {
+          label: `Opening (${reportCurrency})`,
+          value: `${reportCurrency} ${formatDrCrAmount(totalOpening)}`,
+        },
+        {
+          label: `Debit / Credit (${reportCurrency})`,
+          value: `Dr ${formatBdAmount(totalDebit)}`,
+          subValue: `Cr ${formatBdAmount(totalCredit)}`,
+        },
+        {
+          label: `Closing (${reportCurrency})`,
+          value: `${reportCurrency} ${formatDrCrAmount(totalClosing)}`,
+        },
+      ],
+      sections: [
+        {
+          columns: [
+            { label: t('ledger.ledgerName'), align: 'left', width: '34%' },
+            { label: `${t('grpSum.opening')} (${reportCurrency})`, align: 'right', width: '17.5%' },
+            { label: `${t('reports.debit')} (${reportCurrency})`, align: 'right', width: '15.5%' },
+            { label: `${t('reports.credit')} (${reportCurrency})`, align: 'right', width: '15.5%' },
+            { label: `${t('grpSum.closing')} (${reportCurrency})`, align: 'right', width: '17.5%' },
+          ],
+          rows,
+          emptyMessage: !selectedGroup
+            ? 'Please select a ledger group to view summary'
+            : 'No ledgers match the selected filters',
+        },
+      ],
+      note:
+        filteredLedgers.length > 0 && totalsLedgers.length !== filteredLedgers.length
+          ? 'Totals include all matching ledgers in this group (including hidden zero-closing ledgers).'
+          : undefined,
+    });
+  };
+
   const handlePrint = () => {
-    printUtils.printElement('group-summary-report', `${selectedGroupObj?.name || t('grpSum.title')}`, settings);
+    executePrint(buildGroupSummaryHtml());
   };
 
   const handleDownload = () => {
-    exportUtils.exportToPDF('group-summary-report', `Group_Summary_${selectedGroupObj?.name?.replace(/\s+/g, '_') || 'Report'}`);
+    printToPDF({
+      title: groupDisplayName,
+      subtitle: groupSummarySubtitle,
+      fileName: `Group_Summary_${sanitizeFileSegment(selectedGroupObj?.name, 'Report')}_${sanitizeFileSegment(effectiveStart)}_to_${sanitizeFileSegment(effectiveEnd)}`,
+      htmlContent: buildGroupSummaryHtml(),
+      orientation: 'portrait',
+      fitToOnePageIfClose: true,
+      settings,
+      company,
+    });
   };
 
   const handleDownloadExcel = () => {
@@ -294,15 +408,15 @@ export function GroupSummary() {
 
   const handleEmailReport = () => {
     shareReportViaEmail({
-      title: `${selectedGroupObj?.name || t('grpSum.title')}`,
-      subtitle: `${startDate} to ${endDate}`,
+      title: groupDisplayName,
+      subtitle: groupSummarySubtitle,
       settings,
       company,
       summaryLines: [
-        `${t('grpSum.opening')}: ${formatNumber(Math.abs(totalOpening))} ${totalOpening >= 0 ? 'Dr' : 'Cr'}`,
-        `${t('reports.debit')}: ${formatNumber(totalDebit)}`,
-        `${t('reports.credit')}: ${formatNumber(totalCredit)}`,
-        `${t('grpSum.closing')}: ${formatNumber(Math.abs(totalClosing))} ${totalClosing >= 0 ? 'Dr' : 'Cr'}`,
+        `${t('grpSum.opening')}: ${reportCurrency} ${formatDrCrAmount(totalOpening)}`,
+        `${t('reports.debit')}: ${reportCurrency} ${formatBdAmount(totalDebit)}`,
+        `${t('reports.credit')}: ${reportCurrency} ${formatBdAmount(totalCredit)}`,
+        `${t('grpSum.closing')}: ${reportCurrency} ${formatDrCrAmount(totalClosing)}`,
       ],
     });
   };

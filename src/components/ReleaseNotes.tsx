@@ -21,7 +21,7 @@ import { useSettings } from '../contexts/SettingsContext';
 import { useAuth } from '../contexts/AuthContext';
 import { DEFAULT_APP_BRANDING, escapeHtml } from '../constants/appIdentity';
 import { cn } from '../lib/utils';
-import { executePrint } from '../utils/printUtils';
+import { executePrint, PRINT_FONTS_LINK_TAG } from '../utils/printUtils';
 import { ReleaseManagerModal } from './ReleaseManagerModal';
 import { Navbar } from './landing/Navbar';
 import { Footer } from './landing/Footer';
@@ -34,9 +34,9 @@ export function ReleaseNotes() {
   const { isFounder, user } = useAuth();
 
   const appDisplayName = appIdentity?.appName || DEFAULT_APP_BRANDING.appName;
-  const resolvedVersion = (appVersion || LATEST_VERSION || 'v1.9.9.53').startsWith('v')
-    ? appVersion || LATEST_VERSION || 'v1.9.9.53'
-    : `v${appVersion || LATEST_VERSION || '1.9.9.53'}`;
+  const resolvedVersion = (appVersion || LATEST_VERSION || 'v1.9.9.54-alpha.1').startsWith('v')
+    ? appVersion || LATEST_VERSION || 'v1.9.9.54-alpha.1'
+    : `v${appVersion || LATEST_VERSION || '1.9.9.54-alpha.1'}`;
 
   const [preferClassicShell, setPreferClassicShell] = useState(false);
   const useInAppWorkbenchShell = Boolean(user) && !preferClassicShell;
@@ -90,74 +90,97 @@ export function ReleaseNotes() {
   const handlePrint = () => {
     const safeAppName = escapeHtml(appDisplayName);
     const safeVersion = escapeHtml(activeRelease.version);
+    const pageHeading = escapeHtml(t('nav.item.releaseNotes'));
+    const releaseTitle = escapeHtml(isBn ? activeRelease.bnTitle || activeRelease.title : activeRelease.title);
+    const releaseSummary = escapeHtml(isBn ? activeRelease.bnSummary || activeRelease.summary : activeRelease.summary);
+    const releaseDateText = escapeHtml(isBn ? activeRelease.bnReleaseDate || activeRelease.releaseDate : activeRelease.releaseDate);
+    const categoryLabelMap: Record<typeof activeCategory, string> = {
+      all: '',
+      new: t('releaseNotes.catNew'),
+      improvements: t('releaseNotes.catImprovements'),
+      fixes: t('releaseNotes.catFixes'),
+    };
+    const activeFilters: string[] = [];
+    if (activeCategory !== 'all') activeFilters.push(categoryLabelMap[activeCategory]);
+    if (searchTerm.trim()) activeFilters.push(`"${searchTerm.trim()}"`);
+
+    const renderSection = (heading: string, cls: string, items: any[], showModule = false) => {
+      if (items.length === 0) return '';
+      return `
+        <h3 class="${cls}">${escapeHtml(heading)} (${items.length})</h3>
+        <ul>
+          ${items
+            .map((item) => {
+              const title = escapeHtml(isBn ? item.bnTitle || item.title : item.title);
+              const desc = escapeHtml(isBn ? item.bnDescription || item.description : item.description);
+              const mod = showModule && item.module ? ` (${escapeHtml(item.module)})` : '';
+              return `
+                <li>
+                  <strong>${title}</strong>${mod}<br/>
+                  <div class="desc">${desc}</div>
+                </li>
+              `;
+            })
+            .join('')}
+        </ul>
+      `;
+    };
+
+    const bodySections =
+      filteredRelease.total > 0
+        ? [
+            renderSection(t('releaseNotes.sectionNew'), 'new-h3', filteredRelease.newFeatures, true),
+            renderSection(t('releaseNotes.sectionImprovements'), 'imp-h3', filteredRelease.improvements),
+            renderSection(t('releaseNotes.sectionFixes'), 'fix-h3', filteredRelease.bugFixes),
+          ].join('')
+        : `<p class="empty">${escapeHtml(t('releaseNotes.noMatches'))}</p>`;
+
     executePrint(`
       <!DOCTYPE html>
       <html>
         <head>
-          <title>Release Notes ${safeVersion} - ${safeAppName}</title>
+          <meta charset="utf-8" />
+          <title>${pageHeading} ${safeVersion} - ${safeAppName}</title>
+          ${PRINT_FONTS_LINK_TAG}
           <style>
-            body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; padding: 32px; color: #0f172a; line-height: 1.5; }
-            h1 { color: #1e3a8a; margin-bottom: 4px; font-size: 24px; }
-            .meta { color: #64748b; font-size: 13px; margin-bottom: 20px; }
-            .summary { background: #f8fafc; border: 1px solid #e2e8f0; padding: 14px; border-radius: 8px; margin-bottom: 24px; }
-            h3 { margin-top: 24px; padding-bottom: 6px; font-size: 16px; border-bottom: 2px solid #e2e8f0; }
+            @page {
+              size: A4 portrait;
+              margin: 12mm 10mm;
+              @top-right {
+                content: "Page " counter(page) " of " counter(pages);
+                font-size: 8.5px;
+                font-weight: 600;
+                color: #4b5563;
+                font-family: 'Inter', 'Hind Siliguri', 'Noto Sans Bengali', sans-serif;
+              }
+            }
+            body { font-family: 'Inter', 'Hind Siliguri', 'Noto Sans Bengali', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; padding: 20px; color: #0f172a; line-height: 1.55; background: #fff; }
+            h1 { color: #1e3a8a; margin: 0 0 4px 0; font-size: 22px; }
+            .meta { color: #475569; font-size: 12px; margin-bottom: 16px; }
+            .summary { background: #f8fafc; border: 1px solid #cbd5e1; padding: 12px 14px; border-radius: 6px; margin-bottom: 20px; }
+            h3 { margin-top: 20px; padding-bottom: 5px; font-size: 15px; border-bottom: 2px solid #e2e8f0; page-break-after: avoid; break-after: avoid; }
             .new-h3 { color: #059669; border-bottom-color: #059669; }
             .imp-h3 { color: #d97706; border-bottom-color: #d97706; }
             .fix-h3 { color: #2563eb; border-bottom-color: #2563eb; }
             ul { padding-left: 20px; margin-top: 8px; }
-            li { margin-bottom: 12px; }
-            .desc { color: #475569; font-size: 13px; }
+            li { margin-bottom: 10px; page-break-inside: avoid; break-inside: avoid; }
+            .desc { color: #334155; font-size: 12.5px; }
+            .empty { color: #64748b; font-style: italic; margin-top: 16px; }
+            @media print {
+              body { padding: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+            }
           </style>
         </head>
         <body>
-          <h1>${safeAppName} - Release Notes (${safeVersion})</h1>
-          <div class="meta">Release Date: ${escapeHtml(activeRelease.releaseDate)} (${escapeHtml(activeRelease.bnReleaseDate)})</div>
-          <div class="summary">
-            <strong>${escapeHtml(activeRelease.title)}</strong><br/>
-            <span>${escapeHtml(activeRelease.summary)}</span>
+          <h1>${safeAppName} - ${pageHeading} (${safeVersion})</h1>
+          <div class="meta">
+            ${releaseDateText}${activeFilters.length > 0 ? ` &nbsp;|&nbsp; ${escapeHtml(activeFilters.join(' · '))}` : ''}
           </div>
-
-          <h3 class="new-h3">New Features (${activeRelease.newFeatures.length})</h3>
-          <ul>
-            ${activeRelease.newFeatures
-              .map(
-                (f) => `
-              <li>
-                <strong>${escapeHtml(f.title)}</strong> (${escapeHtml(f.module || 'Core')})<br/>
-                <div class="desc">${escapeHtml(f.description)}</div>
-              </li>
-            `
-              )
-              .join('')}
-          </ul>
-
-          <h3 class="imp-h3">System Improvements (${activeRelease.improvements.length})</h3>
-          <ul>
-            ${activeRelease.improvements
-              .map(
-                (imp) => `
-              <li>
-                <strong>${escapeHtml(imp.title)}</strong><br/>
-                <div class="desc">${escapeHtml(imp.description)}</div>
-              </li>
-            `
-              )
-              .join('')}
-          </ul>
-
-          <h3 class="fix-h3">Bug Fixes (${activeRelease.bugFixes.length})</h3>
-          <ul>
-            ${activeRelease.bugFixes
-              .map(
-                (fix) => `
-              <li>
-                <strong>${escapeHtml(fix.title)}</strong><br/>
-                <div class="desc">${escapeHtml(fix.description)}</div>
-              </li>
-            `
-              )
-              .join('')}
-          </ul>
+          <div class="summary">
+            <strong>${releaseTitle}</strong><br/>
+            <span>${releaseSummary}</span>
+          </div>
+          ${bodySections}
         </body>
       </html>
     `);

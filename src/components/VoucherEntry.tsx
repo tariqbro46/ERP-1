@@ -12,7 +12,8 @@ import { useNotification } from '../contexts/NotificationContext';
 import { useSettings } from '../contexts/SettingsContext';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useCacheSync } from '../hooks/useCacheSync';
-import { printVoucher } from '../utils/printUtils';
+import { printVoucher, resolveLedgerStreetAddress, type VoucherExportLookups } from '../utils/printUtils';
+import { printVoucherToPDF } from '../utils/pdfExportService';
 import { pdfService } from '../services/pdfService';
 import { errorService } from '../services/errorService';
 import { BankDetails, VoucherType, UserRole, Company, Ledger, Voucher, UserProfile, VoucherEntry as VoucherEntryType, InventoryEntry, Item } from '../types';
@@ -2084,7 +2085,12 @@ export function VoucherEntry() {
 
       const itemNames = isInventory ? invEntries.map(i => items.find(item => item.id === i.item_id)?.name || i.item_name).filter(Boolean).join(', ') : (isStockJournal ? [...consumptionEntries, ...productionEntries].map(i => items.find(item => item.id === i.item_id)?.name || i.item_name).filter(Boolean).join(', ') : '');
 
-      const partyAddress = ledgers.find(l => l.id === partyLedgerId || l.id === bankCashLedgerId)?.address || '';
+      let saveAddressLedger = partyLedgerId ? ledgers.find(l => l.id === partyLedgerId) : undefined;
+      if (!saveAddressLedger && isSingleEntry) {
+        const activeAcc = accEntries.filter(e => e.ledger_id && Number(e.amount) > 0);
+        if (activeAcc.length === 1) saveAddressLedger = ledgers.find(l => l.id === activeAcc[0].ledger_id);
+      }
+      const partyAddress = resolveLedgerStreetAddress(saveAddressLedger);
 
       const voucher: any = {
         v_no: refNo,
@@ -2270,58 +2276,251 @@ export function VoucherEntry() {
     }
   };
 
-  const handleDownloadPDF = () => {
-    if (!refNo) return;
-    const doc = pdfService.generateVoucherPDF({
-      v_no: refNo,
+  const getVoucherExportLookups = (): VoucherExportLookups => ({
+    ledgers,
+    items,
+    godowns,
+    units,
+    users,
+  });
+
+  const buildVoucherExportPayload = () => {
+    const trimmedRef = String(refNo || '').trim();
+    const partyLedger: any = partyLedgerId
+      ? ledgers.find((l: any) => l.id === partyLedgerId)
+      : undefined;
+    const bankCashLedgerName = bankCashLedgerId
+      ? ledgers.find((l: any) => l.id === bankCashLedgerId)?.name || ''
+      : '';
+    const salesPurchaseLedgerName = salesPurchaseLedgerId
+      ? ledgers.find((l: any) => l.id === salesPurchaseLedgerId)?.name || ''
+      : '';
+    const salespersonObj: any = salespersonId
+      ? users.find((u: any) => u.uid === salespersonId || u.id === salespersonId)
+      : undefined;
+    const salespersonName =
+      salespersonObj?.displayName || salespersonObj?.name || salespersonObj?.email || '';
+
+    const canReuseEditParty = Boolean(
+      isEdit &&
+      editSourceVoucher &&
+      (!partyLedgerId || partyLedgerId === editSourceVoucher.party_ledger_id)
+    );
+
+    let partyLedgerName = '';
+    if (isInventory && !isPhysicalStock) {
+      partyLedgerName =
+        partyLedger?.name ||
+        (canReuseEditParty ? (editSourceVoucher?.party_ledger_name || editSourceVoucher?.party_name || '') : '');
+    } else if (isSingleEntry) {
+      const names = accEntries
+        .filter((e: any) => e.ledger_id && Number(e.amount) > 0)
+        .map((e: any) => ledgers.find((l: any) => l.id === e.ledger_id)?.name)
+        .filter(Boolean);
+      partyLedgerName = names.join(', ');
+    } else if (isJournal) {
+      const names = accEntries
+        .filter((e: any) => e.ledger_id && Number(e.debit) > 0)
+        .map((e: any) => ledgers.find((l: any) => l.id === e.ledger_id)?.name)
+        .filter(Boolean);
+      partyLedgerName = names.join(', ');
+    }
+
+    let addressSourceLedger: any = partyLedger;
+    if (!addressSourceLedger && isSingleEntry) {
+      const activeRows = accEntries.filter((e: any) => e.ledger_id && Number(e.amount) > 0);
+      if (activeRows.length === 1) {
+        addressSourceLedger = ledgers.find((l: any) => l.id === activeRows[0].ledger_id);
+      }
+    }
+    const partyAddress =
+      resolveLedgerStreetAddress(addressSourceLedger) ||
+      (canReuseEditParty ? String(editSourceVoucher?.party_address || '').trim() : '');
+    const partyPhone =
+      addressSourceLedger?.primary_mobile ||
+      addressSourceLedger?.contact_phone ||
+      addressSourceLedger?.phone ||
+      (canReuseEditParty ? (editSourceVoucher?.party_phone || '') : '');
+    const partyEmail =
+      addressSourceLedger?.email ||
+      addressSourceLedger?.contact_email ||
+      (canReuseEditParty ? (editSourceVoucher?.party_email || '') : '');
+    const partyVatNo =
+      addressSourceLedger?.vat_no ||
+      (canReuseEditParty ? (editSourceVoucher?.party_vat_no || '') : '');
+    const partyContactName =
+      addressSourceLedger?.contact_name ||
+      (canReuseEditParty ? (editSourceVoucher?.party_contact_name || '') : '');
+
+    let entries: Array<{ ledger_id?: string; ledger_name: string; debit: number; credit: number; narration?: string }> = [];
+    if (isInventory && !isPhysicalStock) {
+      entries = buildInventoryAccEntries().map((e: any) => ({
+        ledger_id: e.ledger_id,
+        ledger_name: e.ledger_name || ledgers.find((l: any) => l.id === e.ledger_id)?.name || 'Unknown',
+        debit: Number(e.debit) || 0,
+        credit: Number(e.credit) || 0,
+        narration: e.narration || '',
+      }));
+    } else if (isPhysicalStock || isStockJournal) {
+      entries = [];
+    } else if (isSingleEntry) {
+      const subEntries = accEntries
+        .filter((e: any) => e.ledger_id && Number(e.amount) > 0)
+        .map((e: any) => ({
+          ledger_id: e.ledger_id,
+          ledger_name: ledgers.find((l: any) => l.id === e.ledger_id)?.name || 'Unknown',
+          debit: vType === 'Payment' ? Number(e.amount) || 0 : 0,
+          credit: vType === 'Receipt' ? Number(e.amount) || 0 : 0,
+          narration: e.narration || '',
+        }));
+      const mainEntry = bankCashLedgerId
+        ? [
+            {
+              ledger_id: bankCashLedgerId,
+              ledger_name: bankCashLedgerName || 'Unknown',
+              debit: vType === 'Receipt' ? Number(totalSingleAmount) || 0 : 0,
+              credit: vType === 'Payment' ? Number(totalSingleAmount) || 0 : 0,
+            },
+          ]
+        : [];
+      entries = [...subEntries, ...mainEntry];
+    } else {
+      entries = accEntries
+        .filter((e: any) => e.ledger_id && (Number(e.debit) > 0 || Number(e.credit) > 0))
+        .map((e: any) => ({
+          ledger_id: e.ledger_id,
+          ledger_name: ledgers.find((l: any) => l.id === e.ledger_id)?.name || 'Unknown',
+          debit: Number(e.debit) || 0,
+          credit: Number(e.credit) || 0,
+          narration: e.narration || '',
+        }));
+    }
+
+    const mapInventoryRow = (i: any, entryTypeOverride?: string) => {
+      const matchedItem: any = items.find((item: any) => item.id === i.item_id);
+      const matchedGodown: any = i.godown_id
+        ? godowns.find((g: any) => g.id === i.godown_id)
+        : undefined;
+      const matchedUnit: any = matchedItem?.unit_id
+        ? units.find((u: any) => u.id === matchedItem.unit_id)
+        : undefined;
+      return {
+        item_id: i.item_id,
+        item_name: matchedItem?.name || i.item_name || 'Unknown Item',
+        godown_id: i.godown_id || '',
+        godown_name: i.godown_name || matchedGodown?.name || '',
+        qty: Number(i.qty) || 0,
+        free_qty: Number(i.free_qty) || 0,
+        rate: Number(i.rate) || 0,
+        disc_percent: Number(i.disc_percent) || 0,
+        tax_percent: Number(i.tax_percent) || 0,
+        amount: Number(i.amount) || 0,
+        unit: i.unit || matchedItem?.unit_name || matchedUnit?.short_name || matchedUnit?.name || '',
+        batch_no: i.batch_no || i.lot_no || '',
+        mfg_date: i.mfg_date || i.mfg_dt || i.manufacturing_date || '',
+        expiry_date: i.expiry_date || '',
+        part_no: i.part_no || matchedItem?.part_no || '',
+        entry_type: entryTypeOverride || i.entry_type,
+      };
+    };
+
+    const inventory = isInventory
+      ? invEntries
+          .filter((i: any) => i.item_id || i.isLegacyRow || i.item_name)
+          .map((i: any) => mapInventoryRow(i))
+      : isStockJournal
+        ? [
+            ...consumptionEntries
+              .filter((i: any) => i.item_id || i.isLegacyRow || i.item_name)
+              .map((i: any) => mapInventoryRow(i, 'Consumption')),
+            ...productionEntries
+              .filter((i: any) => i.item_id || i.isLegacyRow || i.item_name)
+              .map((i: any) => mapInventoryRow(i, 'Production')),
+          ]
+        : [];
+
+    return {
+      id: id || undefined,
+      v_no: trimmedRef,
+      reference_no: trimmedRef,
+      ref_no: trimmedRef,
+      serial_no: autoSerialNo || '',
       v_date: vDate,
       v_type: vType,
+      party_ledger_id: partyLedgerId || undefined,
+      party_ledger_name: partyLedgerName,
+      party_address: partyAddress,
+      party_phone: partyPhone,
+      party_email: partyEmail,
+      party_vat_no: partyVatNo,
+      party_contact_name: partyContactName,
+      sales_purchase_ledger_id: salesPurchaseLedgerId || undefined,
+      sales_purchase_ledger_name: salesPurchaseLedgerName,
+      bank_cash_ledger_id: bankCashLedgerId || undefined,
+      bank_cash_ledger_name: bankCashLedgerName,
+      bank_details: showBankDetails && bankDetails ? bankDetails : undefined,
+      salesperson_id: salespersonId || undefined,
+      salesperson_name: salespersonName,
+      discount_amount: Number(globalDiscount) || 0,
+      discount_type: globalDiscountType,
+      tax_amount: Number(totalTaxAmount) || 0,
+      currency,
+      exchange_rate: exchangeRate,
       narration,
       total_amount: finalTotal,
-      entries: isInventory && !isPhysicalStock
-        ? buildInventoryAccEntries().map(e => ({
-            ledger_name: e.ledger_name,
-            debit: e.debit,
-            credit: e.credit
-          }))
-        : (isInventory
-            ? []
-            : accEntries.map(e => ({
-                ledger_name: ledgers.find(l => l.id === e.ledger_id)?.name || 'Unknown',
-                debit: e.debit,
-                credit: e.credit
-              })))
-    }, settings);
-    doc.save(`Voucher_${refNo}.pdf`);
+      ...(isEdit && editSourceVoucher
+        ? {
+            consignee_name: editSourceVoucher.consignee_name || undefined,
+            consignee_address: editSourceVoucher.consignee_address || undefined,
+            consignee_phone: editSourceVoucher.consignee_phone || undefined,
+            buyer_order_no: editSourceVoucher.buyer_order_no || undefined,
+            order_no: editSourceVoucher.order_no || undefined,
+            supplier_invoice_no: editSourceVoucher.supplier_invoice_no || undefined,
+            payment_terms: editSourceVoucher.payment_terms || undefined,
+            reference_date: editSourceVoucher.reference_date || undefined,
+            declaration: editSourceVoucher.declaration || undefined,
+          }
+        : {}),
+      entries,
+      inventory,
+    };
+  };
+
+  const handlePrint = () => {
+    try {
+      printVoucher(buildVoucherExportPayload(), settings, company, getVoucherExportLookups());
+    } catch (err) {
+      console.error('Error printing voucher:', err);
+      showNotification(t('ctxMenu.printFailed'), 'error');
+    }
+  };
+
+  const handleDownloadPDF = async () => {
+    try {
+      const trimmedRef = String(refNo || '').trim();
+      const serialStr = autoSerialNo ? String(autoSerialNo) : '';
+      const safeFileId = (trimmedRef || serialStr || 'Draft').replace(/[^a-zA-Z0-9_-]+/g, '_') || 'Draft';
+      await printVoucherToPDF(
+        buildVoucherExportPayload(),
+        settings,
+        company,
+        getVoucherExportLookups(),
+        `Voucher_${safeFileId}.pdf`
+      );
+    } catch (err) {
+      console.error('Error generating voucher PDF:', err);
+      showNotification(t('ctxMenu.pdfFailed'), 'error');
+    }
   };
 
   const handleShare = (platform: 'whatsapp' | 'email') => {
-    const partyName = ledgers.find(l => l.id === partyLedgerId)?.name || 'Customer';
-    const voucherData = {
-      v_no: refNo,
-      v_date: vDate,
-      v_type: vType,
-      party_name: partyName,
-      items: invEntries.map(entry => ({
-        name: items.find(i => i.id === entry.item_id)?.name || 'Unknown Item',
-        quantity: entry.qty,
-        rate: entry.rate,
-        amount: entry.amount,
-        tax_percent: entry.tax_percent,
-        batch_no: entry.batch_no,
-        expiry_date: entry.expiry_date
-      })),
-      total_amount: finalTotal,
-      currency,
-      exchange_rate: exchangeRate
-    };
-
+    const payload = buildVoucherExportPayload();
     if (platform === 'whatsapp') {
-      pdfService.shareViaWhatsApp(voucherData, settings);
-      showNotification('Opening WhatsApp...', 'success');
+      pdfService.shareViaWhatsApp(payload, settings, company);
+      showNotification(t('ctxMenu.whatsappOpening'), 'success');
     } else {
-      pdfService.shareViaEmail(voucherData, settings);
-      showNotification('Opening Email Client...', 'success');
+      pdfService.shareViaEmail(payload, settings, company);
+      showNotification(t('ctxMenu.emailOpening'), 'success');
     }
     setShowShareMenu(false);
   };
@@ -2438,6 +2637,7 @@ export function VoucherEntry() {
           setIsClearModalOpen={setIsClearModalOpen}
           handleSave={handleSave}
           handleDelete={() => setIsDeleteModalOpen(true)}
+          handlePrint={handlePrint}
           handleDownloadPDF={handleDownloadPDF}
           handleShare={handleShare}
           isBalanced={isBalanced}
@@ -4276,15 +4476,27 @@ export function VoucherEntry() {
                 )}
                 <button 
                   type="button"
-                  onClick={handleDownloadPDF}
+                  onClick={handlePrint}
                   disabled={loading || !isBalanced()}
                   tabIndex={1003}
                   className={cn(
-                    "flex-1 lg:flex-none rounded-lg border border-border bg-background text-[10px] font-semibold text-muted-foreground uppercase tracking-wider hover:text-foreground hover:bg-muted transition-colors disabled:opacity-50 whitespace-nowrap cursor-pointer",
+                    "flex-1 lg:flex-none rounded-lg border border-border bg-background text-[10px] font-semibold text-muted-foreground uppercase tracking-wider hover:text-foreground hover:bg-muted transition-colors disabled:opacity-50 inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer",
                     isLayout2 ? "px-4 py-1.5 text-[9.5px]" : "px-5 py-2"
                   )}
                 >
-                  {t('common.print')}
+                  <Printer className="w-3.5 h-3.5" /> {t('common.print')}
+                </button>
+                <button 
+                  type="button"
+                  onClick={handleDownloadPDF}
+                  disabled={loading || !isBalanced()}
+                  tabIndex={-1}
+                  className={cn(
+                    "flex-1 lg:flex-none rounded-lg border border-border bg-background text-[10px] font-semibold text-muted-foreground uppercase tracking-wider hover:text-foreground hover:bg-muted transition-colors disabled:opacity-50 inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer",
+                    isLayout2 ? "px-4 py-1.5 text-[9.5px]" : "px-5 py-2"
+                  )}
+                >
+                  <Download className="w-3.5 h-3.5" /> {t('vdWb.printToPdf')}
                 </button>
                 <button 
                   type="button"

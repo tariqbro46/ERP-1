@@ -5,17 +5,15 @@ import { erpService } from '../services/erpService';
 import { useAuth } from '../contexts/AuthContext';
 import { useSettings } from '../contexts/SettingsContext';
 import { useLanguage } from '../contexts/LanguageContext';
-import { executePrint } from '../utils/printUtils';
+import { executePrint, resolveCurrencyDisplaySymbol } from '../utils/printUtils';
 import { exportToCSV, exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
 import { printToPDF } from '../utils/pdfExportService';
 import {
-  DEFAULT_APP_BRANDING,
-  escapeHtml,
-  resolveCompanyLegalIdentity,
-  sanitizeAssetUrl
-} from '../constants/appIdentity';
+  buildProfitAndLossPrintHtml,
+  formatStatementDate,
+  normalizeStatementDatePair
+} from '../utils/reports/financialStatementReports';
 import { DateInput } from './DateInput';
-import { formatDate as formatReportDate } from '../utils/dateUtils';
 import { formatNumber, cn, ensureDate, parseEntryDate, getMovementType } from '../lib/utils';
 import { EditableHeader } from './EditableHeader';
 import { useNavigate } from 'react-router-dom';
@@ -396,209 +394,21 @@ export function ProfitAndLoss() {
   
   const netProfit = creditTotal - debitTotal;
 
-  const plPeriodSubtitle = `For the Period: ${formatReportDate(startDate, settings.dateFormat)} to ${formatReportDate(endDate, settings.dateFormat)}`;
+  const { effectiveStart: plEffectiveStart, effectiveEnd: plEffectiveEnd } =
+    normalizeStatementDatePair(startDate, endDate);
+  const plPeriodSubtitle = `For the Period: ${formatStatementDate(plEffectiveStart, settings.dateFormat)} to ${formatStatementDate(plEffectiveEnd, settings.dateFormat)}`;
 
   const buildProfitAndLossHtml = () => {
-    const legal = resolveCompanyLegalIdentity(settings, company);
-    const isLayout2 = settings?.reportLayout === 'Layout 2';
-    const safeLogoUrl = sanitizeAssetUrl(legal.companyLogo || '');
-    const logoHtml = safeLogoUrl
-      ? `<div style="width: 68px; height: 68px; margin-right: 16px; flex-shrink: 0;"><img src="${escapeHtml(safeLogoUrl)}" style="width: 100%; height: 100%; object-fit: contain;" /></div>`
-      : '';
-
-    const contactItems: string[] = [];
-    if (settings?.showPrintPhone !== false && legal.printPhone) contactItems.push(`Tel: ${escapeHtml(legal.printPhone)}`);
-    if (settings?.showPrintEmail !== false && legal.printEmail) contactItems.push(`Email: ${escapeHtml(legal.printEmail)}`);
-    if (settings?.showPrintWebsite !== false && legal.printWebsite) contactItems.push(`Web: ${escapeHtml(legal.printWebsite)}`);
-
-    const softwareFooter =
-      settings?.showDeveloperContact !== false
-        ? (settings?.appIdentity?.softwareFooterText ||
-          settings?.developerContactText ||
-          DEFAULT_APP_BRANDING.softwareFooterText)
-        : '';
-
-    const sigAlignment = settings?.signatureAlignment || 'spread';
-    const justifyMap: Record<string, string> = {
-      spread: 'space-between',
-      left: 'flex-start',
-      center: 'center',
-      right: 'flex-end'
-    };
-
-    const computedFinalTotal = Math.max(
-      debitTotal + (netProfit > 0 ? netProfit : 0),
-      creditTotal + (netProfit < 0 ? Math.abs(netProfit) : 0)
-    );
-
-    return `
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <meta charset="utf-8" />
-          <title>Profit & Loss Account</title>
-          <style>
-            * { box-sizing: border-box; }
-            body {
-              font-family: ${isLayout2 ? 'Arial, Helvetica, sans-serif' : "'JetBrains Mono', Courier, monospace"};
-              color: #000000;
-              background: #ffffff;
-              padding: 16px;
-              margin: 0;
-              font-size: 10px;
-              line-height: 1.4;
-            }
-            table { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
-            th, td {
-              border: 1px solid ${isLayout2 ? '#000' : '#111827'};
-              padding: 5px 8px;
-              font-size: 9.5px;
-              vertical-align: middle !important;
-            }
-            th {
-              background-color: ${isLayout2 ? '#ffffff' : '#f3f4f6'};
-              text-transform: uppercase;
-              font-weight: 800;
-            }
-            .total-row td {
-              font-weight: 800;
-              border-top: 2px solid #000;
-              border-bottom: 3px double #000;
-              background-color: ${isLayout2 ? '#ffffff' : '#f9fafb'};
-            }
-            @media print {
-              @page { margin: 10mm; }
-            }
-          </style>
-        </head>
-        <body>
-          <div style="position: relative; border-bottom: 2px solid #000; padding-bottom: 12px; margin-bottom: 16px;">
-            <div style="position: absolute; top: 0; right: 0; font-size: 10px; font-weight: 700; color: #374151; font-family: monospace;">Page 1</div>
-            <div style="display: flex; align-items: center; justify-content: center;">
-              ${logoHtml}
-              <div style="flex: 1; text-align: center;">
-                ${legal.companyName ? `<div style="font-size: 20px; font-weight: 800; text-transform: uppercase;">${escapeHtml(legal.companyName)}</div>` : ''}
-                ${legal.companyAddress ? `<div style="font-size: 10px; color: #374151; margin-top: 2px; white-space: pre-line;">${escapeHtml(legal.companyAddress)}</div>` : ''}
-                ${legal.vatBinTin ? `<div style="font-size: 9px; color: #374151; margin-top: 2px;">VAT/BIN/TIN: ${escapeHtml(legal.vatBinTin)}</div>` : ''}
-                ${contactItems.length > 0 ? `<div style="font-size: 9px; color: #4b5563; margin-top: 2px;">${contactItems.join(' | ')}</div>` : ''}
-                ${settings?.showPrintHeader !== false && legal.printHeader ? `<div style="font-size: 10px; font-style: italic; color: #4b5563; margin-top: 3px;">${escapeHtml(legal.printHeader)}</div>` : ''}
-                <div style="margin-top: 8px;">
-                  <span style="display: inline-block; font-size: 14px; font-weight: 800; text-transform: uppercase; border-bottom: 1.5px solid #000; padding-bottom: 1px;">PROFIT &amp; LOSS A/C</span>
-                </div>
-                <div style="font-size: 10px; font-weight: 600; color: #374151; margin-top: 3px;">${escapeHtml(plPeriodSubtitle)}</div>
-              </div>
-            </div>
-          </div>
-
-          <div style="display: flex; gap: 12px; width: 100%;">
-            <div style="flex: 1;">
-              <table>
-                <thead>
-                  <tr>
-                    <th style="text-align: left; width: 65%;">PARTICULARS (EXPENSES)</th>
-                    <th style="text-align: right; width: 35%;">AMOUNT (৳)</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td>Opening Stock</td>
-                    <td style="text-align: right;">${formatNumber(tradingData.openingStock || 0)}</td>
-                  </tr>
-                  ${(tradingData.purchaseGroups || []).map((g: any) => `
-                    <tr>
-                      <td>${escapeHtml(g.name)}</td>
-                      <td style="text-align: right;">${formatNumber(Number(g.balance) || 0)}</td>
-                    </tr>
-                  `).join('')}
-                  ${(tradingData.directExpenseGroups || []).map((g: any) => `
-                    <tr>
-                      <td>${escapeHtml(g.name)}</td>
-                      <td style="text-align: right;">${formatNumber(Number(g.balance) || 0)}</td>
-                    </tr>
-                  `).join('')}
-                  ${(plData.indirectExpenseGroups || []).map((g: any) => `
-                    <tr>
-                      <td>${escapeHtml(g.name)}</td>
-                      <td style="text-align: right;">${formatNumber(Number(g.balance) || 0)}</td>
-                    </tr>
-                  `).join('')}
-                  ${netProfit > 0 ? `
-                    <tr style="font-weight: 700; color: #15803d; background-color: #f0fdf4;">
-                      <td>Nett Profit (Transferred to Capital)</td>
-                      <td style="text-align: right;">${formatNumber(netProfit)}</td>
-                    </tr>
-                  ` : ''}
-                </tbody>
-                <tfoot>
-                  <tr class="total-row">
-                    <td>TOTAL</td>
-                    <td style="text-align: right;">৳ ${formatNumber(computedFinalTotal)}</td>
-                  </tr>
-                </tfoot>
-              </table>
-            </div>
-
-            <div style="flex: 1;">
-              <table>
-                <thead>
-                  <tr>
-                    <th style="text-align: left; width: 65%;">PARTICULARS (INCOMES)</th>
-                    <th style="text-align: right; width: 35%;">AMOUNT (৳)</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${(tradingData.salesGroups || []).map((g: any) => `
-                    <tr>
-                      <td>${escapeHtml(g.name)}</td>
-                      <td style="text-align: right;">${formatNumber(-(Number(g.balance) || 0))}</td>
-                    </tr>
-                  `).join('')}
-                  ${(tradingData.directIncomeGroups || []).map((g: any) => `
-                    <tr>
-                      <td>${escapeHtml(g.name)}</td>
-                      <td style="text-align: right;">${formatNumber(-(Number(g.balance) || 0))}</td>
-                    </tr>
-                  `).join('')}
-                  ${(plData.indirectIncomeGroups || []).map((g: any) => `
-                    <tr>
-                      <td>${escapeHtml(g.name)}</td>
-                      <td style="text-align: right;">${formatNumber(-(Number(g.balance) || 0))}</td>
-                    </tr>
-                  `).join('')}
-                  <tr>
-                    <td>Closing Stock</td>
-                    <td style="text-align: right;">${formatNumber(tradingData.closingStock || 0)}</td>
-                  </tr>
-                  ${netProfit < 0 ? `
-                    <tr style="font-weight: 700; color: #b91c1c; background-color: #fef2f2;">
-                      <td>Nett Loss (Transferred to Capital)</td>
-                      <td style="text-align: right;">${formatNumber(Math.abs(netProfit))}</td>
-                    </tr>
-                  ` : ''}
-                </tbody>
-                <tfoot>
-                  <tr class="total-row">
-                    <td>TOTAL</td>
-                    <td style="text-align: right;">৳ ${formatNumber(computedFinalTotal)}</td>
-                  </tr>
-                </tfoot>
-              </table>
-            </div>
-          </div>
-
-          <div style="display: flex; justify-content: ${justifyMap[sigAlignment] || 'space-between'}; gap: 24px; margin-top: 44px;">
-            ${settings?.showSignature1 !== false ? `<div style="border-top: 1px solid #000; width: 160px; text-align: center; padding-top: 4px; font-size: 10px; font-weight: 700; text-transform: uppercase;">${escapeHtml(settings?.printSignature1 || 'Prepared By')}</div>` : ''}
-            ${settings?.showSignature2 !== false ? `<div style="border-top: 1px solid #000; width: 160px; text-align: center; padding-top: 4px; font-size: 10px; font-weight: 700; text-transform: uppercase;">${escapeHtml(settings?.printSignature2 || 'Checked By')}</div>` : ''}
-            ${settings?.showSignature3 !== false ? `<div style="border-top: 1px solid #000; width: 160px; text-align: center; padding-top: 4px; font-size: 10px; font-weight: 700; text-transform: uppercase;">${escapeHtml(settings?.printSignature3 || 'Authorised Signatory')}</div>` : ''}
-          </div>
-
-          <div style="margin-top: 24px; border-top: 1px solid #cbd5e1; padding-top: 8px; display: flex; justify-content: space-between; align-items: center; font-size: 8.5px; color: #4b5563;">
-            <div>${settings?.showPrintFooter !== false ? escapeHtml(legal.printFooter || settings?.printFooter || '') : ''}</div>
-            <div>${escapeHtml(softwareFooter)}</div>
-          </div>
-        </body>
-      </html>
-    `;
+    const isWorkbench = settings.profitAndLossPageUiStyle === 'workbench';
+    return buildProfitAndLossPrintHtml({
+      tradingData,
+      plData,
+      startDate,
+      endDate,
+      settings,
+      company,
+      hideZeroRows: isWorkbench ? uiConfig.hideZeroRows : false
+    });
   };
 
   const buildStructuredRows = () => {
@@ -653,8 +463,10 @@ export function ProfitAndLoss() {
     printToPDF({
       title: 'Profit & Loss Account',
       subtitle: plPeriodSubtitle,
-      fileName: `Profit_And_Loss_${startDate}_to_${endDate}`,
+      fileName: `Profit_And_Loss_${plEffectiveStart}_to_${plEffectiveEnd}`,
       htmlContent: buildProfitAndLossHtml(),
+      orientation: 'portrait',
+      fitToOnePageIfClose: true,
       settings,
       company
     });
@@ -726,21 +538,22 @@ export function ProfitAndLoss() {
   };
 
   const handleEmailReport = () => {
+    const curr = resolveCurrencyDisplaySymbol(undefined, settings);
     shareReportViaEmail({
       title: 'Profit & Loss Account',
       subtitle: plPeriodSubtitle,
       settings,
       company,
       summaryLines: [
-        `Opening Stock: ${formatNumber(tradingData.openingStock || 0)}`,
-        `Total Purchases: ${formatNumber(totalPurchases)}`,
-        `Direct Expenses: ${formatNumber(totalDirectExp)}`,
-        `Indirect Expenses: ${formatNumber(totalIndirectExp)}`,
-        `Total Sales: ${formatNumber(totalSales)}`,
-        `Direct Incomes: ${formatNumber(totalDirectInc)}`,
-        `Indirect Incomes: ${formatNumber(totalIndirectInc)}`,
-        `Closing Stock: ${formatNumber(tradingData.closingStock || 0)}`,
-        `${netProfit >= 0 ? 'Nett Profit' : 'Nett Loss'}: ${formatNumber(Math.abs(netProfit))}`
+        `Opening Stock: ${curr} ${formatNumber(tradingData.openingStock || 0)}`,
+        `Total Purchases: ${curr} ${formatNumber(totalPurchases)}`,
+        `Direct Expenses: ${curr} ${formatNumber(totalDirectExp)}`,
+        `Indirect Expenses: ${curr} ${formatNumber(totalIndirectExp)}`,
+        `Total Sales: ${curr} ${formatNumber(totalSales)}`,
+        `Direct Incomes: ${curr} ${formatNumber(totalDirectInc)}`,
+        `Indirect Incomes: ${curr} ${formatNumber(totalIndirectInc)}`,
+        `Closing Stock: ${curr} ${formatNumber(tradingData.closingStock || 0)}`,
+        `${netProfit >= 0 ? 'Nett Profit' : 'Nett Loss'}: ${curr} ${formatNumber(Math.abs(netProfit))}`
       ]
     });
   };

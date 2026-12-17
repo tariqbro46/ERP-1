@@ -175,12 +175,34 @@ export function Statistics() {
     counts.units +
     counts.employees;
 
+  const statsSubtitle = [
+    t('statWb.subtitle'),
+    searchTerm.trim() ? `Search: ${searchTerm.trim()}` : '',
+  ]
+    .filter(Boolean)
+    .join(' | ');
+
   const buildStatsPrintHtml = () => {
+    const visibleVoucherTotal = filteredVouchersByType.reduce(
+      (sum, [, count]) => sum + (Number(count) || 0),
+      0
+    );
+    const voucherRows = filteredVouchersByType.map(([type, count]) => ({
+      cells: [type, formatNumber(count)],
+    }));
+    if (filteredVouchersByType.length > 0) {
+      voucherRows.push({
+        isTotal: true,
+        cells: [t('common.total'), formatNumber(visibleVoucherTotal)],
+      } as any);
+    }
+
     return buildReportPrintHtml({
       title: t('statWb.title'),
-      subtitle: t('statWb.subtitle'),
+      subtitle: statsSubtitle,
       settings,
       company,
+      orientation: 'portrait',
       summaryCards: [
         { label: t('statWb.totalMasters'), value: formatNumber(totalMastersCount) },
         { label: t('statWb.totalVouchers'), value: formatNumber(counts.vouchers) },
@@ -188,8 +210,8 @@ export function Statistics() {
       sections: [
         {
           columns: [
-            { label: t('statWb.metricLabel'), align: 'left' },
-            { label: t('statWb.countLabel'), align: 'right' },
+            { label: t('statWb.metricLabel'), align: 'left', width: '75%' },
+            { label: t('statWb.countLabel'), align: 'right', width: '25%' },
           ],
           rows: filteredSections.flatMap((sec) =>
             sec.items.map((item) => ({
@@ -201,18 +223,10 @@ export function Statistics() {
         {
           heading: t('statWb.vouchersCount'),
           columns: [
-            { label: t('statWb.voucherTypes'), align: 'left' },
-            { label: t('statWb.countLabel'), align: 'right' },
+            { label: t('statWb.voucherTypes'), align: 'left', width: '75%' },
+            { label: t('statWb.countLabel'), align: 'right', width: '25%' },
           ],
-          rows: [
-            ...filteredVouchersByType.map(([type, count]) => ({
-              cells: [type, formatNumber(count)],
-            })),
-            {
-              isTotal: true,
-              cells: [t('common.total'), formatNumber(counts.vouchers)],
-            },
-          ],
+          rows: voucherRows,
           emptyMessage: t('statWb.noVouchers'),
         },
       ],
@@ -226,9 +240,11 @@ export function Statistics() {
   const handleDownloadPDF = () => {
     printToPDF({
       title: t('statWb.title'),
-      subtitle: t('statWb.subtitle'),
-      fileName: 'System_Statistics_Summary',
+      subtitle: statsSubtitle,
+      fileName: `System_Statistics_Summary_${new Date().toISOString().split('T')[0]}`,
       htmlContent: buildStatsPrintHtml(),
+      orientation: 'portrait',
+      fitToOnePageIfClose: true,
       settings,
       company,
     });

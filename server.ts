@@ -456,7 +456,7 @@ async function startServer() {
       throw new HttpError(400, "Invalid version format");
     }
     const trimmed = version.trim();
-    if (!/^v?\d+\.\d+\.\d+(?:\.\d+)?$/.test(trimmed)) {
+    if (!/^v?\d+\.\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?$/.test(trimmed)) {
       throw new HttpError(400, "Invalid semantic version format");
     }
     return trimmed.startsWith("v") ? trimmed : `v${trimmed}`;

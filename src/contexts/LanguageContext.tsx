@@ -5473,6 +5473,15 @@ export const translations: Record<Language, Record<string, string>> = {
     'settingsWb.companyCreatedAt': 'Company Created Date',
     'settingsWb.createdByLabel': 'Created By',
     'settingsWb.booksBeginningFrom': 'Books Beginning From',
+    'vdWb.usageLimitTitle': 'Daily Database Usage Limit Reached',
+    'vdWb.usageLimitDesc': "This voucher cannot be loaded right now because today's daily database usage limit has been reached.",
+    'vdWb.usageLimitResetsIn': 'Resets in',
+    'vdWb.usageLimitNextResetLabel': 'Scheduled reset',
+    'vdWb.usageLimitLocalTime': '{bst} · {local} (Local)',
+    'vdWb.usageLimitHours': 'Hours',
+    'vdWb.usageLimitMinutes': 'Minutes',
+    'vdWb.usageLimitSeconds': 'Seconds',
+    'vdWb.usageLimitSafeNote': 'Your existing voucher and ledger records are safe and unchanged. Access will resume automatically after the reset.',
   },
   bn: {
     // Navbar
@@ -10937,6 +10946,15 @@ export const translations: Record<Language, Record<string, string>> = {
     'settingsWb.companyCreatedAt': 'কোম্পানি তৈরির তারিখ',
     'settingsWb.createdByLabel': 'প্রস্তুতকারী',
     'settingsWb.booksBeginningFrom': 'হিসাব শুরুর তারিখ',
+    'vdWb.usageLimitTitle': 'দৈনিক ডাটাবেস ব্যবহার সীমা পূর্ণ হয়েছে',
+    'vdWb.usageLimitDesc': 'আজকের দৈনিক ডাটাবেস ব্যবহার সীমা পূর্ণ হওয়ায় এই মুহূর্তে ভাউচারটি লোড করা যাচ্ছে না।',
+    'vdWb.usageLimitResetsIn': 'রিসেট হতে বাকি',
+    'vdWb.usageLimitNextResetLabel': 'নির্ধারিত রিসেট সময়',
+    'vdWb.usageLimitLocalTime': '{bst} · {local} (স্থানীয় সময়)',
+    'vdWb.usageLimitHours': 'ঘণ্টা',
+    'vdWb.usageLimitMinutes': 'মিনিট',
+    'vdWb.usageLimitSeconds': 'সেকেন্ড',
+    'vdWb.usageLimitSafeNote': 'আপনার বিদ্যমান ভাউচার ও লেজার রেকর্ডগুলো নিরাপদ ও অপরিবর্তিত রয়েছে। রিসেটের পর স্বয়ংক্রিয়ভাবে প্রবেশাধিকার ফিরে আসবে।',
   }
 };
 

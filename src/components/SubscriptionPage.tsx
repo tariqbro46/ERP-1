@@ -26,7 +26,7 @@ import { useSettings } from '../contexts/SettingsContext';
 import { useNotification } from '../contexts/NotificationContext';
 import { erpService } from '../services/erpService';
 import { SubscriptionPlan, SubscriptionOrder, SubscriptionHistoryEntry } from '../types';
-import { cn, ensureDate, formatNumber, formatOptionalDate } from '../lib/utils';
+import { cn, ensureDate, formatNumber, formatOptionalDate, formatOptionalDateRange } from '../lib/utils';
 import { format } from 'date-fns';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useLanguage } from '../contexts/LanguageContext';
@@ -315,7 +315,7 @@ export function SubscriptionPage() {
     });
   }, [orders, searchTerm, statusFilter]);
 
-  const periodInfo = useMemo(() => erpService.resolveCompanyPeriodInfo(company), [company]);
+  const periodInfo = useMemo(() => erpService.resolveCompanyPeriodInfo(company, orders), [company, orders]);
   const accountDateInfo = useMemo(
     () => erpService.resolveUserAccountDates(user, firebaseUser),
     [user, firebaseUser]
@@ -329,29 +329,15 @@ export function SubscriptionPage() {
     () => formatOptionalDate(accountDateInfo.accountCreatedAt),
     [accountDateInfo.accountCreatedAt]
   );
-  const subStartText = useMemo(
-    () => formatOptionalDate(periodInfo.subscriptionStartDate),
-    [periodInfo.subscriptionStartDate]
-  );
-  const subEndText = useMemo(
+  const subscriptionPeriodText = useMemo(
     () =>
-      periodInfo.subscriptionEndDate
-        ? formatOptionalDate(periodInfo.subscriptionEndDate)
-        : t('subscription.noExpiry'),
-    [periodInfo.subscriptionEndDate, t]
+      formatOptionalDateRange(
+        periodInfo.subscriptionStartDate,
+        periodInfo.subscriptionEndDate,
+        { openEndLabel: t('subscription.noExpiry') }
+      ),
+    [periodInfo.subscriptionStartDate, periodInfo.subscriptionEndDate, t]
   );
-  const subscriptionPeriodText = useMemo(() => {
-    if (periodInfo.subscriptionStartDate && periodInfo.subscriptionEndDate) {
-      return `${subStartText} – ${subEndText}`;
-    }
-    if (periodInfo.subscriptionStartDate) {
-      return `${subStartText} – ${subEndText}`;
-    }
-    if (periodInfo.subscriptionEndDate) {
-      return `— – ${subEndText}`;
-    }
-    return '—';
-  }, [periodInfo.subscriptionStartDate, periodInfo.subscriptionEndDate, subStartText, subEndText]);
 
   const daysRemaining = periodInfo.daysRemaining;
   const remainingDaysText = useMemo(() => {
@@ -461,9 +447,7 @@ export function SubscriptionPage() {
                   h.invoiceOrRefNo || '—',
                   historyActionLabel(h.actionType),
                   `${h.planName || '—'} (${h.planType === 'yearly' ? t('subscription.yearly') : h.planType === 'free' ? t('subscription.freePlan') : t('subscription.monthly')})`,
-                  h.periodFrom || h.periodTo
-                    ? `${formatOptionalDate(h.periodFrom)} – ${formatOptionalDate(h.periodTo)}`
-                    : '—',
+                  formatOptionalDateRange(h.periodFrom, h.periodTo),
                   h.amountPaid !== null ? `${currency} ${formatNumber(h.amountPaid)}` : '—',
                   h.paymentStatus,
                 ],
@@ -508,10 +492,7 @@ export function SubscriptionPage() {
       [colAction]: historyActionLabel(h.actionType),
       [colPlan]: h.planName || '—',
       [colCycle]: h.planType === 'yearly' ? t('subscription.yearly') : h.planType === 'free' ? t('subscription.freePlan') : t('subscription.monthly'),
-      [colPeriod]:
-        h.periodFrom || h.periodTo
-          ? `${formatOptionalDate(h.periodFrom)} – ${formatOptionalDate(h.periodTo)}`
-          : '—',
+      [colPeriod]: formatOptionalDateRange(h.periodFrom, h.periodTo),
       [colAmount]: h.amountPaid !== null ? h.amountPaid : 0,
       [colStatus]: h.paymentStatus,
       [colDate]: formatOptionalDate(h.eventDate),
@@ -619,27 +600,19 @@ export function SubscriptionPage() {
         />
       ) : (
         <div className="flex flex-col min-h-full bg-background transition-colors">
-          {/* Sticky Header */}
-          <div className="sticky top-0 bg-background/80 backdrop-blur-xl border-b border-border px-4 lg:px-6 py-4 z-40">
-            <div className="max-w-7xl mx-auto flex flex-col md:flex-row md:items-center justify-between gap-4">
-              <div>
-                <h1 className="text-2xl font-bold text-foreground flex items-center gap-3">
-                  <Shield className="w-8 h-8 text-primary" />
-                  {t('subscription.title')}
-                </h1>
-                <p className="text-sm text-muted-foreground">{t('subscription.subtitle')}</p>
-              </div>
-              {isAdmin && (
+          {isAdmin && (
+            <div className="sticky top-0 bg-background/80 backdrop-blur-xl border-b border-border px-4 lg:px-6 py-3 z-40">
+              <div className="max-w-7xl mx-auto flex items-center justify-end gap-4">
                 <button
                   onClick={() => setIsUpgradeModalOpen(true)}
-                  className="flex items-center gap-2 px-6 py-3 bg-primary text-primary-foreground rounded-xl font-bold uppercase tracking-widest text-xs shadow-lg shadow-primary/20 hover:opacity-90 transition-all"
+                  className="flex items-center gap-2 px-5 py-2.5 bg-primary text-primary-foreground rounded-xl font-bold uppercase tracking-widest text-xs shadow-lg shadow-primary/20 hover:opacity-90 transition-all cursor-pointer whitespace-nowrap"
                 >
                   <ArrowUpCircle className="w-4 h-4" />
                   {t('subscription.upgradePlan')}
                 </button>
-              )}
+              </div>
             </div>
-          </div>
+          )}
 
           <div className="p-4 lg:p-6 space-y-8 max-w-7xl mx-auto w-full">
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
@@ -866,10 +839,7 @@ export function SubscriptionPage() {
                           ) : (
                             historyEntries.map((entry) => {
                               const matchingOrder = entry.source === 'order' ? orders.find((o) => o.id === entry.id) : undefined;
-                              const periodText =
-                                entry.periodFrom || entry.periodTo
-                                  ? `${formatOptionalDate(entry.periodFrom)} – ${formatOptionalDate(entry.periodTo)}`
-                                  : '—';
+                              const periodText = formatOptionalDateRange(entry.periodFrom, entry.periodTo);
                               return (
                                 <tr key={entry.id} className="hover:bg-muted/20 transition-colors">
                                   <td className="px-5 py-4" style={{ verticalAlign: 'middle' }}>

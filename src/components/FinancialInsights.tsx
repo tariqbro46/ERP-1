@@ -18,6 +18,12 @@ import { buildReportPrintHtml, executePrint } from '../utils/printUtils';
 import { printToPDF } from '../utils/pdfExportService';
 import { exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
 import { formatNumber, ensureDate, formatToYMD } from '../lib/utils';
+import { formatDate as formatReportDate } from '../utils/dateUtils';
+import {
+  formatBdAmount,
+  formatStatementDate,
+  resolveReportCurrency,
+} from '../utils/reports/financialStatementReports';
 import { resolveCompanyLegalIdentity, sanitizeAssetUrl } from '../constants/appIdentity';
 import { ResilientImage } from './ImageNotFoundFrame';
 import { FinancialInsightsWorkbench } from './reports/FinancialInsightsWorkbench';
@@ -35,6 +41,7 @@ interface BankReconRow {
 export function FinancialInsights() {
   const { user, company } = useAuth();
   const settings = useSettings();
+  const curr = resolveReportCurrency(settings, company);
   const { t } = useLanguage();
   const isWorkbenchMode =
     settings.reportsPageUiStyle !== 'classic' &&
@@ -53,7 +60,7 @@ export function FinancialInsights() {
   const [stripeView, setStripeView] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const legalIdentity = useMemo(() => resolveCompanyLegalIdentity(settings), [settings]);
+  const legalIdentity = useMemo(() => resolveCompanyLegalIdentity(settings, company), [settings, company]);
   const safeLogoUrl = useMemo(() => sanitizeAssetUrl(legalIdentity.companyLogo || ''), [legalIdentity.companyLogo]);
 
   const fetchData = useCallback(async () => {
@@ -295,40 +302,48 @@ export function FinancialInsights() {
     setImportNotice('');
   };
 
+  const reconSubtitle = [
+    selectedBank === 'ALL' ? t('common.all') : selectedBank,
+    reconSearchTerm.trim() ? `Search: ${reconSearchTerm.trim()}` : '',
+  ]
+    .filter(Boolean)
+    .join(' | ');
+
   const buildInsightsPrintHtml = () => {
     if (activeInsightTab === 'reconciliation') {
       return buildReportPrintHtml({
         title: t('insights.bankReconciliationStmt'),
-        subtitle: selectedBank === 'ALL' ? t('common.all') : selectedBank,
+        subtitle: reconSubtitle,
         settings,
         company,
+        orientation: 'portrait',
         summaryCards: [
           {
             label: t('insights.booksBalance'),
-            value: `${reconSummary.booksBalance < 0 ? '-' : ''}৳ ${formatNumber(Math.abs(reconSummary.booksBalance))}`,
+            value: `${reconSummary.booksBalance < 0 ? '-' : ''}${curr} ${formatBdAmount(Math.abs(reconSummary.booksBalance))}`,
           },
           {
             label: t('insights.unreconciledAmount'),
-            value: `৳ ${formatNumber(reconSummary.unreconciledAmount)}`,
+            value: `${curr} ${formatBdAmount(reconSummary.unreconciledAmount)}`,
           },
           {
             label: t('insights.bankBalance'),
-            value: `${reconSummary.bankBalance < 0 ? '-' : ''}৳ ${formatNumber(Math.abs(reconSummary.bankBalance))}`,
+            value: `${reconSummary.bankBalance < 0 ? '-' : ''}${curr} ${formatBdAmount(Math.abs(reconSummary.bankBalance))}`,
           },
         ],
         sections: [
           {
             columns: [
-              { label: t('common.date'), align: 'left' },
-              { label: t('common.particulars'), align: 'left' },
-              { label: t('common.amount'), align: 'right' },
-              { label: t('common.status'), align: 'center' },
+              { label: t('common.date'), align: 'left', width: '16%' },
+              { label: t('common.particulars'), align: 'left', width: '44%' },
+              { label: `${t('common.amount')} (${curr})`, align: 'right', width: '24%' },
+              { label: t('common.status'), align: 'center', width: '16%' },
             ],
             rows: visibleReconRows.map((row) => ({
               cells: [
-                row.date,
+                row.date ? formatStatementDate(row.date, settings.dateFormat) : '—',
                 row.bankName ? `${row.particulars} (${row.bankName})` : row.particulars,
-                `${row.signedAmount < 0 ? '-' : ''}৳ ${formatNumber(row.amount)}`,
+                `${row.signedAmount < 0 ? '-' : ''}${curr} ${formatBdAmount(row.amount)}`,
                 row.isReconciled ? t('insWb.reconciled') : t('insWb.pending'),
               ],
             })),
@@ -343,25 +358,26 @@ export function FinancialInsights() {
       subtitle: t('insights.cashFlowForecast'),
       settings,
       company,
+      orientation: 'portrait',
       summaryCards: [
         {
           label: t('insights.netProfitChange'),
-          value: `${netProfitChange > 0 ? '+' : netProfitChange < 0 ? '-' : ''}৳ ${formatNumber(Math.abs(netProfitChange))}`,
+          value: `${netProfitChange > 0 ? '+' : netProfitChange < 0 ? '-' : ''}${curr} ${formatBdAmount(Math.abs(netProfitChange))}`,
         },
       ],
       sections: [
         {
           heading: t('insights.cashFlowForecast'),
           columns: [
-            { label: t('insWb.monthCol'), align: 'left' },
-            { label: t('insWb.inflowCol'), align: 'right' },
-            { label: t('insWb.outflowCol'), align: 'right' },
+            { label: t('insWb.monthCol'), align: 'left', width: '44%' },
+            { label: `${t('insWb.inflowCol')} (${curr})`, align: 'right', width: '28%' },
+            { label: `${t('insWb.outflowCol')} (${curr})`, align: 'right', width: '28%' },
           ],
           rows: cashFlowData.map((d) => ({
             cells: [
               d.month,
-              `৳ ${formatNumber(Number(d.inflow) || 0)}`,
-              `৳ ${formatNumber(Number(d.outflow) || 0)}`,
+              `${curr} ${formatBdAmount(Number(d.inflow) || 0)}`,
+              `${curr} ${formatBdAmount(Number(d.outflow) || 0)}`,
             ],
           })),
           emptyMessage: t('common.noData'),
@@ -369,15 +385,15 @@ export function FinancialInsights() {
         {
           heading: t('insights.periodComparison'),
           columns: [
-            { label: t('insights.periodComparison'), align: 'left' },
-            { label: t('insights.currentMonth'), align: 'right' },
-            { label: t('insights.previousMonth'), align: 'right' },
+            { label: t('insights.periodComparison'), align: 'left', width: '44%' },
+            { label: `${t('insights.currentMonth')} (${curr})`, align: 'right', width: '28%' },
+            { label: `${t('insights.previousMonth')} (${curr})`, align: 'right', width: '28%' },
           ],
           rows: comparisonData.map((c) => ({
             cells: [
               c.key === 'revenue' ? t('insWb.revenue') : t('insWb.expenses'),
-              `৳ ${formatNumber(c.current)}`,
-              `৳ ${formatNumber(c.previous)}`,
+              `${curr} ${formatBdAmount(c.current)}`,
+              `${curr} ${formatBdAmount(c.previous)}`,
             ],
           })),
           emptyMessage: t('common.noData'),
@@ -391,11 +407,17 @@ export function FinancialInsights() {
   };
 
   const handleDownloadPDF = () => {
+    const todayStamp = new Date().toISOString().split('T')[0];
     printToPDF({
       title: activeInsightTab === 'reconciliation' ? t('insights.bankReconciliationStmt') : t('insights.title'),
-      subtitle: activeInsightTab === 'reconciliation' ? selectedBank : t('insights.cashFlowForecast'),
-      fileName: activeInsightTab === 'reconciliation' ? 'bank_reconciliation_statement' : 'financial_insights',
+      subtitle: activeInsightTab === 'reconciliation' ? reconSubtitle : t('insights.cashFlowForecast'),
+      fileName:
+        activeInsightTab === 'reconciliation'
+          ? `Bank_Reconciliation_Statement_${todayStamp}`
+          : `Financial_Insights_${todayStamp}`,
       htmlContent: buildInsightsPrintHtml(),
+      orientation: 'portrait',
+      fitToOnePageIfClose: true,
       settings,
       company,
     });
@@ -410,7 +432,7 @@ export function FinancialInsights() {
         subtitle: selectedBank === 'ALL' ? t('common.all') : selectedBank,
         headers: [t('common.date'), t('common.particulars'), t('common.amount'), t('common.status')],
         rows: visibleReconRows.map((row) => [
-          row.date,
+          row.date ? formatReportDate(row.date, settings.dateFormat) : '—',
           row.particulars,
           row.amount,
           row.isReconciled ? t('insWb.reconciled') : t('insWb.pending'),
@@ -436,21 +458,21 @@ export function FinancialInsights() {
   const handleEmailReport = () => {
     shareReportViaEmail({
       title: activeInsightTab === 'reconciliation' ? t('insights.bankReconciliationStmt') : t('insights.title'),
-      subtitle: activeInsightTab === 'reconciliation' ? selectedBank : t('insights.cashFlowForecast'),
+      subtitle: activeInsightTab === 'reconciliation' ? (selectedBank === 'ALL' ? t('common.all') : selectedBank) : t('insights.cashFlowForecast'),
       settings,
       company,
       summaryLines:
         activeInsightTab === 'reconciliation'
           ? [
-              `${t('insights.booksBalance')}: ${reconSummary.booksBalance < 0 ? '-' : ''}৳ ${formatNumber(Math.abs(reconSummary.booksBalance))}`,
-              `${t('insights.unreconciledAmount')}: ৳ ${formatNumber(reconSummary.unreconciledAmount)}`,
-              `${t('insights.bankBalance')}: ${reconSummary.bankBalance < 0 ? '-' : ''}৳ ${formatNumber(Math.abs(reconSummary.bankBalance))}`,
+              `${t('insights.booksBalance')}: ${reconSummary.booksBalance < 0 ? '-' : ''}${curr} ${formatNumber(Math.abs(reconSummary.booksBalance))}`,
+              `${t('insights.unreconciledAmount')}: ${curr} ${formatNumber(reconSummary.unreconciledAmount)}`,
+              `${t('insights.bankBalance')}: ${reconSummary.bankBalance < 0 ? '-' : ''}${curr} ${formatNumber(Math.abs(reconSummary.bankBalance))}`,
             ]
           : [
-              `${t('insights.netProfitChange')}: ${netProfitChange > 0 ? '+' : netProfitChange < 0 ? '-' : ''}৳ ${formatNumber(Math.abs(netProfitChange))}`,
+              `${t('insights.netProfitChange')}: ${netProfitChange > 0 ? '+' : netProfitChange < 0 ? '-' : ''}${curr} ${formatNumber(Math.abs(netProfitChange))}`,
               ...comparisonData.map(
                 (c) =>
-                  `${c.key === 'revenue' ? t('insWb.revenue') : t('insWb.expenses')}: ৳ ${formatNumber(c.current)} (${t('insights.previousMonth')}: ৳ ${formatNumber(c.previous)})`
+                  `${c.key === 'revenue' ? t('insWb.revenue') : t('insWb.expenses')}: ${curr} ${formatNumber(c.current)} (${t('insights.previousMonth')}: ${curr} ${formatNumber(c.previous)})`
               ),
             ],
     });
@@ -645,12 +667,12 @@ export function FinancialInsights() {
                           <div className="grid grid-cols-2 gap-4">
                             <div>
                               <p className="text-[9px] text-muted-foreground uppercase">{t('insights.currentMonth')}</p>
-                              <p className="text-lg font-bold font-mono">৳ {formatNumber(item.current)}</p>
+                              <p className="text-lg font-bold font-mono">{curr} {formatNumber(item.current)}</p>
                             </div>
                             <div>
                               <p className="text-[9px] text-muted-foreground uppercase">{t('insights.previousMonth')}</p>
                               <p className="text-lg font-bold font-mono text-muted-foreground">
-                                ৳ {formatNumber(item.previous)}
+                                {curr} {formatNumber(item.previous)}
                               </p>
                             </div>
                           </div>
@@ -674,7 +696,7 @@ export function FinancialInsights() {
                           netProfitChange >= 0 ? 'text-emerald-500' : 'text-rose-500'
                         }`}
                       >
-                        {netProfitChange > 0 ? '+' : netProfitChange < 0 ? '-' : ''} ৳{' '}
+                        {netProfitChange > 0 ? '+' : netProfitChange < 0 ? '-' : ''} {curr}{' '}
                         {formatNumber(Math.abs(netProfitChange))}
                       </span>
                     </div>
@@ -718,19 +740,19 @@ export function FinancialInsights() {
                   <div className="p-4 border border-border bg-foreground/5 space-y-1">
                     <p className="text-[9px] text-muted-foreground uppercase">{t('insights.booksBalance')}</p>
                     <p className="text-xl font-bold font-mono">
-                      {reconSummary.booksBalance < 0 ? '-' : ''}৳ {formatNumber(Math.abs(reconSummary.booksBalance))}
+                      {reconSummary.booksBalance < 0 ? '-' : ''}{curr} {formatNumber(Math.abs(reconSummary.booksBalance))}
                     </p>
                   </div>
                   <div className="p-4 border border-border bg-foreground/5 space-y-1">
                     <p className="text-[9px] text-muted-foreground uppercase">{t('insights.unreconciledAmount')}</p>
                     <p className="text-xl font-bold font-mono text-rose-500">
-                      ৳ {formatNumber(reconSummary.unreconciledAmount)}
+                      {curr} {formatNumber(reconSummary.unreconciledAmount)}
                     </p>
                   </div>
                   <div className="p-4 border border-border bg-foreground/5 space-y-1">
                     <p className="text-[9px] text-muted-foreground uppercase">{t('insights.bankBalance')}</p>
                     <p className="text-xl font-bold font-mono text-emerald-500">
-                      {reconSummary.bankBalance < 0 ? '-' : ''}৳ {formatNumber(Math.abs(reconSummary.bankBalance))}
+                      {reconSummary.bankBalance < 0 ? '-' : ''}{curr} {formatNumber(Math.abs(reconSummary.bankBalance))}
                     </p>
                   </div>
                 </div>
@@ -756,7 +778,7 @@ export function FinancialInsights() {
                       ) : (
                         visibleReconRows.map((row) => (
                           <tr key={row.id} className="hover:bg-foreground/[0.02]">
-                            <td className="px-4 py-3 text-muted-foreground align-middle">{row.date}</td>
+                            <td className="px-4 py-3 text-muted-foreground align-middle">{row.date ? formatReportDate(row.date, settings.dateFormat) : '—'}</td>
                             <td className="px-4 py-3 font-bold align-middle">
                               <div className="flex items-center gap-2">
                                 <span>{row.particulars}</span>
@@ -766,7 +788,7 @@ export function FinancialInsights() {
                               </div>
                             </td>
                             <td className="px-4 py-3 text-right font-mono align-middle">
-                              {row.signedAmount < 0 ? '-' : ''}৳ {formatNumber(row.amount)}
+                              {row.signedAmount < 0 ? '-' : ''}{curr} {formatNumber(row.amount)}
                             </td>
                             <td className="px-4 py-3 text-center align-middle">
                               <span

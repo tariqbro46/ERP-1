@@ -24,7 +24,8 @@ import { format } from 'date-fns';
 import { cn, formatNumber } from '../lib/utils';
 import { SkeletonLoader } from './SkeletonLoader';
 import { EnterpriseModal } from './ui/EnterpriseModal';
-import { buildReportPrintHtml, executePrint } from '../utils/printUtils';
+import { buildReportPrintHtml, executePrint, type ReportPrintRow } from '../utils/printUtils';
+import { formatDate as formatReportDate } from '../utils/dateUtils';
 import { printToPDF } from '../utils/pdfExportService';
 import { exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
 import { ProductionOrdersWorkbench } from './production/ProductionOrdersWorkbench';
@@ -337,6 +338,12 @@ export function OrderManagement() {
       : null,
   ].filter(Boolean).join(' | ');
 
+  const curr = settings.baseCurrencySymbol || '৳';
+  const formatQty = (q: any) => {
+    const n = Number(q) || 0;
+    return Number.isInteger(n) ? n.toLocaleString() : formatNumber(n);
+  };
+
   const buildOrdersPrintHtml = () => {
     const totalQty = filteredOrders.reduce((sum, o) => {
       const items = o.items || [];
@@ -348,15 +355,53 @@ export function OrderManagement() {
       return sum + val;
     }, 0);
 
+    const rows: ReportPrintRow[] = filteredOrders.map((order, idx) => {
+      const items = order.items || [];
+      const qty = items.length > 0 ? items.reduce((s, it) => s + (Number(it.quantity) || 0), 0) : Number(order.quantity || 0);
+      const val = Number(order.totalAmount) || (items.length > 0 ? items.reduce((s, it) => s + (Number(it.quantity) || 0) * (Number(it.price) || 0), 0) : (Number(order.quantity) || 0) * (Number(order.price) || 0));
+      const machineName = items.find(i => i.machineName)?.machineName || order.machineName || 'Unassigned';
+      const itemSummary = items.length > 0
+        ? items.map(i => i.printDesign ? `${i.itemName} (${i.printDesign})` : i.itemName).join(', ')
+        : `${order.itemName || ''}${order.printDesign ? ` (${order.printDesign})` : ''}`;
+
+      return {
+        cells: [
+          String(idx + 1),
+          `${order.orderNumber ? `${order.orderNumber} - ` : ''}${order.clientName}`,
+          itemSummary || '—',
+          machineName,
+          formatQty(qty),
+          formatNumber(val),
+          order.status,
+        ],
+      };
+    });
+
+    if (rows.length > 0) {
+      rows.push({
+        isTotal: true,
+        cells: [
+          '',
+          'GRAND TOTAL',
+          `${filteredOrders.length} Orders`,
+          '',
+          formatQty(totalQty),
+          `${curr} ${formatNumber(totalVal)}`,
+          '',
+        ],
+      });
+    }
+
     return buildReportPrintHtml({
       title: 'Production Orders Register',
       subtitle: reportSubtitle,
       settings,
       company,
+      orientation: 'landscape',
       summaryCards: [
         { label: 'Total Orders', value: String(filteredOrders.length) },
-        { label: 'Total Qty', value: `${Math.round(totalQty).toLocaleString()} Pcs` },
-        { label: 'Total Value', value: `৳ ${formatNumber(totalVal)}` },
+        { label: 'Total Qty', value: formatQty(totalQty) },
+        { label: 'Total Value', value: `${curr} ${formatNumber(totalVal)}` },
       ],
       sections: [
         {
@@ -366,30 +411,10 @@ export function OrderManagement() {
             { label: 'Items / Design', align: 'left', width: '25%' },
             { label: 'Machine', align: 'left', width: '14%' },
             { label: 'Qty', align: 'right', width: '9%' },
-            { label: 'Value', align: 'right', width: '11%' },
+            { label: `Value (${curr})`, align: 'right', width: '11%' },
             { label: 'Status', align: 'center', width: '12%' },
           ],
-          rows: filteredOrders.map((order, idx) => {
-            const items = order.items || [];
-            const qty = items.length > 0 ? items.reduce((s, it) => s + (Number(it.quantity) || 0), 0) : Number(order.quantity || 0);
-            const val = Number(order.totalAmount) || (items.length > 0 ? items.reduce((s, it) => s + (Number(it.quantity) || 0) * (Number(it.price) || 0), 0) : (Number(order.quantity) || 0) * (Number(order.price) || 0));
-            const machineName = items.find(i => i.machineName)?.machineName || order.machineName || 'Unassigned';
-            const itemSummary = items.length > 0
-              ? items.map(i => i.printDesign ? `${i.itemName} (${i.printDesign})` : i.itemName).join(', ')
-              : `${order.itemName || ''}${order.printDesign ? ` (${order.printDesign})` : ''}`;
-
-            return {
-              cells: [
-                String(idx + 1),
-                `${order.orderNumber ? `${order.orderNumber} - ` : ''}${order.clientName}`,
-                itemSummary || '—',
-                machineName,
-                Math.round(qty).toLocaleString(),
-                formatNumber(val),
-                order.status,
-              ],
-            };
-          }),
+          rows,
         },
       ],
     });
@@ -405,6 +430,7 @@ export function OrderManagement() {
       htmlContent: buildOrdersPrintHtml(),
       settings,
       company,
+      orientation: 'landscape',
     });
   };
 
@@ -427,9 +453,9 @@ export function OrderManagement() {
         'Items / Design': itemSummary || '—',
         'Machine': machineName,
         'Shift': order.shift || '—',
-        'Quantity': Math.round(qty),
+        'Quantity': Number.isInteger(qty) ? qty : Number(qty.toFixed(2)),
         'Total Amount': Number(val.toFixed(2)),
-        'Delivery Date': order.deliveryDate || 'N/A',
+        'Delivery Date': order.deliveryDate ? formatReportDate(order.deliveryDate, settings.dateFormat) : 'N/A',
         'Status': order.status,
       };
     });
@@ -458,7 +484,7 @@ export function OrderManagement() {
         ...filteredOrders.slice(0, 15).map((order) => {
           const items = order.items || [];
           const qty = items.length > 0 ? items.reduce((s, it) => s + (Number(it.quantity) || 0), 0) : Number(order.quantity || 0);
-          return `- ${order.orderNumber ? `[${order.orderNumber}] ` : ''}${order.clientName}: ${Math.round(qty)} Pcs (${order.status})`;
+          return `- ${order.orderNumber ? `[${order.orderNumber}] ` : ''}${order.clientName}: ${formatQty(qty)} (${order.status})`;
         }),
         ...(filteredOrders.length > 15 ? [`... and ${filteredOrders.length - 15} more orders`] : []),
       ],

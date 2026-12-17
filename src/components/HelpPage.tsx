@@ -228,9 +228,9 @@ export default function HelpPage() {
   const isBn = activeLang === 'bn';
 
   const appName = appIdentity?.appName || 'TallyFlow ERP';
-  const resolvedVersion = (appVersion || LATEST_VERSION || 'v1.9.9.53').startsWith('v')
-    ? appVersion || LATEST_VERSION || 'v1.9.9.53'
-    : `v${appVersion || LATEST_VERSION || '1.9.9.53'}`;
+  const resolvedVersion = (appVersion || LATEST_VERSION || 'v1.9.9.54-alpha.1').startsWith('v')
+    ? appVersion || LATEST_VERSION || 'v1.9.9.54-alpha.1'
+    : `v${appVersion || LATEST_VERSION || '1.9.9.54-alpha.1'}`;
 
   // When signed in, offer the clean in-app Enterprise Workbench shell by default with option to view classic/public shell
   const [preferClassicShell, setPreferClassicShell] = useState(false);

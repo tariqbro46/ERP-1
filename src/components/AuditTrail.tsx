@@ -38,6 +38,7 @@ import { cn, formatCurrency, formatNumber } from '../lib/utils';
 import { buildReportPrintHtml, executePrint } from '../utils/printUtils';
 import { printToPDF } from '../utils/pdfExportService';
 import { exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
+import { resolveReportCurrency } from '../utils/reports/financialStatementReports';
 import { AuditTrailDetailView } from './AuditTrailDetailView';
 import { EnterpriseModal } from './ui/EnterpriseModal';
 import { AuditTrailWorkbench } from './reports/AuditTrailWorkbench';
@@ -638,12 +639,25 @@ export const AuditTrail: React.FC = () => {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
+  const auditCompany = company || authCompany;
+  const auditCurrency = resolveReportCurrency(settings, auditCompany);
+  const auditSubtitle = [
+    `${t('audWb.totalActivities')}: ${formatNumber(filteredLogs.length)}`,
+    actionFilter && actionFilter !== 'all' && actionFilter !== 'ALL' ? `Action: ${actionFilter}` : '',
+    entityFilter && entityFilter !== 'all' && entityFilter !== 'ALL' ? `Module: ${entityFilter}` : '',
+    datePreset && datePreset !== 'all' && datePreset !== 'ALL' ? `Range: ${datePreset}` : '',
+    searchTerm.trim() ? `Search: ${searchTerm.trim()}` : '',
+  ]
+    .filter(Boolean)
+    .join(' | ');
+
   const buildAuditPrintHtml = () => {
     return buildReportPrintHtml({
       title: t('audWb.certifiedTitle'),
-      subtitle: `${t('audWb.totalActivities')}: ${formatNumber(filteredLogs.length)}`,
+      subtitle: auditSubtitle,
       settings,
-      company: company || authCompany,
+      company: auditCompany,
+      orientation: 'landscape',
       summaryCards: [
         { label: t('audWb.totalActivities'), value: formatNumber(stats.total) },
         { label: t('audWb.entriesCreated'), value: formatNumber(stats.created) },
@@ -654,20 +668,20 @@ export const AuditTrail: React.FC = () => {
         {
           columns: [
             { label: t('audWb.colDateTime'), width: '16%' },
-            { label: t('audWb.colActionType'), width: '14%' },
+            { label: t('audWb.colActionType'), width: '13%' },
             { label: t('audWb.colModuleVoucher'), width: '14%' },
-            { label: t('audWb.colPerformedBy'), width: '14%' },
-            { label: t('audWb.colAuditDetails'), width: '30%' },
-            { label: t('regWb.colAmount'), align: 'right', width: '12%' },
+            { label: t('audWb.colPerformedBy'), width: '13%' },
+            { label: t('audWb.colAuditDetails'), width: '31%' },
+            { label: `${t('regWb.colAmount')} (${auditCurrency})`, align: 'right', width: '13%' },
           ],
           rows: filteredLogs.map((l) => ({
             cells: [
               new Date(l.createdAt).toLocaleString(),
               l.action,
-              String(l.voucher_no || l.entity_id || l.entity_type || '-'),
+              String(l.voucher_no || l.entity_id || l.entity_type || '—'),
               l.userName || l.userId || 'System',
               l.details || '',
-              l.amount ? formatCurrency(Number(l.amount)) : '-',
+              l.amount ? formatCurrency(Number(l.amount), auditCurrency) : '—',
             ],
           })),
           emptyMessage: t('audWb.noRecords'),
@@ -683,11 +697,13 @@ export const AuditTrail: React.FC = () => {
   const handleDownloadPDF = () => {
     printToPDF({
       title: t('audWb.certifiedTitle'),
-      subtitle: `${t('audWb.totalActivities')}: ${formatNumber(filteredLogs.length)}`,
+      subtitle: auditSubtitle,
       fileName: `Audit_Trail_${new Date().toISOString().split('T')[0]}`,
       htmlContent: buildAuditPrintHtml(),
+      orientation: 'landscape',
+      fitToOnePageIfClose: true,
       settings,
-      company: company || authCompany,
+      company: auditCompany,
     });
   };
 

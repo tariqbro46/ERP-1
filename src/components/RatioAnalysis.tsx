@@ -11,6 +11,12 @@ import { buildReportPrintHtml, executePrint } from '../utils/printUtils';
 import { printToPDF } from '../utils/pdfExportService';
 import { exportToCSV, exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
 import { formatDate as formatReportDate } from '../utils/dateUtils';
+import {
+  formatDrCrAmount,
+  formatStatementDate,
+  resolveReportCurrency,
+  sanitizeFileSegment,
+} from '../utils/reports/financialStatementReports';
 import { DateInput } from './DateInput';
 import { EditableHeader } from './EditableHeader';
 import { EnterpriseModal } from './ui/EnterpriseModal';
@@ -408,12 +414,13 @@ export function RatioAnalysis() {
     fetchAnalysisData();
   }, [user?.companyId, asOnDate, settings.financialYearStart]);
 
-  const asOnSubtitle = `As on ${formatReportDate(asOnDate, settings.dateFormat)}`;
+  const reportCurrency = resolveReportCurrency(settings, company);
+  const asOnSubtitle = `As on ${formatStatementDate(asOnDate, settings.dateFormat)}`;
 
   const formatGroupDisplay = (group: any) =>
     group.isRatio
       ? Number(group.value || 0).toFixed(2)
-      : `${formatNumber(Math.abs(group.value || 0))} ${group.value >= 0 ? 'Dr' : 'Cr'}`;
+      : formatDrCrAmount(Number(group.value || 0));
 
   const formatRatioDisplay = (ratio: any) =>
     ratio.type === 'ratio'
@@ -436,9 +443,16 @@ export function RatioAnalysis() {
       subtitle: asOnSubtitle,
       settings,
       company,
+      orientation: 'portrait',
       summaryCards: [
-        { label: 'Working Capital', value: workingCap ? formatGroupDisplay(workingCap) : '0.00' },
-        { label: 'Nett Profit', value: netProfitGroup ? formatGroupDisplay(netProfitGroup) : '0.00' },
+        {
+          label: 'Working Capital',
+          value: workingCap ? `${reportCurrency} ${formatGroupDisplay(workingCap)}` : `${reportCurrency} 0.00`
+        },
+        {
+          label: 'Nett Profit',
+          value: netProfitGroup ? `${reportCurrency} ${formatGroupDisplay(netProfitGroup)}` : `${reportCurrency} 0.00`
+        },
         { label: 'Current Ratio', value: currentRatio ? formatRatioDisplay(currentRatio) : '0.00 : 1' },
         { label: 'Gross Profit %', value: gpRatio ? formatRatioDisplay(gpRatio) : '0.00 %' }
       ],
@@ -447,8 +461,8 @@ export function RatioAnalysis() {
           heading: 'Principal Groups',
           columns: [
             { label: 'Particulars', width: '44%' },
-            { label: 'Formula / Basis', width: '34%' },
-            { label: 'Value', align: 'right', width: '22%' }
+            { label: 'Formula / Basis', width: '32%' },
+            { label: `Value (${reportCurrency})`, align: 'right', width: '24%' }
           ],
           rows: groups.map((g: any) => ({
             cells: [g.name, showExplanation && g.formula ? g.formula : '—', formatGroupDisplay(g)],
@@ -460,8 +474,8 @@ export function RatioAnalysis() {
           heading: 'Principal Ratios',
           columns: [
             { label: 'Particulars', width: '44%' },
-            { label: 'Formula / Basis', width: '34%' },
-            { label: 'Value', align: 'right', width: '22%' }
+            { label: 'Formula / Basis', width: '32%' },
+            { label: 'Value', align: 'right', width: '24%' }
           ],
           rows: ratios.map((r: any) => ({
             cells: [r.name, showExplanation && r.formula ? r.formula : '—', formatRatioDisplay(r)],
@@ -483,8 +497,10 @@ export function RatioAnalysis() {
     printToPDF({
       title: 'Ratio Analysis Report',
       subtitle: asOnSubtitle,
-      fileName: `Ratio_Analysis_${asOnDate}`,
+      fileName: `Ratio_Analysis_${sanitizeFileSegment(asOnDate)}`,
       htmlContent: buildRatioAnalysisPrintHtml(),
+      orientation: 'portrait',
+      fitToOnePageIfClose: true,
       settings,
       company
     });

@@ -19,7 +19,8 @@ import {
   Loader2
 } from 'lucide-react';
 import { PrintingMachine, Employee, MachineStatus, PrintType } from '../types';
-import { cn } from '../lib/utils';
+import { cn, formatNumber } from '../lib/utils';
+import { formatDate as formatReportDate } from '../utils/dateUtils';
 import { SearchableSelect } from './SearchableSelect';
 import { EnterpriseModal } from './ui/EnterpriseModal';
 import { SkeletonLoader } from './SkeletonLoader';
@@ -303,6 +304,11 @@ export function MachineManagement() {
     typeFilter !== 'All' ? `Type: ${typeFilter}` : 'All Types',
   ].join(' | ');
 
+  const formatCap = (c: any) => {
+    const n = Number(c);
+    return Number.isFinite(n) ? (Number.isInteger(n) ? n.toLocaleString() : formatNumber(n)) : String(c ?? '');
+  };
+
   const buildMachinesPrintHtml = () => {
     const idleCount = filteredMachines.filter((m) => m.status === 'Idle').length;
     const busyCount = filteredMachines.filter((m) => m.status === 'Busy').length;
@@ -311,6 +317,7 @@ export function MachineManagement() {
       subtitle: reportSubtitle,
       settings,
       company,
+      orientation: 'landscape',
       summaryCards: [
         { label: 'Total Machines', value: String(filteredMachines.length) },
         { label: 'Idle', value: String(idleCount) },
@@ -339,9 +346,9 @@ export function MachineManagement() {
                 String(idx + 1),
                 `${m.name}${m.location ? ` (${m.location})` : ''}`,
                 m.type,
-                `${m.capacityPerHour ? `${m.capacityPerHour} ${m.capacityUnit || 'Pcs/Hr'}` : '—'}${m.shift ? ` · ${m.shift}` : ''}`,
+                `${m.capacityPerHour ? `${formatCap(m.capacityPerHour)}${m.capacityUnit ? ` ${m.capacityUnit}` : ''}` : '—'}${m.shift ? ` · ${m.shift}` : ''}`,
                 crewParts.join(' | ') || '—',
-                m.lastMaintenance || 'N/A',
+                m.lastMaintenance ? formatReportDate(m.lastMaintenance, settings.dateFormat) : 'N/A',
                 m.status,
               ],
             };
@@ -361,6 +368,7 @@ export function MachineManagement() {
       htmlContent: buildMachinesPrintHtml(),
       settings,
       company,
+      orientation: 'landscape',
     });
   };
 
@@ -379,7 +387,7 @@ export function MachineManagement() {
       'Assistant': m.assistantOperatorName || '—',
       'Helpers / Laborers': (m.laborerNames || []).join(', ') || '—',
       'Current Job': m.status === 'Busy' ? (m.currentOrderName || 'Processing') : '—',
-      'Last Maintenance': m.lastMaintenance || 'N/A',
+      'Last Maintenance': m.lastMaintenance ? formatReportDate(m.lastMaintenance, settings.dateFormat) : 'N/A',
       'Status': m.status,
     }));
 
@@ -405,7 +413,7 @@ export function MachineManagement() {
         `Total Machines: ${filteredMachines.length}`,
         '',
         ...filteredMachines.slice(0, 15).map((m) =>
-          `- ${m.name} (${m.type}) · ${m.status}${m.capacityPerHour ? ` · ${m.capacityPerHour} ${m.capacityUnit || 'Pcs/Hr'}` : ''}`
+          `- ${m.name} (${m.type}) · ${m.status}${m.capacityPerHour ? ` · ${formatCap(m.capacityPerHour)}${m.capacityUnit ? ` ${m.capacityUnit}` : ''}` : ''}`
         ),
         ...(filteredMachines.length > 15 ? [`... and ${filteredMachines.length - 15} more machines`] : []),
       ],

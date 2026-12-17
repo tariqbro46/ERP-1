@@ -403,7 +403,7 @@ const defaultSettings: SettingsContextType = {
   financialYearStart: '2024-04-01',
   financialYearEnd: '2025-03-31',
   printHeader: 'Official Document',
-  printFooter: 'Thank you for your business.',
+  printFooter: 'Thanks For your Business',
   printPhone: '',
   printEmail: '',
   printWebsite: '',
@@ -639,13 +639,42 @@ const defaultSettings: SettingsContextType = {
 };
 
 const compareSemVer = (a: string, b: string): number => {
-  const pa = (a || '').replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
-  const pb = (b || '').replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const na = pa[i] || 0;
-    const nb = pb[i] || 0;
+  const parse = (raw: string) => {
+    const cleaned = (raw || '').replace(/^v/i, '');
+    const dashIdx = cleaned.indexOf('-');
+    const corePart = dashIdx >= 0 ? cleaned.slice(0, dashIdx) : cleaned;
+    const prePart = dashIdx >= 0 ? cleaned.slice(dashIdx + 1) : '';
+    const core = corePart.split('.').map(n => parseInt(n, 10) || 0);
+    const pre = prePart ? prePart.split('.') : [];
+    return { core, pre };
+  };
+  const pa = parse(a);
+  const pb = parse(b);
+  for (let i = 0; i < Math.max(pa.core.length, pb.core.length); i++) {
+    const na = pa.core[i] || 0;
+    const nb = pb.core[i] || 0;
     if (na > nb) return 1;
     if (na < nb) return -1;
+  }
+  if (pa.pre.length === 0 && pb.pre.length === 0) return 0;
+  if (pa.pre.length === 0) return 1;
+  if (pb.pre.length === 0) return -1;
+  for (let i = 0; i < Math.max(pa.pre.length, pb.pre.length); i++) {
+    const ia = pa.pre[i];
+    const ib = pb.pre[i];
+    if (ia === undefined) return -1;
+    if (ib === undefined) return 1;
+    const numA = /^\d+$/.test(ia);
+    const numB = /^\d+$/.test(ib);
+    if (numA && numB) {
+      const na = Number(ia);
+      const nb = Number(ib);
+      if (na !== nb) return na > nb ? 1 : -1;
+    } else if (numA !== numB) {
+      return numA ? -1 : 1;
+    } else if (ia !== ib) {
+      return ia > ib ? 1 : -1;
+    }
   }
   return 0;
 };

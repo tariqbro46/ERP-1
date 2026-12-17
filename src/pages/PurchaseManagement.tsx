@@ -29,7 +29,8 @@ import { cn, formatNumber, formatQuantity } from '../lib/utils';
 import { motion } from 'motion/react';
 import { EnterpriseModal } from '../components/ui/EnterpriseModal';
 import { DateInput } from '../components/DateInput';
-import { buildReportPrintHtml, executePrint } from '../utils/printUtils';
+import { buildReportPrintHtml, executePrint, type ReportPrintRow } from '../utils/printUtils';
+import { formatDate as formatReportDate } from '../utils/dateUtils';
 import { printToPDF } from '../utils/pdfExportService';
 import { exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
 import {
@@ -469,23 +470,54 @@ const resolveLowStockThreshold = (val: unknown): number => {
   };
 
   // Exports
+  const curr = settings.baseCurrencySymbol || '৳';
   const activeExportOrders = isWorkbenchMode ? workbenchFilteredOrders : classicFilteredOrders;
   const totalExportSpend = activeExportOrders.reduce(
     (sum, po) => sum + (po.status === 'Cancelled' ? 0 : Number(po.totalAmount) || 0),
     0
   );
   const reportSubtitle = [
-    `Period: ${dateRange.start} to ${dateRange.end}`,
+    `Period: ${formatReportDate(dateRange.start, settings.dateFormat)} to ${formatReportDate(dateRange.end, settings.dateFormat)}`,
     statusFilter !== 'All' ? `Status: ${statusFilter}` : 'All Statuses',
     supplierFilter !== 'All' ? `Supplier: ${supplierFilter}` : 'All Suppliers',
   ].join(' | ');
 
-  const buildPoPrintHtml = () =>
-    buildReportPrintHtml({
+  const buildPoPrintHtml = () => {
+    const totalItemsCount = activeExportOrders.reduce(
+      (sum, po) => sum + (Array.isArray(po.items) ? po.items.length : 0),
+      0
+    );
+    const rows: ReportPrintRow[] = activeExportOrders.map((po, idx) => ({
+      cells: [
+        String(idx + 1),
+        po.poNumber || '—',
+        po.date ? formatReportDate(po.date, settings.dateFormat) : '—',
+        po.supplierName || '—',
+        String(Array.isArray(po.items) ? po.items.length : 0),
+        t(`scWb.status.${po.status}`),
+        `${curr} ${formatNumber(po.totalAmount || 0)}`,
+      ],
+    }));
+    if (rows.length > 0) {
+      rows.push({
+        isTotal: true,
+        cells: [
+          '',
+          t('common.total'),
+          '',
+          '',
+          String(totalItemsCount),
+          '',
+          `${curr} ${formatNumber(totalExportSpend)}`,
+        ],
+      });
+    }
+    return buildReportPrintHtml({
       title: t('scWb.reportTitle'),
       subtitle: reportSubtitle,
       settings,
       company,
+      orientation: 'landscape',
       summaryCards: [
         { label: t('scWb.totalOrders'), value: String(activeExportOrders.length) },
         {
@@ -496,7 +528,7 @@ const resolveLowStockThreshold = (val: unknown): number => {
             ).length
           ),
         },
-        { label: t('scWb.periodSpend'), value: `৳ ${formatNumber(totalExportSpend)}` },
+        { label: t('scWb.periodSpend'), value: `${curr} ${formatNumber(totalExportSpend)}` },
         { label: t('scWb.lowStockAlerts'), value: String(lowStockItems.length) },
       ],
       sections: [
@@ -510,20 +542,11 @@ const resolveLowStockThreshold = (val: unknown): number => {
             { label: t('scWb.status'), align: 'center', width: '14%' },
             { label: t('scWb.amount'), align: 'right', width: '16%' },
           ],
-          rows: activeExportOrders.map((po, idx) => ({
-            cells: [
-              String(idx + 1),
-              po.poNumber || '—',
-              po.date || '—',
-              po.supplierName || '—',
-              String(Array.isArray(po.items) ? po.items.length : 0),
-              t(`scWb.status.${po.status}`),
-              `৳ ${formatNumber(po.totalAmount || 0)}`,
-            ],
-          })),
+          rows,
         },
       ],
     });
+  };
 
   const handlePrint = () => executePrint(buildPoPrintHtml());
 
@@ -535,6 +558,7 @@ const resolveLowStockThreshold = (val: unknown): number => {
       htmlContent: buildPoPrintHtml(),
       settings,
       company,
+      orientation: 'landscape',
     });
   };
 
@@ -543,8 +567,8 @@ const resolveLowStockThreshold = (val: unknown): number => {
     const rows = activeExportOrders.map((po, idx) => ({
       '#': idx + 1,
       'PO Number': po.poNumber || '',
-      'Order Date': po.date || '',
-      'Expected Delivery': po.expectedDeliveryDate || '—',
+      'Order Date': po.date ? formatReportDate(po.date, settings.dateFormat) : '',
+      'Expected Delivery': po.expectedDeliveryDate ? formatReportDate(po.expectedDeliveryDate, settings.dateFormat) : '—',
       'Supplier': po.supplierName || '',
       'Items': Array.isArray(po.items) ? po.items.length : 0,
       'Status': po.status,
@@ -572,7 +596,7 @@ const resolveLowStockThreshold = (val: unknown): number => {
       company,
       summaryLines: [
         `Total POs: ${activeExportOrders.length}`,
-        `Total PO Spend: ৳ ${formatNumber(totalExportSpend)}`,
+        `Total PO Spend: ${curr} ${formatNumber(totalExportSpend)}`,
         `Open POs: ${orders.filter((o) => ['Pending', 'Ordered', 'Partial'].includes(o.status)).length}`,
         `Low Stock Reorder Alerts: ${lowStockItems.length}`,
       ],

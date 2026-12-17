@@ -8,6 +8,7 @@ import { useSettings } from '../contexts/SettingsContext';
 import { erpService } from '../services/erpService';
 import { Ledger, TaxRate } from '../types';
 import { formatNumber } from '../lib/utils';
+import { formatDate as formatReportDate } from '../utils/dateUtils';
 import { EnterpriseModal } from '../components/ui/EnterpriseModal';
 import { buildReportPrintHtml, executePrint } from '../utils/printUtils';
 import { printToPDF } from '../utils/pdfExportService';
@@ -28,6 +29,7 @@ export default function TaxManagement() {
   const { showNotification } = useNotification();
   const { t } = useLanguage();
   const settings = useSettings();
+  const curr = settings.baseCurrencySymbol || '৳';
   const isWorkbenchMode = settings.taxManagementPageUiStyle === 'workbench';
 
   const [taxRates, setTaxRates] = useState<TaxRate[]>([]);
@@ -399,21 +401,24 @@ export default function TaxManagement() {
   // Accounting formatting helpers for Dr / Cr tax position
   const formatNetTaxDisplay = (val: number) => {
     const absVal = formatNumber(Math.abs(val));
-    if (val > 0) return `৳ ${absVal} Cr (${t('taxWb.taxPayableCr')})`;
-    if (val < 0) return `৳ ${absVal} Dr (${t('taxWb.inputCreditDr')})`;
-    return `৳ ${absVal}`;
+    if (val > 0) return `${curr} ${absVal} Cr (${t('taxWb.taxPayableCr')})`;
+    if (val < 0) return `${curr} ${absVal} Dr (${t('taxWb.inputCreditDr')})`;
+    return `${curr} ${absVal}`;
   };
 
   const formatDutiesBalanceDisplay = (val: number) => {
     const absVal = formatNumber(Math.abs(val));
-    if (val > 0) return `৳ ${absVal} Dr`;
-    if (val < 0) return `৳ ${absVal} Cr`;
-    return `৳ ${absVal}`;
+    if (val > 0) return `${curr} ${absVal} Dr`;
+    if (val < 0) return `${curr} ${absVal} Cr`;
+    return `${curr} ${absVal}`;
   };
 
   // Exports
   const reportSubtitle = [
-    t('taxWb.exportPeriodRange', { start: dateRange.start, end: dateRange.end }),
+    t('taxWb.exportPeriodRange', {
+      start: formatReportDate(dateRange.start, settings.dateFormat),
+      end: formatReportDate(dateRange.end, settings.dateFormat),
+    }),
     typeFilter !== 'All' ? `${t('taxWb.taxType')}: ${typeFilter}` : t('taxWb.allTypes'),
     statusFilter !== 'All'
       ? `${t('taxWb.status')}: ${statusFilter === 'Active' ? t('taxWb.active') : t('taxWb.inactive')}`
@@ -428,8 +433,8 @@ export default function TaxManagement() {
       company,
       summaryCards: [
         { label: t('taxWb.totalRates'), value: String(filteredTaxRates.length) },
-        { label: t('taxWb.salesOutputTax'), value: `৳ ${formatNumber(periodSummary.salesTaxAmount)}` },
-        { label: t('taxWb.purchaseInputTax'), value: `৳ ${formatNumber(periodSummary.purchaseTaxAmount)}` },
+        { label: t('taxWb.salesOutputTax'), value: `${curr} ${formatNumber(periodSummary.salesTaxAmount)}` },
+        { label: t('taxWb.purchaseInputTax'), value: `${curr} ${formatNumber(periodSummary.purchaseTaxAmount)}` },
         { label: t('taxWb.netTaxPayable'), value: formatNetTaxDisplay(periodSummary.netPayable) },
       ],
       sections: [
@@ -514,8 +519,8 @@ export default function TaxManagement() {
       company,
       summaryLines: [
         `${t('taxWb.activeDefinitions')}: ${taxRates.filter((r) => r.isActive).length} / ${taxRates.length}`,
-        `${t('taxWb.salesOutputTax')}: ৳ ${formatNumber(periodSummary.salesTaxAmount)}`,
-        `${t('taxWb.purchaseInputTax')}: ৳ ${formatNumber(periodSummary.purchaseTaxAmount)}`,
+        `${t('taxWb.salesOutputTax')}: ${curr} ${formatNumber(periodSummary.salesTaxAmount)}`,
+        `${t('taxWb.purchaseInputTax')}: ${curr} ${formatNumber(periodSummary.purchaseTaxAmount)}`,
         `${t('taxWb.netTaxPayable')}: ${formatNetTaxDisplay(periodSummary.netPayable)}`,
         `${t('taxWb.dutiesLedgerBal')}: ${formatDutiesBalanceDisplay(periodSummary.dutiesLedgerBalance)}`,
       ],

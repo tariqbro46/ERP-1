@@ -26,8 +26,13 @@ import { EditableHeader } from './EditableHeader';
 import { SkeletonLoader } from './SkeletonLoader';
 import { EnterpriseModal } from './ui/EnterpriseModal';
 import { formatCurrency, cn, ensureDate } from '../lib/utils';
-import { printUtils } from '../utils/printUtils';
+import { buildReportPrintHtml, executePrint, printUtils, type ReportPrintRow } from '../utils/printUtils';
 import { exportToCSV } from '../utils/exportUtils';
+import {
+  formatBdAmount,
+  formatStatementDate,
+  resolveReportCurrency,
+} from '../utils/reports/financialStatementReports';
 import { DuePaymentAlertsWorkbench, DueCustomerRow } from './reports/DuePaymentAlertsWorkbench';
 
 interface MessageTemplates {
@@ -65,7 +70,7 @@ const CREDITOR_GROUP_REGEX = /creditor|supplier|vendor|payable|পাওনা�
 
 export function DuePaymentAlerts() {
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, company } = useAuth();
   const { t } = useLanguage();
   const settings = useSettings();
 
@@ -456,7 +461,78 @@ export function DuePaymentAlerts() {
   };
 
   const handlePrint = () => {
-    printUtils.printElement('due-payment-statement-table', t('dueWb.title'), settings);
+    const curr = resolveReportCurrency(settings, company);
+    const totalFilteredDue = filteredCustomers.reduce((sum, c) => sum + (Number(c.due_amount) || 0), 0);
+    const subtitleParts = [
+      `As on ${formatStatementDate(todayDateStr || new Date().toISOString().split('T')[0], settings.dateFormat)}`,
+      partyTypeFilter !== 'all'
+        ? `Type: ${partyTypeFilter === 'payable' ? t('dueWb.payableTag') : t('dueWb.receivableTag')}`
+        : 'All Parties',
+      ageFilter !== 'all' ? `Ageing: ${ageFilter}` : '',
+      contactFilter !== 'all' ? `Contact: ${contactFilter.replace(/_/g, ' ')}` : '',
+      statusFilter !== 'all' ? `Follow-up: ${statusFilter}` : '',
+      searchTerm.trim() ? `Search: ${searchTerm.trim()}` : '',
+    ].filter(Boolean);
+
+    const rows: ReportPrintRow[] = filteredCustomers.map((c, idx) => ({
+      cells: [
+        String(idx + 1),
+        c.name || '—',
+        c.party_type === 'payable' ? t('dueWb.payableTag') : t('dueWb.receivableTag'),
+        c.group_name || '—',
+        c.phone || '—',
+        c.email || '—',
+        `${Number(c.days_overdue || 0)}d`,
+        formatBdAmount(Number(c.due_amount || 0)),
+      ],
+    }));
+
+    if (filteredCustomers.length > 0) {
+      rows.push({
+        cells: [
+          '',
+          'Grand Total',
+          `${filteredCustomers.length} Parties`,
+          '',
+          '',
+          '',
+          '',
+          `${curr} ${formatBdAmount(totalFilteredDue)}`,
+        ],
+        isTotal: true,
+      });
+    }
+
+    const html = buildReportPrintHtml({
+      title: t('dueWb.title'),
+      subtitle: subtitleParts.join(' | '),
+      settings,
+      company,
+      orientation: 'landscape',
+      summaryCards: [
+        { label: 'Parties Shown', value: String(filteredCustomers.length) },
+        { label: `Total Due (${curr})`, value: `${curr} ${formatBdAmount(totalFilteredDue)}` },
+        { label: 'Critical (>30d)', value: String(criticalDueCount) },
+        { label: 'Followed Up Today', value: String(completedFollowUps) },
+      ],
+      sections: [
+        {
+          columns: [
+            { label: '#', align: 'center', width: '4%' },
+            { label: 'Party Name', align: 'left', width: '21%' },
+            { label: 'Type', align: 'left', width: '9%' },
+            { label: 'Group', align: 'left', width: '16%' },
+            { label: 'Phone', align: 'left', width: '12%' },
+            { label: 'Email', align: 'left', width: '16%' },
+            { label: 'Overdue', align: 'right', width: '8%' },
+            { label: `Due Amount (${curr})`, align: 'right', width: '14%' },
+          ],
+          rows,
+          emptyMessage: 'No overdue parties match the selected filters',
+        },
+      ],
+    });
+    executePrint(html);
   };
 
   const handleOpenLedger = useCallback(
@@ -678,7 +754,7 @@ export function DuePaymentAlerts() {
               </div>
             ) : filteredCustomers.length === 0 ? (
               <div className="py-20 text-center border border-dashed border-border rounded-xl space-y-3 bg-card/40">
-                <CheckCircle2 className="w-10 h-10 mx-auto text-emerald-500/60" />
+                <CheckCircle2 className="w-10 h-10 mx-auto text-emerald-500/60 print:hidden" />
                 <p className="text-sm font-bold text-foreground">{t('dueWb.emptyTitle')}</p>
                 <p className="text-xs text-muted-foreground max-w-sm mx-auto">
                   {t('dueWb.emptyHint')}
@@ -696,7 +772,7 @@ export function DuePaymentAlerts() {
                         <th className="p-3 text-right align-middle">{t('dueWb.colDueAmount')}</th>
                         <th className="p-3 text-center align-middle">{t('dueWb.colOverdueAge')}</th>
                         <th className="p-3 text-center align-middle">{t('dueWb.colStatus')}</th>
-                        <th className="p-3 text-center w-48 align-middle">{t('dueWb.colDispatch')}</th>
+                        <th className="p-3 text-center w-48 align-middle print:hidden">{t('dueWb.colDispatch')}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border font-medium">
@@ -723,7 +799,7 @@ export function DuePaymentAlerts() {
                                 <span className="hover:text-primary transition-colors">{cust.name}</span>
                                 {cust.days_overdue > 30 && (
                                   <span
-                                    className="p-0.5 rounded bg-rose-500/10 text-rose-600 dark:text-rose-400"
+                                    className="p-0.5 rounded bg-rose-500/10 text-rose-600 dark:text-rose-400 print:hidden"
                                     title={t('dueWb.urgentTag')}
                                   >
                                     <AlertTriangle className="w-3 h-3" />
@@ -739,7 +815,7 @@ export function DuePaymentAlerts() {
                               <div className="space-y-0.5">
                                 {cust.phone ? (
                                   <div className="flex items-center gap-1 text-[11px] font-mono text-foreground">
-                                    <Phone className="w-3 h-3 text-emerald-600 shrink-0" />
+                                    <Phone className="w-3 h-3 text-emerald-600 shrink-0 print:hidden" />
                                     <span>{cust.phone}</span>
                                   </div>
                                 ) : (
@@ -749,7 +825,7 @@ export function DuePaymentAlerts() {
                                 )}
                                 {cust.email && (
                                   <div className="flex items-center gap-1 text-[10px] text-muted-foreground truncate max-w-[180px]">
-                                    <Mail className="w-2.5 h-2.5 shrink-0" />
+                                    <Mail className="w-2.5 h-2.5 shrink-0 print:hidden" />
                                     <span>{cust.email}</span>
                                   </div>
                                 )}
@@ -799,7 +875,7 @@ export function DuePaymentAlerts() {
                               <button
                                 onClick={() => toggleFollowUp(cust.id)}
                                 className={cn(
-                                  'inline-flex items-center gap-1 px-2 py-1 rounded text-[10px] font-bold transition-all',
+                                  'inline-flex items-center gap-1 px-2 py-1 rounded text-[10px] font-bold transition-all print:hidden',
                                   isFollowedUp
                                     ? 'bg-emerald-600 text-white shadow-xs'
                                     : 'bg-muted text-muted-foreground hover:bg-muted/80'
@@ -808,13 +884,16 @@ export function DuePaymentAlerts() {
                                 <CheckCircle2 className="w-3 h-3" />
                                 <span>{isFollowedUp ? t('dueWb.sent') : t('dueWb.pending')}</span>
                               </button>
+                              <span className="hidden print:inline text-[10px] font-bold">
+                                {isFollowedUp ? t('dueWb.sent') : t('dueWb.pending')}
+                              </span>
                             </td>
 
-                            <td className="p-3 text-center align-middle">
-                              <div className="flex items-center justify-center gap-1.5">
+                            <td className="p-3 text-center align-middle print:hidden">
+                              <div className="flex items-center justify-center gap-1.5 print:hidden">
                                 <button
                                   onClick={() => openWhatsAppDialog(cust)}
-                                  className="p-1.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 transition-colors shadow-xs"
+                                  className="p-1.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 transition-colors shadow-xs print:hidden"
                                   title={t('dueWb.sendWhatsapp')}
                                 >
                                   <MessageSquare className="w-3.5 h-3.5" />
@@ -822,7 +901,7 @@ export function DuePaymentAlerts() {
 
                                 <button
                                   onClick={() => openSmsDialog(cust)}
-                                  className="p-1.5 rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition-colors shadow-xs"
+                                  className="p-1.5 rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition-colors shadow-xs print:hidden"
                                   title={t('dueWb.sendSms')}
                                 >
                                   <Phone className="w-3.5 h-3.5" />
@@ -832,7 +911,7 @@ export function DuePaymentAlerts() {
                                   onClick={() => sendEmail(cust)}
                                   disabled={!cust.email}
                                   className={cn(
-                                    'p-1.5 rounded-lg transition-colors shadow-xs',
+                                    'p-1.5 rounded-lg transition-colors shadow-xs print:hidden',
                                     cust.email
                                       ? 'bg-indigo-600 text-white hover:bg-indigo-700'
                                       : 'bg-muted text-muted-foreground/40 cursor-not-allowed'
@@ -844,7 +923,7 @@ export function DuePaymentAlerts() {
 
                                 <button
                                   onClick={() => setActiveNoticeCustomer(cust)}
-                                  className="p-1.5 rounded-lg border border-border bg-background hover:bg-muted text-muted-foreground hover:text-foreground transition-colors shadow-xs"
+                                  className="p-1.5 rounded-lg border border-border bg-background hover:bg-muted text-muted-foreground hover:text-foreground transition-colors shadow-xs print:hidden"
                                   title={t('dueWb.noticeTitle')}
                                 >
                                   <FileText className="w-3.5 h-3.5" />
@@ -998,7 +1077,7 @@ export function DuePaymentAlerts() {
           <button
             type="button"
             onClick={() =>
-              printUtils.printElement('formal-demand-notice-printable', t('dueWb.noticeTitle'), settings)
+              printUtils.printElement('formal-demand-notice-printable', t('dueWb.noticeTitle'), settings, company)
             }
             className="px-3.5 py-1.5 rounded-lg bg-primary text-primary-foreground text-xs font-bold flex items-center gap-1.5 hover:bg-primary/90 cursor-pointer"
           >

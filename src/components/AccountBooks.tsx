@@ -401,6 +401,7 @@ export function AccountBooks() {
       subtitle,
       settings,
       company,
+      orientation: 'portrait',
       sections: [
         {
           columns: [
@@ -419,6 +420,7 @@ export function AccountBooks() {
               item.description,
             ],
           })),
+          emptyMessage: 'No account books match the selected filter',
         },
       ],
     });
@@ -463,6 +465,8 @@ export function AccountBooks() {
       subtitle,
       fileName: 'Account_Books_Directory',
       htmlContent: buildBooksPrintHtml(),
+      orientation: 'portrait',
+      fitToOnePageIfClose: true,
       settings,
       company,
     });

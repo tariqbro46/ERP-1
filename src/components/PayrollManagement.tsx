@@ -51,7 +51,7 @@ import { useCacheSync } from '../hooks/useCacheSync';
 import { formatCurrency, formatNumber, cn } from '../lib/utils';
 import { format, startOfMonth, endOfMonth, differenceInDays, subMonths } from 'date-fns';
 import { DateInput } from './DateInput';
-import { buildReportPrintHtml, executePrint } from '../utils/printUtils';
+import { buildPayslipsPrintHtml, buildReportPrintHtml, executePrint, type ReportPrintRow } from '../utils/printUtils';
 import { printToPDF } from '../utils/pdfExportService';
 import { exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
 import { PayrollWorkbench } from './payroll/PayrollWorkbench';
@@ -1394,15 +1394,56 @@ export function PayrollManagement() {
   const totalNet = useMemo(() => filteredSheets.reduce((sum, s) => sum + (Number(s.netSalary) || 0), 0), [filteredSheets]);
   const isVoucherPosted = useMemo(() => filteredSheets.length > 0 && filteredSheets.every(s => s.journalVoucherId), [filteredSheets]);
 
+  const formatCount = (n: any) => {
+    const v = Number(n) || 0;
+    return Number.isInteger(v) ? String(v) : String(Number(v.toFixed(2)));
+  };
+
   // Payroll Export Helpers (Print, PDF, Excel, WhatsApp, Email)
   const payrollSubtitle = `${t('payWb.reportSubtitle')}: ${selectedMonth} · ${filteredSheets.length} ${t('payWb.staffSuffix')}`;
 
-  const buildPayrollPrintHtml = () =>
-    buildReportPrintHtml({
+  const buildPayrollPrintHtml = () => {
+    const totalBasic = filteredSheets.reduce(
+      (sum, s) => sum + (s.type === 'Bonus' ? 0 : Number(s.basicSalary) || 0),
+      0
+    );
+    const totalAllowances = filteredSheets.reduce(
+      (sum, s) => sum + (Number(s.allowances) || 0),
+      0
+    );
+    const rows: ReportPrintRow[] = filteredSheets.map((s, i) => ({
+      cells: [
+        String(i + 1),
+        s.type === 'Bonus' ? `${s.employeeName} (${s.bonusType || t('payWb.bonusTag')})` : s.employeeName,
+        s.type === 'Bonus'
+          ? '—'
+          : `${formatCount(s.presentDays ?? Math.min(26, totalMonthDays))}/${formatCount(s.totalDays ?? totalMonthDays)}`,
+        s.type === 'Bonus' ? '—' : formatNumber(s.basicSalary),
+        formatNumber(s.allowances),
+        formatNumber((Number(s.deductions) || 0) + (Number(s.advanceDeduction) || 0) + (Number(s.loanDeduction) || 0)),
+        formatNumber(s.netSalary),
+      ],
+    }));
+    if (filteredSheets.length > 0) {
+      rows.push({
+        cells: [
+          '',
+          'GRAND TOTAL',
+          '',
+          formatNumber(totalBasic),
+          formatNumber(totalAllowances),
+          formatNumber(totalDeductions),
+          formatNumber(totalNet),
+        ],
+        isTotal: true,
+      });
+    }
+    return buildReportPrintHtml({
       title: t('payWb.reportTitle'),
       subtitle: payrollSubtitle,
       settings,
       company,
+      orientation: 'landscape',
       summaryCards: [
         { label: t('payWb.kpi.employeesProcessed'), value: `${filteredSheets.length} / ${employees.length}` },
         { label: t('payWb.kpi.grossComp'), value: formatCurrency(totalGross, baseCurrencySymbol) },
@@ -1420,20 +1461,81 @@ export function PayrollManagement() {
             { label: t('payWb.col.deductions'), align: 'right', width: '14%' },
             { label: t('payWb.col.netPayable'), align: 'right', width: '16%' },
           ],
-          rows: filteredSheets.map((s, i) => ({
-            cells: [
-              String(i + 1),
-              s.type === 'Bonus' ? `${s.employeeName} (${s.bonusType || t('payWb.bonusTag')})` : s.employeeName,
-              s.type === 'Bonus' ? '—' : `${s.presentDays ?? Math.min(26, totalMonthDays)}/${s.totalDays ?? totalMonthDays}`,
-              s.type === 'Bonus' ? '—' : formatNumber(s.basicSalary),
-              formatNumber(s.allowances),
-              formatNumber((Number(s.deductions) || 0) + (Number(s.advanceDeduction) || 0) + (Number(s.loanDeduction) || 0)),
-              formatNumber(s.netSalary),
-            ],
-          })),
+          rows,
         },
       ],
     });
+  };
+
+  const handlePrintSinglePayslip = () => {
+    if (!payslipData) return;
+    const breakdown = Array.isArray(payslipData.payBreakdown) ? payslipData.payBreakdown : [];
+    const earningBreakdown = breakdown.filter((b: any) => b.type === 'Earning');
+    const deductionBreakdown = breakdown.filter((b: any) => b.type === 'Deduction');
+    const earnings =
+      payslipData.type === 'Bonus'
+        ? [{ label: payslipData.bonusType || 'Bonus', amount: Number(payslipData.netSalary || payslipData.allowances || 0) }]
+        : [
+            { label: 'Basic Pay', amount: Number(payslipData.basicSalary) || 0 },
+            ...(earningBreakdown.length > 0
+              ? earningBreakdown.map((b: any) => ({
+                  label: b.payHeadName || 'Allowance',
+                  amount: Number(b.amount) || 0,
+                }))
+              : Number(payslipData.allowances) > 0
+                ? [{ label: 'Allowances & OT', amount: Number(payslipData.allowances) || 0 }]
+                : []),
+          ];
+    const deductions = [
+      ...(Number(payslipData.advanceDeduction) > 0
+        ? [{ label: 'Staff Advance Recovery', amount: Number(payslipData.advanceDeduction) }]
+        : []),
+      ...(Number(payslipData.loanDeduction) > 0
+        ? [{ label: 'Loan EMI Recovery', amount: Number(payslipData.loanDeduction) }]
+        : []),
+      ...(deductionBreakdown.length > 0
+        ? deductionBreakdown.map((b: any) => ({
+            label: b.payHeadName || 'Deduction',
+            amount: Number(b.amount) || 0,
+          }))
+        : Number(payslipData.deductions) > 0
+          ? [{ label: 'Deductions', amount: Number(payslipData.deductions) || 0 }]
+          : []),
+    ];
+    executePrint(
+      buildPayslipsPrintHtml({
+        slips: [
+          {
+            employeeName: payslipData.employeeName || payslipData.employee?.name || '—',
+            employeeId: payslipData.employee?.employeeId || payslipData.employeeId || '—',
+            designation: payslipData.employee?.designation || 'Staff',
+            department: payslipData.employee?.department || '—',
+            periodLabel: `Pay Period: ${payslipData.month || selectedMonth}`,
+            title:
+              payslipData.type === 'Bonus'
+                ? `${payslipData.bonusType || 'BONUS'} PAYSLIP`
+                : 'MONTHLY SALARY & COMPENSATION STATEMENT',
+            status: payslipData.paymentStatus || 'Pending',
+            daysWorkedLabel:
+              payslipData.type !== 'Bonus'
+                ? `${formatCount(payslipData.presentDays ?? 0)} / ${formatCount(payslipData.totalDays ?? totalMonthDays)} Days`
+                : undefined,
+            overtimeLabel:
+              Number(payslipData.overtimeHours) > 0
+                ? `${formatCount(payslipData.overtimeHours)} Hours`
+                : undefined,
+            earnings,
+            deductions,
+            netSalary: Number(payslipData.netSalary) || 0,
+          },
+        ],
+        settings,
+        company,
+        currency: baseCurrencySymbol,
+        documentTitle: `Payslip - ${payslipData.employeeName || 'Employee'} (${payslipData.month || selectedMonth})`,
+      })
+    );
+  };
 
   const handlePrintPayroll = () => executePrint(buildPayrollPrintHtml());
 
@@ -1445,6 +1547,7 @@ export function PayrollManagement() {
       htmlContent: buildPayrollPrintHtml(),
       settings,
       company,
+      orientation: 'landscape',
     });
   };
 
@@ -3609,7 +3712,7 @@ export function PayrollManagement() {
         headerExtra={
           <button
             type="button"
-            onClick={() => window.print()}
+            onClick={handlePrintSinglePayslip}
             className="px-3.5 py-1.5 bg-primary text-primary-foreground text-xs font-bold rounded-lg flex items-center gap-1.5 hover:bg-primary/90 transition-colors cursor-pointer"
           >
             <Printer className="w-3.5 h-3.5" />
@@ -3618,7 +3721,7 @@ export function PayrollManagement() {
         }
       >
         {payslipData && (
-          <div id="formal-payslip-print" className="p-6 border border-border rounded-xl bg-card text-foreground space-y-6">
+          <div id="formal-payslip-print" className="p-6 border border-border rounded-xl bg-card text-foreground space-y-6 print:bg-white print:text-black print:border-black">
             <div className="text-center pb-4 border-b border-border">
               <h2 className="text-lg font-bold tracking-tight uppercase">Monthly Salary & Compensation Statement</h2>
               <p className="text-xs text-muted-foreground mt-0.5">Pay Period: {payslipData.month}</p>
@@ -3631,9 +3734,9 @@ export function PayrollManagement() {
                 <div className="text-muted-foreground mt-1">Department: <span className="font-semibold text-foreground">{payslipData.employee?.department || '—'}</span></div>
               </div>
               <div>
-                <div className="text-muted-foreground">Days Worked: <span className="font-bold text-foreground tabular-nums">{payslipData.presentDays ?? 0} / {payslipData.totalDays ?? totalMonthDays} Days</span></div>
+                <div className="text-muted-foreground">Days Worked: <span className="font-bold text-foreground tabular-nums">{formatCount(payslipData.presentDays ?? 0)} / {formatCount(payslipData.totalDays ?? totalMonthDays)} Days</span></div>
                 {payslipData.overtimeHours > 0 && (
-                  <div className="text-muted-foreground mt-1">Overtime: <span className="font-semibold text-foreground tabular-nums">{payslipData.overtimeHours} Hours</span></div>
+                  <div className="text-muted-foreground mt-1">Overtime: <span className="font-semibold text-foreground tabular-nums">{formatCount(payslipData.overtimeHours)} Hours</span></div>
                 )}
                 <div className="text-muted-foreground mt-1">Payment Status: <span className="font-bold text-emerald-600">{payslipData.paymentStatus || 'Pending'}</span></div>
               </div>

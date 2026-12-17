@@ -13,13 +13,18 @@ import {
 } from 'lucide-react';
 import { OrderStatus, PrintingOrder } from '../types';
 import { format } from 'date-fns';
-import { jsPDF } from 'jspdf';
-import autoTable from 'jspdf-autotable';
-import { formatNumber } from '../lib/utils';
+import { formatNumber, formatOptionalDate, formatQuantity, parseOptionalDate } from '../lib/utils';
+import { resolveCompanyLegalIdentity } from '../constants/appIdentity';
 import { EmptyState } from './EmptyState';
 import { ResilientImage } from './ImageNotFoundFrame';
 import { DateInput } from './DateInput';
-import { buildReportPrintHtml, executePrint } from '../utils/printUtils';
+import {
+  buildReportPrintHtml,
+  executePrint,
+  resolveCurrencyDisplaySymbol,
+  type ReportPrintColumn,
+  type ReportPrintRow,
+} from '../utils/printUtils';
 import { printToPDF } from '../utils/pdfExportService';
 import { exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
 import {
@@ -32,19 +37,57 @@ import {
   ProductionReportsWorkbench,
 } from './production/ProductionReportsWorkbench';
 
-const parseLocalDateBounds = (iso: string, endOfDay = false): Date | null => {
-  if (!iso) return null;
-  const parts = iso.split('-').map(Number);
-  if (parts.length === 3 && !parts.some(isNaN)) {
-    return endOfDay
-      ? new Date(parts[0], parts[1] - 1, parts[2], 23, 59, 59, 999)
-      : new Date(parts[0], parts[1] - 1, parts[2], 0, 0, 0, 0);
+interface InternalProductionRow extends ProductionReportRow {
+  orderNumbers: string[];
+  units: string[];
+}
+
+const DATE_FNS_FORMAT_MAP: Record<string, string> = {
+  'DD-MM-YYYY': 'dd-MM-yyyy',
+  'MM-DD-YYYY': 'MM-dd-yyyy',
+  'YYYY-MM-DD': 'yyyy-MM-dd',
+  'DD/MM/YYYY': 'dd/MM/yyyy',
+  'MM/DD/YYYY': 'MM/dd/yyyy',
+  'DD.MM.YYYY': 'dd.MM.yyyy',
+};
+
+const cleanText = (val: any): string => {
+  const s = String(val ?? '').trim();
+  if (!s || s === '—' || s === '-' || ['n/a', 'null', 'undefined'].includes(s.toLowerCase())) {
+    return '';
   }
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) return null;
-  if (endOfDay) d.setHours(23, 59, 59, 999);
-  else d.setHours(0, 0, 0, 0);
-  return d;
+  return s;
+};
+
+const displayPrintCell = (val: any, extraBlankValues: string[] = []): string => {
+  const s = cleanText(val);
+  if (!s) return '—';
+  const lower = s.toLowerCase();
+  if (extraBlankValues.some((b) => lower === b.toLowerCase())) return '—';
+  return s;
+};
+
+const firstPositiveNumber = (...values: any[]): number => {
+  for (const v of values) {
+    if (v === null || v === undefined || v === '') continue;
+    const n = Number(v);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return 0;
+};
+
+const formatBdAmount = (amount: number): string =>
+  new Intl.NumberFormat('en-BD', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(Number(amount) || 0);
+
+const parseLocalDateBounds = (raw: any, endOfDay = false): Date | null => {
+  const parsed = parseOptionalDate(raw);
+  if (!parsed) return null;
+  return endOfDay
+    ? new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate(), 23, 59, 59, 999)
+    : new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate(), 0, 0, 0, 0);
 };
 
 export default function OrderReports() {
@@ -108,357 +151,496 @@ export default function OrderReports() {
     }
   }
 
-  const startDate = useMemo(() => {
-    const d = parseLocalDateBounds(dateRange.start, false);
-    return d || new Date(0);
-  }, [dateRange.start]);
-
-  const endDate = useMemo(() => {
-    const d = parseLocalDateBounds(dateRange.end, true);
-    return d || new Date();
-  }, [dateRange.end]);
-
-  const normalizedSearch = searchTerm.toLowerCase();
-
-  // Classic grouping logic preserved cleanly for Classic View
-  const reportData = orders.reduce((acc, order) => {
-    const orderDate = order.deliveryDate ? parseLocalDateBounds(order.deliveryDate, false) : null;
-    if (!orderDate || orderDate < startDate || orderDate > endDate) {
-      return acc;
+  const { startDate, endDate, effectiveStartIso, effectiveEndIso } = useMemo(() => {
+    const rawStart = parseLocalDateBounds(dateRange.start, false);
+    const rawEnd = parseLocalDateBounds(dateRange.end, true);
+    if (rawStart && rawEnd && rawStart.getTime() > rawEnd.getTime()) {
+      return {
+        startDate: new Date(rawEnd.getFullYear(), rawEnd.getMonth(), rawEnd.getDate(), 0, 0, 0, 0),
+        endDate: new Date(rawStart.getFullYear(), rawStart.getMonth(), rawStart.getDate(), 23, 59, 59, 999),
+        effectiveStartIso: dateRange.end,
+        effectiveEndIso: dateRange.start,
+      };
     }
+    return {
+      startDate: rawStart || new Date(0),
+      endDate: rawEnd || new Date(8640000000000000),
+      effectiveStartIso: dateRange.start,
+      effectiveEndIso: dateRange.end,
+    };
+  }, [dateRange.start, dateRange.end]);
 
-    const clientName = order.clientName || '';
-    const lineItems =
-      Array.isArray(order.items) && order.items.length > 0
-        ? order.items
-        : order.itemName || order.itemId
-          ? [
-              {
-                itemId: order.itemId || '',
-                itemName: order.itemName || '',
-                quantity: order.quantity || 0,
-                printDesign: order.printDesign
-              }
-            ]
-          : [];
-
-    lineItems.forEach((item) => {
-      const itemName = item.itemName || '';
-      const printDesign = item.printDesign || '';
-
-      const matchesSearch =
-        !normalizedSearch ||
-        clientName.toLowerCase().includes(normalizedSearch) ||
-        itemName.toLowerCase().includes(normalizedSearch) ||
-        printDesign.toLowerCase().includes(normalizedSearch);
-
-      if (!matchesSearch) return;
-
-      const key = `${order.clientId || clientName}-${item.itemId || itemName}-${printDesign || 'none'}`;
-      if (!acc[key]) {
-        acc[key] = {
-          clientName,
-          itemName: itemName || 'N/A',
-          printDesign: printDesign || 'NO DESIGN',
-          totalQuantity: 0,
-          orderIds: new Set<string>(),
-          orderCount: 0,
-          lastOrderDate: order.deliveryDate
-        };
+  // Zero-read cached master snapshots to resolve missing names/units/machines without extra Firestore reads
+  const lookups = useMemo(() => {
+    const cid = user?.companyId || '';
+    const toMap = (list: any[]) => {
+      const m = new Map<string, any>();
+      if (Array.isArray(list)) {
+        for (const r of list) {
+          const k = String(r?.id ?? '').trim();
+          if (k) m.set(k, r);
+        }
       }
-      acc[key].totalQuantity += Number(item.quantity) || 0;
-      acc[key].orderIds.add(order.id);
-      acc[key].orderCount = acc[key].orderIds.size;
-      if (orderDate > new Date(acc[key].lastOrderDate)) {
-        acc[key].lastOrderDate = order.deliveryDate;
-      }
-    });
+      return m;
+    };
+    return {
+      ledgers: cid ? toMap(erpService.getCachedCollectionSnapshot('ledgers', cid) || []) : new Map<string, any>(),
+      items: cid ? toMap(erpService.getCachedCollectionSnapshot('items', cid) || []) : new Map<string, any>(),
+      machines: cid ? toMap(erpService.getCachedCollectionSnapshot('machines', cid) || []) : new Map<string, any>(),
+      units: cid ? toMap(erpService.getCachedCollectionSnapshot('units', cid) || []) : new Map<string, any>(),
+    };
+  }, [user?.companyId, orders]);
 
-    return acc;
-  }, {} as Record<string, any>);
+  const normalizedSearch = searchTerm.trim().toLowerCase();
 
-  const sortedReport = Object.values(reportData).sort((a, b) => b.totalQuantity - a.totalQuantity);
+  const aggregateRows = useMemo(() => {
+    return (opts: { groupByClientOnly: boolean; applyTypeAndStatus: boolean }): InternalProductionRow[] => {
+      const grouped: Record<string, {
+        key: string;
+        clientName: string;
+        itemNames: Set<string>;
+        designNames: Set<string>;
+        primaryItemName: string;
+        primaryDesign: string;
+        machines: Set<string>;
+        orderTypes: Set<string>;
+        statuses: Set<string>;
+        orderNumbers: Set<string>;
+        units: Set<string>;
+        totalQuantity: number;
+        totalValue: number;
+        orderIds: Set<string>;
+        lastOrderDate: string;
+      }> = {};
 
-  // Enhanced Workbench multi-item aggregation supporting type/status filters, machine/value columns, and optional Client Summary grouping
-  const workbenchRows: ProductionReportRow[] = useMemo(() => {
-    if (!isWorkbenchMode) return [];
-    const grouped: Record<string, {
-      key: string;
-      clientName: string;
-      itemNames: Set<string>;
-      designNames: Set<string>;
-      primaryItemName: string;
-      primaryDesign: string;
-      machines: Set<string>;
-      orderTypes: Set<string>;
-      statuses: Set<string>;
-      totalQuantity: number;
-      totalValue: number;
-      orderIds: Set<string>;
-      lastOrderDate: string;
-    }> = {};
+      orders.forEach((order) => {
+        const orderAny = order as any;
+        const rawOrderDate = order.deliveryDate || orderAny.orderDate || orderAny.date || order.createdAt;
+        const orderDate = parseLocalDateBounds(rawOrderDate, false);
+        if (!orderDate || orderDate < startDate || orderDate > endDate) return;
+        const orderDateIso = format(orderDate, 'yyyy-MM-dd');
 
-    orders.forEach((order) => {
-      const orderDate = order.deliveryDate ? parseLocalDateBounds(order.deliveryDate, false) : null;
-      if (!orderDate || orderDate < startDate || orderDate > endDate) return;
-
-      const effectiveType = order.orderType || 'Production';
-      if (typeFilter !== 'All' && effectiveType !== typeFilter) return;
-      if (statusFilter !== 'All' && order.status !== statusFilter) return;
-
-      const clientName = order.clientName || '';
-      const lineItems =
-        Array.isArray(order.items) && order.items.length > 0
-          ? order.items
-          : [
-              {
-                itemId: order.itemId || '',
-                itemName: order.itemName || 'N/A',
-                quantity: Number(order.quantity) || 0,
-                price: Number(order.price) || 0,
-                printDesign: order.printDesign || '',
-                machineName: order.machineName || '',
-              },
-            ];
-
-      const orderTotalQty = lineItems.reduce((s, it) => s + (Number(it.quantity) || 0), 0);
-
-      lineItems.forEach((item) => {
-        const itemName = item.itemName || 'N/A';
-        const printDesign = item.printDesign || '';
-        const machineName = (item as any).machineName || order.machineName || '';
-
-        const matchesSearch =
-          !normalizedSearch ||
-          clientName.toLowerCase().includes(normalizedSearch) ||
-          itemName.toLowerCase().includes(normalizedSearch) ||
-          printDesign.toLowerCase().includes(normalizedSearch) ||
-          machineName.toLowerCase().includes(normalizedSearch) ||
-          (order.orderNumber || '').toLowerCase().includes(normalizedSearch);
-
-        if (!matchesSearch) return;
-
-        const qty = Number(item.quantity) || 0;
-        const rawLineValue = qty * (Number((item as any).price) || 0);
-        const lineValue =
-          rawLineValue > 0
-            ? rawLineValue
-            : order.totalAmount && orderTotalQty > 0
-            ? (Number(order.totalAmount) * qty) / orderTotalQty
-            : orderTotalQty === 0
-            ? Number(order.totalAmount) || 0
-            : 0;
-
-        const key = uiConfig.groupByClientOnly
-          ? `C:${order.clientId || clientName}`
-          : `${order.clientId || clientName}-${item.itemId || itemName}-${printDesign || 'none'}`;
-
-        if (!grouped[key]) {
-          grouped[key] = {
-            key,
-            clientName,
-            itemNames: new Set<string>(),
-            designNames: new Set<string>(),
-            primaryItemName: itemName || 'N/A',
-            primaryDesign: printDesign || 'NO DESIGN',
-            machines: new Set<string>(),
-            orderTypes: new Set<string>(),
-            statuses: new Set<string>(),
-            totalQuantity: 0,
-            totalValue: 0,
-            orderIds: new Set<string>(),
-            lastOrderDate: order.deliveryDate,
-          };
+        const effectiveType = order.orderType || 'Production';
+        if (opts.applyTypeAndStatus) {
+          if (typeFilter !== 'All' && effectiveType !== typeFilter) return;
+          if (statusFilter !== 'All' && order.status !== statusFilter) return;
         }
 
-        const bucket = grouped[key];
-        if (itemName && itemName !== 'N/A') bucket.itemNames.add(itemName);
-        if (printDesign) bucket.designNames.add(printDesign);
-        if (machineName) bucket.machines.add(machineName);
-        bucket.orderTypes.add(effectiveType);
-        if (order.status) bucket.statuses.add(order.status);
-        bucket.totalQuantity += qty;
-        bucket.totalValue += lineValue;
-        bucket.orderIds.add(order.id);
-        if (orderDate > (parseLocalDateBounds(bucket.lastOrderDate, false) || new Date(0))) {
-          bucket.lastOrderDate = order.deliveryDate;
-        }
+        const clientId = cleanText(order.clientId || orderAny.partyId || orderAny.customerId);
+        const clientName = cleanText(
+          order.clientName ||
+            orderAny.partyName ||
+            orderAny.party_ledger_name ||
+            orderAny.customerName ||
+            (clientId ? lookups.ledgers.get(clientId)?.name : '')
+        );
+        const orderNumber = cleanText(
+          order.orderNumber || orderAny.orderNo || orderAny.order_no || orderAny.refNo
+        );
+        const hasLegacyItem = Boolean(
+          cleanText(order.itemName) ||
+            cleanText(order.itemId) ||
+            cleanText(order.finishedItemName) ||
+            cleanText(order.finishedItemId) ||
+            (Number(order.quantity) || 0) > 0 ||
+            (Number(order.totalAmount) || 0) > 0
+        );
+        const lineItems: any[] =
+          Array.isArray(order.items) && order.items.length > 0
+            ? order.items
+            : hasLegacyItem
+              ? [
+                  {
+                    itemId: order.itemId || '',
+                    itemName: order.itemName || '',
+                    finishedItemId: order.finishedItemId || '',
+                    finishedItemName: order.finishedItemName || '',
+                    quantity: Number(order.quantity) || 0,
+                    price: Number(order.price) || 0,
+                    amount: orderAny.amount,
+                    printDesign: order.printDesign || '',
+                    machineId: order.machineId || '',
+                    machineName: order.machineName || '',
+                  },
+                ]
+              : [];
+
+        if (lineItems.length === 0) return;
+
+        // Pre-compute explicit line values and prorate any remaining order total across unpriced lines only
+        const parsedLines = lineItems.map((item) => {
+          const qty = Number(item.quantity ?? item.qty) || 0;
+          const explicitLineAmt = firstPositiveNumber(item.amount, item.total, item.lineTotal, item.subtotal);
+          const unitPrice = firstPositiveNumber(
+            item.price,
+            item.rate,
+            item.unitPrice,
+            item.unit_price,
+            item.negotiatedPrice
+          );
+          const explicitVal = explicitLineAmt > 0 ? explicitLineAmt : qty > 0 && unitPrice > 0 ? qty * unitPrice : 0;
+          return { item, qty, explicitVal };
+        });
+
+        const orderHeaderRate = firstPositiveNumber(order.price, orderAny.rate);
+        const orderTotal = firstPositiveNumber(
+          order.totalAmount,
+          orderAny.grandTotal,
+          orderAny.amount,
+          orderAny.subtotal
+        );
+        const sumExplicit = parsedLines.reduce((s, p) => s + p.explicitVal, 0);
+        const unpricedLines = parsedLines.filter((p) => p.explicitVal === 0);
+        const remainingTotal = Math.max(0, orderTotal - sumExplicit);
+        const unpricedQty = unpricedLines.reduce((s, p) => s + p.qty, 0);
+
+        parsedLines.forEach(({ item, qty, explicitVal }) => {
+          const itemId = cleanText(item.itemId || item.item_id || item.finishedItemId || item.finished_item_id);
+          const itemObj = itemId ? lookups.items.get(itemId) : undefined;
+          const finishedId = cleanText(item.finishedItemId || item.finished_item_id);
+          const finishedObj = finishedId ? lookups.items.get(finishedId) : undefined;
+
+          const rawItemName = cleanText(
+            item.itemName || item.name || item.item_name || item.productName || itemObj?.name
+          );
+          const finishedItemName = cleanText(
+            item.finishedItemName || item.finished_item_name || finishedObj?.name
+          );
+          const itemName = rawItemName || finishedItemName;
+          const printDesign = cleanText(item.printDesign || item.design || item.designName || order.printDesign);
+
+          const machineId = cleanText(item.machineId || item.machine_id || order.machineId || orderAny.machine_id);
+          const machineName = cleanText(
+            item.machineName ||
+              item.machine_name ||
+              (machineId ? lookups.machines.get(machineId)?.name : '') ||
+              order.machineName ||
+              orderAny.machine_name
+          );
+
+          const unitObj = itemObj?.unit_id ? lookups.units.get(String(itemObj.unit_id)) : undefined;
+          const unit = cleanText(
+            item.unit ||
+              item.unitName ||
+              item.unit_name ||
+              unitObj?.short_name ||
+              unitObj?.symbol ||
+              unitObj?.name ||
+              itemObj?.unit_name ||
+              itemObj?.unit
+          );
+
+          const matchesSearch =
+            !normalizedSearch ||
+            clientName.toLowerCase().includes(normalizedSearch) ||
+            itemName.toLowerCase().includes(normalizedSearch) ||
+            printDesign.toLowerCase().includes(normalizedSearch) ||
+            machineName.toLowerCase().includes(normalizedSearch) ||
+            orderNumber.toLowerCase().includes(normalizedSearch);
+
+          if (!matchesSearch) return;
+
+          let lineValue = explicitVal;
+          if (lineValue === 0 && remainingTotal > 0 && unpricedLines.length > 0) {
+            lineValue =
+              unpricedQty > 0
+                ? (remainingTotal * qty) / unpricedQty
+                : remainingTotal / unpricedLines.length;
+          } else if (lineValue === 0 && orderHeaderRate > 0 && qty > 0) {
+            lineValue = qty * orderHeaderRate;
+          }
+
+          const key = opts.groupByClientOnly
+            ? `C:${clientId || clientName || order.id}`
+            : `${clientId || clientName}-${itemId || itemName}-${printDesign || 'none'}`;
+
+          if (!grouped[key]) {
+            grouped[key] = {
+              key,
+              clientName,
+              itemNames: new Set<string>(),
+              designNames: new Set<string>(),
+              primaryItemName: itemName || '—',
+              primaryDesign: printDesign || 'NO DESIGN',
+              machines: new Set<string>(),
+              orderTypes: new Set<string>(),
+              statuses: new Set<string>(),
+              orderNumbers: new Set<string>(),
+              units: new Set<string>(),
+              totalQuantity: 0,
+              totalValue: 0,
+              orderIds: new Set<string>(),
+              lastOrderDate: orderDateIso,
+            };
+          }
+
+          const bucket = grouped[key];
+          if (itemName) bucket.itemNames.add(itemName);
+          if (printDesign) bucket.designNames.add(printDesign);
+          if (machineName) bucket.machines.add(machineName);
+          if (orderNumber) bucket.orderNumbers.add(orderNumber);
+          if (unit) bucket.units.add(unit);
+          bucket.orderTypes.add(effectiveType);
+          if (order.status) bucket.statuses.add(order.status);
+          bucket.totalQuantity += qty;
+          bucket.totalValue += lineValue;
+          bucket.orderIds.add(order.id);
+          if (orderDateIso > bucket.lastOrderDate) {
+            bucket.lastOrderDate = orderDateIso;
+          }
+        });
       });
-    });
 
-    return Object.values(grouped)
-      .map((g) => ({
-        key: g.key,
-        clientName: g.clientName,
-        itemName: uiConfig.groupByClientOnly
-          ? Array.from(g.itemNames).join(', ') || 'N/A'
-          : g.primaryItemName,
-        printDesign: uiConfig.groupByClientOnly
-          ? Array.from(g.designNames).join(', ') || 'NO DESIGN'
-          : g.primaryDesign,
-        machines: Array.from(g.machines),
-        orderTypes: Array.from(g.orderTypes),
-        statuses: Array.from(g.statuses),
-        totalQuantity: g.totalQuantity,
-        totalValue: g.totalValue,
-        orderCount: g.orderIds.size,
-        orderIds: Array.from(g.orderIds),
-        lastOrderDate: g.lastOrderDate,
-      }))
-      .sort((a, b) => b.totalQuantity - a.totalQuantity);
-  }, [isWorkbenchMode, orders, startDate, endDate, typeFilter, statusFilter, normalizedSearch, uiConfig.groupByClientOnly]);
+      return Object.values(grouped)
+        .map((g) => ({
+          key: g.key,
+          clientName: g.clientName,
+          itemName: opts.groupByClientOnly
+            ? Array.from(g.itemNames).join(', ') || '—'
+            : g.primaryItemName,
+          printDesign: opts.groupByClientOnly
+            ? Array.from(g.designNames).join(', ') || 'NO DESIGN'
+            : g.primaryDesign,
+          machines: Array.from(g.machines),
+          orderTypes: Array.from(g.orderTypes),
+          statuses: Array.from(g.statuses),
+          orderNumbers: Array.from(g.orderNumbers),
+          units: Array.from(g.units),
+          totalQuantity: g.totalQuantity,
+          totalValue: g.totalValue,
+          orderCount: g.orderIds.size,
+          orderIds: Array.from(g.orderIds),
+          lastOrderDate: g.lastOrderDate,
+        }))
+        .sort((a, b) => b.totalQuantity - a.totalQuantity);
+    };
+  }, [orders, startDate, endDate, typeFilter, statusFilter, normalizedSearch, lookups]);
 
-  const formatReportDate = (rawDate: string | undefined) => {
-    if (!rawDate) return 'N/A';
-    const d = parseLocalDateBounds(rawDate, false) || new Date(rawDate);
-    return isNaN(d.getTime()) ? 'N/A' : format(d, 'dd MMM yyyy');
+  const sortedReport = useMemo(
+    () => (isWorkbenchMode ? [] : aggregateRows({ groupByClientOnly: false, applyTypeAndStatus: false })),
+    [isWorkbenchMode, aggregateRows]
+  );
+
+  const workbenchRows: InternalProductionRow[] = useMemo(
+    () => (isWorkbenchMode ? aggregateRows({ groupByClientOnly: uiConfig.groupByClientOnly, applyTypeAndStatus: true }) : []),
+    [isWorkbenchMode, aggregateRows, uiConfig.groupByClientOnly]
+  );
+
+  const curr = resolveCurrencyDisplaySymbol(settings.baseCurrencySymbol, settings);
+
+  const formatQty = (q: any, unit?: string) => {
+    const n = Number(q) || 0;
+    if (unit) return `${formatQuantity(n, unit)} ${unit}`;
+    return formatNumber(n);
+  };
+
+  const formatRowQty = (q: number, units: string[]) =>
+    units.length === 1 ? formatQty(q, units[0]) : formatQty(q);
+
+  const formatOrderNumbersCell = (orderNumbers: string[]) => {
+    if (!orderNumbers || orderNumbers.length === 0) return '—';
+    if (orderNumbers.length <= 4) return orderNumbers.join(', ');
+    return `${orderNumbers.slice(0, 4).join(', ')} +${orderNumbers.length - 4}`;
+  };
+
+  const formatReportDate = (rawDate: any) => {
+    const fnsFmt = DATE_FNS_FORMAT_MAP[settings.dateFormat || 'DD-MM-YYYY'] || 'dd-MM-yyyy';
+    return formatOptionalDate(rawDate, fnsFmt, '—');
   };
 
   const reportSubtitle = [
-    `Period: ${formatReportDate(dateRange.start)} to ${formatReportDate(dateRange.end)}`,
+    `Period: ${formatReportDate(effectiveStartIso)} to ${formatReportDate(effectiveEndIso)}`,
     typeFilter !== 'All' ? `Type: ${typeFilter}` : null,
     statusFilter !== 'All' ? `Status: ${statusFilter}` : null,
     uiConfig.groupByClientOnly ? 'Client Summary' : 'Item & Design Breakdown',
   ].filter(Boolean).join(' | ');
 
-  const computeExportTotals = () => {
+  const classicSubtitle = `Period: ${formatReportDate(effectiveStartIso)} to ${formatReportDate(effectiveEndIso)} | Item & Design Breakdown`;
+
+  const computeTotalsForRows = (rows: InternalProductionRow[]) => {
     const distinctOrders = new Set<string>();
+    const allUnits = new Set<string>();
     let totalQty = 0;
     let totalVal = 0;
-    workbenchRows.forEach((r) => {
+    let hasOrderNumbers = false;
+    rows.forEach((r) => {
       totalQty += r.totalQuantity;
       totalVal += r.totalValue;
       r.orderIds.forEach((oid) => distinctOrders.add(oid));
+      r.units.forEach((u) => allUnits.add(u));
+      if (r.orderNumbers.length > 0) hasOrderNumbers = true;
     });
     return {
       distinctOrdersCount: distinctOrders.size,
       totalQty,
       totalVal,
+      singleUnit: allUnits.size === 1 ? Array.from(allUnits)[0] : undefined,
+      hasOrderNumbers,
     };
   };
 
-  const buildWorkbenchPrintHtml = () => {
-    const { distinctOrdersCount, totalQty, totalVal } = computeExportTotals();
+  const buildOrderReportPrintPayload = (
+    rows: InternalProductionRow[],
+    subtitle: string,
+    opts: {
+      showDesign: boolean;
+      showMachine: boolean;
+      showValue: boolean;
+      showTypeStatus: boolean;
+    }
+  ): { html: string; orientation: 'portrait' | 'landscape' } => {
+    const { distinctOrdersCount, totalQty, totalVal, singleUnit, hasOrderNumbers } = computeTotalsForRows(rows);
 
-    const columns: Array<{ label: string; align: 'left' | 'center' | 'right'; width?: string }> = [
-      { label: '#', align: 'center', width: '5%' },
+    const columns: ReportPrintColumn[] = [
+      { label: '#', align: 'center', width: '4%' },
       { label: 'Client Name', align: 'left' },
+      ...(hasOrderNumbers ? [{ label: 'Order No.', align: 'left' as const, width: '11%' }] : []),
       { label: 'Item / Bag', align: 'left' },
-      ...(uiConfig.showDesignColumn ? [{ label: 'Print Design', align: 'left' as const }] : []),
-      ...(uiConfig.showMachineColumn ? [{ label: 'Machine', align: 'left' as const }] : []),
-      { label: 'Orders', align: 'center', width: '8%' },
-      { label: 'Total Qty', align: 'right', width: '11%' },
-      ...(uiConfig.showFinancialValue ? [{ label: 'Value (৳)', align: 'right' as const, width: '11%' }] : []),
-      { label: 'Last Order', align: 'center', width: '13%' },
+      ...(opts.showDesign ? [{ label: 'Print Design', align: 'left' as const }] : []),
+      ...(opts.showMachine ? [{ label: 'Machine', align: 'left' as const, width: '12%' }] : []),
+      { label: 'Orders', align: 'center', width: '6%' },
+      { label: 'Total Qty', align: 'right', width: '10%' },
+      ...(opts.showValue ? [{ label: `Value (${curr})`, align: 'right' as const, width: '11%' }] : []),
+      { label: 'Last Order', align: 'center', width: '12%' },
     ];
 
-    const bodyRows = workbenchRows.map((r, idx) => {
+    const orientation: 'portrait' | 'landscape' = columns.length >= 8 ? 'landscape' : 'portrait';
+
+    const bodyRows: ReportPrintRow[] = rows.map((r, idx) => {
+      const cleanClient = displayPrintCell(r.clientName);
       const clientLabel =
-        uiConfig.showOrderTypeAndStatus && r.orderTypes.length > 0
-          ? `${r.clientName || 'N/A'} (${r.orderTypes.join(', ')})`
-          : r.clientName || 'N/A';
+        opts.showTypeStatus && r.orderTypes.length > 0 && cleanClient !== '—'
+          ? `${cleanClient} (${r.orderTypes.join(', ')})`
+          : cleanClient;
+      const lastDateText = formatReportDate(r.lastOrderDate);
       const lastOrderLabel =
-        uiConfig.showOrderTypeAndStatus && r.statuses.length > 0
-          ? `${formatReportDate(r.lastOrderDate)} · ${r.statuses.join(', ')}`
-          : formatReportDate(r.lastOrderDate);
+        opts.showTypeStatus && r.statuses.length > 0
+          ? `${lastDateText} · ${r.statuses.join(', ')}`
+          : lastDateText;
 
       return {
         cells: [
           String(idx + 1),
           clientLabel,
-          r.itemName,
-          ...(uiConfig.showDesignColumn ? [r.printDesign] : []),
-          ...(uiConfig.showMachineColumn ? [r.machines.join(', ') || '—'] : []),
+          ...(hasOrderNumbers ? [formatOrderNumbersCell(r.orderNumbers)] : []),
+          displayPrintCell(r.itemName),
+          ...(opts.showDesign ? [displayPrintCell(r.printDesign, ['NO DESIGN'])] : []),
+          ...(opts.showMachine ? [r.machines.length > 0 ? r.machines.join(', ') : '—'] : []),
           String(r.orderCount),
-          `${Math.round(r.totalQuantity).toLocaleString()} Pcs`,
-          ...(uiConfig.showFinancialValue ? [formatNumber(r.totalValue)] : []),
+          formatRowQty(r.totalQuantity, r.units),
+          ...(opts.showValue ? [formatBdAmount(r.totalValue)] : []),
           lastOrderLabel,
         ],
       };
     });
 
-    const totalRow = {
+    const totalRow: ReportPrintRow = {
       isTotal: true,
       cells: [
         '',
         'GRAND TOTAL',
-        `${workbenchRows.length} Rows`,
-        ...(uiConfig.showDesignColumn ? [''] : []),
-        ...(uiConfig.showMachineColumn ? [''] : []),
+        ...(hasOrderNumbers ? [''] : []),
+        `${rows.length} Rows`,
+        ...(opts.showDesign ? [''] : []),
+        ...(opts.showMachine ? [''] : []),
         String(distinctOrdersCount),
-        `${Math.round(totalQty).toLocaleString()} Pcs`,
-        ...(uiConfig.showFinancialValue ? [`৳ ${formatNumber(totalVal)}`] : []),
-        `${formatReportDate(dateRange.start)} — ${formatReportDate(dateRange.end)}`,
+        formatQty(totalQty, singleUnit),
+        ...(opts.showValue ? [formatBdAmount(totalVal)] : []),
+        `${formatReportDate(effectiveStartIso)} to ${formatReportDate(effectiveEndIso)}`,
       ],
     };
 
     const summaryCards = [
       { label: 'Total Orders', value: String(distinctOrdersCount) },
-      { label: 'Total Quantity', value: `${Math.round(totalQty).toLocaleString()} Pcs` },
-      ...(uiConfig.showFinancialValue
-        ? [{ label: 'Total Value', value: `৳ ${formatNumber(totalVal)}` }]
-        : []),
+      { label: 'Total Quantity', value: formatQty(totalQty, singleUnit) },
+      ...(opts.showValue ? [{ label: 'Total Value', value: `${curr} ${formatBdAmount(totalVal)}` }] : []),
     ];
 
-    return buildReportPrintHtml({
+    const html = buildReportPrintHtml({
       title: 'Production Analytics Report',
-      subtitle: reportSubtitle,
+      subtitle,
       settings,
       company,
+      orientation,
       summaryCards,
       sections: [
         {
           columns,
           rows: bodyRows.length > 0 ? [...bodyRows, totalRow] : [],
+          emptyMessage: 'No production or order records found for the selected period',
         },
       ],
     });
+
+    return { html, orientation };
   };
 
-  const handleWorkbenchPrint = () => executePrint(buildWorkbenchPrintHtml());
+  const getWorkbenchPrintPayload = () =>
+    buildOrderReportPrintPayload(workbenchRows, reportSubtitle, {
+      showDesign: uiConfig.showDesignColumn,
+      showMachine: uiConfig.showMachineColumn,
+      showValue: uiConfig.showFinancialValue,
+      showTypeStatus: uiConfig.showOrderTypeAndStatus,
+    });
+
+  const getClassicPrintPayload = () =>
+    buildOrderReportPrintPayload(sortedReport, classicSubtitle, {
+      showDesign: true,
+      showMachine: true,
+      showValue: true,
+      showTypeStatus: false,
+    });
+
+  const handleWorkbenchPrint = () => executePrint(getWorkbenchPrintPayload().html);
 
   const handleWorkbenchPDF = () => {
+    const { html, orientation } = getWorkbenchPrintPayload();
     printToPDF({
       title: 'Production Analytics Report',
       subtitle: reportSubtitle,
-      fileName: `Production_Report_${dateRange.start}_to_${dateRange.end}`,
-      htmlContent: buildWorkbenchPrintHtml(),
+      fileName: `Production_Report_${effectiveStartIso}_to_${effectiveEndIso}`,
+      htmlContent: html,
       settings,
       company,
+      orientation,
+      fitToOnePageIfClose: true,
     });
   };
 
   const handleWorkbenchExcel = () => {
-    const { distinctOrdersCount, totalQty, totalVal } = computeExportTotals();
+    const { distinctOrdersCount, totalQty, totalVal, hasOrderNumbers } = computeTotalsForRows(workbenchRows);
     const headers = [
       '#',
       'Client Name',
+      ...(hasOrderNumbers ? ['Order No.'] : []),
       'Item / Bag',
       ...(uiConfig.showDesignColumn ? ['Print Design'] : []),
       ...(uiConfig.showMachineColumn ? ['Machine'] : []),
       ...(uiConfig.showOrderTypeAndStatus ? ['Order Types', 'Statuses'] : []),
       'Orders',
       'Total Qty',
-      ...(uiConfig.showFinancialValue ? ['Total Value'] : []),
+      ...(uiConfig.showFinancialValue ? [`Total Value (${curr})`] : []),
       'Last Order',
     ];
+    const valueHeader = `Total Value (${curr})`;
 
     const rows = workbenchRows.map((r, idx) => {
       const row: Record<string, any> = {
         '#': idx + 1,
-        'Client Name': r.clientName || 'N/A',
-        'Item / Bag': r.itemName,
+        'Client Name': displayPrintCell(r.clientName),
+        'Item / Bag': displayPrintCell(r.itemName),
         'Orders': r.orderCount,
-        'Total Qty': Math.round(r.totalQuantity),
+        'Total Qty': Number.isInteger(r.totalQuantity) ? r.totalQuantity : Number(r.totalQuantity.toFixed(2)),
         'Last Order': formatReportDate(r.lastOrderDate),
       };
-      if (uiConfig.showDesignColumn) row['Print Design'] = r.printDesign;
+      if (hasOrderNumbers) row['Order No.'] = r.orderNumbers.join(', ') || '—';
+      if (uiConfig.showDesignColumn) row['Print Design'] = displayPrintCell(r.printDesign, ['NO DESIGN']);
       if (uiConfig.showMachineColumn) row['Machine'] = r.machines.join(', ') || '—';
       if (uiConfig.showOrderTypeAndStatus) {
         row['Order Types'] = r.orderTypes.join(', ');
         row['Statuses'] = r.statuses.join(', ');
       }
-      if (uiConfig.showFinancialValue) row['Total Value'] = Number(r.totalValue.toFixed(2));
+      if (uiConfig.showFinancialValue) row[valueHeader] = Number(r.totalValue.toFixed(2));
       return row;
     });
 
@@ -467,19 +649,20 @@ export default function OrderReports() {
       'Client Name': 'GRAND TOTAL',
       'Item / Bag': `${workbenchRows.length} Rows`,
       'Orders': distinctOrdersCount,
-      'Total Qty': Math.round(totalQty),
-      'Last Order': `${formatReportDate(dateRange.start)} — ${formatReportDate(dateRange.end)}`,
+      'Total Qty': Number.isInteger(totalQty) ? totalQty : Number(totalQty.toFixed(2)),
+      'Last Order': `${formatReportDate(effectiveStartIso)} to ${formatReportDate(effectiveEndIso)}`,
     };
+    if (hasOrderNumbers) footerRow['Order No.'] = '';
     if (uiConfig.showDesignColumn) footerRow['Print Design'] = '';
     if (uiConfig.showMachineColumn) footerRow['Machine'] = '';
     if (uiConfig.showOrderTypeAndStatus) {
       footerRow['Order Types'] = '';
       footerRow['Statuses'] = '';
     }
-    if (uiConfig.showFinancialValue) footerRow['Total Value'] = Number(totalVal.toFixed(2));
+    if (uiConfig.showFinancialValue) footerRow[valueHeader] = Number(totalVal.toFixed(2));
 
     exportStructuredExcel({
-      fileName: `Production_Report_${dateRange.start}_to_${dateRange.end}`,
+      fileName: `Production_Report_${effectiveStartIso}_to_${effectiveEndIso}`,
       sheetName: 'Production Report',
       title: 'Production Analytics Report',
       subtitle: reportSubtitle,
@@ -492,19 +675,24 @@ export default function OrderReports() {
   };
 
   const handleWorkbenchEmail = () => {
-    const totalQty = workbenchRows.reduce((s, r) => s + r.totalQuantity, 0);
-    const totalVal = workbenchRows.reduce((s, r) => s + r.totalValue, 0);
+    const { distinctOrdersCount, totalQty, totalVal, singleUnit } = computeTotalsForRows(workbenchRows);
     shareReportViaEmail({
       title: 'Production Analytics Report',
       subtitle: reportSubtitle,
       settings,
       company,
       summaryLines: [
-        `Total Qty: ${Math.round(totalQty).toLocaleString()} Pcs`,
-        ...(uiConfig.showFinancialValue ? [`Total Value: ৳ ${formatNumber(totalVal)}`] : []),
+        `Total Orders: ${distinctOrdersCount}`,
+        `Total Qty: ${formatQty(totalQty, singleUnit)}`,
+        ...(uiConfig.showFinancialValue ? [`Total Value: ${curr} ${formatBdAmount(totalVal)}`] : []),
         '',
         ...workbenchRows.slice(0, 15).map(
-          (r) => `- ${r.clientName} | ${r.itemName}${uiConfig.showDesignColumn ? ` (${r.printDesign})` : ''}: ${Math.round(r.totalQuantity)} Pcs`
+          (r) =>
+            `- ${displayPrintCell(r.clientName)} | ${displayPrintCell(r.itemName)}${
+              uiConfig.showDesignColumn && displayPrintCell(r.printDesign, ['NO DESIGN']) !== '—'
+                ? ` (${r.printDesign})`
+                : ''
+            }: ${formatRowQty(r.totalQuantity, r.units)}`
         ),
         ...(workbenchRows.length > 15 ? [`... and ${workbenchRows.length - 15} more rows`] : []),
       ],
@@ -521,43 +709,20 @@ export default function OrderReports() {
     });
   };
 
+  const handleClassicPrint = () => executePrint(getClassicPrintPayload().html);
+
   const exportToPDF = () => {
-    const doc = new jsPDF();
-    
-    // Add header
-    doc.setFontSize(20);
-    doc.setTextColor(40);
-    doc.text('PRODUCTION REPORT', 14, 22);
-    
-    doc.setFontSize(10);
-    doc.setTextColor(100);
-    doc.text(`Period: ${formatReportDate(dateRange.start)} to ${formatReportDate(dateRange.end)}`, 14, 30);
-    doc.text(`Generated on: ${format(new Date(), 'dd MMM yyyy HH:mm')}`, 14, 35);
-
-    const tableData = sortedReport.map(row => [
-      row.clientName,
-      row.itemName,
-      row.printDesign,
-      row.totalQuantity.toLocaleString(),
-      row.orderCount.toString(),
-      formatReportDate(row.lastOrderDate)
-    ]);
-
-    autoTable(doc, {
-      startY: 45,
-      head: [['Client Name', 'Item/Bag', 'Design', 'Total Qty', 'Orders', 'Last Order']],
-      body: tableData,
-      theme: 'grid',
-      headStyles: { fillColor: [0, 0, 0], textColor: [255, 255, 255], fontSize: 8 },
-      styles: { fontSize: 8, cellPadding: 3 },
-      columnStyles: {
-        3: { halign: 'center' },
-        4: { halign: 'center' },
-        5: { halign: 'right' }
-      }
+    const { html, orientation } = getClassicPrintPayload();
+    printToPDF({
+      title: 'Production Analytics Report',
+      subtitle: classicSubtitle,
+      fileName: `Production_Report_${effectiveStartIso}_to_${effectiveEndIso}`,
+      htmlContent: html,
+      settings,
+      company,
+      orientation,
+      fitToOnePageIfClose: true,
     });
-
-    doc.save(`Production_Report_${format(new Date(), 'yyyy-MM-dd')}.pdf`);
   };
 
   if (isWorkbenchMode) {
@@ -625,12 +790,12 @@ export default function OrderReports() {
                 <span className="text-[10px] uppercase tracking-[0.3em] font-bold text-foreground">Analytics</span>
               </div>
               <h1 className="text-xl lg:text-2xl font-mono text-foreground uppercase tracking-tighter">Production Reports</h1>
-              <p className="text-[10px] text-gray-500 uppercase font-bold">{settings.companyName}</p>
+              <p className="text-[10px] text-gray-500 uppercase font-bold">{resolveCompanyLegalIdentity(settings, company).companyName || settings.companyName}</p>
             </div>
           </div>
           <div className="flex w-full md:w-auto justify-end gap-2">
             <button 
-              onClick={() => window.print()}
+              onClick={handleClassicPrint}
               className="px-4 py-2 bg-foreground text-background text-[10px] font-bold uppercase tracking-widest hover:opacity-90 transition-all flex items-center gap-2"
             >
               <Printer className="w-3 h-3" />
@@ -708,13 +873,13 @@ export default function OrderReports() {
                   <td className="p-4">
                     <div className="flex items-center gap-2">
                       <User className="w-3 h-3 text-muted-foreground" />
-                      <span className="text-xs font-bold text-foreground uppercase">{row.clientName}</span>
+                      <span className="text-xs font-bold text-foreground uppercase">{displayPrintCell(row.clientName)}</span>
                     </div>
                   </td>
                   <td className="p-4">
                     <div className="flex items-center gap-2">
                       <Package className="w-3 h-3 text-muted-foreground" />
-                      <span className="text-[10px] text-muted-foreground uppercase">{row.itemName}</span>
+                      <span className="text-[10px] text-muted-foreground uppercase">{displayPrintCell(row.itemName)}</span>
                     </div>
                   </td>
                   <td className="p-4">
@@ -724,7 +889,7 @@ export default function OrderReports() {
                     </div>
                   </td>
                   <td className="p-4 text-center font-bold text-xs">
-                    {row.totalQuantity.toLocaleString()}
+                    {formatRowQty(row.totalQuantity, row.units)}
                   </td>
                   <td className="p-4 text-center text-xs">
                     {row.orderCount}

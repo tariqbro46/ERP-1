@@ -23,9 +23,16 @@ import { formatCurrency, formatNumber, cn } from '../lib/utils';
 import { format } from 'date-fns';
 import { ResilientImage } from './ImageNotFoundFrame';
 import { EmptyState } from './EmptyState';
-import { buildReportPrintHtml, executePrint } from '../utils/printUtils';
+import { formatDate as formatReportDate } from '../utils/dateUtils';
+import { resolveCompanyLegalIdentity } from '../constants/appIdentity';
+import { buildPayslipsPrintHtml, buildReportPrintHtml, executePrint, type ReportPrintRow } from '../utils/printUtils';
 import { printToPDF } from '../utils/pdfExportService';
 import { exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
+import {
+  formatStatementDate,
+  resolveReportCurrency,
+  sanitizeFileSegment,
+} from '../utils/reports/financialStatementReports';
 import { PayrollReportsWorkbench } from './reports/PayrollReportsWorkbench';
 
 type PayrollReportType =
@@ -48,7 +55,7 @@ export function PayrollReports({ type: propType }: PayrollReportsProps) {
   const navigate = useNavigate();
   const { t } = useLanguage();
   const settings = useSettings();
-  const { baseCurrencySymbol = '৳' } = settings;
+  const baseCurrencySymbol = resolveReportCurrency(settings, company);
   const [searchParams] = useSearchParams();
   const isWorkbenchMode =
     settings.reportsPageUiStyle !== 'classic' &&
@@ -262,15 +269,57 @@ export function PayrollReports({ type: propType }: PayrollReportsProps) {
     return selectedMonth || t('payRepWb.subtitle');
   }, [reportType, selectedMonth, t]);
 
+  const formatCount = (n: any) => {
+    const v = Number(n) || 0;
+    return Number.isInteger(v) ? String(v) : String(Number(v.toFixed(2)));
+  };
+
+  const reportOrientation: 'portrait' | 'landscape' = [
+    'payment_advice',
+    'paysheet',
+    'payroll_register',
+    'payroll_statement',
+  ].includes(reportType)
+    ? 'landscape'
+    : 'portrait';
+
+  const withSearchSubtitle = (base: string) =>
+    [base, searchTerm.trim() ? `Search: ${searchTerm.trim()}` : ''].filter(Boolean).join(' | ');
+
   const buildPayrollPrintHtml = () => {
     const title = getReportLabel();
 
     if (reportType === 'headcount') {
+      const headcountRows: ReportPrintRow[] = filteredEmployees.map((emp, idx) => ({
+        cells: [
+          String(idx + 1),
+          emp.name || '—',
+          emp.designation || '—',
+          formatCurrency(getEmployeeBaseSalary(emp), baseCurrencySymbol),
+          emp.joining_date ? formatStatementDate(emp.joining_date, settings.dateFormat) : '—',
+          emp.status || 'Active',
+        ],
+      }));
+      if (filteredEmployees.length > 0) {
+        headcountRows.push({
+          isTotal: true,
+          cells: [
+            '',
+            t('common.total'),
+            String(filteredEmployees.length),
+            formatCurrency(totalSalary, baseCurrencySymbol),
+            '',
+            '',
+          ],
+        });
+      }
+
       return buildReportPrintHtml({
         title,
-        subtitle: t('payRepWb.subtitle'),
+        subtitle: withSearchSubtitle(t('payRepWb.subtitle')),
         settings,
         company,
+        orientation: 'portrait',
         summaryCards: [
           { label: t('payRepWb.totalEmployees'), value: String(filteredEmployees.length) },
           { label: t('payRepWb.grandTotalLiability'), value: formatCurrency(totalSalary, baseCurrencySymbol) },
@@ -281,20 +330,11 @@ export function PayrollReports({ type: propType }: PayrollReportsProps) {
               { label: '#', align: 'center', width: '6%' },
               { label: t('payRepWb.employee'), width: '30%' },
               { label: t('payRepWb.designation'), width: '22%' },
-              { label: t('payRepWb.basicSalary'), align: 'right', width: '18%' },
+              { label: `${t('payRepWb.basicSalary')} (${baseCurrencySymbol})`, align: 'right', width: '18%' },
               { label: t('payRepWb.joined'), width: '12%' },
               { label: t('payRepWb.status'), width: '12%' },
             ],
-            rows: filteredEmployees.map((emp, idx) => ({
-              cells: [
-                String(idx + 1),
-                emp.name || '-',
-                emp.designation || '-',
-                formatCurrency(getEmployeeBaseSalary(emp), baseCurrencySymbol),
-                emp.joining_date || '-',
-                emp.status || 'Active',
-              ],
-            })),
+            rows: headcountRows,
             emptyMessage: t('payRepWb.noRecordsTitle'),
           },
         ],
@@ -306,11 +346,39 @@ export function PayrollReports({ type: propType }: PayrollReportsProps) {
         (sum, s) => sum + (Number(s.netSalary) || 0),
         0
       );
+      const adviceRows: ReportPrintRow[] = filteredMonthSheets.map((s, idx) => {
+        const emp = employeeMap.get(s.employeeId);
+        return {
+          cells: [
+            String(idx + 1),
+            s.employeeName || emp?.name || '—',
+            emp?.bankName || '—',
+            emp?.bankBranch || '—',
+            emp?.bankAccountNumber || '—',
+            formatCurrency(Number(s.netSalary) || 0, baseCurrencySymbol),
+          ],
+        };
+      });
+      if (filteredMonthSheets.length > 0) {
+        adviceRows.push({
+          isTotal: true,
+          cells: [
+            '',
+            t('common.total'),
+            String(filteredMonthSheets.length),
+            '',
+            '',
+            formatCurrency(totalDisbursement, baseCurrencySymbol),
+          ],
+        });
+      }
+
       return buildReportPrintHtml({
         title: t('payRepWb.paymentAdviceTitle'),
-        subtitle: monthSubtitle,
+        subtitle: withSearchSubtitle(monthSubtitle),
         settings,
         company,
+        orientation: reportOrientation,
         summaryCards: [
           { label: t('payRepWb.totalEmployees'), value: String(filteredMonthSheets.length) },
           {
@@ -326,21 +394,9 @@ export function PayrollReports({ type: propType }: PayrollReportsProps) {
               { label: t('payRepWb.bankName'), width: '18%' },
               { label: t('payRepWb.branchName'), width: '14%' },
               { label: t('payRepWb.accountNumber'), width: '20%' },
-              { label: t('payRepWb.netPayable'), align: 'right', width: '20%' },
+              { label: `${t('payRepWb.netPayable')} (${baseCurrencySymbol})`, align: 'right', width: '20%' },
             ],
-            rows: filteredMonthSheets.map((s, idx) => {
-              const emp = employeeMap.get(s.employeeId);
-              return {
-                cells: [
-                  String(idx + 1),
-                  s.employeeName || emp?.name || '-',
-                  emp?.bankName || '-',
-                  emp?.bankBranch || '-',
-                  emp?.bankAccountNumber || '-',
-                  formatCurrency(Number(s.netSalary) || 0, baseCurrencySymbol),
-                ],
-              };
-            }),
+            rows: adviceRows,
             emptyMessage: t('payRepWb.noRecordsTitle'),
           },
         ],
@@ -350,9 +406,10 @@ export function PayrollReports({ type: propType }: PayrollReportsProps) {
     if (reportType.includes('attendance')) {
       return buildReportPrintHtml({
         title,
-        subtitle: monthSubtitle,
+        subtitle: withSearchSubtitle(monthSubtitle),
         settings,
         company,
+        orientation: 'portrait',
         summaryCards: [
           { label: t('payRepWb.totalEmployees'), value: String(filteredEmployees.length) },
         ],
@@ -374,10 +431,10 @@ export function PayrollReports({ type: propType }: PayrollReportsProps) {
               return {
                 cells: [
                   String(idx + 1),
-                  emp.name || '-',
-                  formatNumber(att.presentDays),
-                  formatNumber(att.lwpDays),
-                  formatNumber(att.overtimeHours),
+                  emp.name || '—',
+                  formatCount(att.presentDays),
+                  formatCount(att.lwpDays),
+                  formatCount(att.overtimeHours),
                 ],
               };
             }),
@@ -387,12 +444,32 @@ export function PayrollReports({ type: propType }: PayrollReportsProps) {
       });
     }
 
-    if (reportType === 'employee_profile' && selectedEmployee) {
+    if (reportType === 'employee_profile') {
+      if (!selectedEmployee) {
+        return buildReportPrintHtml({
+          title,
+          subtitle: t('payRepWb.subtitle'),
+          settings,
+          company,
+          orientation: 'portrait',
+          sections: [
+            {
+              columns: [
+                { label: t('statWb.metricLabel'), width: '40%' },
+                { label: t('common.particulars'), width: '60%' },
+              ],
+              rows: [],
+              emptyMessage: t('payRepWb.selectEmployeePrompt'),
+            },
+          ],
+        });
+      }
       return buildReportPrintHtml({
-        title: `${title} — ${selectedEmployee.name || '-'}`,
+        title: `${title} — ${selectedEmployee.name || '—'}`,
         subtitle: selectedEmployee.designation || t('payRepWb.subtitle'),
         settings,
         company,
+        orientation: 'portrait',
         sections: [
           {
             columns: [
@@ -400,29 +477,135 @@ export function PayrollReports({ type: propType }: PayrollReportsProps) {
               { label: t('common.particulars'), width: '60%' },
             ],
             rows: [
-              { cells: ['ID', String(selectedEmployee.id || '-')] },
-              { cells: [t('payRepWb.designation'), String(selectedEmployee.designation || '-')] },
+              { cells: ['ID', String(selectedEmployee.id || '—')] },
+              { cells: [t('payRepWb.designation'), String(selectedEmployee.designation || '—')] },
               {
                 cells: [
                   t('payRepWb.basicSalary'),
                   formatCurrency(getEmployeeBaseSalary(selectedEmployee), baseCurrencySymbol),
                 ],
               },
-              { cells: [t('payRepWb.joined'), String(selectedEmployee.joining_date || '-')] },
-              { cells: [t('payRepWb.bankName'), String(selectedEmployee.bankName || '-')] },
-              { cells: [t('payRepWb.accountNumber'), String(selectedEmployee.bankAccountNumber || '-')] },
+              {
+                cells: [
+                  t('payRepWb.joined'),
+                  selectedEmployee.joining_date
+                    ? formatStatementDate(selectedEmployee.joining_date, settings.dateFormat)
+                    : '—',
+                ],
+              },
+              { cells: [t('payRepWb.bankName'), String(selectedEmployee.bankName || '—')] },
+              { cells: [t('payRepWb.accountNumber'), String(selectedEmployee.bankAccountNumber || '—')] },
             ],
           },
         ],
       });
     }
 
+    if (reportType === 'payslip') {
+      const slips = filteredMonthSheets.map((s) => {
+        const emp = employeeMap.get(s.employeeId);
+        const breakdown = Array.isArray(s.payBreakdown) ? s.payBreakdown : [];
+        const earningBreakdown = breakdown.filter((b: any) => b.type === 'Earning');
+        const deductionBreakdown = breakdown.filter((b: any) => b.type === 'Deduction');
+        const earnings =
+          s.type === 'Bonus'
+            ? [{ label: s.bonusType || 'Bonus', amount: Number(s.netSalary || s.allowances || 0) }]
+            : [
+                { label: t('payRepWb.basicSalary'), amount: Number(s.basicSalary) || 0 },
+                ...(earningBreakdown.length > 0
+                  ? earningBreakdown.map((b: any) => ({
+                      label: b.payHeadName || t('payRepWb.allowances'),
+                      amount: Number(b.amount) || 0,
+                    }))
+                  : Number(s.allowances) > 0
+                    ? [{ label: t('payRepWb.allowances'), amount: Number(s.allowances) || 0 }]
+                    : []),
+              ];
+        const deductions = [
+          ...(deductionBreakdown.length > 0
+            ? deductionBreakdown.map((b: any) => ({
+                label: b.payHeadName || t('payRepWb.deductions'),
+                amount: Number(b.amount) || 0,
+              }))
+            : Number(s.deductions) > 0
+              ? [{ label: t('payRepWb.deductions'), amount: Number(s.deductions) || 0 }]
+              : []),
+          ...(Number(s.advanceDeduction) > 0
+            ? [{ label: 'Advance Recovery', amount: Number(s.advanceDeduction) }]
+            : []),
+          ...(Number(s.loanDeduction) > 0
+            ? [{ label: 'Loan EMI Recovery', amount: Number(s.loanDeduction) }]
+            : []),
+        ];
+        return {
+          employeeName: s.employeeName || emp?.name || '-',
+          employeeId: emp?.employeeId || s.employeeId || '-',
+          designation: emp?.designation || '-',
+          department: emp?.department || '-',
+          periodLabel: monthSubtitle,
+          title:
+            s.type === 'Bonus'
+              ? `${s.bonusType || 'BONUS'} PAYSLIP`
+              : t('payRepWb.paySlipPrefix') || 'SALARY PAYSLIP',
+          status: s.paymentStatus || 'Pending',
+          daysWorkedLabel:
+            s.type !== 'Bonus' && (s.presentDays !== undefined || s.totalDays !== undefined)
+              ? `${formatCount(s.presentDays ?? 0)} / ${formatCount(s.totalDays ?? 0)}`
+              : undefined,
+          overtimeLabel: Number(s.overtimeHours) > 0 ? `${formatCount(s.overtimeHours)} hrs` : undefined,
+          earnings,
+          deductions,
+          netSalary: Number(s.netSalary) || 0,
+        };
+      });
+      return buildPayslipsPrintHtml({
+        slips,
+        settings,
+        company,
+        currency: baseCurrencySymbol,
+        documentTitle: `${title} - ${monthSubtitle}`,
+      });
+    }
+
+    const totalBasic = filteredMonthSheets.reduce((sum, s) => sum + (Number(s.basicSalary) || 0), 0);
+    const totalAllowances = filteredMonthSheets.reduce((sum, s) => sum + (Number(s.allowances) || 0), 0);
+    const totalDeductions = filteredMonthSheets.reduce((sum, s) => sum + (Number(s.deductions) || 0), 0);
+    const totalAdvLoan = filteredMonthSheets.reduce(
+      (sum, s) => sum + (Number(s.advanceDeduction) || 0) + (Number(s.loanDeduction) || 0),
+      0
+    );
     const totalNet = filteredMonthSheets.reduce((sum, s) => sum + (Number(s.netSalary) || 0), 0);
+    const sheetRows: ReportPrintRow[] = filteredMonthSheets.map((s) => ({
+      cells: [
+        s.employeeName || '-',
+        formatCurrency(Number(s.basicSalary) || 0, baseCurrencySymbol),
+        formatCurrency(Number(s.allowances) || 0, baseCurrencySymbol),
+        formatCurrency(Number(s.deductions) || 0, baseCurrencySymbol),
+        formatCurrency((Number(s.advanceDeduction) || 0) + (Number(s.loanDeduction) || 0), baseCurrencySymbol),
+        formatCurrency(Number(s.netSalary) || 0, baseCurrencySymbol),
+        s.paymentStatus || 'Pending',
+      ],
+    }));
+    if (filteredMonthSheets.length > 0) {
+      sheetRows.push({
+        cells: [
+          'GRAND TOTAL',
+          formatCurrency(totalBasic, baseCurrencySymbol),
+          formatCurrency(totalAllowances, baseCurrencySymbol),
+          formatCurrency(totalDeductions, baseCurrencySymbol),
+          formatCurrency(totalAdvLoan, baseCurrencySymbol),
+          formatCurrency(totalNet, baseCurrencySymbol),
+          '',
+        ],
+        isTotal: true,
+      });
+    }
     return buildReportPrintHtml({
       title,
-      subtitle: monthSubtitle,
+      subtitle: withSearchSubtitle(monthSubtitle),
       settings,
       company,
+      orientation: reportOrientation,
       summaryCards: [
         { label: t('payRepWb.totalEmployees'), value: String(filteredMonthSheets.length) },
         { label: t('payRepWb.netPayable'), value: formatCurrency(totalNet, baseCurrencySymbol) },
@@ -430,23 +613,15 @@ export function PayrollReports({ type: propType }: PayrollReportsProps) {
       sections: [
         {
           columns: [
-            { label: t('payRepWb.employee'), width: '28%' },
-            { label: t('payRepWb.basic'), align: 'right', width: '14%' },
-            { label: t('payRepWb.allowances'), align: 'right', width: '14%' },
-            { label: t('payRepWb.deductions'), align: 'right', width: '14%' },
-            { label: t('payRepWb.netPayable'), align: 'right', width: '16%' },
-            { label: t('payRepWb.status'), width: '14%' },
+            { label: t('payRepWb.employee'), width: '24%' },
+            { label: t('payRepWb.basic'), align: 'right', width: '13%' },
+            { label: t('payRepWb.allowances'), align: 'right', width: '13%' },
+            { label: t('payRepWb.deductions'), align: 'right', width: '12%' },
+            { label: t('payRepWb.advLoan'), align: 'right', width: '12%' },
+            { label: t('payRepWb.netPayable'), align: 'right', width: '15%' },
+            { label: t('payRepWb.status'), width: '11%' },
           ],
-          rows: filteredMonthSheets.map((s) => ({
-            cells: [
-              s.employeeName || '-',
-              formatCurrency(Number(s.basicSalary) || 0, baseCurrencySymbol),
-              formatCurrency(Number(s.allowances) || 0, baseCurrencySymbol),
-              formatCurrency(Number(s.deductions) || 0, baseCurrencySymbol),
-              formatCurrency(Number(s.netSalary) || 0, baseCurrencySymbol),
-              s.paymentStatus || 'Pending',
-            ],
-          })),
+          rows: sheetRows,
           emptyMessage: t('payRepWb.noRecordsTitle'),
         },
       ],
@@ -460,11 +635,17 @@ export function PayrollReports({ type: propType }: PayrollReportsProps) {
   const handleDownloadPDF = () => {
     printToPDF({
       title: getReportLabel(),
-      subtitle: monthSubtitle,
-      fileName: `Payroll_${reportType}_${selectedMonth}`,
+      subtitle: withSearchSubtitle(
+        reportType === 'headcount' || reportType === 'employee_profile'
+          ? t('payRepWb.subtitle')
+          : monthSubtitle
+      ),
+      fileName: `Payroll_${sanitizeFileSegment(reportType, 'Report')}_${sanitizeFileSegment(selectedMonth)}`,
       htmlContent: buildPayrollPrintHtml(),
       settings,
       company,
+      orientation: reportOrientation,
+      fitToOnePageIfClose: true,
     });
   };
 
@@ -481,7 +662,7 @@ export function PayrollReports({ type: propType }: PayrollReportsProps) {
           emp.name || '',
           emp.designation || '-',
           getEmployeeBaseSalary(emp),
-          emp.joining_date || '-',
+          emp.joining_date ? formatReportDate(emp.joining_date, settings.dateFormat) : '-',
           emp.status || 'Active',
         ]),
         settings,
@@ -533,6 +714,28 @@ export function PayrollReports({ type: propType }: PayrollReportsProps) {
       return;
     }
 
+    if (reportType === 'employee_profile') {
+      if (!selectedEmployee) return;
+      exportStructuredExcel({
+        fileName: `Employee_Profile_${String(selectedEmployee.name || selectedEmployee.id || 'Employee').replace(/\s+/g, '_')}`,
+        sheetName: 'Employee Profile',
+        title: `${getReportLabel()} — ${selectedEmployee.name || '-'}`,
+        subtitle: selectedEmployee.designation || t('payRepWb.subtitle'),
+        headers: [t('statWb.metricLabel'), t('common.particulars')],
+        rows: [
+          ['ID', String(selectedEmployee.id || '-')],
+          [t('payRepWb.designation'), String(selectedEmployee.designation || '-')],
+          [t('payRepWb.basicSalary'), formatCurrency(getEmployeeBaseSalary(selectedEmployee), baseCurrencySymbol)],
+          [t('payRepWb.joined'), String(selectedEmployee.joining_date || '-')],
+          [t('payRepWb.bankName'), String(selectedEmployee.bankName || '-')],
+          [t('payRepWb.accountNumber'), String(selectedEmployee.bankAccountNumber || '-')],
+        ],
+        settings,
+        company,
+      });
+      return;
+    }
+
     exportStructuredExcel({
       fileName: `Payroll_${reportType}_${selectedMonth}`,
       sheetName: 'Payroll',
@@ -554,14 +757,23 @@ export function PayrollReports({ type: propType }: PayrollReportsProps) {
   };
 
   const handleEmailReport = () => {
+    const summaryLines =
+      reportType === 'employee_profile'
+        ? [
+            selectedEmployee
+              ? `${t('payRepWb.employee')}: ${selectedEmployee.name || '-'}`
+              : t('payRepWb.selectEmployeePrompt'),
+          ]
+        : [
+            `${t('payRepWb.totalEmployees')}: ${reportType === 'headcount' || reportType.includes('attendance') ? filteredEmployees.length : filteredMonthSheets.length}`,
+          ];
+
     shareReportViaEmail({
       title: getReportLabel(),
       subtitle: monthSubtitle,
       settings,
       company,
-      summaryLines: [
-        `${t('payRepWb.totalEmployees')}: ${reportType === 'headcount' || reportType.includes('attendance') ? filteredEmployees.length : filteredMonthSheets.length}`,
-      ],
+      summaryLines,
     });
   };
 
@@ -659,20 +871,25 @@ export function PayrollReports({ type: propType }: PayrollReportsProps) {
     </div>
   );
 
-  const renderOfficialHeader = () => (
-    <div className="hidden print:block text-center mb-8 border-b-2 border-foreground pb-4">
-      <h1 className="text-2xl font-bold uppercase tracking-tight">{settings?.companyName || 'ERP SYSTEM'}</h1>
-      <p className="text-[10px] uppercase tracking-widest mt-1">{settings?.companyAddress || ''}</p>
-      <div className="flex justify-center gap-4 mt-2 text-[10px] uppercase font-bold">
-        <span>{t('vdWb.phoneLabel')} {settings?.printPhone || 'N/A'}</span>
-        <span>{t('vdWb.emailLabel')} {settings?.printEmail || 'N/A'}</span>
+  const renderOfficialHeader = () => {
+    const legal = resolveCompanyLegalIdentity(settings, company);
+    return (
+      <div className="hidden print:block text-center mb-8 border-b-2 border-black pb-4 bg-white text-black">
+        <h1 className="text-2xl font-bold uppercase tracking-tight">{legal.companyName || settings?.companyName || ''}</h1>
+        {legal.companyAddress && <p className="text-[10px] uppercase tracking-widest mt-1">{legal.companyAddress}</p>}
+        {(legal.printPhone || legal.printEmail) && (
+          <div className="flex justify-center gap-4 mt-2 text-[10px] uppercase font-bold">
+            {legal.printPhone && <span>{t('vdWb.phoneLabel')} {legal.printPhone}</span>}
+            {legal.printEmail && <span>{t('vdWb.emailLabel')} {legal.printEmail}</span>}
+          </div>
+        )}
+        <h2 className="text-lg font-bold uppercase mt-6 tracking-[0.2em] border border-black bg-white text-black inline-block px-6 py-1">
+          {getReportLabel()}
+        </h2>
+        <p className="text-xs mt-2 uppercase tracking-widest font-bold">{monthSubtitle}</p>
       </div>
-      <h2 className="text-lg font-bold uppercase mt-6 tracking-[0.2em] bg-foreground text-background inline-block px-6 py-1">
-        {getReportLabel()}
-      </h2>
-      <p className="text-xs mt-2 uppercase tracking-widest font-bold">{monthSubtitle}</p>
-    </div>
-  );
+    );
+  };
 
   const renderContent = () => {
     switch (reportType) {
@@ -683,7 +900,7 @@ export function PayrollReports({ type: propType }: PayrollReportsProps) {
               filteredMonthSheets.map((s) => (
                 <div
                   key={s.id}
-                  className="bg-card border border-border rounded-xl p-6 sm:p-8 space-y-6 shadow-sm print:shadow-none print:m-0 print:border-2 print:border-foreground"
+                  className="bg-card border border-border rounded-xl p-6 sm:p-8 space-y-6 shadow-sm print:shadow-none print:m-0 print:border-2 print:border-black print:bg-white print:text-black print:break-inside-avoid"
                 >
                   <div className="border-b border-border pb-4 flex justify-between items-start">
                     <div>
@@ -966,13 +1183,13 @@ export function PayrollReports({ type: propType }: PayrollReportsProps) {
                               );
                             })}
                             <td className="p-3 text-right font-mono font-bold text-emerald-600 dark:text-emerald-400 border-l border-border align-middle">
-                              {formatNumber(attSummary.presentDays)}
+                              {formatCount(attSummary.presentDays)}
                             </td>
                             <td className="p-3 text-right font-mono font-bold text-rose-600 dark:text-rose-400 align-middle">
-                              {formatNumber(attSummary.lwpDays)}
+                              {formatCount(attSummary.lwpDays)}
                             </td>
                             <td className="p-3 text-right font-mono text-muted-foreground align-middle">
-                              {formatNumber(attSummary.overtimeHours)}
+                              {formatCount(attSummary.overtimeHours)}
                             </td>
                           </>
                         ) : (

@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { useLanguage } from '../../contexts/LanguageContext';
+import { useSettings } from '../../contexts/SettingsContext';
 import { cn, formatNumber, formatQuantity } from '../../lib/utils';
 import { SkeletonLoader } from '../SkeletonLoader';
 import { advanceToolbarFocus, containVoucherTab } from '../voucher/types';
@@ -73,6 +74,13 @@ export const ItemWorkbench: React.FC<ItemWorkbenchProps> = ({
   onEmailReport,
 }) => {
   const { t } = useLanguage();
+  const { baseCurrencySymbol } = useSettings();
+  const curr = baseCurrencySymbol || '৳';
+  const getOptionalPrice = (raw: any): number | null => {
+    if (raw === undefined || raw === null || raw === '') return null;
+    const num = Number(raw);
+    return Number.isFinite(num) ? num : null;
+  };
   const workbenchRef = useRef<HTMLDivElement>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -633,11 +641,11 @@ export const ItemWorkbench: React.FC<ItemWorkbenchProps> = ({
                       <div className="flex items-center justify-between gap-3 pt-1">
                         {viewMode === 'master' ? (
                           <div className="text-[11px] text-muted-foreground tabular-nums">
-                            {t('item.avgCost')}: ৳ {formatNumber(item.avg_cost)}
+                            {t('item.avgCost')}: {curr} {formatNumber(item.avg_cost)}
                           </div>
                         ) : (
                           <div className="text-[11px] text-muted-foreground tabular-nums">
-                            {t('item.standardPrice')}: ৳ {formatNumber(item.standard_price)}
+                            {t('item.standardPrice')}: {curr} {formatNumber(item.standard_price)}
                           </div>
                         )}
 
@@ -834,19 +842,23 @@ export const ItemWorkbench: React.FC<ItemWorkbenchProps> = ({
                                 </div>
                               </td>
                               <td className="px-3.5 py-2 text-right text-muted-foreground tabular-nums align-middle">
-                                ৳ {formatNumber(item.avg_cost)}
+                                {curr} {formatNumber(item.avg_cost)}
                               </td>
                             </>
                           ) : (
                             <>
                               <td className="px-3.5 py-2 text-right font-medium text-foreground tabular-nums align-middle">
-                                ৳ {formatNumber(item.standard_price)}
+                                {curr} {formatNumber(item.standard_price)}
                               </td>
                               <td className="px-3.5 py-2 text-right text-blue-600 dark:text-blue-400 tabular-nums align-middle">
-                                ৳ {formatNumber((item.standard_price || 0) * 0.9)}
+                                {getOptionalPrice(item.wholesale_price ?? item.wholesalePrice) !== null
+                                  ? `${curr} ${formatNumber(getOptionalPrice(item.wholesale_price ?? item.wholesalePrice))}`
+                                  : '—'}
                               </td>
                               <td className="px-3.5 py-2 text-right text-emerald-600 dark:text-emerald-400 tabular-nums align-middle">
-                                ৳ {formatNumber((item.standard_price || 0) * 1.1)}
+                                {getOptionalPrice(item.retail_price ?? item.retailPrice) !== null
+                                  ? `${curr} ${formatNumber(getOptionalPrice(item.retail_price ?? item.retailPrice))}`
+                                  : '—'}
                               </td>
                               <td className="px-3.5 py-2 text-right align-middle">
                                 <div className="inline-flex items-center justify-end gap-1.5">

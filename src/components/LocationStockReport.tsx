@@ -8,13 +8,14 @@ import { useLanguage } from '../contexts/LanguageContext';
 import { useSettings } from '../contexts/SettingsContext';
 import { compareInventorySequence, formatCurrency, formatNumber, getMovementType } from '../lib/utils';
 import { ReportPrintFooter, ReportPrintHeader } from './ReportPrintHeader';
-import { buildReportPrintHtml, executePrint } from '../utils/printUtils';
+import { buildReportPrintHtml, executePrint, type ReportPrintRow } from '../utils/printUtils';
 import { exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
 import { printToPDF } from '../utils/pdfExportService';
+import { resolveReportCurrency } from '../utils/reports/financialStatementReports';
 import { LocationStockWorkbench } from './reports/LocationStockWorkbench';
 
 export function LocationStockReport() {
-  const { user } = useAuth();
+  const { user, company } = useAuth();
   const { t } = useLanguage();
   const settings = useSettings();
   const navigate = useNavigate();
@@ -198,66 +199,91 @@ export function LocationStockReport() {
   const totalValue = processedGodowns.reduce((sum, g) => sum + g.totalValue, 0);
   const totalQty = processedGodowns.reduce((sum, g) => sum + g.totalQty, 0);
 
-  const buildPrintDoc = () =>
-    buildReportPrintHtml({
+  const reportCurrency = resolveReportCurrency(settings, company);
+  const reportSubtitle = [
+    t('location.subtitle'),
+    search.trim() ? `Search: ${search.trim()}` : '',
+  ]
+    .filter(Boolean)
+    .join(' | ');
+  const todayStamp = new Date().toISOString().split('T')[0];
+
+  const buildPrintDoc = () => {
+    const rows: ReportPrintRow[] = processedGodowns.map((g) => ({
+      cells: [g.name, formatNumber(g.totalQty), formatCurrency(g.totalValue, reportCurrency)],
+    }));
+    if (processedGodowns.length > 0) {
+      rows.push({
+        isTotal: true,
+        cells: [t('location.grandTotal'), formatNumber(totalQty), formatCurrency(totalValue, reportCurrency)],
+      });
+    }
+
+    return buildReportPrintHtml({
       title: t('location.title'),
-      subtitle: t('location.subtitle'),
+      subtitle: reportSubtitle,
       settings,
+      company,
+      orientation: 'portrait',
+      summaryCards: [
+        { label: t('invWb.locationCol'), value: String(processedGodowns.length) },
+        { label: t('location.netQty'), value: formatNumber(totalQty) },
+        { label: t('location.closingValue'), value: formatCurrency(totalValue, reportCurrency) },
+      ],
       sections: [
         {
           columns: [
-            { label: t('invWb.locationCol'), align: 'left' },
-            { label: t('location.netQty'), align: 'right' },
-            { label: t('location.closingValue'), align: 'right' },
+            { label: t('invWb.locationCol'), align: 'left', width: '50%' },
+            { label: t('location.netQty'), align: 'right', width: '22%' },
+            { label: `${t('location.closingValue')} (${reportCurrency})`, align: 'right', width: '28%' },
           ],
-          rows: [
-            ...processedGodowns.map((g) => ({
-              cells: [g.name, formatNumber(g.totalQty), formatCurrency(g.totalValue)],
-            })),
-            {
-              isTotal: true,
-              cells: [t('location.grandTotal'), formatNumber(totalQty), formatCurrency(totalValue)],
-            },
-          ],
+          rows,
+          emptyMessage: t('location.noLocations'),
         },
       ],
     });
+  };
 
   const handlePrint = () => executePrint(buildPrintDoc());
 
   const handleDownloadPDF = () => {
     printToPDF({
       title: t('location.title'),
-      subtitle: t('location.subtitle'),
-      fileName: 'Location_Stock_Report',
+      subtitle: reportSubtitle,
+      fileName: `Location_Stock_Report_${todayStamp}`,
       htmlContent: buildPrintDoc(),
+      orientation: 'portrait',
+      fitToOnePageIfClose: true,
       settings,
+      company,
     });
   };
 
   const handleDownloadExcel = () => {
     exportStructuredExcel({
-      fileName: 'Location_Stock_Report',
+      fileName: `Location_Stock_Report_${todayStamp}`,
       sheetName: 'Locations',
       title: t('location.title'),
-      subtitle: t('location.subtitle'),
+      subtitle: reportSubtitle,
       headers: [t('invWb.locationCol'), t('location.netQty'), t('location.closingValue')],
       rows: processedGodowns.map((g) => [g.name, Number(g.totalQty.toFixed(2)), Number(g.totalValue.toFixed(2))]),
       footerRow: [t('location.grandTotal'), Number(totalQty.toFixed(2)), Number(totalValue.toFixed(2))],
       settings,
+      company,
     });
   };
 
   const handleEmailReport = () => {
     shareReportViaEmail({
       title: t('location.title'),
-      subtitle: t('location.subtitle'),
+      subtitle: reportSubtitle,
       summaryLines: [
         `${t('invWb.locationsCount', { count: processedGodowns.length })}`,
         `${t('location.netQty')}: ${formatNumber(totalQty)}`,
-        `${t('location.totalAcross')}: ${formatCurrency(totalValue)}`,
+        `${t('location.totalAcross')}: ${formatCurrency(totalValue, reportCurrency)}`,
       ],
       settings,
+      company,
     });
   };
 

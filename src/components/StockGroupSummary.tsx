@@ -9,7 +9,8 @@ import { useSettings } from '../contexts/SettingsContext';
 import { compareInventorySequence, formatCurrency, formatNumber, getMovementType } from '../lib/utils';
 import { exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
 import { printToPDF } from '../utils/pdfExportService';
-import { buildReportPrintHtml, executePrint } from '../utils/printUtils';
+import { buildReportPrintHtml, executePrint, type ReportPrintRow } from '../utils/printUtils';
+import { resolveReportCurrency } from '../utils/reports/financialStatementReports';
 import { StockGroupSummaryWorkbench } from './reports/StockGroupSummaryWorkbench';
 
 function simulateItemStock(item: any, itemEntries: any[], godownId: string | null): number {
@@ -53,7 +54,7 @@ function simulateItemStock(item: any, itemEntries: any[], godownId: string | nul
 }
 
 export function StockGroupSummary() {
-  const { user } = useAuth();
+  const { user, company } = useAuth();
   const navigate = useNavigate();
   const { t } = useLanguage();
   const settings = useSettings();
@@ -261,32 +262,53 @@ export function StockGroupSummary() {
     ? `${t('invWb.locationPrefix')} ${godowns.find((g) => g.id === selectedGodown)?.name || ''}`
     : t('invWb.allLocations');
 
+  const reportCurrency = resolveReportCurrency(settings, company);
+  const reportSubtitle = [
+    scopeLabel,
+    hideZeroStock ? 'Hiding Zero Stock' : '',
+    searchTerm.trim() ? `Search: ${searchTerm.trim()}` : '',
+  ]
+    .filter(Boolean)
+    .join(' | ');
+  const todayStamp = new Date().toISOString().split('T')[0];
+
   const buildPrintDoc = () => {
     const totalQty = filteredGroups.reduce((s, g) => s + (Number(g.totalQty) || 0), 0);
     const totalValue = filteredGroups.reduce((s, g) => s + (Number(g.totalValue) || 0), 0);
     const totalItems = filteredGroups.reduce((s, g) => s + (Number(g.itemCount) || 0), 0);
 
+    const rows: ReportPrintRow[] = filteredGroups.map((g) => ({
+      cells: [g.name, String(g.itemCount), formatNumber(g.totalQty), formatCurrency(g.totalValue, reportCurrency)],
+    }));
+    if (filteredGroups.length > 0) {
+      rows.push({
+        isTotal: true,
+        cells: [t('common.grandTotal'), String(totalItems), formatNumber(totalQty), formatCurrency(totalValue, reportCurrency)],
+      });
+    }
+
     return buildReportPrintHtml({
       title: t('invWb.stockGroupTitle'),
-      subtitle: scopeLabel,
+      subtitle: reportSubtitle,
       settings,
+      company,
+      orientation: 'portrait',
+      summaryCards: [
+        { label: t('invWb.groupNameCol'), value: String(filteredGroups.length) },
+        { label: t('invWb.itemsSummaryCol'), value: String(totalItems) },
+        { label: t('invWb.totalQuantity'), value: formatNumber(totalQty) },
+        { label: t('invWb.estimatedValue'), value: formatCurrency(totalValue, reportCurrency) },
+      ],
       sections: [
         {
           columns: [
-            { label: t('invWb.groupNameCol'), align: 'left' },
-            { label: t('invWb.itemsSummaryCol'), align: 'right' },
-            { label: t('invWb.totalQuantity'), align: 'right' },
-            { label: t('invWb.estimatedValue'), align: 'right' },
+            { label: t('invWb.groupNameCol'), align: 'left', width: '42%' },
+            { label: t('invWb.itemsSummaryCol'), align: 'right', width: '14%' },
+            { label: t('invWb.totalQuantity'), align: 'right', width: '19%' },
+            { label: `${t('invWb.estimatedValue')} (${reportCurrency})`, align: 'right', width: '25%' },
           ],
-          rows: [
-            ...filteredGroups.map((g) => ({
-              cells: [g.name, String(g.itemCount), formatNumber(g.totalQty), formatCurrency(g.totalValue)],
-            })),
-            {
-              isTotal: true,
-              cells: [t('common.grandTotal'), String(totalItems), formatNumber(totalQty), formatCurrency(totalValue)],
-            },
-          ],
+          rows,
+          emptyMessage: 'No stock groups match the selected filters',
         },
       ],
     });
@@ -299,10 +321,13 @@ export function StockGroupSummary() {
   const handleDownloadPDF = () => {
     printToPDF({
       title: t('invWb.stockGroupTitle'),
-      subtitle: scopeLabel,
-      fileName: 'Stock_Group_Summary',
+      subtitle: reportSubtitle,
+      fileName: `Stock_Group_Summary_${todayStamp}`,
       htmlContent: buildPrintDoc(),
+      orientation: 'portrait',
+      fitToOnePageIfClose: true,
       settings,
+      company,
     });
   };
 
@@ -312,14 +337,15 @@ export function StockGroupSummary() {
     const totalItems = filteredGroups.reduce((s, g) => s + (Number(g.itemCount) || 0), 0);
 
     exportStructuredExcel({
-      fileName: 'Stock_Group_Summary',
+      fileName: `Stock_Group_Summary_${todayStamp}`,
       sheetName: 'Stock Groups',
       title: t('invWb.stockGroupTitle'),
-      subtitle: scopeLabel,
+      subtitle: reportSubtitle,
       headers: [t('invWb.groupNameCol'), t('invWb.itemsSummaryCol'), t('invWb.totalQuantity'), t('invWb.estimatedValue')],
       rows: filteredGroups.map((g) => [g.name, g.itemCount, Number(g.totalQty.toFixed(2)), Number(g.totalValue.toFixed(2))]),
       footerRow: [t('common.grandTotal'), totalItems, Number(totalQty.toFixed(2)), Number(totalValue.toFixed(2))],
       settings,
+      company,
     });
   };
 
@@ -327,12 +353,13 @@ export function StockGroupSummary() {
     const totalValue = filteredGroups.reduce((s, g) => s + (Number(g.totalValue) || 0), 0);
     shareReportViaEmail({
       title: t('invWb.stockGroupTitle'),
-      subtitle: scopeLabel,
+      subtitle: reportSubtitle,
       summaryLines: [
         `${t('invWb.stockGroupTitle')}: ${filteredGroups.length}`,
-        `${t('invWb.estimatedValue')}: ${formatCurrency(totalValue)}`,
+        `${t('invWb.estimatedValue')}: ${formatCurrency(totalValue, reportCurrency)}`,
       ],
       settings,
+      company,
     });
   };
 

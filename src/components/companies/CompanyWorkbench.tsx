@@ -71,30 +71,16 @@ export const CompanyWorkbench: React.FC<CompanyWorkbenchProps> = ({
     <div className="flex flex-col h-[calc(100dvh-3.5rem)] bg-background text-foreground overflow-hidden">
       {/* Fixed Workbench Toolbar */}
       <div className="shrink-0 bg-card border-b border-border px-4 sm:px-6 py-3 z-20">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-primary/10 text-primary border border-primary/20 flex items-center justify-center shrink-0">
-              <Building2 className="w-4 h-4" />
-            </div>
-            <div className="min-w-0">
-              <h1 className="text-sm sm:text-base font-bold tracking-tight text-foreground truncate">
-                {t('companyWb.title')}
-              </h1>
-              <p className="text-[11px] text-muted-foreground truncate hidden sm:block">
-                {t('companyWb.subtitle')}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative">
+        <div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 flex-1 min-w-0">
+            <div className="relative flex-1 min-w-[160px] max-w-xs">
               <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => onSearchChange(e.target.value)}
                 placeholder={t('companyWb.searchPlaceholder')}
-                className="pl-8 pr-7 py-1.5 bg-background border border-border rounded-lg text-xs text-foreground placeholder:text-muted-foreground w-48 sm:w-64 focus:outline-none focus:border-primary"
+                className="pl-8 pr-7 py-1.5 bg-background border border-border rounded-lg text-xs text-foreground placeholder:text-muted-foreground w-full focus:outline-none focus:border-primary"
               />
               {searchQuery && (
                 <button
@@ -112,19 +98,21 @@ export const CompanyWorkbench: React.FC<CompanyWorkbenchProps> = ({
               value={statusFilter}
               onChange={(e) => onStatusFilterChange(e.target.value)}
               aria-label={t('companyWb.colPlan')}
-              className="px-2.5 py-1.5 bg-background border border-border rounded-lg text-xs font-medium text-foreground focus:outline-none focus:border-primary"
+              className="px-2.5 py-1.5 bg-background border border-border rounded-lg text-xs font-medium text-foreground shrink-0 focus:outline-none focus:border-primary"
             >
               <option value="all">{t('companyWb.filterAll')}</option>
               <option value="current">{t('companyWb.filterCurrent')}</option>
               <option value="active">{t('companyWb.filterActive')}</option>
               <option value="trial">{t('companyWb.filterTrial')}</option>
             </select>
+          </div>
 
+          <div className="flex flex-wrap sm:flex-nowrap items-center justify-end gap-2 shrink-0">
             <button
               type="button"
               onClick={onRefresh}
               disabled={loading}
-              className="px-2.5 py-1.5 rounded-lg border border-border bg-background hover:bg-muted text-xs font-semibold text-foreground inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              className="px-2.5 py-1.5 rounded-lg border border-border bg-background hover:bg-muted text-xs font-semibold text-foreground inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
             >
               <RefreshCw className={cn('w-3.5 h-3.5', loading && 'animate-spin')} />
               <span className="hidden md:inline">{t('common.refresh')}</span>
@@ -133,7 +121,7 @@ export const CompanyWorkbench: React.FC<CompanyWorkbenchProps> = ({
             <button
               type="button"
               onClick={onOpenCreateModal}
-              className="px-3 py-1.5 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+              className="px-3 py-1.5 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>{t('companyWb.newCompany')}</span>
@@ -143,7 +131,7 @@ export const CompanyWorkbench: React.FC<CompanyWorkbenchProps> = ({
               type="button"
               onClick={onOpenConfig}
               className={cn(
-                'px-2.5 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors',
+                'px-2.5 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors',
                 uiConfig.enableStripeView
                   ? 'border-emerald-600/40 bg-emerald-600/10 text-emerald-600 dark:text-emerald-400'
                   : 'border-border bg-background hover:bg-muted text-foreground'

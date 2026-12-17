@@ -18,9 +18,14 @@ import { useSettings } from '../contexts/SettingsContext';
 import { useLanguage } from '../contexts/LanguageContext';
 import { formatCurrency, formatNumber, cn, parseEntryDate } from '../lib/utils';
 import { formatDate as formatReportDate } from '../utils/dateUtils';
-import { buildReportPrintHtml, executePrint } from '../utils/printUtils';
+import { buildReportPrintHtml, executePrint, type ReportPrintRow } from '../utils/printUtils';
 import { printToPDF } from '../utils/pdfExportService';
 import { exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
+import {
+  formatStatementDate,
+  resolveReportCurrency,
+  sanitizeFileSegment,
+} from '../utils/reports/financialStatementReports';
 import { DateInput } from './DateInput';
 import { FundsFlowWorkbench } from './reports/FundsFlowWorkbench';
 
@@ -182,22 +187,48 @@ export function FundsFlow() {
 
   const totalSources = sources.reduce((sum, item) => sum + item.amount, 0);
   const totalApplications = applications.reduce((sum, item) => sum + item.amount, 0);
-  const periodSubtitle = `${formatReportDate(effectiveFrom, settings.dateFormat)} ${t('common.to')} ${formatReportDate(effectiveTo, settings.dateFormat)}`;
+  const reportCurrency = resolveReportCurrency(settings, company);
+  const periodSubtitle = `${formatStatementDate(effectiveFrom, settings.dateFormat)} ${t('common.to')} ${formatStatementDate(effectiveTo, settings.dateFormat)}`;
 
   const buildFundsFlowHtml = () => {
     const wcLabel =
       workingCapitalChange >= 0
-        ? `${t('ffWb.increaseOf')} ${formatCurrency(Math.abs(workingCapitalChange))}`
-        : `${t('ffWb.decreaseOf')} ${formatCurrency(Math.abs(workingCapitalChange))}`;
+        ? `${t('ffWb.increaseOf')} ${formatCurrency(Math.abs(workingCapitalChange), reportCurrency)}`
+        : `${t('ffWb.decreaseOf')} ${formatCurrency(Math.abs(workingCapitalChange), reportCurrency)}`;
+
+    const sourceRows: ReportPrintRow[] = sources.map((item) => ({
+      cells: [item.name, formatCurrency(item.amount, reportCurrency)],
+      tone: 'positive',
+    }));
+    if (sources.length > 0) {
+      sourceRows.push({
+        cells: [t('ffWb.totalSources'), formatCurrency(totalSources, reportCurrency)],
+        isTotal: true,
+        tone: 'positive',
+      });
+    }
+
+    const applicationRows: ReportPrintRow[] = applications.map((item) => ({
+      cells: [item.name, formatCurrency(item.amount, reportCurrency)],
+      tone: 'negative',
+    }));
+    if (applications.length > 0) {
+      applicationRows.push({
+        cells: [t('ffWb.totalApplications'), formatCurrency(totalApplications, reportCurrency)],
+        isTotal: true,
+        tone: 'negative',
+      });
+    }
 
     return buildReportPrintHtml({
       title: t('ffWb.title'),
       subtitle: periodSubtitle,
       settings,
       company,
+      orientation: 'portrait',
       summaryCards: [
-        { label: t('ffWb.totalSources'), value: formatCurrency(totalSources) },
-        { label: t('ffWb.totalApplications'), value: formatCurrency(totalApplications) },
+        { label: t('ffWb.totalSources'), value: formatCurrency(totalSources, reportCurrency) },
+        { label: t('ffWb.totalApplications'), value: formatCurrency(totalApplications, reportCurrency) },
         { label: t('ffWb.netWorkingCapital'), value: wcLabel },
       ],
       sections: [
@@ -205,38 +236,18 @@ export function FundsFlow() {
           heading: t('ffWb.sourcesTitle'),
           columns: [
             { label: t('ffWb.particulars'), width: '72%' },
-            { label: t('ffWb.amount'), align: 'right', width: '28%' },
+            { label: `${t('ffWb.amount')} (${reportCurrency})`, align: 'right', width: '28%' },
           ],
-          rows: [
-            ...sources.map((item) => ({
-              cells: [item.name, formatCurrency(item.amount)],
-              tone: 'positive' as const,
-            })),
-            {
-              cells: [t('ffWb.totalSources'), formatCurrency(totalSources)],
-              isTotal: true,
-              tone: 'positive' as const,
-            },
-          ],
+          rows: sourceRows,
           emptyMessage: t('ffWb.noSources'),
         },
         {
           heading: t('ffWb.applicationsTitle'),
           columns: [
             { label: t('ffWb.particulars'), width: '72%' },
-            { label: t('ffWb.amount'), align: 'right', width: '28%' },
+            { label: `${t('ffWb.amount')} (${reportCurrency})`, align: 'right', width: '28%' },
           ],
-          rows: [
-            ...applications.map((item) => ({
-              cells: [item.name, formatCurrency(item.amount)],
-              tone: 'negative' as const,
-            })),
-            {
-              cells: [t('ffWb.totalApplications'), formatCurrency(totalApplications)],
-              isTotal: true,
-              tone: 'negative' as const,
-            },
-          ],
+          rows: applicationRows,
           emptyMessage: t('ffWb.noApplications'),
         },
       ],
@@ -252,8 +263,10 @@ export function FundsFlow() {
     printToPDF({
       title: t('ffWb.title'),
       subtitle: periodSubtitle,
-      fileName: `Funds_Flow_${effectiveFrom}_to_${effectiveTo}`,
+      fileName: `Funds_Flow_${sanitizeFileSegment(effectiveFrom)}_to_${sanitizeFileSegment(effectiveTo)}`,
       htmlContent: buildFundsFlowHtml(),
+      orientation: 'portrait',
+      fitToOnePageIfClose: true,
       settings,
       company,
     });

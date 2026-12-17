@@ -1,75 +1,75 @@
-import { jsPDF } from 'jspdf';
-import 'jspdf-autotable';
+import { resolveCompanyLegalIdentity } from '../constants/appIdentity';
+import { ensureDate } from '../lib/utils';
+import { formatDate } from '../utils/dateUtils';
+import { printVoucherToPDF } from '../utils/pdfExportService';
+import {
+  resolveCurrencyDisplaySymbol,
+  type VoucherExportLookups
+} from '../utils/printUtils';
+
+export interface UnifiedVoucherPdfHandle {
+  save: (fileName?: string) => Promise<void>;
+}
+
+const formatShareDate = (value: any, dateFormat?: string): string => {
+  if (!value) return '';
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed ? formatDate(trimmed, dateFormat || 'DD-MM-YYYY') : '';
+  }
+  const parsed = ensureDate(value);
+  if (Number.isNaN(parsed.getTime())) return '';
+  return formatDate(parsed.toISOString(), dateFormat || 'DD-MM-YYYY');
+};
 
 export const pdfService = {
-  generateVoucherPDF: (voucher: any, settings: any = {}) => {
-    const doc = new jsPDF();
-    const curr = settings?.baseCurrencySymbol || voucher?.currency || '৳';
-    const safeTotal = Number(voucher?.total_amount) || 0;
-    
-    // Header
-    if (settings?.showPrintHeader) {
-      doc.setFontSize(20);
-      doc.text(settings.companyName || '', 105, 20, { align: 'center' });
-      doc.setFontSize(10);
-      doc.text(settings.companyAddress || '', 105, 30, { align: 'center' });
-      if (settings.showPrintPhone && settings.printPhone) doc.text(`Phone: ${settings.printPhone}`, 105, 35, { align: 'center' });
-      if (settings.showPrintEmail && settings.printEmail) doc.text(`Email: ${settings.printEmail}`, 105, 40, { align: 'center' });
-    }
-
-    doc.setFontSize(14);
-    doc.text(`${voucher?.v_type || 'Voucher'} Voucher`, 105, 55, { align: 'center' });
-    
-    doc.setFontSize(10);
-    doc.text(`Voucher No: ${voucher?.v_no || ''}`, 20, 70);
-    doc.text(`Date: ${voucher?.v_date || ''}`, 190, 70, { align: 'right' });
-
-    // Table
-    const tableData = (voucher?.entries || []).map((e: any) => [
-      e.ledger_name || 'N/A',
-      Number(e.debit) ? `${curr} ${e.debit}` : '',
-      Number(e.credit) ? `${curr} ${e.credit}` : ''
-    ]);
-
-    (doc as any).autoTable({
-      startY: 80,
-      head: [['Particulars', 'Debit', 'Credit']],
-      body: tableData,
-      theme: 'grid',
-      headStyles: { fillColor: [40, 40, 40] }
-    });
-
-    const finalY = (doc as any).lastAutoTable?.finalY || 80;
-    doc.text(`Total Amount: ${curr} ${safeTotal}`, 190, finalY + 10, { align: 'right' });
-    
-    if (voucher?.narration) {
-      doc.text(`Narration: ${voucher.narration}`, 20, finalY + 20);
-    }
-
-    // Signatures
-    const sigY = finalY + 50;
-    if (settings?.showSignature1) doc.text(settings.printSignature1 || 'Prepared By', 20, sigY, { align: 'left' });
-    if (settings?.showSignature2) doc.text(settings.printSignature2 || 'Checked By', 105, sigY, { align: 'center' });
-    if (settings?.showSignature3) doc.text(settings.printSignature3 || 'Authorized Signatory', 190, sigY, { align: 'right' });
-
-    return doc;
+  downloadVoucherPDF: (
+    voucher: any,
+    settings: any = {},
+    company?: any,
+    lookups?: VoucherExportLookups,
+    fileName?: string
+  ): Promise<void> => {
+    return printVoucherToPDF(voucher, settings, company, lookups, fileName);
   },
 
-  shareViaWhatsApp: (voucher: any, settings: any = {}) => {
+  /**
+   * Returns a save-compatible handle backed by the single unified HTML-to-PDF renderer
+   * so Bangla glyphs, currency symbols (৳), and A4 layout match Print 1-to-1.
+   */
+  generateVoucherPDF: (
+    voucher: any,
+    settings: any = {},
+    company?: any,
+    lookups?: VoucherExportLookups
+  ): UnifiedVoucherPdfHandle => {
+    return {
+      save: (fileName?: string) =>
+        printVoucherToPDF(voucher, settings, company, lookups, fileName)
+    };
+  },
+
+  shareViaWhatsApp: (voucher: any, settings: any = {}, company?: any) => {
     const vType = voucher?.v_type as keyof typeof settings.whatsappTemplates;
     let message = settings?.whatsappTemplates?.[vType] || settings?.whatsappTemplates?.Sales || '';
     const safeTotal = Number(voucher?.total_amount) || 0;
-    const curr = settings?.baseCurrencySymbol || voucher?.currency || '৳';
-    
-    // Replace shortcodes
+    const curr = resolveCurrencyDisplaySymbol(
+      settings?.baseCurrencySymbol || voucher?.currency,
+      settings
+    );
+    const legal = resolveCompanyLegalIdentity(settings, company);
+    const companyName = legal.companyName || settings?.companyName || '';
+    const vNo = voucher?.v_no || voucher?.reference_no || voucher?.ref_no || '';
+    const formattedDate = formatShareDate(voucher?.v_date || voucher?.date, settings?.dateFormat);
+
     message = String(message)
-      .replace(/{{companyName}}/g, settings?.companyName || '')
-      .replace(/{{voucherNo}}/g, voucher?.v_no || '')
-      .replace(/{{date}}/g, voucher?.v_date || '')
+      .replace(/{{companyName}}/g, companyName)
+      .replace(/{{voucherNo}}/g, String(vNo))
+      .replace(/{{date}}/g, formattedDate)
       .replace(/{{currency}}/g, curr)
       .replace(/{{totalAmount}}/g, safeTotal.toLocaleString())
-      .replace(/{{narration}}/g, voucher?.narration || '')
-      .replace(/{{vType}}/g, voucher?.v_type || '');
+      .replace(/{{narration}}/g, String(voucher?.narration || ''))
+      .replace(/{{vType}}/g, String(voucher?.v_type || ''));
 
     const url = `https://wa.me/?text=${encodeURIComponent(message)}`;
     const link = document.createElement('a');
@@ -81,11 +81,19 @@ export const pdfService = {
     document.body.removeChild(link);
   },
 
-  shareViaEmail: (voucher: any, settings: any = {}) => {
+  shareViaEmail: (voucher: any, settings: any = {}, company?: any) => {
     const safeTotal = Number(voucher?.total_amount) || 0;
-    const curr = settings?.baseCurrencySymbol || voucher?.currency || '৳';
-    const subject = `${voucher?.v_type || 'Voucher'} Voucher - ${voucher?.v_no || ''}`;
-    const body = `${settings?.companyName || ''}\n\n${voucher?.v_type || 'Voucher'} Voucher Details:\nNo: ${voucher?.v_no || ''}\nDate: ${voucher?.v_date || ''}\nAmount: ${curr} ${safeTotal}\n\nRegards,\n${settings?.companyName || ''}`;
+    const curr = resolveCurrencyDisplaySymbol(
+      settings?.baseCurrencySymbol || voucher?.currency,
+      settings
+    );
+    const legal = resolveCompanyLegalIdentity(settings, company);
+    const companyName = legal.companyName || settings?.companyName || '';
+    const vType = voucher?.v_type || 'Voucher';
+    const vNo = voucher?.v_no || voucher?.reference_no || voucher?.ref_no || '';
+    const formattedDate = formatShareDate(voucher?.v_date || voucher?.date, settings?.dateFormat);
+    const subject = `${vType} Voucher${vNo ? ` - ${vNo}` : ''}`;
+    const body = `${companyName}\n\n${vType} Voucher Details:\nNo: ${vNo}\nDate: ${formattedDate}\nAmount: ${curr} ${safeTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}\n\nRegards,\n${companyName}`;
     const url = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
     window.location.href = url;
   }

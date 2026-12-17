@@ -10,15 +10,14 @@ import { useAuth } from '../contexts/AuthContext';
 import { useNotification } from '../contexts/NotificationContext';
 import { useSettings } from '../contexts/SettingsContext';
 import { useLanguage } from '../contexts/LanguageContext';
-import { executePrint } from '../utils/printUtils';
+import { executePrint, resolveCurrencyDisplaySymbol } from '../utils/printUtils';
 import { printToPDF } from '../utils/pdfExportService';
 import { exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
 import {
-  DEFAULT_APP_BRANDING,
-  escapeHtml,
-  resolveCompanyLegalIdentity,
-  sanitizeAssetUrl
-} from '../constants/appIdentity';
+  buildDaybookPrintHtml,
+  formatStatementDate,
+  normalizeStatementDatePair
+} from '../utils/reports/financialStatementReports';
 import { DateInput } from './DateInput';
 import { formatDate as formatReportDate } from '../utils/dateUtils';
 import { EditableHeader } from './EditableHeader';
@@ -264,7 +263,15 @@ export function Daybook() {
   };
 
   const getOtherPartyName = (v: any, currentLedgers: any[]) => {
-    if (!v.entries || v.entries.length === 0) return null;
+    const entries = Array.isArray(v?.entries)
+      ? v.entries
+      : Array.isArray(v?.voucher_entries)
+        ? v.voucher_entries
+        : [];
+    if (entries.length === 0) return null;
+
+    const findLedger = (ledgerId: any) =>
+      currentLedgers.find((l) => String(l.id) === String(ledgerId));
 
     // For Receipt/Payment/Contra, find the ledger that isn't Cash/Bank
     if (['Receipt', 'Payment', 'Contra'].includes(v.v_type)) {
@@ -276,15 +283,15 @@ export function Daybook() {
       };
 
       // First try to find entries that are NOT Cash/Bank
-      const otherEntries = v.entries.filter((e: any) => {
-        const ledger = currentLedgers.find(l => l.id === e.ledger_id);
+      const otherEntries = entries.filter((e: any) => {
+        const ledger = findLedger(e.ledger_id);
         return ledger && !isBankCash(ledger);
       });
 
       if (otherEntries.length === 1) {
-        return currentLedgers.find(l => l.id === otherEntries[0].ledger_id)?.name;
+        return findLedger(otherEntries[0].ledger_id)?.name;
       } else if (otherEntries.length > 1) {
-        return otherEntries.map((e: any) => currentLedgers.find(l => l.id === e.ledger_id)?.name).filter(Boolean).join(', ');
+        return otherEntries.map((e: any) => findLedger(e.ledger_id)?.name).filter(Boolean).join(', ');
       }
     }
 
@@ -297,12 +304,12 @@ export function Daybook() {
                name === 'sales' || name === 'purchase' || name === 'sales account' || name === 'purchase account';
       };
 
-      const otherEntries = v.entries.filter((e: any) => {
-        const ledger = currentLedgers.find(l => l.id === e.ledger_id);
+      const otherEntries = entries.filter((e: any) => {
+        const ledger = findLedger(e.ledger_id);
         return ledger && !isSalesPurchaseAccount(ledger);
       });
       if (otherEntries.length > 0) {
-        return currentLedgers.find(l => l.id === otherEntries[0].ledger_id)?.name;
+        return findLedger(otherEntries[0].ledger_id)?.name;
       }
     }
 
@@ -329,305 +336,27 @@ export function Daybook() {
     }
   };
 
+  const { effectiveStart: dbEffectiveStart, effectiveEnd: dbEffectiveEnd } =
+    normalizeStatementDatePair(startDate, endDate);
+  const daybookPeriodSubtitle = `Period: ${formatStatementDate(dbEffectiveStart, settings.dateFormat)} to ${formatStatementDate(dbEffectiveEnd, settings.dateFormat)}`;
+
   const generateDaybookReportHtml = () => {
-    const legal = resolveCompanyLegalIdentity(settings, company);
-    const isLayout2 = settings?.reportLayout === 'Layout 2';
-    const safeLogoUrl = sanitizeAssetUrl(legal.companyLogo || '');
-    const logoHtml = safeLogoUrl
-      ? `<div style="width: 64px; height: 64px; margin-right: 14px; flex-shrink: 0;"><img src="${escapeHtml(safeLogoUrl)}" style="width: 100%; height: 100%; object-fit: contain;" /></div>`
-      : '';
-
-    const contactParts: string[] = [];
-    if (settings?.showPrintPhone !== false && legal.printPhone) contactParts.push(`Phone: ${escapeHtml(legal.printPhone)}`);
-    if (settings?.showPrintEmail !== false && legal.printEmail) contactParts.push(`E-Mail: ${escapeHtml(legal.printEmail)}`);
-    if (settings?.showPrintWebsite !== false && legal.printWebsite) contactParts.push(`Web: ${escapeHtml(legal.printWebsite)}`);
-
-    const softwareFooter =
-      settings?.showDeveloperContact !== false
-        ? (settings?.appIdentity?.softwareFooterText ||
-          settings?.developerContactText ||
-          DEFAULT_APP_BRANDING.softwareFooterText)
-        : '';
-
-    const formatDt = (dStr: string) => formatReportDate(dStr, settings.dateFormat || 'DD-MMM-YY');
-    const periodText = startDate === endDate
-      ? `For ${formatDt(startDate)}`
-      : `For ${formatDt(startDate)} to ${formatDt(endDate)}`;
-
-    let totalDebit = 0;
-    let totalCredit = 0;
-    let totalInwardsQty = 0;
-    let totalOutwardsQty = 0;
-
-    const rowsHtml = vouchers.map((v, idx) => {
-      const vTypeLower = String(v.v_type || '').toLowerCase();
-      const attachedEntries = Array.isArray(v.entries)
-        ? v.entries
-        : Array.isArray(v.voucher_entries)
-          ? v.voucher_entries
-          : [];
-      const isDebit = ['sales', 'payment', 'debit note', 'purchase return'].includes(vTypeLower);
-      const isCredit = ['purchase', 'receipt', 'credit note', 'sales return'].includes(vTypeLower);
-
-      let debitVal = 0;
-      let creditVal = 0;
-
-      if (vTypeLower === 'journal' || vTypeLower === 'contra') {
-        if (attachedEntries.length > 0) {
-          debitVal = attachedEntries.reduce((s: number, e: any) => s + (Number(e.debit) || 0), 0);
-          creditVal = attachedEntries.reduce((s: number, e: any) => s + (Number(e.credit) || 0), 0);
-        } else {
-          const amt = Number(v.total_amount) || 0;
-          debitVal = Number(v.debit) || amt;
-          creditVal = Number(v.credit) || amt;
-        }
-      } else if (isDebit) {
-        debitVal = Number(v.total_amount) || 0;
-      } else if (isCredit) {
-        creditVal = Number(v.total_amount) || 0;
-      } else if (attachedEntries.length > 0) {
-        debitVal = attachedEntries.reduce((s: number, e: any) => s + (Number(e.debit) || 0), 0);
-        creditVal = attachedEntries.reduce((s: number, e: any) => s + (Number(e.credit) || 0), 0);
-      } else {
-        debitVal = Number(v.debit) || Number(v.total_amount) || 0;
-      }
-
-      totalDebit += debitVal;
-      totalCredit += creditVal;
-
-      let subDetailsHtml = '';
-      let rowInwardsQty = 0;
-      let rowOutwardsQty = 0;
-      let rowUnit = 'Pcs';
-
-      if (v.inventory && v.inventory.length > 0) {
-        const itemsList = v.inventory.map((inv: any) => {
-          const itemObj = items.find(i => i.id === inv.item_id);
-          const name = itemObj?.name || inv.item_name || 'Item';
-          const invUnit = inv.unit || itemObj?.unit || itemObj?.units?.name || 'Pcs';
-          rowUnit = invUnit;
-          const qty = Number(inv.qty || 0);
-          if (v.v_type === 'Purchase') rowInwardsQty += qty;
-          if (v.v_type === 'Sales') rowOutwardsQty += qty;
-          if (config.format === 'Detailed') {
-            return `${inv.batch ? `${inv.batch} ` : ''}${name} (${formatQuantity(qty, invUnit)} ${invUnit} @ ${formatNumber(Number(inv.rate || 0))})`.trim();
-          }
-          return `${inv.batch || ''} ${name}`.trim();
-        }).join(', ');
-
-        if (itemsList) {
-          subDetailsHtml += `<div style="padding-left: 12px; font-size: 9.5px; color: #222; font-style: italic; margin-top: 2px;">${escapeHtml(itemsList)}</div>`;
-        }
-      } else if (v.item_names) {
-        subDetailsHtml += `<div style="padding-left: 12px; font-size: 9.5px; color: #222; font-style: italic; margin-top: 2px;">${escapeHtml(v.item_names)}</div>`;
-      }
-
-      if (config.showNarration && v.narration) {
-        subDetailsHtml += `<div style="padding-left: 12px; font-size: 9.5px; color: #444; font-style: italic;">(${escapeHtml(v.narration)})</div>`;
-      }
-
-      totalInwardsQty += rowInwardsQty;
-      totalOutwardsQty += rowOutwardsQty;
-
-      const isStripe = config.enableStripeView && idx % 2 === 1;
-
-      return `
-        <tr style="border-bottom: 1px solid #E5E7EB; ${isStripe ? 'background-color: #F9FAFB;' : ''}">
-          <td style="padding: 5px 6px; vertical-align: middle; white-space: nowrap;">${escapeHtml(formatDt(v.v_date))}</td>
-          <td style="padding: 5px 6px; vertical-align: middle;">
-            <div style="font-weight: bold; color: #000;">${escapeHtml(getLedgerName(v))}</div>
-            ${subDetailsHtml}
-          </td>
-          <td style="padding: 5px 6px; vertical-align: middle; font-weight: 500;">${escapeHtml(v.v_type)}</td>
-          <td style="padding: 5px 6px; vertical-align: middle;">${escapeHtml(formatVoucherNo(v.v_no || v.reference_no))}</td>
-          <td style="padding: 5px 6px; vertical-align: middle; text-align: right; font-weight: bold;">
-            ${debitVal > 0 ? formatNumber(debitVal) : ''}
-            ${rowInwardsQty > 0 ? `<div style="font-size: 9px; color: #555; font-weight: normal;">${escapeHtml(formatQuantity(rowInwardsQty, rowUnit))}</div>` : ''}
-          </td>
-          <td style="padding: 5px 6px; vertical-align: middle; text-align: right; font-weight: bold;">
-            ${creditVal > 0 ? formatNumber(creditVal) : ''}
-            ${rowOutwardsQty > 0 ? `<div style="font-size: 9px; color: #555; font-weight: normal;">${escapeHtml(formatQuantity(rowOutwardsQty, rowUnit))}</div>` : ''}
-          </td>
-        </tr>
-      `;
-    }).join('');
-
-    const sigAlignment = settings?.signatureAlignment || 'spread';
-    const justifyMap: Record<string, string> = {
-      spread: 'space-between',
-      left: 'flex-start',
-      center: 'center',
-      right: 'flex-end'
-    };
-
-    return `
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <meta charset="utf-8">
-          <title>${escapeHtml(legal.companyName ? `Day Book - ${legal.companyName}` : 'Day Book')}</title>
-          <style>
-            * { box-sizing: border-box; }
-            @page {
-              size: A4 portrait;
-              margin: 1.2cm 1cm;
-            }
-            body {
-              font-family: ${isLayout2 ? 'Arial, Helvetica, sans-serif' : "'JetBrains Mono', Courier, monospace"};
-              color: #000;
-              margin: 0;
-              padding: 16px;
-              font-size: 10.5px;
-              background: #fff;
-            }
-            .header-container {
-              position: relative;
-              display: flex;
-              align-items: center;
-              justify-content: center;
-              border-bottom: 2px solid #000;
-              padding-bottom: 10px;
-              margin-bottom: 14px;
-            }
-            .company-title {
-              font-size: 18px;
-              font-weight: bold;
-              text-transform: uppercase;
-              letter-spacing: 0.5px;
-              margin-bottom: 2px;
-            }
-            .company-sub {
-              font-size: 10px;
-              color: #222;
-              margin-bottom: 2px;
-              white-space: pre-line;
-            }
-            .report-title {
-              font-size: 14px;
-              font-weight: bold;
-              text-transform: uppercase;
-              text-decoration: underline;
-              margin-top: 6px;
-              margin-bottom: 2px;
-            }
-            .period-title {
-              font-size: 10.5px;
-              font-style: italic;
-              margin-bottom: 2px;
-            }
-            table {
-              width: 100%;
-              border-collapse: collapse;
-              font-size: 10.5px;
-            }
-            th, td {
-              vertical-align: middle !important;
-            }
-            th {
-              border-top: 1px solid #000;
-              border-bottom: 1px solid #000;
-              padding: 6px;
-              text-align: left;
-              font-weight: bold;
-              background-color: ${isLayout2 ? '#fff' : '#f3f4f6'};
-            }
-            th.num-col {
-              text-align: right;
-            }
-            .sub-th {
-              font-size: 9px;
-              font-weight: normal;
-              color: #333;
-            }
-            .total-row td {
-              border-top: 1px solid #000;
-              border-bottom: 3px double #000;
-              font-weight: bold;
-              padding: 6px;
-              background-color: ${isLayout2 ? '#fff' : '#f9fafb'};
-            }
-            .print-footer {
-              margin-top: 24px;
-              border-top: 1px solid #cbd5e1;
-              padding-top: 8px;
-              display: flex;
-              justify-content: space-between;
-              align-items: center;
-              font-size: 9px;
-              color: #4b5563;
-            }
-            @media print {
-              .no-print { display: none !important; }
-              body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-            }
-          </style>
-        </head>
-        <body>
-          <div class="header-container">
-            <div style="position: absolute; right: 0; top: 0; font-size: 10px; font-weight: bold; font-family: monospace;">Page 1</div>
-            ${logoHtml}
-            <div style="flex: 1; text-align: center;">
-              ${legal.companyName ? `<div class="company-title">${escapeHtml(legal.companyName)}</div>` : ''}
-              ${legal.companyAddress ? `<div class="company-sub">${escapeHtml(legal.companyAddress)}</div>` : ''}
-              ${legal.vatBinTin ? `<div class="company-sub">VAT/BIN/TIN: ${escapeHtml(legal.vatBinTin)}</div>` : ''}
-              ${contactParts.length > 0 ? `<div class="company-sub">${contactParts.join(' | ')}</div>` : ''}
-              ${settings?.showPrintHeader !== false && legal.printHeader ? `<div class="company-sub" style="font-style: italic;">${escapeHtml(legal.printHeader)}</div>` : ''}
-              <div class="report-title">Day Book</div>
-              <div class="period-title">${escapeHtml(periodText)}</div>
-            </div>
-          </div>
-
-          <table>
-            <thead>
-              <tr>
-                <th style="width: 11%;">Date</th>
-                <th style="width: 39%;">Particulars</th>
-                <th style="width: 12%;">Vch Type</th>
-                <th style="width: 8%;">Vch No.</th>
-                <th style="width: 15%;" class="num-col">
-                  Debit Amount
-                  <div class="sub-th">Inwards Qty</div>
-                </th>
-                <th style="width: 15%;" class="num-col">
-                  Credit Amount
-                  <div class="sub-th">Outwards Qty</div>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              ${rowsHtml}
-            </tbody>
-            <tfoot>
-              <tr class="total-row">
-                <td colspan="4" style="text-align: right;">Total :</td>
-                <td style="text-align: right;">
-                  ${formatNumber(totalDebit)}
-                  ${totalInwardsQty > 0 ? `<div style="font-size: 9px; font-weight: normal;">${escapeHtml(formatQuantity(totalInwardsQty, 'Pcs'))}</div>` : ''}
-                </td>
-                <td style="text-align: right;">
-                  ${formatNumber(totalCredit)}
-                  ${totalOutwardsQty > 0 ? `<div style="font-size: 9px; font-weight: normal;">${escapeHtml(formatQuantity(totalOutwardsQty, 'Pcs'))}</div>` : ''}
-                </td>
-              </tr>
-            </tfoot>
-          </table>
-
-          <div style="display: flex; justify-content: ${justifyMap[sigAlignment] || 'space-between'}; gap: 24px; margin-top: 48px;">
-            ${settings?.showSignature1 !== false ? `<div style="border-top: 1px solid #000; width: 160px; text-align: center; padding-top: 4px; font-size: 10px; font-weight: bold; text-transform: uppercase;">${escapeHtml(settings?.printSignature1 || 'Prepared By')}</div>` : ''}
-            ${settings?.showSignature2 !== false ? `<div style="border-top: 1px solid #000; width: 160px; text-align: center; padding-top: 4px; font-size: 10px; font-weight: bold; text-transform: uppercase;">${escapeHtml(settings?.printSignature2 || 'Checked By')}</div>` : ''}
-            ${settings?.showSignature3 !== false ? `<div style="border-top: 1px solid #000; width: 160px; text-align: center; padding-top: 4px; font-size: 10px; font-weight: bold; text-transform: uppercase;">${escapeHtml(settings?.printSignature3 || 'Authorised Signatory')}</div>` : ''}
-          </div>
-
-          <div class="print-footer">
-            <div>${settings?.showPrintFooter !== false ? escapeHtml(legal.printFooter || settings?.printFooter || '') : ''}</div>
-            <div>${escapeHtml(softwareFooter)}</div>
-          </div>
-        </body>
-      </html>
-    `;
+    const cachedUnits = user?.companyId
+      ? erpService.getCachedCollectionSnapshot('units', user.companyId) || []
+      : [];
+    return buildDaybookPrintHtml({
+      vouchers,
+      startDate,
+      endDate,
+      settings,
+      company,
+      items,
+      units: cachedUnits,
+      users,
+      config,
+      getLedgerNameFn: (v) => getLedgerName(v)
+    });
   };
-
-  const daybookPeriodSubtitle = `Period: ${formatReportDate(startDate, settings.dateFormat)} to ${formatReportDate(endDate, settings.dateFormat)}`;
 
   const handleFullPageView = () => {
     setFullPageHtml(generateDaybookReportHtml());
@@ -641,8 +370,10 @@ export function Daybook() {
     printToPDF({
       title: 'Daybook',
       subtitle: daybookPeriodSubtitle,
-      fileName: `Daybook_Report_${startDate}_to_${endDate}`,
+      fileName: `Daybook_Report_${dbEffectiveStart}_to_${dbEffectiveEnd}`,
       htmlContent: generateDaybookReportHtml(),
+      orientation: 'portrait',
+      fitToOnePageIfClose: true,
       settings,
       company
     });
@@ -711,6 +442,7 @@ export function Daybook() {
   };
 
   const handleEmailReport = () => {
+    const curr = resolveCurrencyDisplaySymbol(undefined, settings);
     const totalAmount = vouchers.reduce((sum, v) => sum + (Number(v.total_amount) || 0), 0);
     shareReportViaEmail({
       title: 'Daybook Report',
@@ -719,9 +451,9 @@ export function Daybook() {
       company,
       summaryLines: [
         `Total Vouchers: ${vouchers.length}`,
-        `Total Voucher Amount: ${formatNumber(totalAmount)}`,
+        `Total Voucher Amount: ${curr} ${formatNumber(totalAmount)}`,
         '',
-        ...vouchers.slice(0, 15).map(v => `- ${formatReportDate(v.v_date, settings.dateFormat)} | ${v.v_type} #${formatVoucherNo(v.v_no || v.reference_no)} | ${getLedgerName(v)}: ${formatNumber(v.total_amount || 0)}`),
+        ...vouchers.slice(0, 15).map(v => `- ${formatStatementDate(v.v_date, settings.dateFormat)} | ${v.v_type} #${formatVoucherNo(v.v_no || v.reference_no)} | ${getLedgerName(v)}: ${curr} ${formatNumber(v.total_amount || 0)}`),
         ...(vouchers.length > 15 ? [`... and ${vouchers.length - 15} more vouchers`] : [])
       ]
     });

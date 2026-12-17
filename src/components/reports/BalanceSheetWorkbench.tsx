@@ -394,7 +394,8 @@ export const BalanceSheetWorkbench: React.FC<BalanceSheetWorkbenchProps> = ({
     rows: BsFlatRow[],
     sideTitle: string,
     totalLabel: string,
-    navOffset: number
+    navOffset: number,
+    sideTotalOverride?: number
   ) => (
     <div className="flex flex-col min-h-[320px] lg:min-h-0 lg:h-full overflow-hidden">
       <div className="flex-1 min-h-0 overflow-auto">

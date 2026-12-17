@@ -10,9 +10,16 @@ import { formatDate as formatReportDate } from '../utils/dateUtils';
 import { EditableHeader } from './EditableHeader';
 import { useSettings } from '../contexts/SettingsContext';
 import { ReportPrintHeader, ReportPrintFooter } from './ReportPrintHeader';
-import { buildReportPrintHtml, executePrint } from '../utils/printUtils';
+import { buildReportPrintHtml, executePrint, type ReportPrintRow } from '../utils/printUtils';
 import { exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
 import { printToPDF } from '../utils/pdfExportService';
+import {
+  formatStatementDate,
+  formatVoucherRefDisplay,
+  normalizeStatementDatePair,
+  resolveReportCurrency,
+  sanitizeFileSegment,
+} from '../utils/reports/financialStatementReports';
 import { VoucherContextMenu } from './TableContextMenu';
 import { RegisterReportWorkbench } from './reports/RegisterReportWorkbench';
 
@@ -100,7 +107,15 @@ export function RegisterReport({ type, title }: RegisterReportProps) {
   };
 
   const getCounterpartyName = (v: any) => {
-    if (!v.entries || v.entries.length === 0) return v.party_ledger_name || t('regWb.multipleLedgers');
+    const entries =
+      Array.isArray(v?.entries) && v.entries.length > 0
+        ? v.entries
+        : Array.isArray(v?.voucher_entries)
+          ? v.voucher_entries
+          : [];
+    if (entries.length === 0) return v.party_ledger_name || v.particulars || t('regWb.multipleLedgers');
+
+    const findLedger = (id: any) => ledgers.find((l) => String(l.id) === String(id));
 
     const isBankCash = (l: any) => {
       const name = String(l.name || '').toLowerCase();
@@ -114,14 +129,14 @@ export function RegisterReport({ type, title }: RegisterReportProps) {
     };
 
     if (['Receipt', 'Payment', 'Contra'].includes(v.v_type)) {
-      const otherEntries = (v.entries || []).filter((e: any) => {
-        const ledger = ledgers.find((l) => l.id === e.ledger_id);
+      const otherEntries = entries.filter((e: any) => {
+        const ledger = findLedger(e.ledger_id);
         return ledger ? !isBankCash(ledger) : true;
       });
 
       if (otherEntries.length === 1) {
         return (
-          ledgers.find((l) => l.id === otherEntries[0].ledger_id)?.name ||
+          findLedger(otherEntries[0].ledger_id)?.name ||
           otherEntries[0].ledger_name ||
           v.party_ledger_name ||
           v.particulars ||
@@ -129,7 +144,7 @@ export function RegisterReport({ type, title }: RegisterReportProps) {
         );
       } else if (otherEntries.length > 1) {
         const names = otherEntries
-          .map((e: any) => ledgers.find((l) => l.id === e.ledger_id)?.name || e.ledger_name)
+          .map((e: any) => findLedger(e.ledger_id)?.name || e.ledger_name)
           .filter(Boolean);
         return names.length > 0 ? names.join(', ') : t('regWb.multipleLedgers');
       }
@@ -147,22 +162,22 @@ export function RegisterReport({ type, title }: RegisterReportProps) {
         );
       };
 
-      const otherEntries = (v.entries || []).filter((e: any) => {
-        const ledger = ledgers.find((l) => l.id === e.ledger_id);
+      const otherEntries = entries.filter((e: any) => {
+        const ledger = findLedger(e.ledger_id);
         return ledger ? !isSalesPurchaseAccount(ledger) : true;
       });
       if (otherEntries.length > 0) {
         const foundName =
-          ledgers.find((l) => l.id === otherEntries[0].ledger_id)?.name || otherEntries[0].ledger_name;
+          findLedger(otherEntries[0].ledger_id)?.name || otherEntries[0].ledger_name;
         if (foundName) return foundName;
       }
     }
 
     if (v.v_type === 'Journal') {
-      const drEntries = (v.entries || []).filter((e: any) => e.type === 'Dr');
+      const drEntries = entries.filter((e: any) => e.type === 'Dr' || Number(e.debit || 0) > 0);
       if (drEntries.length > 0) {
         return (
-          ledgers.find((l) => l.id === drEntries[0].ledger_id)?.name ||
+          findLedger(drEntries[0].ledger_id)?.name ||
           drEntries[0].ledger_name ||
           t('regWb.journalEntry')
         );
@@ -172,7 +187,7 @@ export function RegisterReport({ type, title }: RegisterReportProps) {
     return (
       v.party_ledger_name ||
       v.particulars ||
-      (v.entries && v.entries[0]?.ledger_name) ||
+      entries[0]?.ledger_name ||
       t('regWb.generalAccount')
     );
   };
@@ -201,39 +216,63 @@ export function RegisterReport({ type, title }: RegisterReportProps) {
     [filteredVouchers]
   );
 
-  const reportSubtitle = `${t('common.from')} ${formatReportDate(dateRange.from, settings.dateFormat)} ${t('common.to')} ${formatReportDate(dateRange.to, settings.dateFormat)}`;
+  const { effectiveStart, effectiveEnd } = normalizeStatementDatePair(dateRange.from, dateRange.to);
+  const reportCurrency = resolveReportCurrency(settings, company);
+  const reportSubtitle = [
+    `${t('common.from')} ${formatStatementDate(effectiveStart, settings.dateFormat)} ${t('common.to')} ${formatStatementDate(effectiveEnd, settings.dateFormat)}`,
+    searchTerm.trim() ? `Search: ${searchTerm.trim()}` : '',
+  ]
+    .filter(Boolean)
+    .join(' | ');
 
   const buildRegisterPrintHtml = () => {
+    const rows: ReportPrintRow[] = filteredVouchers.map((v, idx) => ({
+      cells: [
+        String(idx + 1),
+        formatStatementDate(v.v_date || v.date, settings.dateFormat),
+        formatVoucherRefDisplay(v),
+        String(v.serial_no || v.auto_serial_no || '—'),
+        getCounterpartyName(v),
+        formatCurrency(Number(v.total_amount) || 0, reportCurrency),
+      ],
+    }));
+
+    if (filteredVouchers.length > 0) {
+      rows.push({
+        cells: [
+          '',
+          '',
+          '',
+          '',
+          t('regWb.totalValue'),
+          formatCurrency(totalAmount, reportCurrency),
+        ],
+        isTotal: true,
+      });
+    }
+
     return buildReportPrintHtml({
       title,
       subtitle: reportSubtitle,
       settings,
       company,
+      orientation: 'portrait',
       summaryCards: [
         { label: t('regWb.colVoucherType'), value: type },
         { label: t('regWb.totalVouchers'), value: String(filteredVouchers.length) },
-        { label: t('regWb.totalValue'), value: formatCurrency(totalAmount) },
+        { label: t('regWb.totalValue'), value: formatCurrency(totalAmount, reportCurrency) },
       ],
       sections: [
         {
           columns: [
             { label: '#', align: 'center', width: '6%' },
             { label: t('regWb.colDate'), width: '13%' },
-            { label: t('regWb.colRefNo'), width: '13%' },
-            { label: t('regWb.colSerialNo'), width: '12%' },
+            { label: t('regWb.colRefNo'), width: '14%' },
+            { label: t('regWb.colSerialNo'), align: 'center', width: '10%' },
             { label: t('regWb.colParticulars'), width: '38%' },
-            { label: t('regWb.colAmount'), align: 'right', width: '18%' },
+            { label: `${t('regWb.colAmount')} (${reportCurrency})`, align: 'right', width: '19%' },
           ],
-          rows: filteredVouchers.map((v, idx) => ({
-            cells: [
-              String(idx + 1),
-              formatReportDate(v.v_date, settings.dateFormat),
-              formatVoucherNo(v.v_no || v.reference_no || '-'),
-              String(v.serial_no || v.auto_serial_no || '-'),
-              getCounterpartyName(v),
-              formatCurrency(Number(v.total_amount) || 0),
-            ],
-          })),
+          rows,
           emptyMessage: t('regWb.empty'),
         },
       ],
@@ -248,8 +287,10 @@ export function RegisterReport({ type, title }: RegisterReportProps) {
     printToPDF({
       title,
       subtitle: reportSubtitle,
-      fileName: `${type}_Register_${dateRange.from}_to_${dateRange.to}`,
+      fileName: `${sanitizeFileSegment(type, 'Register')}_Register_${sanitizeFileSegment(effectiveStart)}_to_${sanitizeFileSegment(effectiveEnd)}`,
       htmlContent: buildRegisterPrintHtml(),
+      orientation: 'portrait',
+      fitToOnePageIfClose: true,
       settings,
       company,
     });

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   Printer,
@@ -11,15 +11,25 @@ import {
   FileText,
   AlertTriangle,
   RefreshCw,
+  ArrowLeft,
 } from 'lucide-react';
 import { SkeletonLoader } from './SkeletonLoader';
 import { erpService } from '../services/erpService';
 import { useAuth } from '../contexts/AuthContext';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useSettings } from '../contexts/SettingsContext';
-import { formatCurrency, formatNumber, formatQuantity, formatVoucherNo } from '../lib/utils';
+import {
+  formatCurrency,
+  formatNumber,
+  formatQuantity,
+  formatVoucherNo,
+  getDailyDatabaseResetCountdown,
+  isQuotaLimitErrorLike,
+  containsDatabaseVendorName,
+  type DailyResetCountdown,
+} from '../lib/utils';
 import { formatDate as formatReportDate } from '../utils/dateUtils';
-import { printUtils } from '../utils/printUtils';
+import { normalizeVoucherForExport, printUtils, resolveLedgerStreetAddress, type VoucherExportLookups } from '../utils/printUtils';
 import { shareReportViaEmail } from '../utils/exportUtils';
 import { pdfExportService } from '../utils/pdfExportService';
 import { EditableHeader } from './EditableHeader';
@@ -28,11 +38,62 @@ import { DEFAULT_APP_BRANDING, resolveCompanyLegalIdentity } from '../constants/
 import { EnterpriseModal } from './ui/EnterpriseModal';
 import { containVoucherTab } from './voucher/types';
 
+function isDailyUsageLimitActive(company: any, user: any, isSuperAdmin: boolean): boolean {
+  try {
+    if (typeof erpService.isQuotaCooldownActive === 'function' && erpService.isQuotaCooldownActive()) {
+      return true;
+    }
+  } catch {}
+
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const cooldownUntil = Number(localStorage.getItem('erp_quota_cooldown_until') || '0');
+      if (cooldownUntil > Date.now()) {
+        return true;
+      }
+    }
+  } catch {}
+
+  if (isSuperAdmin) return false;
+
+  const companyLimit = company?.quotaLimit !== undefined ? Number(company.quotaLimit) : 10000;
+  const isUnlimited = companyLimit === -1;
+
+  const userLimit = user?.quotaLimit !== undefined ? Number(user.quotaLimit) : undefined;
+  const userUsed = Number(user?.quotaUsed || 0);
+  if (userLimit !== undefined && userLimit > 0 && userUsed >= userLimit) {
+    return true;
+  }
+
+  if (isUnlimited) return false;
+
+  if (company && company.quotaUsed !== undefined) {
+    const companyUsed = Number(company.quotaUsed || 0);
+    if (companyLimit > 0 ? companyUsed >= companyLimit : companyUsed > 0) {
+      return true;
+    }
+  }
+
+  try {
+    if (typeof erpService.isQuotaExceeded === 'function' && erpService.isQuotaExceeded(company?.id)) {
+      return true;
+    }
+  } catch {}
+
+  try {
+    if (typeof localStorage !== 'undefined' && localStorage.getItem('company_quota_exceeded') === 'true') {
+      return true;
+    }
+  } catch {}
+
+  return false;
+}
+
 export function VoucherDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { user, company } = useAuth();
-  const { t } = useLanguage();
+  const { user, company, isSuperAdmin } = useAuth();
+  const { t, language } = useLanguage();
   const { showNotification } = useNotification();
   const settings = useSettings();
   const legal = resolveCompanyLegalIdentity(settings, company);
@@ -48,10 +109,109 @@ export function VoucherDetail() {
   const [loading, setLoading] = useState(true);
   const [voucher, setVoucher] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
+  const [isQuotaFetchBlocked, setIsQuotaFetchBlocked] = useState(false);
+  const [quotaLimitActive, setQuotaLimitActive] = useState<boolean>(() =>
+    isDailyUsageLimitActive(company, user, isSuperAdmin)
+  );
+  const [countdown, setCountdown] = useState<DailyResetCountdown>(() =>
+    getDailyDatabaseResetCountdown()
+  );
+  const [partyName, setPartyName] = useState<string>('');
   const [partyAddress, setPartyAddress] = useState<string>('');
+  const [partyPhone, setPartyPhone] = useState<string>('');
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [reloadingItems, setReloadingItems] = useState(false);
+
+  const authQuotaRef = useRef({ company, user, isSuperAdmin });
+  authQuotaRef.current = { company, user, isSuperAdmin };
+
+  useEffect(() => {
+    setQuotaLimitActive(isDailyUsageLimitActive(company, user, isSuperAdmin));
+  }, [
+    company?.id,
+    company?.quotaUsed,
+    company?.quotaLimit,
+    user?.quotaUsed,
+    user?.quotaLimit,
+    isSuperAdmin,
+  ]);
+
+  useEffect(() => {
+    const syncQuotaState = () => {
+      const { company: c, user: u, isSuperAdmin: sa } = authQuotaRef.current;
+      setQuotaLimitActive(isDailyUsageLimitActive(c, u, sa));
+    };
+    const handleCooldownStarted = () => setQuotaLimitActive(true);
+    const handleExceededAttempt = () => {
+      if (!authQuotaRef.current.isSuperAdmin) {
+        setQuotaLimitActive(true);
+      }
+    };
+    const handleResetSuccess = () => {
+      setIsQuotaFetchBlocked(false);
+      syncQuotaState();
+    };
+    const handleStorage = (e: StorageEvent) => {
+      if (
+        e.key === 'company_quota_exceeded' ||
+        e.key === 'erp_quota_cooldown_until' ||
+        e.key === 'erp_quota_cooldown_reason'
+      ) {
+        syncQuotaState();
+      }
+    };
+
+    window.addEventListener('erp_quota_cooldown_started', handleCooldownStarted);
+    window.addEventListener('erp_quota_cooldown_cleared', syncQuotaState);
+    window.addEventListener('erp_quota_exceeded_attempt', handleExceededAttempt);
+    window.addEventListener('company_quota_reset_success', handleResetSuccess);
+    window.addEventListener('storage', handleStorage);
+    return () => {
+      window.removeEventListener('erp_quota_cooldown_started', handleCooldownStarted);
+      window.removeEventListener('erp_quota_cooldown_cleared', syncQuotaState);
+      window.removeEventListener('erp_quota_exceeded_attempt', handleExceededAttempt);
+      window.removeEventListener('company_quota_reset_success', handleResetSuccess);
+      window.removeEventListener('storage', handleStorage);
+    };
+  }, []);
+
+  const showUsageLimitCard = !loading && !voucher && (isQuotaFetchBlocked || quotaLimitActive);
+
+  useEffect(() => {
+    if (!showUsageLimitCard) return;
+    const tick = () => setCountdown(getDailyDatabaseResetCountdown(new Date()));
+    tick();
+    const intervalId = window.setInterval(tick, 1000);
+    return () => window.clearInterval(intervalId);
+  }, [showUsageLimitCard]);
+
+  const nextResetMs = countdown.nextReset.getTime();
+  const formattedResetTime = useMemo(() => {
+    const target = new Date(nextResetMs);
+    const localTimeEn = target.toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    });
+    const localTimeBn = target.toLocaleTimeString('bn-BD', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    });
+    return t('vdWb.usageLimitLocalTime', {
+      bst: language === 'bn' ? countdown.bstTimeLabelBn : countdown.bstTimeLabelEn,
+      local: language === 'bn' ? localTimeBn : localTimeEn,
+    });
+  }, [nextResetMs, countdown.bstTimeLabelBn, countdown.bstTimeLabelEn, language, t]);
+
+  const handleGoBack = useCallback(() => {
+    if (window.history.length > 2) {
+      navigate(-1);
+    } else {
+      navigate('/dashboard');
+    }
+  }, [navigate]);
 
   const handleReloadItems = useCallback(async () => {
     if (!id || reloadingItems) return;
@@ -85,82 +245,197 @@ export function VoucherDetail() {
   }, [id, reloadingItems, showNotification, t]);
 
   useEffect(() => {
+    let cancelled = false;
     async function fetchVoucher() {
-      if (!id) return;
+      if (!id) {
+        setVoucher(null);
+        setError(null);
+        setLoading(false);
+        return;
+      }
       setLoading(true);
+      setError(null);
+      setVoucher(null);
+      setIsQuotaFetchBlocked(false);
+
+      const { company: c0, user: u0, isSuperAdmin: sa0 } = authQuotaRef.current;
+      const limitBefore = isDailyUsageLimitActive(c0, u0, sa0);
+
       try {
         const data = await erpService.getVoucherById(id);
+        if (cancelled) return;
         setVoucher(data);
+        if (!data) {
+          const { company: c1, user: u1, isSuperAdmin: sa1 } = authQuotaRef.current;
+          const limitAfter = isDailyUsageLimitActive(c1, u1, sa1);
+          if (limitBefore || limitAfter) {
+            setIsQuotaFetchBlocked(true);
+            setQuotaLimitActive(true);
+          }
+        }
       } catch (err: any) {
+        if (cancelled) return;
         console.error('Error fetching voucher:', err);
-        const errorMsg = err.message
-          ? err.message.includes('{')
-            ? JSON.parse(err.message).error
-            : err.message
-          : t('vdWb.notFound');
-        setError(errorMsg);
+        let parsedMsg = '';
+        if (err?.message) {
+          const rawMsg = String(err.message);
+          if (rawMsg.includes('{')) {
+            try {
+              parsedMsg = String(JSON.parse(rawMsg)?.error || '');
+            } catch {
+              parsedMsg = rawMsg;
+            }
+          } else {
+            parsedMsg = rawMsg;
+          }
+        }
+        const { company: c1, user: u1, isSuperAdmin: sa1 } = authQuotaRef.current;
+        const limitHit =
+          limitBefore ||
+          isDailyUsageLimitActive(c1, u1, sa1) ||
+          isQuotaLimitErrorLike(err) ||
+          isQuotaLimitErrorLike(parsedMsg);
+        if (limitHit) {
+          setIsQuotaFetchBlocked(true);
+          setQuotaLimitActive(true);
+          setError(null);
+        } else {
+          const safeMsg = parsedMsg && !containsDatabaseVendorName(parsedMsg) ? parsedMsg : null;
+          setError(safeMsg);
+        }
       } finally {
-        setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
     }
     fetchVoucher();
-  }, [id, t]);
+    return () => {
+      cancelled = true;
+    };
+  }, [id]);
+
+  const curr = settings.baseCurrencySymbol || voucher?.currency || '৳';
 
   useEffect(() => {
+    let cancelled = false;
+    setPartyName('');
+    setPartyAddress('');
+    setPartyPhone('');
+
     async function fetchPartyAddress() {
       if (!voucher || !user?.companyId) return;
       try {
-        if (voucher.party_address) {
-          setPartyAddress(voucher.party_address);
-          return;
+        const cleanVal = (raw: unknown) => {
+          const s = String(raw || '').trim();
+          return !s || s === '—' || s === '–' || s === '-' ? '' : s;
+        };
+        const cachedLedgers = erpService.getCachedCollectionSnapshot('ledgers', user.companyId);
+        const inferred = normalizeVoucherForExport(
+          voucher,
+          curr,
+          cachedLedgers ? { ledgers: cachedLedgers } : undefined
+        );
+
+        const existingName = cleanVal(
+          voucher.party_ledger_name || voucher.party_name || voucher.ledger_name || inferred?.party_ledger_name
+        );
+        const existingAddress = cleanVal(
+          voucher.party_address || voucher.billing_address || voucher.buyer_address || voucher.supplier_address || inferred?.party_address
+        );
+        const existingPhone = cleanVal(
+          voucher.party_phone || voucher.contact_phone || voucher.primary_mobile || inferred?.party_phone
+        );
+        if (!cancelled) {
+          if (existingName) setPartyName(existingName);
+          if (existingAddress) setPartyAddress(existingAddress);
+          if (existingPhone) setPartyPhone(existingPhone);
         }
-        const partyId = voucher.party_ledger_id;
-        const partyName = voucher.party_ledger_name || voucher.ledger_name;
+
+        const partyId =
+          voucher.party_ledger_id ||
+          voucher.partyId ||
+          voucher.party_id ||
+          voucher.client_id ||
+          voucher.customer_id ||
+          voucher.supplier_id ||
+          inferred?.party_ledger_id ||
+          '';
+        const lookupName = existingName.toLowerCase();
 
         // Check cached ledgers first to avoid unnecessary single-doc Firestore reads
-        const ledgers = await erpService.getLedgers(user.companyId);
+        const needsLedgerFetch = !existingAddress || !existingName;
+        const ledgers = needsLedgerFetch
+          ? (cachedLedgers || (await erpService.getLedgers(user.companyId)))
+          : (cachedLedgers || []);
+        if (cancelled) return;
+
         const matched = (ledgers || []).find(
-          (l: any) => (partyId && l.id === partyId) || (partyName && l.name === partyName)
+          (l: any) =>
+            (partyId && l.id === partyId) ||
+            (lookupName && String(l.name || '').trim().toLowerCase() === lookupName)
         );
-        if (matched && matched.address) {
-          setPartyAddress(matched.address);
+        const applyLedger = (ledgerObj: any) => {
+          if (!ledgerObj || cancelled) return;
+          if (!existingName && cleanVal(ledgerObj.name)) setPartyName(String(ledgerObj.name).trim());
+          const ledgerAddr = resolveLedgerStreetAddress(ledgerObj);
+          if (ledgerAddr && (!existingAddress || ledgerAddr.length > existingAddress.length)) {
+            setPartyAddress(ledgerAddr);
+          }
+          const ledgerPhone = cleanVal(ledgerObj.primary_mobile || ledgerObj.contact_phone || ledgerObj.phone);
+          if (!existingPhone && ledgerPhone) setPartyPhone(ledgerPhone);
+        };
+
+        if (matched) {
+          applyLedger(matched);
           return;
         }
 
-        if (partyId && !matched) {
+        if (needsLedgerFetch && partyId) {
           const ledger = await erpService.getLedgerById(partyId);
-          if (ledger && ledger.address) {
-            setPartyAddress(ledger.address);
-          }
+          applyLedger(ledger);
         }
       } catch (err) {
         console.error('Error fetching party address:', err);
       }
     }
     fetchPartyAddress();
-  }, [voucher, user?.companyId]);
+    return () => {
+      cancelled = true;
+    };
+  }, [voucher, user?.companyId, curr]);
+
+  const buildNormalizedVoucher = () => {
+    const lookups: VoucherExportLookups | undefined = user?.companyId
+      ? {
+          ledgers: erpService.getCachedCollectionSnapshot('ledgers', user.companyId) || undefined,
+          items: erpService.getCachedCollectionSnapshot('items', user.companyId) || undefined,
+          godowns: erpService.getCachedCollectionSnapshot('godowns', user.companyId) || undefined,
+          units: erpService.getCachedCollectionSnapshot('units', user.companyId) || undefined,
+          users: erpService.getCachedCollectionSnapshot('users', user.companyId) || undefined,
+        }
+      : undefined;
+    return normalizeVoucherForExport(
+      {
+        ...voucher,
+        party_ledger_name: partyName || voucher.party_ledger_name || '',
+        party_address: partyAddress || voucher.party_address || '',
+        party_phone: partyPhone || voucher.party_phone || '',
+      },
+      curr,
+      lookups
+    );
+  };
 
   const handlePrint = () => {
     if (voucher) {
-      printUtils.printVoucher(
-        {
-          ...voucher,
-          party_address: partyAddress || voucher.party_address || '',
-        },
-        settings
-      );
+      printUtils.printVoucher(buildNormalizedVoucher(), settings, company);
     }
   };
 
   const handleDownload = () => {
     if (voucher) {
-      pdfExportService.printVoucherToPDF(
-        {
-          ...voucher,
-          party_address: partyAddress || voucher.party_address || '',
-        },
-        settings
-      );
+      pdfExportService.printVoucherToPDF(buildNormalizedVoucher(), settings, company);
     }
   };
 
@@ -176,7 +451,7 @@ export function VoucherDetail() {
         `${t('vdWb.serialNoLabel')} ${voucher.serial_no || voucher.auto_serial_no || '-'}`,
         `${t('vdWb.dateLabel')} ${formatReportDate(voucher.v_date, settings.dateFormat)}`,
         `${t('vdWb.particulars')}: ${voucher.party_ledger_name || voucher.ledger_name || t('vdWb.genericTransaction')}`,
-        `${t('common.total')}: ${formatCurrency(Number(voucher.total_amount) || 0)}`,
+        `${t('common.total')}: ${curr} ${formatNumber(Number(voucher.total_amount) || 0)}`,
       ],
     });
   };
@@ -254,12 +529,117 @@ export function VoucherDetail() {
     return <SkeletonLoader type="form" pageKey="vouchers" />;
   }
 
+  if (showUsageLimitCard) {
+    const padTwo = (n: number) => String(Math.max(0, n)).padStart(2, '0');
+    return (
+      <div className="flex flex-col h-full flex-1 min-h-0 w-full bg-background text-foreground overflow-hidden p-4 sm:p-6">
+        <div className="w-full max-w-none max-h-full flex flex-col bg-card border border-border rounded-xl shadow-xs overflow-hidden">
+          {/* Top Workbench Header Row */}
+          <div className="flex-none px-5 py-4 sm:px-6 sm:py-5 lg:px-8 border-b border-border bg-muted/20 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+            <div className="space-y-1 max-w-3xl min-w-0">
+              <h2 className="text-lg sm:text-xl font-semibold text-foreground tracking-tight">
+                {t('vdWb.usageLimitTitle')}
+              </h2>
+              <p className="text-sm text-muted-foreground leading-relaxed">
+                {t('vdWb.usageLimitDesc')}
+              </p>
+            </div>
+
+            <div className="shrink-0">
+              <button
+                type="button"
+                onClick={handleGoBack}
+                className="w-full md:w-auto h-9 px-4 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 text-xs sm:text-sm font-medium transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4 shrink-0" />
+                <span>{t('common.goBack')}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Main Wide Grid Row */}
+          <div className="flex-1 min-h-0 overflow-y-auto">
+            <div className="w-full grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-border">
+              {/* Primary Column: Live Reset Countdown */}
+              <div className="lg:col-span-7 px-5 py-6 sm:px-6 sm:py-7 lg:p-8 flex flex-col justify-center space-y-4">
+                <p className="text-xs font-medium text-muted-foreground">
+                  {t('vdWb.usageLimitResetsIn')}
+                </p>
+
+                <div
+                  className="w-full grid grid-cols-[1fr_auto_1fr_auto_1fr] items-center gap-2.5 sm:gap-4"
+                  role="timer"
+                  aria-label={t('vdWb.usageLimitResetsIn')}
+                >
+                  <div className="bg-muted/30 border border-border rounded-lg py-5 px-3 sm:py-6 sm:px-5 flex flex-col items-center justify-center">
+                    <span className="text-3xl sm:text-4xl font-semibold font-mono tabular-nums text-foreground tracking-tight leading-none">
+                      {padTwo(countdown.totalHours)}
+                    </span>
+                    <span className="text-xs text-muted-foreground mt-2.5">
+                      {t('vdWb.usageLimitHours')}
+                    </span>
+                  </div>
+                  <span
+                    aria-hidden="true"
+                    className="text-xl sm:text-2xl font-mono text-muted-foreground/60 pb-5 select-none"
+                  >
+                    :
+                  </span>
+                  <div className="bg-muted/30 border border-border rounded-lg py-5 px-3 sm:py-6 sm:px-5 flex flex-col items-center justify-center">
+                    <span className="text-3xl sm:text-4xl font-semibold font-mono tabular-nums text-foreground tracking-tight leading-none">
+                      {padTwo(countdown.minutes)}
+                    </span>
+                    <span className="text-xs text-muted-foreground mt-2.5">
+                      {t('vdWb.usageLimitMinutes')}
+                    </span>
+                  </div>
+                  <span
+                    aria-hidden="true"
+                    className="text-xl sm:text-2xl font-mono text-muted-foreground/60 pb-5 select-none"
+                  >
+                    :
+                  </span>
+                  <div className="bg-muted/30 border border-border rounded-lg py-5 px-3 sm:py-6 sm:px-5 flex flex-col items-center justify-center">
+                    <span className="text-3xl sm:text-4xl font-semibold font-mono tabular-nums text-foreground tracking-tight leading-none">
+                      {padTwo(countdown.seconds)}
+                    </span>
+                    <span className="text-xs text-muted-foreground mt-2.5">
+                      {t('vdWb.usageLimitSeconds')}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Secondary Column: Scheduled Reset & Safety Note */}
+              <div className="lg:col-span-5 bg-muted/10 divide-y divide-border flex flex-col">
+                <div className="px-5 py-5 sm:px-6 lg:px-8 lg:py-6 space-y-1.5">
+                  <p className="text-xs font-medium text-muted-foreground">
+                    {t('vdWb.usageLimitNextResetLabel')}
+                  </p>
+                  <p className="text-sm sm:text-base font-medium font-mono tabular-nums text-foreground">
+                    {formattedResetTime}
+                  </p>
+                </div>
+
+                <div className="px-5 py-5 sm:px-6 lg:px-8 lg:py-6 flex-1 flex items-center">
+                  <p className="text-sm text-muted-foreground leading-relaxed">
+                    {t('vdWb.usageLimitSafeNote')}
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (error || !voucher) {
     return (
       <div className="p-8 text-center bg-background min-h-screen flex flex-col items-center justify-center">
         <h2 className="text-xl font-bold text-foreground mb-4">{error || t('vdWb.notFound')}</h2>
         <button
-          onClick={() => navigate(-1)}
+          onClick={handleGoBack}
           className="px-4 py-2 bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition-colors cursor-pointer"
         >
           {t('common.goBack')}
@@ -454,8 +834,8 @@ export function VoucherDetail() {
                       <thead className="bg-muted">
                         <tr className="text-[10px] uppercase tracking-wider font-bold text-muted-foreground border-b border-border">
                           <th className="px-4 py-2.5 align-middle">{t('vdWb.particulars')}</th>
-                          <th className="px-4 py-2.5 text-right align-middle">{t('vdWb.debit')} (৳)</th>
-                          <th className="px-4 py-2.5 text-right align-middle">{t('vdWb.credit')} (৳)</th>
+                          <th className="px-4 py-2.5 text-right align-middle">{t('vdWb.debit')} ({curr})</th>
+                          <th className="px-4 py-2.5 text-right align-middle">{t('vdWb.credit')} ({curr})</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-border/50 text-xs">
@@ -470,10 +850,10 @@ export function VoucherDetail() {
                               )}
                             </td>
                             <td className="px-4 py-2.5 text-right font-mono align-middle">
-                              {entry.debit > 0 ? formatCurrency(entry.debit).replace('৳', '').trim() : ''}
+                              {entry.debit > 0 ? formatNumber(entry.debit) : ''}
                             </td>
                             <td className="px-4 py-2.5 text-right font-mono align-middle">
-                              {entry.credit > 0 ? formatCurrency(entry.credit).replace('৳', '').trim() : ''}
+                              {entry.credit > 0 ? formatNumber(entry.credit) : ''}
                             </td>
                           </tr>
                         ))}
@@ -484,10 +864,10 @@ export function VoucherDetail() {
                             {t('common.total')}
                           </td>
                           <td className="px-4 py-2.5 text-right font-mono align-middle">
-                            {formatCurrency(voucher.total_amount).replace('৳', '').trim()}
+                            {formatNumber(voucher.total_amount)}
                           </td>
                           <td className="px-4 py-2.5 text-right font-mono align-middle">
-                            {formatCurrency(voucher.total_amount).replace('৳', '').trim()}
+                            {formatNumber(voucher.total_amount)}
                           </td>
                         </tr>
                       </tfoot>
@@ -508,7 +888,7 @@ export function VoucherDetail() {
                             <th className="px-4 py-2.5 align-middle">{t('vdWb.itemDescription')}</th>
                             <th className="px-4 py-2.5 text-right align-middle">{t('vdWb.quantity')}</th>
                             <th className="px-4 py-2.5 text-right align-middle">{t('vdWb.rate')}</th>
-                            <th className="px-4 py-2.5 text-right align-middle">{t('vdWb.amount')} (৳)</th>
+                            <th className="px-4 py-2.5 text-right align-middle">{t('vdWb.amount')} ({curr})</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-border/50 text-xs">
@@ -581,7 +961,7 @@ export function VoucherDetail() {
                     {t('vdWb.amountInWords')}
                   </span>
                   <span className="text-foreground font-bold italic">
-                    ৳ {formatNumber(voucher.total_amount)}
+                    {curr} {formatNumber(voucher.total_amount)}
                   </span>
                 </div>
 
@@ -735,8 +1115,8 @@ export function VoucherDetail() {
                 <div className="space-y-2">
                   <div className="grid grid-cols-12 gap-4 border-b border-border pb-2 text-[10px] uppercase tracking-widest font-bold text-muted-foreground">
                     <div className="col-span-8">{t('vdWb.particulars')}</div>
-                    <div className="col-span-2 text-right">{t('vdWb.debit')} (৳)</div>
-                    <div className="col-span-2 text-right">{t('vdWb.credit')} (৳)</div>
+                    <div className="col-span-2 text-right">{t('vdWb.debit')} ({curr})</div>
+                    <div className="col-span-2 text-right">{t('vdWb.credit')} ({curr})</div>
                   </div>
                   {safeEntries.map((entry: any, idx: number) => (
                     <div key={idx} className="grid grid-cols-12 gap-4 py-3 border-b border-border/50 text-xs items-center">
@@ -749,20 +1129,20 @@ export function VoucherDetail() {
                         )}
                       </div>
                       <div className="col-span-2 text-right font-mono">
-                        {entry.debit > 0 ? formatCurrency(entry.debit).replace('৳', '').trim() : ''}
+                        {entry.debit > 0 ? formatNumber(entry.debit) : ''}
                       </div>
                       <div className="col-span-2 text-right font-mono">
-                        {entry.credit > 0 ? formatCurrency(entry.credit).replace('৳', '').trim() : ''}
+                        {entry.credit > 0 ? formatNumber(entry.credit) : ''}
                       </div>
                     </div>
                   ))}
                   <div className="grid grid-cols-12 gap-4 py-4 font-bold text-foreground text-sm border-t-2 border-border items-center">
                     <div className="col-span-8 uppercase text-[10px] tracking-widest pt-1">{t('common.total')}</div>
                     <div className="col-span-2 text-right font-mono">
-                      {formatCurrency(voucher.total_amount).replace('৳', '').trim()}
+                      {formatNumber(voucher.total_amount)}
                     </div>
                     <div className="col-span-2 text-right font-mono">
-                      {formatCurrency(voucher.total_amount).replace('৳', '').trim()}
+                      {formatNumber(voucher.total_amount)}
                     </div>
                   </div>
                 </div>
@@ -778,7 +1158,7 @@ export function VoucherDetail() {
                     <div className="col-span-6">{t('vdWb.itemDescription')}</div>
                     <div className="col-span-2 text-right">{t('vdWb.quantity')}</div>
                     <div className="col-span-2 text-right">{t('vdWb.rate')}</div>
-                    <div className="col-span-2 text-right">{t('vdWb.amount')} (৳)</div>
+                    <div className="col-span-2 text-right">{t('vdWb.amount')} ({curr})</div>
                   </div>
                   {safeInventory.map((item: any, idx: number) => (
                     <div key={idx} className="grid grid-cols-12 gap-4 py-3 border-b border-border/50 text-xs items-center">
@@ -841,7 +1221,7 @@ export function VoucherDetail() {
               {/* Amount in words */}
               <div className="pt-8 text-[10px] text-muted-foreground">
                 <span className="uppercase tracking-widest block mb-1">{t('vdWb.amountInWords')}</span>
-                <span className="text-foreground font-bold italic">৳ {formatNumber(voucher.total_amount)}</span>
+                <span className="text-foreground font-bold italic">{curr} {formatNumber(voucher.total_amount)}</span>
               </div>
 
               {/* User Info */}

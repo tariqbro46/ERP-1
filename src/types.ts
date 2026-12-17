@@ -37,8 +37,14 @@ export interface Company {
   booksBeginningFrom?: string;
   subscriptionStartDate?: any;
   startDate?: any;
+  periodStart?: any;
+  periodFrom?: any;
+  activatedAt?: any;
   subscriptionEndDate?: any;
   endDate?: any;
+  periodEnd?: any;
+  periodTo?: any;
+  subscriptionHistory?: any[];
   autoRenew?: boolean;
   quotaLimit?: number;
   quotaUsed?: number;

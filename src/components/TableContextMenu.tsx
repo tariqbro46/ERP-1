@@ -17,8 +17,8 @@ import { useSettings } from '../contexts/SettingsContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useNotification } from '../contexts/NotificationContext';
-import { printUtils } from '../utils/printUtils';
-import { exportUtils } from '../utils/exportUtils';
+import { normalizeVoucherForExport, printUtils, resolveLedgerStreetAddress, type VoucherExportLookups } from '../utils/printUtils';
+import { pdfExportService } from '../utils/pdfExportService';
 import { pdfService } from '../services/pdfService';
 import { erpService } from '../services/erpService';
 import { formatNumber, formatVoucherNo, cn } from '../lib/utils';
@@ -249,8 +249,9 @@ export function VoucherContextMenu({
 }: VoucherContextMenuProps) {
   const navigate = useNavigate();
   const settings = useSettings();
-  const { hasPermission } = useAuth();
+  const { user, company, hasPermission } = useAuth();
   const { t } = useLanguage();
+  const curr = settings.baseCurrencySymbol || voucher?.currency || '৳';
   const { showNotification } = useNotification();
   const [isProcessing, setIsProcessing] = useState(false);
   const [pendingDeleteVoucher, setPendingDeleteVoucher] = useState<PendingDeleteVoucher | null>(null);
@@ -276,18 +277,100 @@ export function VoucherContextMenu({
 
   const getFullVoucher = async () => {
     if (!voucher) return null;
-    if (voucher.voucher_entries && (voucher.v_type !== 'Sales' || voucher.inventory)) {
-      return voucher;
+    const inventoryVoucherTypes = new Set([
+      'sales',
+      'purchase',
+      'stock journal',
+      'delivery note',
+      'receipt note',
+      'physical stock',
+      'credit note',
+      'debit note',
+      'sales return',
+      'purchase return',
+      'rejection in',
+      'rejection out',
+      'material in',
+      'material out',
+      'stock transfer',
+    ]);
+    const normalizedType = String(voucher.v_type || voucher.vouchers?.v_type || '').trim().toLowerCase();
+    const requiresInventory = inventoryVoucherTypes.has(normalizedType);
+    const requiresEntries = normalizedType !== 'physical stock' && normalizedType !== 'stock journal';
+    const hasEntries =
+      (Array.isArray(voucher.entries) && voucher.entries.length > 0) ||
+      (Array.isArray(voucher.voucher_entries) && voucher.voucher_entries.length > 0);
+    const hasInventory =
+      (Array.isArray(voucher.inventory) && voucher.inventory.length > 0) ||
+      (Array.isArray(voucher.inventory_entries) && voucher.inventory_entries.length > 0) ||
+      (Array.isArray(voucher.items) && voucher.items.length > 0);
+
+    const normalizeVoucher = async (v: any) => {
+      if (!v) return v;
+      const enriched = { ...v };
+      if (!enriched.party_ledger_name && !enriched.party_name && !enriched.particulars && particulars) {
+        enriched.particulars = particulars;
+      }
+
+      let ledgers = user?.companyId
+        ? erpService.getCachedCollectionSnapshot('ledgers', user.companyId) || undefined
+        : undefined;
+      if (user?.companyId && !ledgers && (!enriched.party_address || !enriched.party_ledger_name)) {
+        try {
+          ledgers = (await erpService.getLedgers(user.companyId)) || undefined;
+        } catch (err) {
+          console.warn('Could not load ledgers for voucher export:', err);
+        }
+      }
+
+      const lookups: VoucherExportLookups | undefined = user?.companyId
+        ? {
+            ledgers,
+            items: erpService.getCachedCollectionSnapshot('items', user.companyId) || undefined,
+            godowns: erpService.getCachedCollectionSnapshot('godowns', user.companyId) || undefined,
+            units: erpService.getCachedCollectionSnapshot('units', user.companyId) || undefined,
+            users: erpService.getCachedCollectionSnapshot('users', user.companyId) || undefined,
+          }
+        : undefined;
+      if ((!enriched.party_address || !enriched.party_phone) && Array.isArray(lookups?.ledgers)) {
+        const pId =
+          enriched.party_ledger_id ||
+          enriched.partyId ||
+          enriched.party_id ||
+          enriched.client_id ||
+          enriched.customer_id ||
+          enriched.supplier_id;
+        const pName = String(enriched.party_ledger_name || enriched.party_name || enriched.ledger_name || '')
+          .trim()
+          .toLowerCase();
+        const matched = lookups.ledgers.find(
+          (l: any) =>
+            (pId && l.id === pId) ||
+            (pName && String(l.name || '').trim().toLowerCase() === pName)
+        );
+        if (matched) {
+          const resolvedAddr = resolveLedgerStreetAddress(matched);
+          if (!enriched.party_address && resolvedAddr) enriched.party_address = resolvedAddr;
+          if (!enriched.party_phone && (matched.primary_mobile || matched.contact_phone || matched.phone)) {
+            enriched.party_phone = matched.primary_mobile || matched.contact_phone || matched.phone;
+          }
+        }
+      }
+      return normalizeVoucherForExport(enriched, curr, lookups);
+    };
+
+    if ((!requiresEntries || hasEntries) && (!requiresInventory || hasInventory)) {
+      return await normalizeVoucher(voucher);
     }
     try {
       if (voucherId) {
         const full = await erpService.getVoucherById(voucherId);
-        if (full) return full;
+        if (full) return await normalizeVoucher(full);
       }
     } catch (e) {
       console.warn('Could not fetch full voucher details:', e);
     }
-    return voucher.vouchers || voucher;
+    return await normalizeVoucher(voucher.vouchers || voucher);
   };
 
   const handlePrint = async () => {
@@ -295,7 +378,7 @@ export function VoucherContextMenu({
     try {
       const full = await getFullVoucher();
       if (full) {
-        printUtils.printVoucher(full, settings);
+        printUtils.printVoucher(full, settings, company);
         showNotification(t('ctxMenu.printOpening'), 'success');
       }
     } catch (e) {
@@ -311,7 +394,7 @@ export function VoucherContextMenu({
     try {
       const full = await getFullVoucher();
       if (full) {
-        exportUtils.exportVoucherToPDF(full, settings);
+        await pdfExportService.printVoucherToPDF(full, settings, company);
         showNotification(t('ctxMenu.pdfDownloading'), 'success');
       }
     } catch (e) {
@@ -327,7 +410,7 @@ export function VoucherContextMenu({
       `[${vType}] ${vNo !== '-' ? vNo : ''}`,
       resolvedDate ? `${t('ctxMenu.copyFieldDate')}: ${formatReportDate(resolvedDate, settings.dateFormat)}` : '',
       `${t('ctxMenu.particularsLabel')}: ${resolvedParticulars}`,
-      `${t('ctxMenu.amountLabel')}: ৳ ${formatNumber(resolvedAmount)}`,
+      `${t('ctxMenu.amountLabel')}: ${curr} ${formatNumber(resolvedAmount)}`,
       serialNo ? `${t('ctxMenu.copyFieldSerial')}: ${serialNo}` : '',
       voucher?.narration ? `${t('ctxMenu.copyFieldNarration')}: ${voucher.narration}` : '',
     ]
@@ -352,7 +435,7 @@ export function VoucherContextMenu({
     try {
       const full = await getFullVoucher();
       if (full) {
-        pdfService.shareViaWhatsApp(full, settings);
+        pdfService.shareViaWhatsApp(full, settings, company);
         showNotification(t('ctxMenu.whatsappOpening'), 'success');
       }
     } catch (e) {
@@ -364,7 +447,7 @@ export function VoucherContextMenu({
     try {
       const full = await getFullVoucher();
       if (full) {
-        pdfService.shareViaEmail(full, settings);
+        pdfService.shareViaEmail(full, settings, company);
         showNotification(t('ctxMenu.emailOpening'), 'success');
       }
     } catch (e) {
@@ -500,7 +583,7 @@ export function VoucherContextMenu({
 
   const subtitle = [
     resolvedDate ? formatReportDate(resolvedDate, settings.dateFormat) : '',
-    `৳ ${formatNumber(resolvedAmount)}`,
+    `${curr} ${formatNumber(resolvedAmount)}`,
   ]
     .filter(Boolean)
     .join(' • ');
@@ -575,7 +658,7 @@ export function VoucherContextMenu({
               <div className="flex items-center justify-between gap-2">
                 <span className="text-muted-foreground">{t('ctxMenu.amountLabel')}</span>
                 <span className="font-mono font-bold text-foreground tabular-nums">
-                  ৳ {formatNumber(pendingDeleteVoucher.amount)}
+                  {curr} {formatNumber(pendingDeleteVoucher.amount)}
                 </span>
               </div>
             </div>

@@ -15,7 +15,6 @@ import {
   SlidersHorizontal,
   Trash2,
   UserPlus,
-  Users,
   X,
 } from 'lucide-react';
 import { Profile, UserRole } from '../../contexts/AuthContext';
@@ -196,52 +195,41 @@ export const UsersWorkbench: React.FC<UsersWorkbenchProps> = ({
     <div className="flex flex-col h-[calc(100dvh-3.5rem)] bg-background text-foreground overflow-hidden">
       {/* Fixed Workbench Toolbar */}
       <div className="shrink-0 bg-card border-b border-border px-4 sm:px-6 py-3 z-20">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-primary/10 text-primary border border-primary/20 flex items-center justify-center shrink-0">
-              <Users className="w-4 h-4" />
-            </div>
-            <div className="min-w-0">
-              <h1 className="text-sm sm:text-base font-bold tracking-tight text-foreground truncate">
-                {t('usersWb.title')}
-              </h1>
-              <p className="text-[11px] text-muted-foreground truncate hidden sm:block">
-                {t('usersWb.subtitle')}
-              </p>
-            </div>
-
-            <div className="flex items-center bg-muted/60 p-0.5 rounded-lg border border-border/70 ml-1">
-              <button
-                type="button"
-                onClick={() => onTabChange('users')}
-                className={cn(
-                  'px-3 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer',
-                  activeTab === 'users'
-                    ? 'bg-background text-foreground shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground'
-                )}
-              >
-                {t('usersWb.tabUsers')}
-              </button>
-              <button
-                type="button"
-                onClick={() => onTabChange('permissions')}
-                className={cn(
-                  'px-3 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer',
-                  activeTab === 'permissions'
-                    ? 'bg-background text-foreground shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground'
-                )}
-              >
-                {t('usersWb.tabPermissions')}
-              </button>
-            </div>
+        <div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-2.5">
+          <div className="flex items-center bg-muted/60 p-0.5 rounded-lg border border-border/70 shrink-0">
+            <button
+              type="button"
+              onClick={() => onTabChange('users')}
+              className={cn(
+                'px-3 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap',
+                activeTab === 'users'
+                  ? 'bg-background text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              )}
+            >
+              {t('usersWb.tabUsers')}
+            </button>
+            <button
+              type="button"
+              onClick={() => onTabChange('permissions')}
+              className={cn(
+                'px-3 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap',
+                activeTab === 'permissions'
+                  ? 'bg-background text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              )}
+            >
+              {t('usersWb.tabPermissions')}
+            </button>
           </div>
 
-          <div ref={menuContainerRef} className="flex flex-wrap items-center gap-2">
+          <div
+            ref={menuContainerRef}
+            className="flex flex-wrap lg:flex-nowrap items-center justify-end gap-1.5 xl:gap-2 flex-1 min-w-0"
+          >
             {activeTab === 'users' && (
               <>
-                <div className="relative">
+                <div className="relative flex-1 min-w-[130px] max-w-[240px]">
                   <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     ref={searchInputRef}
@@ -249,7 +237,7 @@ export const UsersWorkbench: React.FC<UsersWorkbenchProps> = ({
                     value={searchTerm}
                     onChange={(e) => onSearchChange(e.target.value)}
                     placeholder={t('usersWb.searchPlaceholder')}
-                    className="pl-8 pr-7 py-1.5 bg-background border border-border rounded-lg text-xs text-foreground placeholder:text-muted-foreground w-44 sm:w-56 focus:outline-none focus:border-primary"
+                    className="pl-8 pr-7 py-1.5 bg-background border border-border rounded-lg text-xs text-foreground placeholder:text-muted-foreground w-full focus:outline-none focus:border-primary"
                   />
                   {searchTerm && (
                     <button
@@ -267,7 +255,7 @@ export const UsersWorkbench: React.FC<UsersWorkbenchProps> = ({
                   value={roleFilter}
                   onChange={(e) => onRoleFilterChange(e.target.value)}
                   aria-label={t('usersWb.colRole')}
-                  className="px-2.5 py-1.5 bg-background border border-border rounded-lg text-xs font-medium text-foreground focus:outline-none focus:border-primary"
+                  className="px-2 xl:px-2.5 py-1.5 bg-background border border-border rounded-lg text-xs font-medium text-foreground shrink-0 max-w-[140px] focus:outline-none focus:border-primary"
                 >
                   <option value="All">{t('usersWb.roleFilterAll')}</option>
                   {ROLE_OPTIONS.map((r) => (
@@ -280,15 +268,15 @@ export const UsersWorkbench: React.FC<UsersWorkbenchProps> = ({
             )}
 
             {/* Export Dropdown */}
-            <div className="relative">
+            <div className="relative shrink-0">
               <button
                 type="button"
                 onClick={() => setOpenMenu((m) => (m === 'export' ? null : 'export'))}
-                className="px-2.5 py-1.5 rounded-lg border border-border bg-background hover:bg-muted text-xs font-semibold text-foreground inline-flex items-center gap-1.5 cursor-pointer"
+                className="px-2 xl:px-2.5 py-1.5 rounded-lg border border-border bg-background hover:bg-muted text-xs font-semibold text-foreground inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
               >
-                <Printer className="w-3.5 h-3.5 text-muted-foreground" />
+                <Printer className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
                 <span>{t('usersWb.export')}</span>
-                <ChevronDown className="w-3 h-3 text-muted-foreground" />
+                <ChevronDown className="w-3 h-3 text-muted-foreground shrink-0" />
               </button>
               {openMenu === 'export' && (
                 <div className="absolute right-0 mt-1.5 w-48 bg-popover border border-border rounded-xl shadow-xl py-1.5 z-50">
@@ -341,14 +329,14 @@ export const UsersWorkbench: React.FC<UsersWorkbenchProps> = ({
             </div>
 
             {/* Actions Dropdown (ChevronDown, never 3-dot) */}
-            <div className="relative">
+            <div className="relative shrink-0">
               <button
                 type="button"
                 onClick={() => setOpenMenu((m) => (m === 'actions' ? null : 'actions'))}
-                className="px-2.5 py-1.5 rounded-lg border border-border bg-background hover:bg-muted text-xs font-semibold text-foreground inline-flex items-center gap-1.5 cursor-pointer"
+                className="px-2 xl:px-2.5 py-1.5 rounded-lg border border-border bg-background hover:bg-muted text-xs font-semibold text-foreground inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
               >
                 <span>{t('usersWb.actionsBtn')}</span>
-                <ChevronDown className="w-3 h-3 text-muted-foreground" />
+                <ChevronDown className="w-3 h-3 text-muted-foreground shrink-0" />
               </button>
               {openMenu === 'actions' && (
                 <div className="absolute right-0 mt-1.5 w-44 bg-popover border border-border rounded-xl shadow-xl py-1.5 z-50">
@@ -382,9 +370,9 @@ export const UsersWorkbench: React.FC<UsersWorkbenchProps> = ({
               <button
                 type="button"
                 onClick={onOpenAddModal}
-                className="px-3 py-1.5 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+                className="px-2.5 xl:px-3 py-1.5 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <UserPlus className="w-3.5 h-3.5" />
+                <UserPlus className="w-3.5 h-3.5 shrink-0" />
                 <span>{t('usersWb.addNewUser')}</span>
               </button>
             ) : (
@@ -392,9 +380,9 @@ export const UsersWorkbench: React.FC<UsersWorkbenchProps> = ({
                 type="button"
                 onClick={onSavePermissions}
                 disabled={savingPermissions}
-                className="px-3 py-1.5 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
+                className="px-2.5 xl:px-3 py-1.5 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
               >
-                {savingPermissions && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                {savingPermissions && <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />}
                 <span>{t('usersWb.savePermissions')}</span>
               </button>
             )}
@@ -402,15 +390,17 @@ export const UsersWorkbench: React.FC<UsersWorkbenchProps> = ({
             <button
               type="button"
               onClick={onOpenConfig}
+              title={t('settingsWb.configure')}
+              aria-label={t('settingsWb.configure')}
               className={cn(
-                'px-2.5 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors',
+                'px-2 xl:px-2.5 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors',
                 uiConfig.enableStripeView
                   ? 'border-emerald-600/40 bg-emerald-600/10 text-emerald-600 dark:text-emerald-400'
                   : 'border-border bg-background hover:bg-muted text-foreground'
               )}
             >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{t('settingsWb.configure')}</span>
+              <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline lg:hidden xl:inline">{t('settingsWb.configure')}</span>
             </button>
           </div>
         </div>

@@ -1018,4 +1018,153 @@ body.erp-modal-open [data-enterprise-modal="true"] {
   filter: none !important;
 }
 
+/* ==========================================================================
+   Global Print Baseline (Clean white surface, crisp dark text, no shell clutter)
+   ========================================================================== */
+@media print {
+  html,
+  body {
+    background: #ffffff !important;
+    background-color: #ffffff !important;
+    background-image: none !important;
+    color: #111827 !important;
+    color-scheme: light !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .print\:hidden,
+  .no-print,
+  .non-printable,
+  [data-non-printable],
+  .app-topbar,
+  #quota-warning-banner,
+  .app-mobile-nav,
+  aside.app-sidebar,
+  .app-ribbon,
+  .app-macos-bar,
+  .app-win11-bar {
+    display: none !important;
+  }
+
+  html,
+  body,
+  #root,
+  main,
+  .h-screen,
+  .min-h-screen,
+  .max-h-screen,
+  .overflow-hidden,
+  .overflow-y-auto,
+  .overflow-x-auto,
+  .overflow-auto {
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
+
+  body.dark,
+  .dark,
+  [data-ui-style="UI/UX 3"],
+  [data-ui-style="UI/UX 4"],
+  #root,
+  main {
+    background: #ffffff !important;
+    background-color: #ffffff !important;
+    background-image: none !important;
+    color: #111827 !important;
+  }
+
+  .dark *,
+  [data-ui-style="UI/UX 3"] *,
+  [data-ui-style="UI/UX 4"] *,
+  body.erp-modal-open * {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    box-shadow: none !important;
+    filter: none !important;
+  }
+
+  .bg-background,
+  .bg-card,
+  .bg-popover,
+  .bg-muted,
+  .bg-card\/90,
+  .bg-card\/95,
+  .bg-muted\/30,
+  .bg-muted\/50,
+  .dark .bg-background,
+  .dark .bg-card,
+  .dark .bg-muted,
+  [data-ui-style="UI/UX 3"] .bg-background,
+  [data-ui-style="UI/UX 3"] .bg-card,
+  [data-ui-style="UI/UX 4"] .bg-background,
+  [data-ui-style="UI/UX 4"] .bg-card,
+  [data-ui-style="UI/UX 4"] .bg-muted,
+  [data-ui-style="UI/UX 4"] td,
+  [data-ui-style="UI/UX 4"] th {
+    background: #ffffff !important;
+    background-color: #ffffff !important;
+    background-image: none !important;
+  }
+
+  .text-foreground,
+  .text-card-foreground,
+  .text-popover-foreground,
+  .text-muted-foreground,
+  .dark .text-foreground,
+  .dark .text-card-foreground,
+  .dark .text-muted-foreground,
+  .dark td,
+  .dark th,
+  [data-ui-style="UI/UX 4"] .text-foreground,
+  [data-ui-style="UI/UX 4"] .text-card-foreground,
+  [data-ui-style="UI/UX 4"] .text-muted-foreground,
+  [data-ui-style="UI/UX 4"] td,
+  [data-ui-style="UI/UX 4"] th {
+    color: #111827 !important;
+  }
+
+  .border-border,
+  table,
+  th,
+  td {
+    border-color: #cbd5e1 !important;
+  }
+
+  table {
+    border-collapse: collapse !important;
+  }
+
+  thead {
+    display: table-header-group !important;
+  }
+
+  thead th,
+  .dark thead th,
+  [data-ui-style="UI/UX 4"] thead th {
+    background-color: #f3f4f6 !important;
+    color: #000000 !important;
+    border-color: #9ca3af !important;
+  }
+
+  tr {
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+
+  th,
+  td {
+    vertical-align: middle !important;
+  }
+
+  main .sticky {
+    position: static !important;
+  }
+}
+
+
 

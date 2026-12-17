@@ -45,6 +45,7 @@ export default function CRM() {
   const { showNotification } = useNotification();
   const { t } = useLanguage();
   const settings = useSettings();
+  const curr = settings.baseCurrencySymbol || '৳';
   const navigate = useNavigate();
   const isWorkbenchMode = settings.crmPageUiStyle === 'workbench';
 
@@ -468,10 +469,11 @@ export default function CRM() {
       subtitle: reportSubtitle,
       settings,
       company,
+      orientation: 'landscape',
       summaryCards: [
         { label: t('crmWb.totalLeads'), value: String(filteredLeads.length) },
         { label: t('crmWb.wonDeals'), value: String(wonCount) },
-        { label: t('crmWb.pipelineValue'), value: `৳ ${formatNumber(totalPipeline)}` },
+        { label: t('crmWb.pipelineValue'), value: `${curr} ${formatNumber(totalPipeline)}` },
       ],
       sections: [
         {
@@ -510,6 +512,7 @@ export default function CRM() {
       htmlContent: buildCRMPrintHtml(),
       settings,
       company,
+      orientation: 'landscape',
     });
   };
 
@@ -552,7 +555,7 @@ export default function CRM() {
       summaryLines: [
         `Total Leads: ${filteredLeads.length}`,
         `Won Deals: ${filteredLeads.filter((l) => l.status === 'Won').length}`,
-        `Total Pipeline Value: ৳ ${formatNumber(totalPipeline)}`,
+        `Total Pipeline Value: ${curr} ${formatNumber(totalPipeline)}`,
       ],
     });
   };
@@ -981,7 +984,7 @@ export default function CRM() {
                 <div className="grid grid-cols-2 gap-4 border-t border-border pt-6 mt-6">
                   <div className="space-y-1">
                     <p className="text-[9px] text-gray-400 uppercase tracking-widest">{t('crmWb.totalValueLabel')}</p>
-                    <p className="text-xs font-mono font-bold tracking-tight">৳ {formatNumber(Number(selectedLead.estimatedValue) || 0)}</p>
+                    <p className="text-xs font-mono font-bold tracking-tight">{curr} {formatNumber(Number(selectedLead.estimatedValue) || 0)}</p>
                   </div>
                   <div className="space-y-1">
                     <p className="text-[9px] text-gray-400 uppercase tracking-widest">{t('crmWb.stageScore')}</p>

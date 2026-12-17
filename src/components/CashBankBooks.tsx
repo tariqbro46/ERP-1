@@ -17,8 +17,16 @@ import { useLanguage } from '../contexts/LanguageContext';
 import { useSettings } from '../contexts/SettingsContext';
 import { formatCurrency, formatNumber, cn } from '../lib/utils';
 import { EditableHeader } from './EditableHeader';
-import { printUtils } from '../utils/printUtils';
-import { exportUtils, exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
+import { buildReportPrintHtml, executePrint, type ReportPrintRow } from '../utils/printUtils';
+import { exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
+import { printToPDF } from '../utils/pdfExportService';
+import {
+  formatBdAmount,
+  formatDrCrAmount,
+  formatStatementDate,
+  resolveReportCurrency,
+  sanitizeFileSegment,
+} from '../utils/reports/financialStatementReports';
 import { DateInput } from './DateInput';
 import { CashBankBooksWorkbench, CashBankSideTotals } from './reports/CashBankBooksWorkbench';
 
@@ -223,12 +231,125 @@ export function CashBankBooks() {
     return parts.length > 0 ? parts.join(' / ') : formatNumber(0);
   };
 
+  const reportCurrency = resolveReportCurrency(settings, company);
+  const printSubtitle = [
+    `${formatStatementDate(effectiveFrom, settings.dateFormat)} ${t('common.to')} ${formatStatementDate(effectiveTo, settings.dateFormat)}`,
+    selectedGroupFilter !== 'ALL' ? `Group: ${selectedGroupFilter}` : '',
+    searchTerm.trim() ? `Search: ${searchTerm.trim()}` : '',
+  ]
+    .filter(Boolean)
+    .join(' | ');
+
+  const buildCashBankBooksHtml = () => {
+    const fmtOrDash = (val: number) => (val > 0.004 ? formatBdAmount(val) : '—');
+    const rows: ReportPrintRow[] = [];
+    let totalLedgers = 0;
+
+    filteredGroups.forEach((group) => {
+      const grp = groupedData[group];
+      totalLedgers += grp.items.length;
+      rows.push({
+        isGroupHeader: true,
+        cells: [
+          group,
+          fmtOrDash(grp.openingDr),
+          fmtOrDash(grp.openingCr),
+          fmtOrDash(grp.debit),
+          fmtOrDash(grp.credit),
+          fmtOrDash(grp.closingDr),
+          fmtOrDash(grp.closingCr),
+        ],
+      });
+
+      grp.items.forEach((s: any) => {
+        const op = Number(s.openingBalance || 0);
+        const cl = Number(s.closingBalance || 0);
+        const dr = Number(s.debit || 0);
+        const cr = Number(s.credit || 0);
+        rows.push({
+          cells: [
+            `  ${s.name || '—'}`,
+            op > 0.004 ? formatBdAmount(op) : '—',
+            op < -0.004 ? formatBdAmount(Math.abs(op)) : '—',
+            fmtOrDash(dr),
+            fmtOrDash(cr),
+            cl > 0.004 ? formatBdAmount(cl) : '—',
+            cl < -0.004 ? formatBdAmount(Math.abs(cl)) : '—',
+          ],
+        });
+      });
+    });
+
+    if (filteredGroups.length > 0) {
+      rows.push({
+        isTotal: true,
+        cells: [
+          t('cbWb.grandTotal'),
+          fmtOrDash(grandTotals.openingDr),
+          fmtOrDash(grandTotals.openingCr),
+          fmtOrDash(grandTotals.debit),
+          fmtOrDash(grandTotals.credit),
+          fmtOrDash(grandTotals.closingDr),
+          fmtOrDash(grandTotals.closingCr),
+        ],
+      });
+    }
+
+    const closingNet = grandTotals.closingDr - grandTotals.closingCr;
+    const closingSub =
+      grandTotals.closingDr > 0.004 && grandTotals.closingCr > 0.004
+        ? `Dr ${formatBdAmount(grandTotals.closingDr)} / Cr ${formatBdAmount(grandTotals.closingCr)}`
+        : undefined;
+
+    return buildReportPrintHtml({
+      title: t('cbWb.title'),
+      subtitle: printSubtitle,
+      settings,
+      company,
+      orientation: 'landscape',
+      summaryCards: [
+        { label: 'Groups / Ledgers', value: `${filteredGroups.length} / ${totalLedgers}` },
+        { label: `Total Debit (${reportCurrency})`, value: `${reportCurrency} ${formatBdAmount(grandTotals.debit)}` },
+        { label: `Total Credit (${reportCurrency})`, value: `${reportCurrency} ${formatBdAmount(grandTotals.credit)}` },
+        {
+          label: `Closing Net (${reportCurrency})`,
+          value: `${reportCurrency} ${formatDrCrAmount(closingNet)}`,
+          subValue: closingSub,
+        },
+      ],
+      sections: [
+        {
+          columns: [
+            { label: t('cbWb.particulars'), align: 'left', width: '28%' },
+            { label: `Opening Dr (${reportCurrency})`, align: 'right', width: '12%' },
+            { label: `Opening Cr (${reportCurrency})`, align: 'right', width: '12%' },
+            { label: `Receipts / Dr (${reportCurrency})`, align: 'right', width: '12%' },
+            { label: `Payments / Cr (${reportCurrency})`, align: 'right', width: '12%' },
+            { label: `Closing Dr (${reportCurrency})`, align: 'right', width: '12%' },
+            { label: `Closing Cr (${reportCurrency})`, align: 'right', width: '12%' },
+          ],
+          rows,
+          emptyMessage: 'No cash or bank accounts match the selected filters',
+        },
+      ],
+    });
+  };
+
   const handlePrint = () => {
-    printUtils.printElement('cash-bank-report', t('cbWb.title'), settings);
+    executePrint(buildCashBankBooksHtml());
   };
 
   const handleDownloadPDF = () => {
-    exportUtils.exportToPDF('cash-bank-report', `Cash_Bank_Summary_${effectiveFrom}_to_${effectiveTo}`);
+    printToPDF({
+      title: t('cbWb.title'),
+      subtitle: printSubtitle,
+      fileName: `Cash_Bank_Summary_${sanitizeFileSegment(effectiveFrom)}_${sanitizeFileSegment(effectiveTo)}`,
+      htmlContent: buildCashBankBooksHtml(),
+      orientation: 'landscape',
+      fitToOnePageIfClose: true,
+      settings,
+      company,
+    });
   };
 
   const handleDownloadExcel = () => {
@@ -276,14 +397,14 @@ export function CashBankBooks() {
   const handleEmailReport = () => {
     shareReportViaEmail({
       title: t('cbWb.title'),
-      subtitle: `${effectiveFrom} ${t('common.to')} ${effectiveTo}`,
+      subtitle: printSubtitle,
       settings,
       company,
       summaryLines: [
-        `${t('cbWb.openingBalance')}: ${formatSideTotalsText(grandTotals.openingDr, grandTotals.openingCr)}`,
-        `${t('cbWb.debit')}: ${formatNumber(grandTotals.debit)}`,
-        `${t('cbWb.credit')}: ${formatNumber(grandTotals.credit)}`,
-        `${t('cbWb.closingBalance')}: ${formatSideTotalsText(grandTotals.closingDr, grandTotals.closingCr)}`,
+        `${t('cbWb.openingBalance')}: ${reportCurrency} ${formatSideTotalsText(grandTotals.openingDr, grandTotals.openingCr)}`,
+        `${t('cbWb.debit')}: ${reportCurrency} ${formatBdAmount(grandTotals.debit)}`,
+        `${t('cbWb.credit')}: ${reportCurrency} ${formatBdAmount(grandTotals.credit)}`,
+        `${t('cbWb.closingBalance')}: ${reportCurrency} ${formatSideTotalsText(grandTotals.closingDr, grandTotals.closingCr)}`,
       ],
     });
   };

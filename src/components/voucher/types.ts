@@ -267,6 +267,7 @@ export interface VoucherWorkbenchProps {
   setIsClearModalOpen: (open: boolean) => void;
   handleSave: () => void;
   handleDelete: () => void;
+  handlePrint?: () => void;
   handleDownloadPDF: () => void;
   handleShare: (platform: 'whatsapp' | 'email') => void;
   isBalanced: () => boolean | string;

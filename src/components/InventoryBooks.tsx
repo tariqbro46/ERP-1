@@ -330,6 +330,7 @@ export function InventoryBooks() {
       subtitle,
       settings,
       company,
+      orientation: 'portrait',
       sections: [
         {
           columns: [
@@ -348,6 +349,7 @@ export function InventoryBooks() {
               item.description,
             ],
           })),
+          emptyMessage: 'No inventory books match the selected filter',
         },
       ],
     });
@@ -392,6 +394,8 @@ export function InventoryBooks() {
       subtitle,
       fileName: 'Inventory_Books_Directory',
       htmlContent: buildBooksPrintHtml(),
+      orientation: 'portrait',
+      fitToOnePageIfClose: true,
       settings,
       company,
     });

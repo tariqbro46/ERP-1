@@ -19,6 +19,7 @@ import { useNotification } from '../contexts/NotificationContext';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useSettings } from '../contexts/SettingsContext';
 import { cn, formatNumber } from '../lib/utils';
+import { formatDate as formatReportDate } from '../utils/dateUtils';
 import { AIByokConfig, Item, Ledger, Voucher } from '../types';
 import { buildReportPrintHtml, executePrint } from '../utils/printUtils';
 import { printToPDF } from '../utils/pdfExportService';
@@ -70,6 +71,7 @@ export default function AIInsights() {
   const { showNotification } = useNotification();
   const { t } = useLanguage();
   const settings = useSettings();
+  const curr = settings.baseCurrencySymbol || '৳';
   const isWorkbenchMode = settings.aiInsightsPageUiStyle === 'workbench';
 
   const todayStr = new Date().toISOString().split('T')[0];
@@ -325,7 +327,7 @@ export default function AIInsights() {
     const dailyRunRate =
       sevenDaySeries.length > 0 ? sevenDaySalesTotal / sevenDaySeries.length : 0;
 
-    const auditorNote = `${t('aiWb.vouchersAnalyzed')}: ${vouchers.length} · ${t('aiWb.metric.periodSales')}: ৳ ${formatNumber(salesTotal)} · ${t('aiWb.metric.netFlow')}: ${netFlow < 0 ? '-' : ''}৳ ${formatNumber(Math.abs(netFlow))} · ${t('aiWb.metric.lowStockCount')}: ${lowStockCount}`;
+    const auditorNote = `${t('aiWb.vouchersAnalyzed')}: ${vouchers.length} · ${t('aiWb.metric.periodSales')}: ${curr} ${formatNumber(salesTotal)} · ${t('aiWb.metric.netFlow')}: ${netFlow < 0 ? '-' : ''}${curr} ${formatNumber(Math.abs(netFlow))} · ${t('aiWb.metric.lowStockCount')}: ${lowStockCount}`;
 
     const computedSummary: ComputedErpHealthSummary = {
       vouchersCount: vouchers.length,
@@ -354,25 +356,25 @@ export default function AIInsights() {
         id: 'sig_cash_bank',
         label: t('aiWb.metric.cashBank'),
         category: 'liquidity',
-        displayValue: `${cashBankBalance < 0 ? '-' : ''}৳ ${formatNumber(Math.abs(cashBankBalance))}`,
+        displayValue: `${cashBankBalance < 0 ? '-' : ''}${curr} ${formatNumber(Math.abs(cashBankBalance))}`,
         benchmark: `${t('aiWb.metric.liquidityRatio')}: ${liquidityDisplay}`,
         status: cashBankBalance > 0 ? 'healthy' : cashBankBalance === 0 ? 'neutral' : 'critical',
-        aiPrompt: `${t('aiWb.metric.cashBank')}: ৳ ${formatNumber(cashBankBalance)}. ${t('aiWb.suggestion.1')}`,
+        aiPrompt: `${t('aiWb.metric.cashBank')}: ${curr} ${formatNumber(cashBankBalance)}. ${t('aiWb.suggestion.1')}`,
       },
       {
         id: 'sig_period_sales',
         label: t('aiWb.metric.periodSales'),
         category: 'sales',
-        displayValue: `৳ ${formatNumber(salesTotal)}`,
-        benchmark: `${t('aiWb.projectedRunRate')}: ৳ ${formatNumber(dailyRunRate)}`,
+        displayValue: `${curr} ${formatNumber(salesTotal)}`,
+        benchmark: `${t('aiWb.projectedRunRate')}: ${curr} ${formatNumber(dailyRunRate)}`,
         status: salesTotal > 0 ? 'healthy' : 'neutral',
-        aiPrompt: `${t('aiWb.metric.periodSales')}: ৳ ${formatNumber(salesTotal)}. ${t('aiWb.suggestion.1')}`,
+        aiPrompt: `${t('aiWb.metric.periodSales')}: ${curr} ${formatNumber(salesTotal)}. ${t('aiWb.suggestion.1')}`,
       },
       {
         id: 'sig_period_purchase',
         label: t('aiWb.metric.periodPurchase'),
         category: 'sales',
-        displayValue: `৳ ${formatNumber(purchaseTotal)}`,
+        displayValue: `${curr} ${formatNumber(purchaseTotal)}`,
         benchmark: `${t('aiWb.metric.grossMargin')}: ${marginPercent.toFixed(1)}%`,
         status:
           salesTotal > 0 && marginPercent < 0
@@ -380,67 +382,67 @@ export default function AIInsights() {
             : marginPercent < 10 && salesTotal > 0
             ? 'attention'
             : 'neutral',
-        aiPrompt: `${t('aiWb.metric.periodPurchase')}: ৳ ${formatNumber(purchaseTotal)}, ${t('aiWb.metric.grossMargin')}: ${marginPercent.toFixed(1)}%. ${t('aiWb.suggestion.4')}`,
+        aiPrompt: `${t('aiWb.metric.periodPurchase')}: ${curr} ${formatNumber(purchaseTotal)}, ${t('aiWb.metric.grossMargin')}: ${marginPercent.toFixed(1)}%. ${t('aiWb.suggestion.4')}`,
       },
       {
         id: 'sig_net_flow',
         label: t('aiWb.metric.netFlow'),
         category: 'liquidity',
-        displayValue: `${netFlow < 0 ? '-' : ''}৳ ${formatNumber(Math.abs(netFlow))}`,
+        displayValue: `${netFlow < 0 ? '-' : ''}${curr} ${formatNumber(Math.abs(netFlow))}`,
         benchmark: `${t('aiWb.vouchersAnalyzed')}: ${vouchers.length}`,
         status: netFlow > 0 ? 'healthy' : netFlow === 0 ? 'neutral' : 'attention',
-        aiPrompt: `${t('aiWb.metric.netFlow')}: ৳ ${formatNumber(netFlow)}. ${t('aiWb.suggestion.4')}`,
+        aiPrompt: `${t('aiWb.metric.netFlow')}: ${curr} ${formatNumber(netFlow)}. ${t('aiWb.suggestion.4')}`,
       },
       {
         id: 'sig_debtors',
         label: t('aiWb.metric.debtors'),
         category: 'receivables',
-        displayValue: `৳ ${formatNumber(debtorsTotal)}`,
-        benchmark: `${t('aiWb.metric.creditors')}: ৳ ${formatNumber(creditorsTotal)}`,
+        displayValue: `${curr} ${formatNumber(debtorsTotal)}`,
+        benchmark: `${t('aiWb.metric.creditors')}: ${curr} ${formatNumber(creditorsTotal)}`,
         status:
           debtorsTotal > creditorsTotal * 1.5 && debtorsTotal > 0
             ? 'attention'
             : debtorsTotal > 0
             ? 'healthy'
             : 'neutral',
-        aiPrompt: `${t('aiWb.metric.debtors')}: ৳ ${formatNumber(debtorsTotal)}. ${t('aiWb.suggestion.3')}`,
+        aiPrompt: `${t('aiWb.metric.debtors')}: ${curr} ${formatNumber(debtorsTotal)}. ${t('aiWb.suggestion.3')}`,
       },
       {
         id: 'sig_creditors',
         label: t('aiWb.metric.creditors'),
         category: 'receivables',
-        displayValue: `৳ ${formatNumber(creditorsTotal)}`,
-        benchmark: `${t('aiWb.metric.debtors')}: ৳ ${formatNumber(debtorsTotal)}`,
+        displayValue: `${curr} ${formatNumber(creditorsTotal)}`,
+        benchmark: `${t('aiWb.metric.debtors')}: ${curr} ${formatNumber(debtorsTotal)}`,
         status:
           creditorsTotal > cashBankBalance + debtorsTotal && creditorsTotal > 0
             ? 'critical'
             : creditorsTotal > 0
             ? 'attention'
             : 'neutral',
-        aiPrompt: `${t('aiWb.metric.creditors')}: ৳ ${formatNumber(creditorsTotal)}. ${t('aiWb.suggestion.3')}`,
+        aiPrompt: `${t('aiWb.metric.creditors')}: ${curr} ${formatNumber(creditorsTotal)}. ${t('aiWb.suggestion.3')}`,
       },
       {
         id: 'sig_stock_value',
         label: t('aiWb.metric.stockValue'),
         category: 'inventory',
-        displayValue: `৳ ${formatNumber(stockValuation)}`,
+        displayValue: `${curr} ${formatNumber(stockValuation)}`,
         benchmark: `${items.length} ${t('aiWb.col.signal')}`,
         status: stockValuation > 0 ? 'healthy' : 'neutral',
-        aiPrompt: `${t('aiWb.metric.stockValue')}: ৳ ${formatNumber(stockValuation)}. ${t('aiWb.suggestion.2')}`,
+        aiPrompt: `${t('aiWb.metric.stockValue')}: ${curr} ${formatNumber(stockValuation)}. ${t('aiWb.suggestion.2')}`,
       },
       {
         id: 'sig_low_stock',
         label: t('aiWb.metric.lowStockCount'),
         category: 'inventory',
         displayValue: String(lowStockCount),
-        benchmark: `${t('aiWb.metric.stockValue')}: ৳ ${formatNumber(stockValuation)}`,
+        benchmark: `${t('aiWb.metric.stockValue')}: ${curr} ${formatNumber(stockValuation)}`,
         status: lowStockCount >= 5 ? 'critical' : lowStockCount > 0 ? 'attention' : 'healthy',
         aiPrompt: `${t('aiWb.metric.lowStockCount')}: ${lowStockCount}. ${t('aiWb.suggestion.2')}`,
       },
     ];
 
     return { summary: computedSummary, signals: computedSignals };
-  }, [endDate, items, ledgers, startDate, t, vouchers]);
+  }, [curr, endDate, items, ledgers, startDate, t, vouchers]);
 
   const filteredSignals = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -605,16 +607,19 @@ export default function AIInsights() {
   };
 
   // --- Print / PDF / Excel / E-mail Reports ---
+  const formattedPeriod = `${formatReportDate(startDate, settings.dateFormat)} → ${formatReportDate(endDate, settings.dateFormat)}`;
+
   const buildAuditPrintHtml = () =>
     buildReportPrintHtml({
       title: t('aiWb.reportTitle'),
-      subtitle: `${startDate} → ${endDate} · ${t('aiWb.vouchersAnalyzed')}: ${summary.vouchersCount}`,
+      subtitle: `${formattedPeriod} · ${t('aiWb.vouchersAnalyzed')}: ${summary.vouchersCount}`,
       settings,
       company,
+      orientation: 'landscape',
       summaryCards: [
-        { label: t('aiWb.metric.periodSales'), value: `৳ ${formatNumber(summary.salesTotal)}` },
-        { label: t('aiWb.metric.periodPurchase'), value: `৳ ${formatNumber(summary.purchaseTotal)}` },
-        { label: t('aiWb.metric.cashBank'), value: `৳ ${formatNumber(summary.cashBankBalance)}` },
+        { label: t('aiWb.metric.periodSales'), value: `${curr} ${formatNumber(summary.salesTotal)}` },
+        { label: t('aiWb.metric.periodPurchase'), value: `${curr} ${formatNumber(summary.purchaseTotal)}` },
+        { label: t('aiWb.metric.cashBank'), value: `${curr} ${formatNumber(summary.cashBankBalance)}` },
         { label: t('aiWb.metric.lowStockCount'), value: String(summary.lowStockCount) },
       ],
       sections: [
@@ -674,7 +679,7 @@ export default function AIInsights() {
   const handleDownloadPDF = () =>
     printToPDF({
       title: t('aiWb.reportTitle'),
-      subtitle: `${startDate} → ${endDate}`,
+      subtitle: formattedPeriod,
       fileName: `AI_Business_Audit_${startDate}_to_${endDate}`,
       htmlContent: buildAuditPrintHtml(),
       settings,
@@ -687,7 +692,7 @@ export default function AIInsights() {
       fileName: `AI_Business_Audit_${startDate}_to_${endDate}.xlsx`,
       sheetName: 'AI Audit Signals',
       title: t('aiWb.reportTitle'),
-      subtitle: `${startDate} → ${endDate}`,
+      subtitle: formattedPeriod,
       settings,
       company,
       headers: [
@@ -712,11 +717,11 @@ export default function AIInsights() {
   const handleEmailReport = () => {
     shareReportViaEmail({
       title: t('aiWb.reportTitle'),
-      subtitle: `${startDate} → ${endDate}`,
+      subtitle: formattedPeriod,
       summaryLines: [
-        `${t('aiWb.metric.periodSales')}: ৳ ${formatNumber(summary.salesTotal)}`,
-        `${t('aiWb.metric.periodPurchase')}: ৳ ${formatNumber(summary.purchaseTotal)}`,
-        `${t('aiWb.metric.cashBank')}: ৳ ${formatNumber(summary.cashBankBalance)}`,
+        `${t('aiWb.metric.periodSales')}: ${curr} ${formatNumber(summary.salesTotal)}`,
+        `${t('aiWb.metric.periodPurchase')}: ${curr} ${formatNumber(summary.purchaseTotal)}`,
+        `${t('aiWb.metric.cashBank')}: ${curr} ${formatNumber(summary.cashBankBalance)}`,
         `${t('aiWb.metric.lowStockCount')}: ${summary.lowStockCount}`,
       ],
       settings,

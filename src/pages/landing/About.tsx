@@ -25,9 +25,9 @@ export const About = () => {
   const isBn = language === 'bn';
 
   const appName = appIdentity?.appName || 'TallyFlow ERP';
-  const resolvedVersion = (appVersion || LATEST_VERSION || 'v1.9.9.53').startsWith('v')
-    ? appVersion || LATEST_VERSION || 'v1.9.9.53'
-    : `v${appVersion || LATEST_VERSION || '1.9.9.53'}`;
+  const resolvedVersion = (appVersion || LATEST_VERSION || 'v1.9.9.54-alpha.1').startsWith('v')
+    ? appVersion || LATEST_VERSION || 'v1.9.9.54-alpha.1'
+    : `v${appVersion || LATEST_VERSION || '1.9.9.54-alpha.1'}`;
 
   const systemFoundations = isBn
     ? [

@@ -13,8 +13,15 @@ import { useSettings } from '../contexts/SettingsContext';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useCacheSync } from '../hooks/useCacheSync';
 import { DateInput } from './DateInput';
-import { buildReportPrintHtml, executePrint } from '../utils/printUtils';
+import { buildReportPrintHtml, executePrint, type ReportPrintRow } from '../utils/printUtils';
 import { printToPDF } from '../utils/pdfExportService';
+import {
+  formatBdAmount,
+  formatStatementDate,
+  normalizeStatementDatePair,
+  resolveReportCurrency,
+  sanitizeFileSegment,
+} from '../utils/reports/financialStatementReports';
 import { resolveCompanyLegalIdentity, sanitizeAssetUrl } from '../constants/appIdentity';
 import { ResilientImage } from './ImageNotFoundFrame';
 import { EnterpriseModal } from './ui/EnterpriseModal';
@@ -28,7 +35,7 @@ export function StockSummary() {
   const { user, company } = useAuth();
   const { t } = useLanguage();
   const settings = useSettings();
-  const currencySymbol = settings.baseCurrencySymbol || '৳';
+  const currencySymbol = resolveReportCurrency(settings, company);
   const legal = resolveCompanyLegalIdentity(settings, company);
   const navigate = useNavigate();
   const location = useLocation();
@@ -573,7 +580,35 @@ export function StockSummary() {
     ? t('stock.uncategorized')
     : stockGroups.find(g => g.id === selectedGroup)?.name || (selectedGroup || undefined);
 
-  const getItemUnit = (item: any) => String(item.unit || item.units?.name || 'Pcs');
+  const cachedUnitMap = React.useMemo(() => {
+    const map = new Map<string, string>();
+    try {
+      const getter = (erpService as any).getCachedCollectionSnapshot;
+      const cachedUnits =
+        typeof getter === 'function' && user?.companyId
+          ? getter.call(erpService, 'units', user.companyId)
+          : [];
+      if (Array.isArray(cachedUnits)) {
+        cachedUnits.forEach((u: any) => {
+          const label = String(u?.symbol || u?.name || '').trim();
+          if (u?.id != null && label) map.set(String(u.id), label);
+        });
+      }
+    } catch {
+      // Ignore cache lookup errors
+    }
+    return map;
+  }, [user?.companyId, items]);
+
+  const getItemUnit = (item: any) => {
+    const direct = String(item.unit || item.unit_name || item.units?.symbol || item.units?.name || '').trim();
+    if (direct) return direct;
+    if (item.unit_id != null) {
+      const fromCache = cachedUnitMap.get(String(item.unit_id));
+      if (fromCache) return fromCache;
+    }
+    return 'Pcs';
+  };
   const isWholeNumberUnit = (unit: string) => ['pcs', 'pc', 'nos'].includes(unit.toLowerCase().trim());
   const toExcelQty = (qty: number, unit: string) =>
     isWholeNumberUnit(unit) ? Math.round(qty) : Number(qty.toFixed(2));
@@ -584,11 +619,16 @@ export function StockSummary() {
     return units.every(u => isWholeNumberUnit(u)) ? 'Pcs' : '';
   };
 
+  const { effectiveStart: normalizedStart, effectiveEnd: normalizedEnd } = normalizeStatementDatePair(startDate, endDate);
+  const activeGodownName = effectiveGodownId ? (godowns.find(g => g.id === effectiveGodownId)?.name || '') : '';
+
   const stockScopeSubtitle = [
-    effectiveGodownId ? `Location: ${godowns.find(g => g.id === effectiveGodownId)?.name || ''}` : 'All Locations',
+    effectiveGodownId ? `Location: ${activeGodownName}` : 'All Locations',
     selectedCategory ? `Category: ${activeCategoryName || ''}` : '',
     selectedGroup ? `${t('stock.groupFilterPrefix')}: ${activeGroupName || ''}` : '',
-    `Period: ${formatReportDate(startDate, settings.dateFormat)} to ${formatReportDate(endDate, settings.dateFormat)}`
+    showLowStockOnly ? 'Low Stock Only' : '',
+    search.trim() ? `Search: ${search.trim()}` : '',
+    `Period: ${formatStatementDate(normalizedStart, settings.dateFormat)} to ${formatStatementDate(normalizedEnd, settings.dateFormat)}`
   ].filter(Boolean).join(' | ');
 
   const grandOpening = finalFilteredItems.reduce((sum, i) => sum + (i.opening || 0), 0);
@@ -598,71 +638,99 @@ export function StockSummary() {
   const grandAggregateUnit = aggregateUnitForItems(finalFilteredItems);
 
   const buildStockSummaryPrintHtml = () => {
-    const printRows = [
-      ...finalFilteredItems.map(item => {
+    const printRows: ReportPrintRow[] = finalFilteredItems.map(item => {
+      const unit = getItemUnit(item);
+      const rate = Number(item.avg_cost || item.opening_rate || 0);
+      const val = Number(item.displayStock || 0) * rate;
+      return {
+        cells: [
+          item.name || '—',
+          item.category || 'General Items',
+          unit,
+          formatQuantity(item.opening, unit),
+          formatQuantity(item.inward, unit),
+          formatQuantity(item.outward, unit),
+          formatQuantity(item.displayStock, unit),
+          formatBdAmount(rate),
+          formatBdAmount(val)
+        ]
+      };
+    });
+
+    const hasMixedUnits = finalFilteredItems.length > 0 && !grandAggregateUnit;
+    let mixedUnitNote = '';
+    if (hasMixedUnits) {
+      const closingByUnit = new Map<string, number>();
+      finalFilteredItems.forEach(item => {
         const unit = getItemUnit(item);
-        const rate = Number(item.avg_cost || item.opening_rate || 0);
-        const val = Number(item.displayStock || 0) * rate;
-        return {
-          cells: [
-            item.name,
-            item.category || 'General Items',
-            formatQuantity(item.opening, unit),
-            formatQuantity(item.inward, unit),
-            formatQuantity(item.outward, unit),
-            `${formatQuantity(item.displayStock, unit)} ${unit}`,
-            formatNumber(rate),
-            formatNumber(val)
-          ]
-        };
-      }),
-      {
+        closingByUnit.set(unit, (closingByUnit.get(unit) || 0) + Number(item.displayStock || 0));
+      });
+      const parts = Array.from(closingByUnit.entries()).map(
+        ([unit, qty]) => `${formatQuantity(qty, unit)} ${unit}`
+      );
+      if (parts.length > 0) {
+        mixedUnitNote = ` Closing by unit: ${parts.join(', ')}.`;
+      }
+    }
+
+    if (finalFilteredItems.length > 0) {
+      printRows.push({
         cells: [
           'Grand Total',
           `${finalFilteredItems.length} Items`,
-          formatQuantity(grandOpening, grandAggregateUnit || undefined),
-          formatQuantity(grandInward, grandAggregateUnit || undefined),
-          formatQuantity(grandOutward, grandAggregateUnit || undefined),
-          formatQuantity(grandClosing, grandAggregateUnit || undefined),
-          '-',
-          `${currencySymbol} ${formatNumber(totalStockValue)}`
+          grandAggregateUnit || '—',
+          grandAggregateUnit ? formatQuantity(grandOpening, grandAggregateUnit) : '—',
+          grandAggregateUnit ? formatQuantity(grandInward, grandAggregateUnit) : '—',
+          grandAggregateUnit ? formatQuantity(grandOutward, grandAggregateUnit) : '—',
+          grandAggregateUnit ? formatQuantity(grandClosing, grandAggregateUnit) : '—',
+          '—',
+          `${currencySymbol} ${formatBdAmount(totalStockValue)}`
         ],
         isTotal: true
-      }
-    ];
+      });
+    }
 
     return buildReportPrintHtml({
       title: 'Stock Summary',
       subtitle: stockScopeSubtitle,
       settings,
       company,
+      orientation: 'landscape',
       summaryCards: [
         { label: 'Total Stock Items', value: String(finalFilteredItems.length) },
-        { label: 'Total Closing Qty', value: formatQuantity(grandClosing, grandAggregateUnit || undefined) },
-        { label: 'Total Stock Value', value: `${currencySymbol} ${formatNumber(totalStockValue)}` },
+        {
+          label: 'Total Closing Qty',
+          value: hasMixedUnits
+            ? 'Mixed units'
+            : finalFilteredItems.length > 0 && grandAggregateUnit
+              ? `${formatQuantity(grandClosing, grandAggregateUnit)} ${grandAggregateUnit}`
+              : '0'
+        },
+        { label: 'Total Stock Value', value: `${currencySymbol} ${formatBdAmount(totalStockValue)}` },
         {
           label: 'Scope',
-          value: effectiveGodownId ? (godowns.find(g => g.id === effectiveGodownId)?.name || 'Location') : 'All Locations'
+          value: effectiveGodownId ? (activeGodownName || 'Location') : 'All Locations'
         }
       ],
       sections: [
         {
           heading: 'Inventory Movement & Valuation',
           columns: [
-            { label: 'Particulars', align: 'left', width: '25%' },
-            { label: 'Category', align: 'left', width: '15%' },
+            { label: 'Particulars', align: 'left', width: '23%' },
+            { label: 'Category', align: 'left', width: '13%' },
+            { label: 'Unit', align: 'center', width: '6%' },
             { label: 'Opening', align: 'right', width: '9%' },
             { label: 'Inward', align: 'right', width: '9%' },
             { label: 'Outward', align: 'right', width: '9%' },
-            { label: 'Closing Qty', align: 'right', width: '11%' },
-            { label: 'Rate (Avg)', align: 'right', width: '10%' },
+            { label: 'Closing', align: 'right', width: '9%' },
+            { label: `Rate (${currencySymbol})`, align: 'right', width: '10%' },
             { label: `Value (${currencySymbol})`, align: 'right', width: '12%' }
           ],
           rows: printRows,
           emptyMessage: 'No stock items recorded for the selected filters'
         }
       ],
-      note: 'Stock quantities use integer formatting for Pcs/Pc/Nos and weighted average FIFO valuation.'
+      note: `Stock quantities use integer formatting for Pcs/Pc/Nos and weighted average valuation.${mixedUnitNote}`
     });
   };
 
@@ -671,14 +739,16 @@ export function StockSummary() {
   };
 
   const handleDownloadPDF = () => {
+    const locationPart = effectiveGodownId ? `_${sanitizeFileSegment(activeGodownName, 'Location')}` : '';
     printToPDF({
       title: 'Stock Summary',
       subtitle: stockScopeSubtitle,
-      fileName: `Stock_Summary_${startDate}_to_${endDate}`,
+      fileName: `Stock_Summary${locationPart}_${sanitizeFileSegment(normalizedStart)}_to_${sanitizeFileSegment(normalizedEnd)}`,
       htmlContent: buildStockSummaryPrintHtml(),
       settings,
       company,
-      orientation: 'landscape'
+      orientation: 'landscape',
+      fitToOnePageIfClose: true
     });
   };
 

@@ -22,9 +22,14 @@ import { useAuth } from '../contexts/AuthContext';
 import { cn, formatNumber, parseEntryDate, getMovementType } from '../lib/utils';
 import { useSettings } from '../contexts/SettingsContext';
 import { useLanguage } from '../contexts/LanguageContext';
-import { buildReportPrintHtml, executePrint, formatPrintedAmount } from '../utils/printUtils';
+import { executePrint, resolveCurrencyDisplaySymbol } from '../utils/printUtils';
 import { exportToCSV, exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
-import { pdfExportService } from '../utils/pdfExportService';
+import { printToPDF } from '../utils/pdfExportService';
+import {
+  buildTrialBalancePrintHtml,
+  formatStatementDate,
+  normalizeStatementDatePair
+} from '../utils/reports/financialStatementReports';
 import { resolveCompanyLegalIdentity } from '../constants/appIdentity';
 import { formatDate as formatReportDate } from '../utils/dateUtils';
 import { useNavigate } from 'react-router-dom';
@@ -513,6 +518,9 @@ export function TrialBalance() {
     if (explicitPnl && (explicitPnl.debit > 0 || explicitPnl.credit > 0)) {
       return {
         name: explicitPnl.name,
+        openingBalance: explicitPnl.openingBalance,
+        periodDebit: explicitPnl.periodDebit,
+        periodCredit: explicitPnl.periodCredit,
         debit: explicitPnl.debit,
         credit: explicitPnl.credit,
         isExplicitLedger: true
@@ -697,76 +705,75 @@ export function TrialBalance() {
     return rows;
   };
 
+  const getTrialBalancePrintPayload = () => {
+    const query = search.trim().toLowerCase();
+    const matchesQuery = (name?: string) =>
+      !query || String(name || '').toLowerCase().includes(query);
+
+    const excludedExplicitPnl = computedLedgers.find((l) => {
+      const n = l.name.toLowerCase();
+      return (n.includes('profit & loss') || n === 'profit and loss a/c') && matchesQuery(l.name);
+    });
+    const hasActiveExplicitPnl = Boolean(
+      excludedExplicitPnl &&
+        (Math.abs(excludedExplicitPnl.openingBalance) >= 0.005 ||
+          excludedExplicitPnl.periodDebit >= 0.005 ||
+          excludedExplicitPnl.periodCredit >= 0.005 ||
+          excludedExplicitPnl.debit >= 0.005 ||
+          excludedExplicitPnl.credit >= 0.005)
+    );
+
+    const pnlForPrint = hasActiveExplicitPnl && excludedExplicitPnl
+      ? {
+          name: excludedExplicitPnl.name,
+          openingBalance: excludedExplicitPnl.openingBalance,
+          periodDebit: excludedExplicitPnl.periodDebit,
+          periodCredit: excludedExplicitPnl.periodCredit,
+          debit: excludedExplicitPnl.debit,
+          credit: excludedExplicitPnl.credit,
+          isExplicitLedger: true
+        }
+      : profitAndLossRow && (profitAndLossRow.isExplicitLedger ? matchesQuery(profitAndLossRow.name) : trialBalanceTree.length > 0)
+        ? profitAndLossRow
+        : null;
+
+    return buildTrialBalancePrintHtml({
+      viewFormat,
+      groups: trialBalanceTree,
+      ledgers: computedLedgers,
+      profitAndLoss: pnlForPrint,
+      diff: totalsAndDiff,
+      grandTotalDebit: totalsAndDiff.grandTotalDebit,
+      grandTotalCredit: totalsAndDiff.grandTotalCredit,
+      startDate,
+      endDate,
+      asOnDate: endDate,
+      settings,
+      company
+    });
+  };
+
   const handlePrint = () => {
     soundService.play('click');
-    const periodSubtitle = `Period: ${formatReportDate(startDate, settings.dateFormat)} to ${formatReportDate(endDate, settings.dateFormat)} (${viewFormat === 'condensed' ? 'Condensed' : 'Detailed'})`;
-    const rows = buildTrialBalanceExportRows();
-    const printRows = [
-      ...rows.map(r => ({
-        cells: [
-          r.particulars,
-          r.group,
-          r.debit > 0 ? formatPrintedAmount(r.debit) : '',
-          r.credit > 0 ? formatPrintedAmount(r.credit) : ''
-        ]
-      })),
-      {
-        cells: [
-          'Grand Total',
-          'TOTAL',
-          formatPrintedAmount(totalsAndDiff.grandTotalDebit),
-          formatPrintedAmount(totalsAndDiff.grandTotalCredit)
-        ],
-        isTotal: true
-      }
-    ];
-
-    const html = buildReportPrintHtml({
-      title: `Trial Balance (${viewFormat === 'condensed' ? 'Condensed' : 'Detailed'})`,
-      subtitle: periodSubtitle,
-      settings,
-      company,
-      summaryCards: [
-        { label: 'Total Debit (৳)', value: `৳ ${formatNumber(totalsAndDiff.grandTotalDebit)}` },
-        { label: 'Total Credit (৳)', value: `৳ ${formatNumber(totalsAndDiff.grandTotalCredit)}` },
-        { label: 'Primary Groups', value: String(trialBalanceTree.length) }
-      ],
-      sections: [
-        {
-          heading: viewFormat === 'condensed' ? 'Primary Group Summary' : 'Detailed Trial Balance Hierarchy',
-          columns: [
-            { label: 'Particulars', align: 'left', width: '44%' },
-            { label: 'Group', align: 'left', width: '24%' },
-            { label: 'Debit (৳)', align: 'right', width: '16%' },
-            { label: 'Credit (৳)', align: 'right', width: '16%' }
-          ],
-          rows: printRows,
-          emptyMessage: 'No records or balances found for selected period'
-        }
-      ]
-    });
-
+    const { html } = getTrialBalancePrintPayload();
     executePrint(html);
   };
 
   const handleDownloadPDF = () => {
     soundService.play('click');
-    pdfExportService.printTrialBalanceToPDF(
-      computedLedgers, 
-      settings, 
-      endDate,
-      {
-        viewFormat,
-        groups: trialBalanceTree,
-        profitAndLoss: profitAndLossRow?.isExplicitLedger ? profitAndLossRow : null,
-        diff: totalsAndDiff,
-        grandTotalDebit: totalsAndDiff.grandTotalDebit,
-        grandTotalCredit: totalsAndDiff.grandTotalCredit,
-        startDate,
-        endDate,
-        company
-      }
-    );
+    const { html, orientation, subtitle } = getTrialBalancePrintPayload();
+    const { effectiveStart, effectiveEnd } = normalizeStatementDatePair(startDate, endDate);
+    const formatLabel = viewFormat === 'condensed' ? 'Condensed' : 'Detailed';
+    printToPDF({
+      title: `Trial Balance (${formatLabel})`,
+      subtitle,
+      fileName: `Trial_Balance_${viewFormat}_${effectiveStart}_to_${effectiveEnd}`,
+      htmlContent: html,
+      orientation,
+      fitToOnePageIfClose: true,
+      settings,
+      company
+    });
   };
 
   const handleDownloadExcel = () => {
@@ -831,20 +838,22 @@ export function TrialBalance() {
   const handleEmailReport = () => {
     soundService.play('click');
     const legal = resolveCompanyLegalIdentity(settings, company);
-    const periodSubtitle = `${formatReportDate(startDate, settings.dateFormat)} to ${formatReportDate(endDate, settings.dateFormat)} (${viewFormat === 'condensed' ? 'Condensed' : 'Detailed'})`;
+    const curr = resolveCurrencyDisplaySymbol(undefined, settings);
+    const { effectiveStart, effectiveEnd } = normalizeStatementDatePair(startDate, endDate);
+    const periodSubtitle = `${formatStatementDate(effectiveStart, settings.dateFormat)} to ${formatStatementDate(effectiveEnd, settings.dateFormat)} (${viewFormat === 'condensed' ? 'Condensed' : 'Detailed'})`;
     const summaryLines = [
       `View Format: ${viewFormat === 'condensed' ? 'Condensed' : 'Detailed'}`,
-      `Grand Total Debit: ৳ ${formatNumber(totalsAndDiff.grandTotalDebit)}`,
-      `Grand Total Credit: ৳ ${formatNumber(totalsAndDiff.grandTotalCredit)}`,
+      `Grand Total Debit: ${curr} ${formatNumber(totalsAndDiff.grandTotalDebit)}`,
+      `Grand Total Credit: ${curr} ${formatNumber(totalsAndDiff.grandTotalCredit)}`,
       ...(profitAndLossRow
-        ? [`${profitAndLossRow.name}: Dr ৳ ${formatNumber(profitAndLossRow.debit)} / Cr ৳ ${formatNumber(profitAndLossRow.credit)}`]
+        ? [`${profitAndLossRow.name}: Dr ${curr} ${formatNumber(profitAndLossRow.debit)} / Cr ${curr} ${formatNumber(profitAndLossRow.credit)}`]
         : []),
       ...(totalsAndDiff.hasDiff
-        ? [`Difference in Opening Balances: ৳ ${formatNumber(totalsAndDiff.diffAmount)}`]
+        ? [`Difference in Opening Balances: ${curr} ${formatNumber(totalsAndDiff.diffAmount)}`]
         : []),
       '',
       'Primary Groups:',
-      ...trialBalanceTree.map(g => `- ${g.name}: Dr ৳ ${formatNumber(g.debit)} | Cr ৳ ${formatNumber(g.credit)}`)
+      ...trialBalanceTree.map(g => `- ${g.name}: Dr ${curr} ${formatNumber(g.debit)} | Cr ${curr} ${formatNumber(g.credit)}`)
     ];
 
     shareReportViaEmail({

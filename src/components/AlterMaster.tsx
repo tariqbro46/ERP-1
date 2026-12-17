@@ -878,7 +878,7 @@ export const AlterMaster: React.FC = () => {
                             <div className="flex items-center gap-1.5 mt-1">
                               {selectedCategory.id === 'credit_limit' && (
                                 <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded bg-primary/10 text-primary border border-primary/20">
-                                  {t('alterWb.limitLabel')} ৳{Number(item.credit_limit || 0).toLocaleString()}
+                                  {t('alterWb.limitLabel')} {settings.baseCurrencySymbol || '৳'}{Number(item.credit_limit || 0).toLocaleString()}
                                 </span>
                               )}
                               {item.nature && (
@@ -940,7 +940,7 @@ export const AlterMaster: React.FC = () => {
           const metaParts: string[] = [];
           if (item.alias) metaParts.push(`${t('alterWb.aliasLabel')}: ${item.alias}`);
           if (selectedCategory.id === 'credit_limit') {
-            metaParts.push(`${t('alterWb.limitLabel')}: ৳ ${formatNumber(Number(item.credit_limit || 0))}`);
+            metaParts.push(`${t('alterWb.limitLabel')}: ${settings.baseCurrencySymbol || '৳'} ${formatNumber(Number(item.credit_limit || 0))}`);
           }
           if (item.nature) metaParts.push(String(item.nature));
           if (item.parent_name) metaParts.push(String(item.parent_name));

@@ -493,7 +493,7 @@ export const DuePaymentAlertsWorkbench: React.FC<DuePaymentAlertsWorkbenchProps>
           </div>
         ) : filteredCustomers.length === 0 ? (
           <div className="flex-1 min-h-0 flex flex-col items-center justify-center py-20 text-center border border-dashed border-border rounded-xl space-y-2.5 bg-card">
-            <CheckCircle2 className="w-10 h-10 mx-auto text-emerald-500/60" />
+            <CheckCircle2 className="w-10 h-10 mx-auto text-emerald-500/60 print:hidden" />
             <p className="text-sm font-bold text-foreground">{t('dueWb.emptyTitle')}</p>
             <p className="text-xs text-muted-foreground max-w-sm mx-auto">
               {t('dueWb.emptyHint')}
@@ -523,7 +523,7 @@ export const DuePaymentAlertsWorkbench: React.FC<DuePaymentAlertsWorkbenchProps>
                     <th className="px-3 py-2.5 text-center border-b border-border align-middle">
                       {t('dueWb.colStatus')}
                     </th>
-                    <th className="px-3 py-2.5 text-center w-44 border-b border-border align-middle">
+                    <th className="px-3 py-2.5 text-center w-44 border-b border-border align-middle print:hidden">
                       {t('dueWb.colDispatch')}
                     </th>
                   </tr>
@@ -564,7 +564,7 @@ export const DuePaymentAlertsWorkbench: React.FC<DuePaymentAlertsWorkbenchProps>
                           <div className="font-bold text-foreground flex items-center gap-1.5">
                             <span className="hover:text-primary transition-colors">{cust.name}</span>
                             {cust.days_overdue > 30 && (
-                              <AlertTriangle className="w-3 h-3 text-rose-600 dark:text-rose-400 shrink-0" />
+                              <AlertTriangle className="w-3 h-3 text-rose-600 dark:text-rose-400 shrink-0 print:hidden" />
                             )}
                           </div>
                           <div className="text-[10px] text-muted-foreground">
@@ -577,7 +577,7 @@ export const DuePaymentAlertsWorkbench: React.FC<DuePaymentAlertsWorkbenchProps>
                           <div className="space-y-0.5">
                             {cust.phone ? (
                               <div className="flex items-center gap-1 text-[11px] font-mono text-foreground">
-                                <Phone className="w-3 h-3 text-emerald-600 shrink-0" />
+                                <Phone className="w-3 h-3 text-emerald-600 shrink-0 print:hidden" />
                                 <span>{cust.phone}</span>
                               </div>
                             ) : (
@@ -587,7 +587,7 @@ export const DuePaymentAlertsWorkbench: React.FC<DuePaymentAlertsWorkbenchProps>
                             )}
                             {cust.email && (
                               <div className="flex items-center gap-1 text-[10px] text-muted-foreground truncate max-w-[180px]">
-                                <Mail className="w-2.5 h-2.5 shrink-0" />
+                                <Mail className="w-2.5 h-2.5 shrink-0 print:hidden" />
                                 <span>{cust.email}</span>
                               </div>
                             )}
@@ -638,7 +638,7 @@ export const DuePaymentAlertsWorkbench: React.FC<DuePaymentAlertsWorkbenchProps>
                             type="button"
                             onClick={() => onToggleFollowUp(cust.id)}
                             className={cn(
-                              'inline-flex items-center gap-1 px-2 py-1 rounded text-[10px] font-bold transition-colors cursor-pointer',
+                              'inline-flex items-center gap-1 px-2 py-1 rounded text-[10px] font-bold transition-colors cursor-pointer print:hidden',
                               isFollowedUp
                                 ? 'bg-emerald-600 text-white'
                                 : 'bg-muted text-muted-foreground hover:bg-muted/80'
@@ -647,14 +647,17 @@ export const DuePaymentAlertsWorkbench: React.FC<DuePaymentAlertsWorkbenchProps>
                             <CheckCircle2 className="w-3 h-3" />
                             <span>{isFollowedUp ? t('dueWb.sent') : t('dueWb.pending')}</span>
                           </button>
+                          <span className="hidden print:inline text-[10px] font-bold">
+                            {isFollowedUp ? t('dueWb.sent') : t('dueWb.pending')}
+                          </span>
                         </td>
 
-                        <td className="px-3 py-2.5 text-center align-middle">
-                          <div className="flex items-center justify-center gap-1.5">
+                        <td className="px-3 py-2.5 text-center align-middle print:hidden">
+                          <div className="flex items-center justify-center gap-1.5 print:hidden">
                             <button
                               type="button"
                               onClick={() => onOpenWhatsApp(cust)}
-                              className="p-1.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 transition-colors cursor-pointer"
+                              className="p-1.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 transition-colors cursor-pointer print:hidden"
                               title={t('dueWb.sendWhatsapp')}
                             >
                               <MessageSquare className="w-3.5 h-3.5" />
@@ -663,7 +666,7 @@ export const DuePaymentAlertsWorkbench: React.FC<DuePaymentAlertsWorkbenchProps>
                             <button
                               type="button"
                               onClick={() => onOpenSms(cust)}
-                              className="p-1.5 rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition-colors cursor-pointer"
+                              className="p-1.5 rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition-colors cursor-pointer print:hidden"
                               title={t('dueWb.sendSms')}
                             >
                               <Phone className="w-3.5 h-3.5" />
@@ -674,7 +677,7 @@ export const DuePaymentAlertsWorkbench: React.FC<DuePaymentAlertsWorkbenchProps>
                               onClick={() => onSendEmail(cust)}
                               disabled={!cust.email}
                               className={cn(
-                                'p-1.5 rounded-lg transition-colors cursor-pointer',
+                                'p-1.5 rounded-lg transition-colors cursor-pointer print:hidden',
                                 cust.email
                                   ? 'bg-indigo-600 text-white hover:bg-indigo-700'
                                   : 'bg-muted text-muted-foreground/40 cursor-not-allowed'
@@ -687,7 +690,7 @@ export const DuePaymentAlertsWorkbench: React.FC<DuePaymentAlertsWorkbenchProps>
                             <button
                               type="button"
                               onClick={() => onOpenNotice(cust)}
-                              className="p-1.5 rounded-lg border border-border bg-background hover:bg-muted text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                              className="p-1.5 rounded-lg border border-border bg-background hover:bg-muted text-muted-foreground hover:text-foreground transition-colors cursor-pointer print:hidden"
                               title={t('dueWb.noticeTitle')}
                             >
                               <FileText className="w-3.5 h-3.5" />

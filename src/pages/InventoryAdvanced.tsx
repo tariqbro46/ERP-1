@@ -30,6 +30,7 @@ import { Batch, Item, SerialNumber } from '../types';
 import { cn, formatNumber, formatQuantity, getMovementType } from '../lib/utils';
 import { EnterpriseModal } from '../components/ui/EnterpriseModal';
 import { DateInput } from '../components/DateInput';
+import { formatDate as formatReportDate } from '../utils/dateUtils';
 import { buildReportPrintHtml, executePrint } from '../utils/printUtils';
 import { printToPDF } from '../utils/pdfExportService';
 import { exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
@@ -56,8 +57,10 @@ type EntityModalMode =
 export default function InventoryAdvanced() {
   const { user, company } = useAuth();
   const { showNotification } = useNotification();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
+  const isBn = language === 'bn';
   const settings = useSettings();
+  const curr = settings.baseCurrencySymbol || '৳';
   const isWorkbenchMode = settings.inventoryAdvancedPageUiStyle === 'workbench';
 
   const [items, setItems] = useState<Item[]>([]);
@@ -527,14 +530,133 @@ export default function InventoryAdvanced() {
     }
   };
 
-  // Exports
-  const totalStockValuation = items.reduce(
-    (sum, it) =>
-      sum +
-      (Number(it.current_stock) || 0) * (Number(it.avg_cost) || Number(it.opening_rate) || 0),
-    0
-  );
-  const reportSubtitle = `Tab: ${t(`invAdvWb.tab.${activeTab}`)} | Period: ${dateRange.start} to ${dateRange.end}`;
+  // Exports (respecting active filters, search, godown, expiry health, and language)
+  const formatTotalQty = (q: any) => {
+    const num = Number(q) || 0;
+    return Number.isInteger(num) ? num.toLocaleString() : formatNumber(num);
+  };
+
+  const filteredBatchesForExport = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    return batches
+      .filter((b) => {
+        const item = itemMap[b.item_id];
+        const iName = b.item_name || item?.name || '';
+        const gName =
+          b.godown_name || (b.godown_id ? godownMap[b.godown_id]?.name : '') || '';
+        const matchesSearch =
+          !q ||
+          (b.batch_no || '').toLowerCase().includes(q) ||
+          iName.toLowerCase().includes(q) ||
+          gName.toLowerCase().includes(q) ||
+          (b.notes || '').toLowerCase().includes(q);
+        const matchesGodown =
+          godownFilter === 'All' ||
+          b.godown_id === godownFilter ||
+          gName === godownFilter;
+        const days = getBatchExpiryDays(b.expiry_date);
+        const matchesHealth =
+          healthFilter === 'All' ||
+          (healthFilter === 'Expired' && days !== null && days < 0) ||
+          (healthFilter === 'ExpiringSoon' && days !== null && days >= 0 && days <= 30) ||
+          (healthFilter === 'Healthy' && days !== null && days > 30) ||
+          (healthFilter === 'NoExpiry' && days === null);
+        return matchesSearch && matchesGodown && matchesHealth;
+      })
+      .sort((a, b) => {
+        if (activeTab === 'expiry') {
+          return (a.expiry_date || '9999-12-31').localeCompare(b.expiry_date || '9999-12-31');
+        }
+        return (a.batch_no || '').localeCompare(b.batch_no || '');
+      });
+  }, [activeTab, batches, godownFilter, godownMap, healthFilter, itemMap, searchTerm]);
+
+  const filteredSerialsForExport = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    return serials.filter((s) => {
+      const item = itemMap[s.item_id];
+      const iName = s.item_name || item?.name || '';
+      const gName =
+        s.godown_name || (s.godown_id ? godownMap[s.godown_id]?.name : '') || '';
+      const serialCode = s.serial_no || s.id;
+      const matchesSearch =
+        !q ||
+        serialCode.toLowerCase().includes(q) ||
+        iName.toLowerCase().includes(q) ||
+        gName.toLowerCase().includes(q) ||
+        (s.status || '').toLowerCase().includes(q);
+      const matchesGodown =
+        godownFilter === 'All' ||
+        s.godown_id === godownFilter ||
+        gName === godownFilter;
+      return matchesSearch && matchesGodown;
+    });
+  }, [godownFilter, godownMap, itemMap, searchTerm, serials]);
+
+  const filteredGodownsForExport = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    return godownSummaries.filter((g) => {
+      const matchesGodown = godownFilter === 'All' || g.id === godownFilter;
+      const matchesSearch =
+        !q ||
+        g.name.toLowerCase().includes(q) ||
+        g.location.toLowerCase().includes(q);
+      return matchesGodown && matchesSearch;
+    });
+  }, [godownFilter, godownSummaries, searchTerm]);
+
+  const filteredMovementsForExport = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    return movementRows.filter((m) => {
+      const matchesGodown =
+        godownFilter === 'All' ||
+        m.godownName === (godownMap[godownFilter]?.name || godownFilter);
+      const matchesSearch =
+        !q ||
+        m.itemName.toLowerCase().includes(q) ||
+        m.voucherNo.toLowerCase().includes(q) ||
+        m.vType.toLowerCase().includes(q) ||
+        m.godownName.toLowerCase().includes(q) ||
+        m.batchNo.toLowerCase().includes(q);
+      return matchesGodown && matchesSearch;
+    });
+  }, [godownFilter, godownMap, movementRows, searchTerm]);
+
+  const filteredValuation =
+    activeTab === 'godowns'
+      ? filteredGodownsForExport.reduce((sum, g) => sum + (Number(g.totalValue) || 0), 0)
+      : items.reduce(
+          (sum, it) =>
+            sum +
+            (Number(it.current_stock) || 0) * (Number(it.avg_cost) || Number(it.opening_rate) || 0),
+          0
+        );
+
+  const formattedStartDate = formatReportDate(dateRange.start, settings.dateFormat);
+  const formattedEndDate = formatReportDate(dateRange.end, settings.dateFormat);
+  const activeGodownLabel =
+    godownFilter === 'All' ? '' : godownMap[godownFilter]?.name || godownFilter;
+  const healthLabelMap: Record<ExpiryHealthFilter, string> = {
+    All: '',
+    Expired: isBn ? 'মেয়াদোত্তীর্ণ' : 'Expired',
+    ExpiringSoon: isBn ? 'শীঘ্রই মেয়াদোত্তীর্ণ' : 'Expiring Soon',
+    Healthy: isBn ? 'ভালো' : 'Healthy',
+    NoExpiry: isBn ? 'মেয়াদ নেই' : 'No Expiry',
+  };
+  const reportSubtitle = [
+    t(`invAdvWb.tab.${activeTab}`),
+    `${isBn ? 'সময়কাল' : 'Period'}: ${formattedStartDate} ${isBn ? 'থেকে' : 'to'} ${formattedEndDate}`,
+    activeGodownLabel ? `${t('invAdvWb.godown')}: ${activeGodownLabel}` : null,
+    (activeTab === 'batches' || activeTab === 'expiry') && healthFilter !== 'All'
+      ? `${isBn ? 'অবস্থা' : 'Health'}: ${healthLabelMap[healthFilter]}`
+      : null,
+    searchTerm.trim() ? `${isBn ? 'খোঁজ' : 'Search'}: "${searchTerm.trim()}"` : null,
+  ]
+    .filter(Boolean)
+    .join(' | ');
+
+  const exportOrientation: 'portrait' | 'landscape' =
+    activeTab === 'history' ? 'landscape' : 'portrait';
 
   const buildInventoryPrintHtml = () => {
     const columns =
@@ -557,13 +679,13 @@ export default function InventoryAdvanced() {
           ]
         : activeTab === 'history'
         ? [
-            { label: '#', align: 'center' as const, width: '6%' },
+            { label: '#', align: 'center' as const, width: '5%' },
             { label: t('invAdvWb.date'), align: 'center' as const, width: '12%' },
-            { label: t('invAdvWb.voucherNo'), align: 'left' as const, width: '16%' },
-            { label: t('invAdvWb.item'), align: 'left' as const, width: '28%' },
+            { label: t('invAdvWb.voucherNo'), align: 'left' as const, width: '17%' },
+            { label: t('invAdvWb.item'), align: 'left' as const, width: '26%' },
             { label: t('invAdvWb.godown'), align: 'left' as const, width: '16%' },
             { label: t('invAdvWb.quantity'), align: 'right' as const, width: '11%' },
-            { label: t('invAdvWb.amount'), align: 'right' as const, width: '11%' },
+            { label: t('invAdvWb.amount'), align: 'right' as const, width: '13%' },
           ]
         : [
             { label: '#', align: 'center' as const, width: '7%' },
@@ -576,18 +698,18 @@ export default function InventoryAdvanced() {
 
     const rows =
       activeTab === 'godowns'
-        ? godownSummaries.map((g, idx) => ({
+        ? filteredGodownsForExport.map((g, idx) => ({
             cells: [
               String(idx + 1),
               g.name,
               g.location || '—',
               String(g.itemsCount),
-              formatNumber(g.totalQty),
-              `৳ ${formatNumber(g.totalValue)}`,
+              formatTotalQty(g.totalQty),
+              `${curr} ${formatNumber(g.totalValue)}`,
             ],
           }))
         : activeTab === 'serials'
-        ? serials.map((s, idx) => ({
+        ? filteredSerialsForExport.map((s, idx) => ({
             cells: [
               String(idx + 1),
               s.item_name || itemMap[s.item_id]?.name || s.item_id,
@@ -597,24 +719,24 @@ export default function InventoryAdvanced() {
             ],
           }))
         : activeTab === 'history'
-        ? movementRows.map((m, idx) => ({
+        ? filteredMovementsForExport.map((m, idx) => ({
             cells: [
               String(idx + 1),
-              m.date,
+              formatReportDate(m.date, settings.dateFormat),
               `${m.voucherNo} (${m.vType})`,
               m.itemName,
               m.godownName,
               `${m.movementType === 'Outward' ? '-' : '+'}${formatQuantity(m.qty, m.unitName)}`,
-              `৳ ${formatNumber(m.amount)}`,
+              `${curr} ${formatNumber(m.amount)}`,
             ],
           }))
-        : batches.map((b, idx) => ({
+        : filteredBatchesForExport.map((b, idx) => ({
             cells: [
               String(idx + 1),
               b.item_name || itemMap[b.item_id]?.name || b.item_id,
               b.batch_no,
               b.godown_name || (b.godown_id ? godownMap[b.godown_id]?.name : '') || t('invAdvWb.mainGodown'),
-              b.expiry_date || '—',
+              b.expiry_date ? formatReportDate(b.expiry_date, settings.dateFormat) : '—',
               formatQuantity(b.current_qty || 0, itemMap[b.item_id]?.unit_name),
             ],
           }));
@@ -624,11 +746,12 @@ export default function InventoryAdvanced() {
       subtitle: reportSubtitle,
       settings,
       company,
+      orientation: exportOrientation,
       summaryCards: [
-        { label: t('invAdvWb.totalValuation'), value: `৳ ${formatNumber(totalStockValuation)}` },
-        { label: t('invAdvWb.activeBatches'), value: String(batches.length) },
-        { label: t('invAdvWb.verifiedSerials'), value: String(serials.length) },
-        { label: t('invAdvWb.periodMovements'), value: String(movementRows.length) },
+        { label: t('invAdvWb.totalValuation'), value: `${curr} ${formatNumber(filteredValuation)}` },
+        { label: t('invAdvWb.activeBatches'), value: String(filteredBatchesForExport.length) },
+        { label: t('invAdvWb.verifiedSerials'), value: String(filteredSerialsForExport.length) },
+        { label: t('invAdvWb.periodMovements'), value: String(filteredMovementsForExport.length) },
       ],
       sections: [{ columns, rows }],
     });
@@ -644,6 +767,7 @@ export default function InventoryAdvanced() {
       htmlContent: buildInventoryPrintHtml(),
       settings,
       company,
+      orientation: exportOrientation,
     });
   };
 
@@ -651,48 +775,80 @@ export default function InventoryAdvanced() {
     let headers: string[] = [];
     let rows: Record<string, any>[] = [];
     if (activeTab === 'godowns') {
-      headers = ['#', 'Godown', 'Location', 'Items Count', 'Total Qty', 'Valuation'];
-      rows = godownSummaries.map((g, idx) => ({
+      headers = [
+        '#',
+        t('invAdvWb.godownName'),
+        t('invAdvWb.godownLocation'),
+        t('invAdvWb.godownItemsCount'),
+        t('invAdvWb.godownTotalQty'),
+        t('invAdvWb.godownValue'),
+      ];
+      rows = filteredGodownsForExport.map((g, idx) => ({
         '#': idx + 1,
-        Godown: g.name,
-        Location: g.location || '—',
-        'Items Count': g.itemsCount,
-        'Total Qty': g.totalQty,
-        Valuation: Number(g.totalValue.toFixed(2)),
+        [headers[1]]: g.name,
+        [headers[2]]: g.location || '—',
+        [headers[3]]: g.itemsCount,
+        [headers[4]]: g.totalQty,
+        [headers[5]]: Number(g.totalValue.toFixed(2)),
       }));
     } else if (activeTab === 'serials') {
-      headers = ['#', 'Item', 'Serial No', 'Godown', 'Status', 'Notes'];
-      rows = serials.map((s, idx) => ({
+      headers = [
+        '#',
+        t('invAdvWb.item'),
+        t('invAdvWb.serialNo'),
+        t('invAdvWb.godown'),
+        t('invAdvWb.status'),
+        isBn ? 'নোট' : 'Notes',
+      ];
+      rows = filteredSerialsForExport.map((s, idx) => ({
         '#': idx + 1,
-        Item: s.item_name || itemMap[s.item_id]?.name || s.item_id,
-        'Serial No': s.serial_no || s.id,
-        Godown: s.godown_name || (s.godown_id ? godownMap[s.godown_id]?.name : '') || 'Main Godown',
-        Status: s.status,
-        Notes: s.notes || '',
+        [headers[1]]: s.item_name || itemMap[s.item_id]?.name || s.item_id,
+        [headers[2]]: s.serial_no || s.id,
+        [headers[3]]: s.godown_name || (s.godown_id ? godownMap[s.godown_id]?.name : '') || t('invAdvWb.mainGodown'),
+        [headers[4]]: t(`invAdvWb.serialStatus.${s.status}`),
+        [headers[5]]: s.notes || '',
       }));
     } else if (activeTab === 'history') {
-      headers = ['#', 'Date', 'Voucher', 'Type', 'Item', 'Godown', 'Movement', 'Qty', 'Amount'];
-      rows = movementRows.map((m, idx) => ({
+      headers = [
+        '#',
+        t('invAdvWb.date'),
+        t('invAdvWb.voucherNo'),
+        isBn ? 'ধরন' : 'Type',
+        t('invAdvWb.item'),
+        t('invAdvWb.godown'),
+        isBn ? 'মুভমেন্ট' : 'Movement',
+        t('invAdvWb.quantity'),
+        t('invAdvWb.amount'),
+      ];
+      rows = filteredMovementsForExport.map((m, idx) => ({
         '#': idx + 1,
-        Date: m.date,
-        Voucher: m.voucherNo,
-        Type: m.vType,
-        Item: m.itemName,
-        Godown: m.godownName,
-        Movement: m.movementType,
-        Qty: m.qty,
-        Amount: Number(m.amount.toFixed(2)),
+        [headers[1]]: formatReportDate(m.date, settings.dateFormat),
+        [headers[2]]: m.voucherNo,
+        [headers[3]]: m.vType,
+        [headers[4]]: m.itemName,
+        [headers[5]]: m.godownName,
+        [headers[6]]: m.movementType,
+        [headers[7]]: m.qty,
+        [headers[8]]: Number(m.amount.toFixed(2)),
       }));
     } else {
-      headers = ['#', 'Item', 'Batch No', 'Godown', 'Mfg Date', 'Expiry Date', 'Quantity'];
-      rows = batches.map((b, idx) => ({
+      headers = [
+        '#',
+        t('invAdvWb.item'),
+        t('invAdvWb.batchNo'),
+        t('invAdvWb.godown'),
+        isBn ? 'উৎপাদন তারিখ' : 'Mfg Date',
+        t('invAdvWb.expiryDate'),
+        t('invAdvWb.quantity'),
+      ];
+      rows = filteredBatchesForExport.map((b, idx) => ({
         '#': idx + 1,
-        Item: b.item_name || itemMap[b.item_id]?.name || b.item_id,
-        'Batch No': b.batch_no,
-        Godown: b.godown_name || (b.godown_id ? godownMap[b.godown_id]?.name : '') || 'Main Godown',
-        'Mfg Date': b.mfg_date || '—',
-        'Expiry Date': b.expiry_date || '—',
-        Quantity: Number(b.current_qty) || 0,
+        [headers[1]]: b.item_name || itemMap[b.item_id]?.name || b.item_id,
+        [headers[2]]: b.batch_no,
+        [headers[3]]: b.godown_name || (b.godown_id ? godownMap[b.godown_id]?.name : '') || t('invAdvWb.mainGodown'),
+        [headers[4]]: b.mfg_date ? formatReportDate(b.mfg_date, settings.dateFormat) : '—',
+        [headers[5]]: b.expiry_date ? formatReportDate(b.expiry_date, settings.dateFormat) : '—',
+        [headers[6]]: Number(b.current_qty) || 0,
       }));
     }
 
@@ -709,17 +865,21 @@ export default function InventoryAdvanced() {
   };
 
   const handleEmailReport = () => {
+    const filteredExpiring = filteredBatchesForExport.filter((b) => {
+      const d = getBatchExpiryDays(b.expiry_date);
+      return d !== null && d <= 30;
+    }).length;
     shareReportViaEmail({
       title: t('invAdvWb.reportTitle'),
       subtitle: reportSubtitle,
       settings,
       company,
       summaryLines: [
-        `Stock Valuation: ৳ ${formatNumber(totalStockValuation)}`,
-        `Active Batches: ${batches.length} (Expiring/Expired: ${expiringBatches.length})`,
-        `Serial Numbers: ${serials.length}`,
-        `Godowns: ${godowns.length}`,
-        `Period Movements: ${movementRows.length}`,
+        `${t('invAdvWb.totalValuation')}: ${curr} ${formatNumber(filteredValuation)}`,
+        `${t('invAdvWb.activeBatches')}: ${filteredBatchesForExport.length} (${isBn ? 'মেয়াদোত্তীর্ণ/শীঘ্রই' : 'Expiring/Expired'}: ${filteredExpiring})`,
+        `${t('invAdvWb.verifiedSerials')}: ${filteredSerialsForExport.length}`,
+        `${t('invAdvWb.godown')}: ${filteredGodownsForExport.length}`,
+        `${t('invAdvWb.periodMovements')}: ${filteredMovementsForExport.length}`,
       ],
     });
   };

@@ -17,10 +17,15 @@ import { formatDate as formatReportDate } from '../utils/dateUtils';
 import { exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
 import { printToPDF } from '../utils/pdfExportService';
 import { buildReportPrintHtml, executePrint } from '../utils/printUtils';
+import {
+  formatStatementDate,
+  resolveReportCurrency,
+  sanitizeFileSegment,
+} from '../utils/reports/financialStatementReports';
 import { StockQueryWorkbench, type StockQueryDetails } from './reports/StockQueryWorkbench';
 
 export function StockQuery() {
-  const { user } = useAuth();
+  const { user, company } = useAuth();
   const navigate = useNavigate();
   const { t } = useLanguage();
   const settings = useSettings();
@@ -453,6 +458,8 @@ export function StockQuery() {
     }
   };
 
+  const reportCurrency = resolveReportCurrency(settings, company);
+
   const buildPrintDoc = () => {
     if (!selectedItem || !details) return '';
     const unit = selectedItem.unitName || 'Pcs';
@@ -463,17 +470,19 @@ export function StockQuery() {
       title: `${t('invWb.stockQueryTitle')} - ${selectedItem.name}`,
       subtitle: selectedItem.part_no ? `SKU: ${selectedItem.part_no}` : undefined,
       settings,
+      company,
+      orientation: 'portrait',
       summaryCards: [
         { label: t('invWb.inHand'), value: `${formatQuantity(details.calculatedStock, unit)} ${unit}` },
-        { label: t('invWb.avgCost'), value: formatCurrency(avgCost) },
-        { label: t('invWb.stockValue'), value: formatCurrency(val) },
+        { label: t('invWb.avgCost'), value: formatCurrency(avgCost, reportCurrency) },
+        { label: t('invWb.stockValue'), value: formatCurrency(val, reportCurrency) },
       ],
       sections: [
         {
           heading: t('invWb.stockByGodown'),
           columns: [
-            { label: t('invWb.locationCol'), align: 'left' },
-            { label: t('stockItem.qty'), align: 'right' },
+            { label: t('invWb.locationCol'), align: 'left', width: '70%' },
+            { label: t('stockItem.qty'), align: 'right', width: '30%' },
           ],
           rows: details.stockByGodown.map((g) => ({
             cells: [g.name, `${formatQuantity(g.qty, unit)} ${unit}`],
@@ -483,24 +492,24 @@ export function StockQuery() {
         {
           heading: t('invWb.recentMovements'),
           columns: [
-            { label: t('common.date'), align: 'left' },
-            { label: t('common.type'), align: 'left' },
-            { label: t('common.particulars'), align: 'left' },
-            { label: t('repWb.inward'), align: 'right' },
-            { label: t('repWb.outward'), align: 'right' },
-            { label: t('invWb.rate'), align: 'right' },
+            { label: t('common.date'), align: 'left', width: '13%' },
+            { label: t('common.type'), align: 'left', width: '13%' },
+            { label: t('common.particulars'), align: 'left', width: '30%' },
+            { label: t('repWb.inward'), align: 'right', width: '14%' },
+            { label: t('repWb.outward'), align: 'right', width: '14%' },
+            { label: `${t('invWb.rate')} (${reportCurrency})`, align: 'right', width: '16%' },
           ],
           rows: details.recentHistory.map((h) => {
             const mType = getMovementType(h);
             const qty = (Number(h.qty) || 0) + (Number(h.free_qty) || 0);
             return {
               cells: [
-                formatReportDate(h.date || h.created_at?.toDate?.() || '', settings.dateFormat),
+                formatStatementDate(h.date || h.created_at?.toDate?.() || '', settings.dateFormat),
                 h.v_type || mType,
-                h.party_name || '-',
-                mType === 'inward' ? `${formatQuantity(qty, unit)} ${unit}` : '-',
-                mType === 'outward' ? `${formatQuantity(qty, unit)} ${unit}` : '-',
-                formatCurrency(Number(h.rate) || 0),
+                h.party_name || '—',
+                mType === 'inward' ? `${formatQuantity(qty, unit)} ${unit}` : '—',
+                mType === 'outward' ? `${formatQuantity(qty, unit)} ${unit}` : '—',
+                formatCurrency(Number(h.rate) || 0, reportCurrency),
               ],
             };
           }),
@@ -521,9 +530,13 @@ export function StockQuery() {
     if (!html) return;
     printToPDF({
       title: `${t('invWb.stockQueryTitle')} - ${selectedItem.name}`,
-      fileName: `Stock_Query_${selectedItem.name}`,
+      subtitle: selectedItem.part_no ? `SKU: ${selectedItem.part_no}` : undefined,
+      fileName: `Stock_Query_${sanitizeFileSegment(selectedItem.name, 'Item')}`,
       htmlContent: html,
+      orientation: 'portrait',
+      fitToOnePageIfClose: true,
       settings,
+      company,
     });
   };
 
@@ -531,24 +544,25 @@ export function StockQuery() {
     if (!selectedItem || !details) return;
     const unit = selectedItem.unitName || 'Pcs';
     exportStructuredExcel({
-      fileName: `Stock_Query_${selectedItem.name}`,
+      fileName: `Stock_Query_${sanitizeFileSegment(selectedItem.name, 'Item')}`,
       sheetName: 'Stock Query',
       title: `${t('invWb.stockQueryTitle')} - ${selectedItem.name}`,
-      subtitle: `${t('invWb.inHand')}: ${formatQuantity(details.calculatedStock, unit)} ${unit} | ${t('invWb.avgCost')}: ${formatCurrency(Number(selectedItem.avg_cost || selectedItem.opening_rate || 0))}`,
+      subtitle: `${t('invWb.inHand')}: ${formatQuantity(details.calculatedStock, unit)} ${unit} | ${t('invWb.avgCost')}: ${formatCurrency(Number(selectedItem.avg_cost || selectedItem.opening_rate || 0), reportCurrency)}`,
       headers: [t('common.date'), t('common.type'), t('common.particulars'), `${t('repWb.inward')} (${unit})`, `${t('repWb.outward')} (${unit})`, t('invWb.rate')],
       rows: details.recentHistory.map((h) => {
         const mType = getMovementType(h);
         const qty = (Number(h.qty) || 0) + (Number(h.free_qty) || 0);
         return [
-          formatReportDate(h.date || h.created_at?.toDate?.() || '', settings.dateFormat),
+          formatStatementDate(h.date || h.created_at?.toDate?.() || '', settings.dateFormat),
           h.v_type || mType,
-          h.party_name || '-',
+          h.party_name || '—',
           mType === 'inward' ? Number(qty.toFixed(2)) : 0,
           mType === 'outward' ? Number(qty.toFixed(2)) : 0,
           Number((Number(h.rate) || 0).toFixed(2)),
         ];
       }),
       settings,
+      company,
     });
   };
 
@@ -560,10 +574,11 @@ export function StockQuery() {
       title: `${t('invWb.stockQueryTitle')} - ${selectedItem.name}`,
       summaryLines: [
         `${t('invWb.inHand')}: ${formatQuantity(details.calculatedStock, unit)} ${unit}`,
-        `${t('invWb.avgCost')}: ${formatCurrency(avgCost)}`,
-        `${t('invWb.stockValue')}: ${formatCurrency(details.calculatedStock * avgCost)}`,
+        `${t('invWb.avgCost')}: ${formatCurrency(avgCost, reportCurrency)}`,
+        `${t('invWb.stockValue')}: ${formatCurrency(details.calculatedStock * avgCost, reportCurrency)}`,
       ],
       settings,
+      company,
     });
   };
 

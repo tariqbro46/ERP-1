@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAuth, Profile, UserRole } from '../contexts/AuthContext';
 import { useSettings } from '../contexts/SettingsContext';
 import { useLanguage } from '../contexts/LanguageContext';
-import { Users, Shield, ShieldCheck, ShieldAlert, Loader2, Search, UserPlus, Trash2, Key } from 'lucide-react';
+import { Shield, ShieldCheck, ShieldAlert, Loader2, Search, UserPlus, Trash2, Key } from 'lucide-react';
 import { cn, formatNumber } from '../lib/utils';
 import { erpService } from '../services/erpService';
 import { useSubscription } from '../hooks/useSubscription';
@@ -542,19 +542,9 @@ export const UserManagement: React.FC = () => {
         />
       ) : (
         <div className={cn('flex flex-col min-h-full transition-colors', uiStyle === 'UI/UX 2' && 'bg-slate-50')}>
-          <div className="sticky top-0 z-30 bg-background/80 backdrop-blur-md border-b border-border shadow-sm px-4 lg:px-8 py-6">
+          <div className="sticky top-0 z-30 bg-background/80 backdrop-blur-md border-b border-border shadow-sm px-4 lg:px-8 py-4">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-              <div className="flex items-center justify-between w-full lg:w-auto gap-4">
-                <h1
-                  className={cn(
-                    'text-xl lg:text-2xl font-bold tracking-tight flex items-center gap-3',
-                    uiStyle === 'UI/UX 2' ? 'text-blue-600' : 'text-foreground'
-                  )}
-                >
-                  <Users className={cn('w-6 h-6', uiStyle === 'UI/UX 2' ? 'text-blue-600' : 'text-amber-500')} />
-                  {t('nav.userManagement')}
-                </h1>
-
+              <div className="flex items-center gap-4 shrink-0">
                 <div className="flex bg-foreground/5 p-1 rounded-lg">
                   <button
                     onClick={() => setActiveTab('users')}

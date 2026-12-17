@@ -1,7 +1,8 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { convertNumberToWords } from './printUtils';
+import { formatDate as formatReportDate } from './dateUtils';
 import { pdfExportService, printToPDF } from './pdfExportService';
+import { resolvePrintFooterText, type VoucherExportLookups } from './printUtils';
 import {
   exportStructuredExcel,
   exportService,
@@ -11,11 +12,9 @@ import {
   type StructuredExcelOptions
 } from '../services/exportService';
 import {
-  DEFAULT_APP_BRANDING,
   resolveCompanyLegalIdentity,
   sanitizeAssetUrl
 } from '../constants/appIdentity';
-import { ensureDate } from '../lib/utils';
 
 export const exportToExcel = exportService.exportToExcel;
 export {
@@ -27,123 +26,19 @@ export {
 };
 
 export async function downloadHtmlAsPDF(htmlContent: string, fileName: string) {
-  const cleanFileName = fileName.endsWith('.pdf') ? fileName : `${fileName}.pdf`;
+  const cleanBase = String(fileName || 'document').replace(/\.pdf$/i, '').trim() || 'document';
+  const titleMatch = String(htmlContent || '').match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const derivedTitle = titleMatch
+    ? titleMatch[1].replace(/<[^>]+>/g, '').trim()
+    : cleanBase.replace(/_/g, ' ');
+  const isLandscape = /@page[\s\S]*?size\s*:[^;}]*landscape/i.test(String(htmlContent || ''));
 
-  // Show progress notification in bottom-right corner as requested
-  const toast = document.createElement('div');
-  toast.id = 'pdf-download-toast';
-  toast.style.position = 'fixed';
-  toast.style.bottom = '24px';
-  toast.style.right = '24px';
-  toast.style.backgroundColor = '#0f172a';
-  toast.style.color = '#ffffff';
-  toast.style.padding = '12px 20px';
-  toast.style.borderRadius = '8px';
-  toast.style.boxShadow = '0 10px 25px -5px rgba(0,0,0,0.4)';
-  toast.style.fontSize = '13px';
-  toast.style.fontWeight = '600';
-  toast.style.zIndex = '99999999';
-  toast.style.display = 'flex';
-  toast.style.alignItems = 'center';
-  toast.style.gap = '10px';
-  toast.innerHTML = `<span style="display:inline-block; width:14px; height:14px; border:2px solid #ffffff; border-top-color:transparent; border-radius:50%; animation:pdfSpin 0.8s linear infinite;"></span> Generating PDF... Please wait`;
-
-  if (!document.getElementById('pdf-toast-anim')) {
-    const style = document.createElement('style');
-    style.id = 'pdf-toast-anim';
-    style.textContent = `@keyframes pdfSpin { to { transform: rotate(360deg); } }`;
-    document.head.appendChild(style);
-  }
-  document.body.appendChild(toast);
-
-  try {
-    // Create an invisible iframe to render the exact HTML with computed styles
-    const iframe = document.createElement('iframe');
-    iframe.style.position = 'fixed';
-    iframe.style.top = '0';
-    iframe.style.left = '0';
-    iframe.style.width = '794px'; // Standard A4 portrait width in pixels
-    iframe.style.height = '1123px';
-    iframe.style.border = 'none';
-    iframe.style.zIndex = '9999999'; // Highest z-index during capture
-    iframe.style.backgroundColor = '#ffffff';
-    document.body.appendChild(iframe);
-
-    const iframeDoc = iframe.contentDocument || iframe.contentWindow?.document;
-    if (!iframeDoc) throw new Error("Could not initialize iframe for PDF export");
-
-    // Write full HTML content into iframe
-    iframeDoc.open();
-    iframeDoc.write(htmlContent);
-    iframeDoc.close();
-
-    // Wait for styles and fonts to render
-    await new Promise((resolve) => setTimeout(resolve, 350));
-
-    // Dynamically import html2canvas
-    const html2canvasModule: any = await import('html2canvas');
-    const html2canvas = html2canvasModule.default || html2canvasModule;
-
-    // Capture the iframe body
-    const canvas = await html2canvas(iframeDoc.body, {
-      scale: 2,
-      useCORS: true,
-      logging: false,
-      backgroundColor: '#ffffff',
-      windowWidth: 794
-    });
-
-    const imgData = canvas.toDataURL('image/jpeg', 0.98);
-    const pdf = new jsPDF('portrait', 'mm', 'a4');
-    const imgWidth = 210; // A4 width in mm
-    const pageHeight = 297; // A4 height in mm
-    const imgHeight = (canvas.height * imgWidth) / canvas.width;
-
-    let heightLeft = imgHeight;
-    let position = 0;
-
-    pdf.addImage(imgData, 'JPEG', 0, position, imgWidth, imgHeight);
-    heightLeft -= pageHeight;
-
-    // Add extra pages if report spans multiple A4 pages
-    while (heightLeft > 5) {
-      position -= pageHeight;
-      pdf.addPage();
-      pdf.addImage(imgData, 'JPEG', 0, position, imgWidth, imgHeight);
-      heightLeft -= pageHeight;
-    }
-
-    const totalPages = (pdf as any).internal.getNumberOfPages();
-    for (let p = 1; p <= totalPages; p++) {
-      pdf.setPage(p);
-      pdf.setFontSize(8);
-      pdf.setTextColor(75, 85, 99);
-      pdf.text(`Page ${p} of ${totalPages}`, imgWidth - 8, 7, { align: 'right' });
-    }
-
-    pdf.save(cleanFileName);
-
-    if (document.body.contains(iframe)) {
-      document.body.removeChild(iframe);
-    }
-
-    toast.style.backgroundColor = '#16a34a';
-    toast.innerHTML = `✓ PDF downloaded successfully!`;
-    setTimeout(() => {
-      if (document.body.contains(toast)) {
-        document.body.removeChild(toast);
-      }
-    }, 2000);
-  } catch (err) {
-    console.error('Error generating PDF:', err);
-    toast.style.backgroundColor = '#dc2626';
-    toast.innerHTML = `✕ PDF generation failed`;
-    setTimeout(() => {
-      if (document.body.contains(toast)) {
-        document.body.removeChild(toast);
-      }
-    }, 3000);
-  }
+  return printToPDF({
+    title: derivedTitle || 'Report',
+    fileName: cleanBase,
+    htmlContent: String(htmlContent || ''),
+    orientation: isLandscape ? 'landscape' : 'portrait'
+  });
 }
 
 export function exportToCSV(
@@ -184,7 +79,7 @@ export function exportToCSV(
 
   csvRows.push('');
   csvRows.push(escapeCsvText(title.toUpperCase()));
-  csvRows.push(escapeCsvText(`Date: ${new Date().toLocaleDateString()}`));
+  csvRows.push(escapeCsvText(`Date: ${formatReportDate(new Date().toISOString(), settings?.dateFormat)}`));
   csvRows.push('');
 
   // Table headers
@@ -244,6 +139,15 @@ export function exportToPDF(
   // Set Courier font for the whole document to match the classic accounting look
   doc.setFont('courier');
   
+  const safePdfText = (val: unknown) =>
+    String(val ?? '')
+      .replace(/\u09F3/g, 'TK')
+      .replace(/[\u2014\u2013]/g, '-')
+      .replace(/[\u2018\u2019]/g, "'")
+      .replace(/[\u201C\u201D]/g, '"')
+      .replace(/\u00A0/g, ' ')
+      .replace(/[^\x20-\x7E\xA0-\xFF]/g, '');
+
   const legal = resolveCompanyLegalIdentity(settings, company);
   const safeLogo = sanitizeAssetUrl(legal.companyLogo || '');
 
@@ -372,13 +276,14 @@ export function exportToPDF(
     
     doc.setFontSize(9);
     doc.setFont('courier', 'normal');
-    const dateText = `Date of Print: ${new Date().toLocaleDateString()}`;
+    const dateText = `Date of Print: ${formatReportDate(new Date().toISOString(), settings?.dateFormat)}`;
     const dateWidth = doc.getTextWidth(dateText);
     // Right align with the table (which has 14mm margin by default)
     doc.text(dateText, pageWidth - 14 - dateWidth, y + 6);
     y += 15;
   }
 
+  const safeHeaders = headers.map(h => safePdfText(h));
   const tableData = data.map(row => {
     const rowArray: any = headers.map(header => {
       const key = header.toLowerCase().replace(/ /g, '_');
@@ -386,7 +291,7 @@ export function exportToPDF(
       if (typeof val === 'number') {
         return val.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
       }
-      return val !== undefined ? val : '';
+      return val !== undefined ? safePdfText(val) : '';
     });
     rowArray.isShaded = row.isShaded;
     rowArray.isOpeningBalance = row.particulars === 'Opening Balance';
@@ -395,7 +300,7 @@ export function exportToPDF(
   });
 
   autoTable(doc, {
-    head: [headers],
+    head: [safeHeaders],
     body: tableData,
     startY: y,
     theme: settings.reportLayout === 'Layout 2' ? 'grid' : 'grid',
@@ -405,18 +310,21 @@ export function exportToPDF(
       font: 'courier',
       fontStyle: 'bold', 
       halign: 'left',
+      valign: 'middle',
       lineWidth: 0.1,
       lineColor: [0, 0, 0]
     },
     bodyStyles: {
       font: 'courier',
       textColor: 0,
+      valign: 'middle',
       lineWidth: 0.1,
       lineColor: [0, 0, 0]
     },
     styles: { 
       fontSize: 8, 
       cellPadding: 2,
+      valign: 'middle',
     },
     columnStyles: headers.reduce((acc: any, header, index) => {
       const h = header.toLowerCase();
@@ -438,12 +346,14 @@ export function exportToPDF(
       }
     },
     didDrawPage: () => {
-      // Footer
-      if (settings.printFooter) {
-        doc.setFontSize(8);
-        doc.setTextColor(100);
-        const footerWidth = doc.getTextWidth(settings.printFooter);
-        doc.text(settings.printFooter, (pageWidth - footerWidth) / 2, doc.internal.pageSize.height - 10);
+      const footerText = resolvePrintFooterText(settings, legal);
+      if (footerText) {
+        const safeFooter = safePdfText(footerText).trim();
+        if (safeFooter) {
+          doc.setFontSize(8);
+          doc.setTextColor(75);
+          doc.text(safeFooter, pageWidth / 2, doc.internal.pageSize.height - 8, { align: 'center' });
+        }
       }
     }
   });
@@ -478,364 +388,14 @@ export function exportElementToPDF(
   });
 }
 
-export function exportVoucherToPDF(voucher: any, settings: any = {}, company?: any) {
-  const doc = new jsPDF('p', 'mm', 'a4');
-  const pageWidth = doc.internal.pageSize.width; // A4 width: 210mm
-  const pageHeight = doc.internal.pageSize.height; // A4 height: 297mm
-  
-  // Font courier matches accounting style
-  doc.setFont('courier');
-  
-  const legal = resolveCompanyLegalIdentity(settings, company);
-  const safeLogo = sanitizeAssetUrl(legal.companyLogo || '');
-  let currentY = 15;
-  
-  // 1. Draw Company Logo on left independently (doesn't affect center alignment of text)
-  if (safeLogo) {
-    try {
-      doc.addImage(safeLogo, 'PNG', 15, 12, 18, 18, undefined, 'FAST');
-    } catch (e) {
-      console.error('Error adding logo to PDF:', e);
-    }
-  }
-  
-  // 2. Draw Center Aligned Company Header Text
-  doc.setFont('courier', 'bold');
-  doc.setFontSize(18);
-  const compName = (legal.companyName || '').toUpperCase();
-  // Center is (pageWidth / 2)
-  if (compName) {
-    doc.text(compName, pageWidth / 2, currentY + 4, { align: 'center' });
-    currentY += 9;
-  }
-  
-  doc.setFont('courier', 'normal');
-  doc.setFontSize(9);
-  
-  if (legal.companyAddress) {
-    const addressLines = doc.splitTextToSize(legal.companyAddress, 140);
-    addressLines.forEach((line: string) => {
-      doc.text(line, pageWidth / 2, currentY, { align: 'center' });
-      currentY += 4;
-    });
-  }
-  
-  const contactParts = [];
-  if (legal.printPhone) contactParts.push(`Phone: ${legal.printPhone}`);
-  if (legal.printEmail) contactParts.push(`Email: ${legal.printEmail}`);
-  if (legal.printWebsite) contactParts.push(`Web: ${legal.printWebsite}`);
-  
-  if (contactParts.length > 0) {
-    const contactStr = contactParts.join(' | ');
-    doc.text(contactStr, pageWidth / 2, currentY, { align: 'center' });
-    currentY += 5;
-  }
-  
-  if (legal.printHeader) {
-    doc.setFont('courier', 'italic');
-    doc.text(legal.printHeader, pageWidth / 2, currentY, { align: 'center' });
-    currentY += 5;
-  }
-  
-  // Draw header bottom solid separator
-  doc.setDrawColor(0);
-  doc.setLineWidth(0.5);
-  doc.line(15, currentY + 1, pageWidth - 15, currentY + 1);
-  currentY += 10;
-  
-  const curr = settings?.baseCurrencySymbol || voucher?.currency || '৳';
-  const safeTotal = Number(voucher?.total_amount) || 0;
-
-  // 3. Draw Bold Voucher Title (Centred & positioned below header)
-  doc.setFont('courier', 'bold');
-  doc.setFontSize(13);
-  const titleText = `${String(voucher?.v_type || 'Voucher').toUpperCase()} VOUCHER`;
-  const titleWidth = doc.getTextWidth(titleText);
-  // Draw small outline box around the bold title
-  doc.rect((pageWidth - titleWidth) / 2 - 4, currentY - 4, titleWidth + 8, 7);
-  doc.text(titleText, pageWidth / 2, currentY, { align: 'center' });
-  currentY += 12;
-  
-  // 4. Draw Metadata & Party Info
-  doc.setFontSize(9);
-  
-  const col1X = 15;
-  const col2X = pageWidth - 15;
-  
-  const partyNameStr = voucher.party_ledger_name || voucher.ledger_name || 'N/A';
-  const partyAddressStr = voucher.party_address || 'N/A';
-  
-  // Left meta details: Party & Address left-aligned
-  doc.setFont('courier', 'bold');
-  doc.setFontSize(11);
-  doc.text(`Party: ${partyNameStr}`, col1X, currentY);
-  
-  doc.setFontSize(9);
-  doc.text('Address: ', col1X, currentY + 5);
-  doc.setFont('courier', 'normal');
-  
-  const addressLines = doc.splitTextToSize(partyAddressStr, 100);
-  let addrOffset = 0;
-  addressLines.forEach((line: string) => {
-    doc.text(line, col1X + 20, currentY + 5 + addrOffset);
-    addrOffset += 4;
-  });
-  
-  // Right meta details: Date, Serial, Voucher No, Ref No - all right-aligned
-  doc.setFontSize(9);
-  let rightY = currentY;
-  
-  doc.setFont('courier', 'bold');
-  const dateStr = `Date: ${voucher.v_date ? ensureDate(voucher.v_date).toLocaleDateString() : 'N/A'}`;
-  doc.text(dateStr, col2X, rightY, { align: 'right' });
-  rightY += 5;
-  
-  if (voucher.serial_no || voucher.auto_serial_no) {
-    const serialStr = `Serial No: ${voucher.serial_no || voucher.auto_serial_no}`;
-    doc.text(serialStr, col2X, rightY, { align: 'right' });
-    rightY += 5;
-  }
-  
-  const vNoStr = `Voucher No: ${voucher.v_no || ''}`;
-  doc.text(vNoStr, col2X, rightY, { align: 'right' });
-  rightY += 5;
-  
-  if (voucher.reference_no) {
-    const refStr = `Ref No: ${voucher.reference_no}`;
-    doc.text(refStr, col2X, rightY, { align: 'right' });
-    rightY += 5;
-  }
-  
-  currentY = Math.max(currentY + 5 + addrOffset, rightY) + 6;
-  
-  // Helper to format quantity
-  const formatQty = (q: number, u: string = '') => {
-    const safeQ = Number(q) || 0;
-    const norm = (u || '').toLowerCase();
-    if (norm === 'pcs' || norm === 'pc' || norm === 'nos') return Math.round(safeQ).toString();
-    return Number(safeQ.toFixed(2)).toString();
-  };
-  
-  const formatAmt = (a: number) => (Number(a) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  
-  // 5. Draw Table based on Voucher Type
-  const type = voucher.v_type;
-  
-  if (type === 'Sales' || type === 'Purchase') {
-    // Generate Inventory Table without Location details in Item Description
-    const headers = [['Item Description', 'Qty', 'Rate', 'Amount']];
-    const body = (voucher.inventory || []).map((item: any) => [
-      item.item_name || '',
-      `${formatQty(item.qty, item.unit)} ${item.unit || ''}`,
-      formatAmt(item.rate),
-      formatAmt((Number(item.qty) || 0) * (Number(item.rate) || 0))
-    ]);
-    
-    // Add Total row
-    body.push([
-      'TOTAL',
-      '',
-      '',
-      `${curr} ${formatAmt(safeTotal)}`
-    ]);
-    
-    autoTable(doc, {
-      head: headers,
-      body: body,
-      startY: currentY,
-      theme: 'grid',
-      headStyles: { fillColor: [242, 242, 242], textColor: 0, font: 'courier', fontStyle: 'bold' },
-      bodyStyles: { font: 'courier', textColor: 0 },
-      styles: { fontSize: 8 },
-      columnStyles: {
-        0: { halign: 'left' },
-        1: { halign: 'right', cellWidth: 35 },
-        2: { halign: 'right', cellWidth: 35 },
-        3: { halign: 'right', cellWidth: 40 }
-      },
-      didParseCell: (data) => {
-        if (data.row.index === body.length - 1) {
-          data.cell.styles.fontStyle = 'bold';
-        }
-      }
-    });
-    
-  } else if (type === 'Stock Journal') {
-    // Stock Journal Layout is split. In PDF, we render Consumption and Production as two sub-tables without Location
-    const consumption = (voucher.inventory || []).filter((i: any) => i.entry_type === 'Consumption');
-    const production = (voucher.inventory || []).filter((i: any) => i.entry_type === 'Production');
-    const totalConsumption = consumption.reduce((acc: number, item: any) => acc + ((Number(item.qty) || 0) * (Number(item.rate) || 0)), 0);
-    const totalProduction = production.reduce((acc: number, item: any) => acc + ((Number(item.qty) || 0) * (Number(item.rate) || 0)), 0);
-    
-    // Title row 1
-    doc.setFont('courier', 'bold');
-    doc.text('SOURCE (CONSUMPTION)', 15, currentY);
-    currentY += 3;
-    
-    const consBody = consumption.map((item: any) => [
-      item.item_name || '',
-      `${formatQty(item.qty, item.unit)} ${item.unit || ''}`,
-      formatAmt((Number(item.qty) || 0) * (Number(item.rate) || 0))
-    ]);
-    consBody.push(['TOTAL CONSUMPTION', '', `${curr} ${formatAmt(totalConsumption)}`]);
-    
-    autoTable(doc, {
-      head: [['Item Name', 'Qty', 'Amount']],
-      body: consBody,
-      startY: currentY,
-      theme: 'grid',
-      headStyles: { fillColor: [242, 242, 242], textColor: 0, font: 'courier', fontStyle: 'bold' },
-      bodyStyles: { font: 'courier', textColor: 0 },
-      styles: { fontSize: 8 },
-      columnStyles: {
-        0: { halign: 'left' },
-        1: { halign: 'right', cellWidth: 40 },
-        2: { halign: 'right', cellWidth: 45 }
-      },
-      didParseCell: (data) => {
-        if (data.row.index === consBody.length - 1) {
-          data.cell.styles.fontStyle = 'bold';
-        }
-      }
-    });
-    
-    // @ts-ignore
-    currentY = doc.lastAutoTable.finalY + 8;
-    
-    doc.setFont('courier', 'bold');
-    doc.text('DESTINATION (PRODUCTION)', 15, currentY);
-    currentY += 3;
-    
-    const prodBody = production.map((item: any) => [
-      item.item_name || '',
-      `${formatQty(item.qty, item.unit)} ${item.unit || ''}`,
-      formatAmt((Number(item.qty) || 0) * (Number(item.rate) || 0))
-    ]);
-    prodBody.push(['TOTAL PRODUCTION', '', `${curr} ${formatAmt(totalProduction)}`]);
-    
-    autoTable(doc, {
-      head: [['Item Name', 'Qty', 'Amount']],
-      body: prodBody,
-      startY: currentY,
-      theme: 'grid',
-      headStyles: { fillColor: [242, 242, 242], textColor: 0, font: 'courier', fontStyle: 'bold' },
-      bodyStyles: { font: 'courier', textColor: 0 },
-      styles: { fontSize: 8 },
-      columnStyles: {
-        0: { halign: 'left' },
-        1: { halign: 'right', cellWidth: 40 },
-        2: { halign: 'right', cellWidth: 45 }
-      },
-      didParseCell: (data) => {
-        if (data.row.index === prodBody.length - 1) {
-          data.cell.styles.fontStyle = 'bold';
-        }
-      }
-    });
-    
-  } else {
-    // Payment, Receipt, Journal, Contra Vouchers
-    const headers = [['Particulars', 'Debit', 'Credit']];
-    const body = (voucher.entries || []).map((entry: any) => [
-      (entry.ledger_name || '') + (entry.narration ? `\n(${entry.narration})` : ''),
-      Number(entry.debit) > 0 ? formatAmt(entry.debit) : '',
-      Number(entry.credit) > 0 ? formatAmt(entry.credit) : ''
-    ]);
-    
-    body.push([
-      'TOTAL',
-      `${curr} ${formatAmt(safeTotal)}`,
-      `${curr} ${formatAmt(safeTotal)}`
-    ]);
-    
-    autoTable(doc, {
-      head: headers,
-      body: body,
-      startY: currentY,
-      theme: 'grid',
-      headStyles: { fillColor: [242, 242, 242], textColor: 0, font: 'courier', fontStyle: 'bold' },
-      bodyStyles: { font: 'courier', textColor: 0 },
-      styles: { fontSize: 8 },
-      columnStyles: {
-        0: { halign: 'left' },
-        1: { halign: 'right', cellWidth: 40 },
-        2: { halign: 'right', cellWidth: 40 }
-      },
-      didParseCell: (data) => {
-        if (data.row.index === body.length - 1) {
-          data.cell.styles.fontStyle = 'bold';
-        }
-      }
-    });
-  }
-  
-  // @ts-ignore
-  currentY = doc.lastAutoTable.finalY + 12;
-  
-  // 6. Draw Amount in Words (Above narration!)
-  doc.setFont('courier', 'bold');
-  doc.text('Amount in words:', 15, currentY);
-  doc.setFont('courier', 'italic');
-  const amountStr = convertNumberToWords(safeTotal, curr);
-  const wordsLines = doc.splitTextToSize(amountStr, pageWidth - 30);
-  wordsLines.forEach((line: string) => {
-    currentY += 4;
-    doc.text(line, 15, currentY);
-  });
-  
-  currentY += 8;
-  
-  // 7. Draw Narration Section (Below Amount in Words)
-  doc.setFont('courier', 'bold');
-  doc.text('Narration:', 15, currentY);
-  doc.setFont('courier', 'italic');
-  const narrationStr = voucher.narration || 'N/A';
-  const narrLines = doc.splitTextToSize(narrationStr, pageWidth - 30);
-  narrLines.forEach((line: string) => {
-    currentY += 4;
-    doc.text(line, 15, currentY);
-  });
-  
-  // 8. Signatures at bottom of page
-  const sigY = pageHeight - 35;
-  doc.setLineWidth(0.3);
-  doc.setFont('courier', 'bold');
-  doc.setFontSize(8);
-  
-  // Prepared by
-  doc.line(15, sigY, 65, sigY);
-  doc.text('PREPARED BY', 40, sigY + 4, { align: 'center' });
-  
-  // Authorized Signatory
-  doc.line(85, sigY, 135, sigY);
-  doc.text('AUTHORIZED SIGNATORY', 110, sigY + 4, { align: 'center' });
-  
-  // Receiver's signature
-  doc.line(155, sigY, 195, sigY);
-  doc.text("RECEIVER'S SIGNATURE", 175, sigY + 4, { align: 'center' });
-  
-  // 9. Footer Text at absolute bottom
-  let footY = pageHeight - 15;
-  doc.setLineWidth(0.2);
-  doc.setDrawColor(180);
-  doc.line(15, footY, pageWidth - 15, footY);
-  
-  doc.setFont('courier', 'normal');
-  doc.setFontSize(7);
-  doc.setTextColor(100);
-  
-  if (settings.showPrintFooter !== false && settings.printFooter) {
-    doc.text(settings.printFooter, 15, footY + 4);
-  }
-  
-  if (settings.showDeveloperContact !== false) {
-    const devText = settings.appIdentity?.softwareFooterText || settings.developerContactText || DEFAULT_APP_BRANDING.softwareFooterText;
-    if (devText) {
-      doc.text(devText, pageWidth - 15, footY + 4, { align: 'right' });
-    }
-  }
-  
-  doc.save(`Voucher_${voucher.v_no}.pdf`);
+export function exportVoucherToPDF(
+  voucherInput: any,
+  settings: any = {},
+  company?: any,
+  lookups?: VoucherExportLookups
+) {
+  if (!voucherInput) return Promise.resolve();
+  return pdfExportService.printVoucherToPDF(voucherInput, settings, company, lookups);
 }
 
 export const exportUtils = {

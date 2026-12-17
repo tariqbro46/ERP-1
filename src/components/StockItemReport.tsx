@@ -10,7 +10,9 @@ import {
   cn,
   compareInventorySequence,
   formatCurrency,
+  formatOptionalDate,
   formatQuantity,
+  formatVoucherNo,
   getMovementType,
   parseEntryDate,
 } from '../lib/utils';
@@ -18,15 +20,62 @@ import { DateInput } from './DateInput';
 import { formatDate as formatReportDate } from '../utils/dateUtils';
 import { exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
 import { printToPDF } from '../utils/pdfExportService';
-import { buildReportPrintHtml, executePrint } from '../utils/printUtils';
+import {
+  buildReportPrintHtml,
+  executePrint,
+  resolveCurrencyDisplaySymbol,
+  type ReportPrintRow,
+} from '../utils/printUtils';
 import { StockItemReportWorkbench, type StockItemSummaryRow } from './reports/StockItemReportWorkbench';
 
 interface SummaryRowInternal extends StockItemSummaryRow {
   monthYear?: { month: number; year: number };
 }
 
+const DATE_FNS_FORMAT_MAP: Record<string, string> = {
+  'DD-MM-YYYY': 'dd-MM-yyyy',
+  'MM-DD-YYYY': 'MM-dd-yyyy',
+  'YYYY-MM-DD': 'yyyy-MM-dd',
+  'DD/MM/YYYY': 'dd/MM/yyyy',
+  'MM/DD/YYYY': 'MM/dd/yyyy',
+  'DD.MM.YYYY': 'dd.MM.yyyy',
+};
+
+const resolveItemUnit = (item: any, allUnits: any[]): string => {
+  if (!item) return '';
+  const unitId = item.unit_id ?? item.unitId;
+  const matched =
+    unitId !== undefined && unitId !== null && String(unitId).trim() !== ''
+      ? (allUnits || []).find((u: any) => String(u?.id ?? '') === String(unitId))
+      : undefined;
+  const candidates = [
+    matched?.short_name,
+    matched?.symbol,
+    matched?.name,
+    item.unit_name,
+    item.unitName,
+    item.unit,
+    item.units?.short_name,
+    item.units?.symbol,
+    item.units?.name,
+  ];
+  for (const c of candidates) {
+    const s = String(c ?? '').trim();
+    if (s && s !== '-' && s !== '—' && !['n/a', 'null', 'undefined'].includes(s.toLowerCase())) {
+      return s;
+    }
+  }
+  return '';
+};
+
+const formatBdAmount = (amount: number): string =>
+  new Intl.NumberFormat('en-BD', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(Number(amount) || 0);
+
 export function StockItemReport() {
-  const { user } = useAuth();
+  const { user, company } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
@@ -215,11 +264,14 @@ export function StockItemReport() {
 
       if (affectsSelectedScope) {
         const rate = Number(e.rate) || 0;
+        const rawAmt = e.amount;
+        const hasExplicitAmt =
+          rawAmt !== undefined && rawAmt !== null && rawAmt !== '' && Number.isFinite(Number(rawAmt)) && Number(rawAmt) > 0;
         if (isPhysical) {
-          const valRate = rate > 0 ? rate : unitCostBefore;
+          const valRate = rate > 0 ? rate : hasExplicitAmt && total > 0 ? Number(rawAmt) / total : unitCostBefore;
           runningCostVal = activeQtyAfter > 0 ? activeQtyAfter * valRate : 0;
         } else if (mType === 'inward') {
-          runningCostVal += qtyVal * (rate > 0 ? rate : unitCostBefore);
+          runningCostVal += hasExplicitAmt ? Number(rawAmt) : qtyVal * (rate > 0 ? rate : unitCostBefore);
         } else {
           // Deduct outward at weighted average unit cost so profitable sales never produce negative valuation
           runningCostVal = activeQtyAfter > 0 ? Math.max(0, runningCostVal - total * unitCostBefore) : 0;
@@ -252,7 +304,13 @@ export function StockItemReport() {
       const freeQty = Number(e.free_qty) || 0;
       const total = qtyVal + freeQty;
       const rate = Number(e.rate) || 0;
-      const billValue = qtyVal * rate;
+      const rawAmt = e.amount;
+      const hasExplicitAmt =
+        rawAmt !== undefined && rawAmt !== null && rawAmt !== '' && Number.isFinite(Number(rawAmt)) && Number(rawAmt) > 0;
+      const billValue =
+        hasExplicitAmt && (rate === 0 || Math.abs(Number(rawAmt) - qtyVal * rate) > 0.01)
+          ? Number(rawAmt)
+          : qtyVal * rate;
       const mType = getMovementType(e);
       const isPhysical = e.is_physical_snapshot === true || String(e.v_type || '').toLowerCase() === 'physical stock';
       const eGodownId = e.godown_id;
@@ -304,7 +362,7 @@ export function StockItemReport() {
       } else if (mType === 'inward') {
         inQty = total;
         inVal = billValue;
-        state.costVal += qtyVal * (rate > 0 ? rate : unitCostBefore);
+        state.costVal += hasExplicitAmt ? Number(rawAmt) : qtyVal * (rate > 0 ? rate : unitCostBefore);
       } else {
         outQty = total;
         outVal = billValue;
@@ -435,6 +493,12 @@ export function StockItemReport() {
         ...tx,
         adjustment_qty: res.actualAdj,
         closing_balance: res.nextActiveQty,
+        closing_value: res.nextCostVal,
+        inward_qty: res.inQty,
+        inward_value: res.inVal,
+        outward_qty: res.outQty,
+        outward_value: res.outVal,
+        line_value: res.inVal > 0 ? res.inVal : res.outVal > 0 ? res.outVal : Number(tx.amount) || (Number(tx.qty) || 0) * (Number(tx.rate) || 0),
       };
     });
 
@@ -451,7 +515,7 @@ export function StockItemReport() {
   ) {
     if (!user?.companyId || !item) return;
 
-    const unitName = allUnits.find((u) => u.id === item.unit_id)?.name || item.unit || 'Pcs';
+    const unitName = resolveItemUnit(item, allUnits);
     const itemWithUnit = { ...item, unitName };
     setSelectedItem(itemWithUnit);
     setActiveIndex(-1);
@@ -511,10 +575,33 @@ export function StockItemReport() {
         };
         const resolvedMType = getMovementType(movementData);
 
-        let partyName = v.party_ledger_name || v.particulars || e.party_name || '';
+        let partyName = v.party_ledger_name || v.particulars || e.party_name || v.ledger_name || '';
         if (!partyName && v.party_ledger_id) {
-          const l = currentLedgersList.find((ledger: any) => ledger.id === v.party_ledger_id);
+          const l = currentLedgersList.find((ledger: any) => String(ledger.id) === String(v.party_ledger_id));
           if (l) partyName = l.name;
+        }
+        if (!partyName) {
+          const vLines: any[] = Array.isArray(v.voucher_entries)
+            ? v.voucher_entries
+            : Array.isArray(v.entries)
+              ? v.entries
+              : [];
+          const candidateLine = vLines.find((line: any) => {
+            const name = String(
+              line?.ledger_name ||
+                currentLedgersList.find((ledger: any) => String(ledger.id) === String(line?.ledger_id))?.name ||
+                ''
+            ).trim();
+            if (!name) return false;
+            const lower = name.toLowerCase();
+            return !lower.includes('sales') && !lower.includes('purchase') && !lower.includes('stock');
+          });
+          if (candidateLine) {
+            partyName =
+              candidateLine.ledger_name ||
+              currentLedgersList.find((ledger: any) => String(ledger.id) === String(candidateLine.ledger_id))?.name ||
+              '';
+          }
         }
         if (!partyName) {
           partyName = resolvedMType === 'inward' ? t('invWb.supplierAccount') : t('invWb.customerAccount');
@@ -527,7 +614,7 @@ export function StockItemReport() {
           v_type: vType || (resolvedMType === 'inward' ? 'Purchase' : 'Sales'),
           date: e.date || v.v_date || '',
           m_type: resolvedMType,
-          v_no: v.v_no || v.reference_no || e.v_no || '-',
+          v_no: v.v_no || v.voucher_no || v.ref_no || v.reference_no || e.v_no || '-',
           v_serial_no: v.serial_no || v.auto_serial_no || e.serial_no || 0,
           party_name: partyName,
           v_createdAt: v.createdAt || v.created_at || e.created_at || null,
@@ -548,11 +635,33 @@ export function StockItemReport() {
     return formatQuantity(qty, selectedItem?.unitName || '');
   };
 
+  const safeFormatStockDate = (value: any): string => {
+    const fnsFmt = DATE_FNS_FORMAT_MAP[settings.dateFormat || 'DD-MM-YYYY'] || 'dd-MM-yyyy';
+    return formatOptionalDate(value, fnsFmt, '—');
+  };
+
   const buildPrintDocument = () => {
     if (!selectedItem) return '';
-    const unit = selectedItem.unitName || 'Pcs';
-    const godownName = selectedGodown ? godowns.find((g) => g.id === selectedGodown)?.name : t('invWb.allGodowns');
-    const periodSubtitle = `${selectedItem.name} · ${godownName} · ${formatReportDate(startDate, settings.dateFormat)} ${t('common.to')} ${formatReportDate(endDate, settings.dateFormat)}`;
+    const unit = resolveItemUnit(selectedItem, units);
+    const curr = resolveCurrencyDisplaySymbol(settings.baseCurrencySymbol, settings);
+    const effectiveFrom = startDate && endDate && startDate > endDate ? endDate : startDate;
+    const effectiveTo = startDate && endDate && startDate > endDate ? startDate : endDate;
+    const godownName = selectedGodown
+      ? godowns.find((g) => String(g.id) === String(selectedGodown))?.name || t('invWb.allGodowns')
+      : t('invWb.allGodowns');
+    const itemLabel = selectedItem.part_no
+      ? `${selectedItem.name} (${selectedItem.part_no})`
+      : selectedItem.name;
+    const periodSubtitle = `${itemLabel} | ${godownName} | ${safeFormatStockDate(effectiveFrom)} ${t('common.to')} ${safeFormatStockDate(effectiveTo)}`;
+
+    const withUnit = (qty: number) => {
+      const safe = Math.abs(qty) < 0.0001 ? 0 : qty;
+      return unit ? `${formatQuantity(safe, unit)} ${unit}` : formatQuantity(safe, '');
+    };
+    const fmtQtyBal = (qty: number) => formatQuantity(Math.abs(qty) < 0.0001 ? 0 : qty, unit);
+    const fmtQtyMove = (qty: number) => (Math.abs(qty) < 0.0001 ? '—' : formatQuantity(qty, unit));
+    const fmtCurrVal = (val: number) => `${curr} ${formatBdAmount(val)}`;
+    const colWithUnit = (label: string) => (unit ? `${label} (${unit})` : label);
 
     if (viewMode === 'summary') {
       const colLabel = viewType === 'daily' ? t('common.date') : t('stockItem.month');
@@ -562,101 +671,184 @@ export function StockItemReport() {
       const totalOutQ = nonOp.reduce((s, r) => s + r.outwardQty, 0);
       const totalOutV = nonOp.reduce((s, r) => s + r.outwardValue, 0);
       const finalClQ = summaryData.length > 0 ? summaryData[summaryData.length - 1].closingQty : openingBalance;
+      const finalClV = summaryData.length > 0 ? summaryData[summaryData.length - 1].closingValue : openingValue;
+
+      const summaryRows: ReportPrintRow[] = [
+        ...summaryData.map((r) =>
+          r.isOpening
+            ? {
+                isOpening: true,
+                cells: [
+                  t('invWb.openingBalance'),
+                  '—',
+                  '—',
+                  '—',
+                  '—',
+                  fmtQtyBal(openingBalance),
+                  formatBdAmount(openingValue),
+                ],
+              }
+            : {
+                cells: [
+                  viewType === 'daily' ? safeFormatStockDate(r.label) : r.label,
+                  fmtQtyMove(r.inwardQty),
+                  Math.abs(r.inwardValue) > 0.0001 ? formatBdAmount(r.inwardValue) : '—',
+                  fmtQtyMove(r.outwardQty),
+                  Math.abs(r.outwardValue) > 0.0001 ? formatBdAmount(r.outwardValue) : '—',
+                  fmtQtyBal(r.closingQty),
+                  formatBdAmount(r.closingValue),
+                ],
+              }
+        ),
+        {
+          isTotal: true,
+          cells: [
+            t('common.total'),
+            fmtQtyBal(totalInQ),
+            formatBdAmount(totalInV),
+            fmtQtyBal(totalOutQ),
+            formatBdAmount(totalOutV),
+            fmtQtyBal(finalClQ),
+            formatBdAmount(finalClV),
+          ],
+        },
+      ];
 
       return buildReportPrintHtml({
         title: t('stockItem.title'),
         subtitle: periodSubtitle,
         settings,
+        company,
+        orientation: 'landscape',
         summaryCards: [
-          { label: t('invWb.openingBalance'), value: `${formatQuantity(openingBalance, unit)} ${unit}` },
-          { label: t('stockItem.inward'), value: `${formatQuantity(totalInQ, unit)} ${unit}` },
-          { label: t('stockItem.outward'), value: `${formatQuantity(totalOutQ, unit)} ${unit}` },
-          { label: t('invWb.closing'), value: `${formatQuantity(finalClQ, unit)} ${unit}` },
+          { label: t('invWb.openingBalance'), value: withUnit(openingBalance), subValue: fmtCurrVal(openingValue) },
+          { label: t('stockItem.inward'), value: withUnit(totalInQ), subValue: fmtCurrVal(totalInV) },
+          { label: t('stockItem.outward'), value: withUnit(totalOutQ), subValue: fmtCurrVal(totalOutV) },
+          { label: t('invWb.closing'), value: withUnit(finalClQ), subValue: fmtCurrVal(finalClV) },
         ],
         sections: [
           {
             columns: [
-              { label: colLabel, align: 'left' },
-              { label: `${t('stockItem.inward')} (${unit})`, align: 'right' },
-              { label: `${t('stockItem.inward')} ${t('stockItem.val')}`, align: 'right' },
-              { label: `${t('stockItem.outward')} (${unit})`, align: 'right' },
-              { label: `${t('stockItem.outward')} ${t('stockItem.val')}`, align: 'right' },
-              { label: `${t('invWb.closing')} (${unit})`, align: 'right' },
+              { label: colLabel, align: 'left', width: '16%' },
+              { label: colWithUnit(t('stockItem.inward')), align: 'right', width: '12%' },
+              { label: `${t('stockItem.inward')} ${t('stockItem.val')} (${curr})`, align: 'right', width: '16%' },
+              { label: colWithUnit(t('stockItem.outward')), align: 'right', width: '12%' },
+              { label: `${t('stockItem.outward')} ${t('stockItem.val')} (${curr})`, align: 'right', width: '16%' },
+              { label: colWithUnit(t('invWb.closing')), align: 'right', width: '12%' },
+              { label: `${t('invWb.closing')} ${t('stockItem.val')} (${curr})`, align: 'right', width: '16%' },
             ],
-            rows: [
-              ...summaryData.map((r) => ({
-                cells: r.isOpening
-                  ? [t('invWb.openingBalance'), '-', '-', '-', '-', formatQty(openingBalance)]
-                  : [
-                      viewType === 'daily' ? formatReportDate(r.label, settings.dateFormat) : r.label,
-                      formatQty(r.inwardQty),
-                      r.inwardValue > 0 ? formatCurrency(r.inwardValue) : '-',
-                      formatQty(r.outwardQty),
-                      r.outwardValue > 0 ? formatCurrency(r.outwardValue) : '-',
-                      formatQty(r.closingQty),
-                    ],
-              })),
-              {
-                isTotal: true,
-                cells: [
-                  t('common.total'),
-                  formatQty(totalInQ),
-                  formatCurrency(totalInV),
-                  formatQty(totalOutQ),
-                  formatCurrency(totalOutV),
-                  formatQty(finalClQ),
-                ],
-              },
-            ],
+            rows: summaryRows,
           },
         ],
       });
     }
 
+    const txTotalInQ = transactions.reduce((s, tx) => s + (Number(tx.inward_qty) || 0), 0);
+    const txTotalInV = transactions.reduce((s, tx) => s + (Number(tx.inward_value) || 0), 0);
+    const txTotalOutQ = transactions.reduce((s, tx) => s + (Number(tx.outward_qty) || 0), 0);
+    const txTotalOutV = transactions.reduce((s, tx) => s + (Number(tx.outward_value) || 0), 0);
+    const txFinalClQ = transactions.length > 0 ? Number(transactions[transactions.length - 1].closing_balance) || 0 : openingBalance;
+    const txFinalClV = transactions.length > 0 ? Number(transactions[transactions.length - 1].closing_value) || 0 : openingValue;
+
+    const txRows: ReportPrintRow[] = [
+      {
+        isOpening: true,
+        cells: [
+          safeFormatStockDate(effectiveFrom),
+          t('invWb.openingBalance'),
+          '—',
+          '—',
+          '—',
+          '—',
+          '—',
+          '—',
+          fmtQtyBal(openingBalance),
+          formatBdAmount(openingValue),
+        ],
+      },
+      ...(transactions.length > 0
+        ? transactions.map((tx) => {
+            const cleanVNo = formatVoucherNo(tx.v_no);
+            const rawSerial = tx.v_serial_no ?? tx.serial_no ?? tx.auto_serial_no ?? '';
+            const serialStr =
+              rawSerial !== undefined && rawSerial !== null && String(rawSerial).trim() !== '' && String(rawSerial).trim() !== '0'
+                ? String(rawSerial).trim()
+                : '';
+            const vNoDisplay =
+              cleanVNo !== '-'
+                ? serialStr && serialStr !== cleanVNo
+                  ? `${cleanVNo} / ${serialStr}`
+                  : cleanVNo
+                : serialStr || '—';
+            const inQty = Number(tx.inward_qty) || 0;
+            const outQty = Number(tx.outward_qty) || 0;
+            const rateVal = Number(tx.rate) || 0;
+            const amtVal = Number(tx.line_value ?? (Number(tx.qty) || 0) * rateVal) || 0;
+
+            return {
+              cells: [
+                safeFormatStockDate(tx.date || tx.v_createdAt || tx.created_at),
+                tx.party_name || '—',
+                tx.v_type || '—',
+                vNoDisplay,
+                fmtQtyMove(inQty),
+                fmtQtyMove(outQty),
+                rateVal > 0 ? formatBdAmount(rateVal) : '—',
+                amtVal > 0 ? formatBdAmount(amtVal) : '—',
+                fmtQtyBal(Number(tx.closing_balance) || 0),
+                formatBdAmount(Number(tx.closing_value) || 0),
+              ],
+            };
+          })
+        : [
+            {
+              cells: ['', 'No stock movements recorded in the selected period', '', '', '', '', '', '', '', ''],
+            },
+          ]),
+      {
+        isTotal: true,
+        cells: [
+          '',
+          t('common.total'),
+          '',
+          '',
+          fmtQtyBal(txTotalInQ),
+          fmtQtyBal(txTotalOutQ),
+          '',
+          '',
+          fmtQtyBal(txFinalClQ),
+          formatBdAmount(txFinalClV),
+        ],
+      },
+    ];
+
     return buildReportPrintHtml({
       title: `${t('stockItem.title')} (${t('invWb.transactionsTab')})`,
       subtitle: periodSubtitle,
       settings,
+      company,
+      orientation: 'landscape',
+      summaryCards: [
+        { label: t('invWb.openingBalance'), value: withUnit(openingBalance), subValue: fmtCurrVal(openingValue) },
+        { label: t('stockItem.inward'), value: withUnit(txTotalInQ), subValue: fmtCurrVal(txTotalInV) },
+        { label: t('stockItem.outward'), value: withUnit(txTotalOutQ), subValue: fmtCurrVal(txTotalOutV) },
+        { label: t('invWb.closing'), value: withUnit(txFinalClQ), subValue: fmtCurrVal(txFinalClV) },
+      ],
       sections: [
         {
           columns: [
-            { label: t('common.date'), align: 'left' },
-            { label: t('common.type'), align: 'left' },
-            { label: t('invWb.vchNo'), align: 'left' },
-            { label: t('common.particulars'), align: 'left' },
-            { label: `${t('stockItem.qty')} (${unit})`, align: 'right' },
-            { label: t('invWb.rate'), align: 'right' },
-            { label: t('common.amount'), align: 'right' },
-            { label: t('invWb.closing'), align: 'right' },
+            { label: t('common.date'), align: 'left', width: '9%' },
+            { label: t('common.particulars'), align: 'left', width: '21%' },
+            { label: t('common.type'), align: 'center', width: '9%' },
+            { label: t('invWb.vchNo'), align: 'center', width: '9%' },
+            { label: colWithUnit(t('stockItem.inward')), align: 'right', width: '8%' },
+            { label: colWithUnit(t('stockItem.outward')), align: 'right', width: '8%' },
+            { label: `${t('invWb.rate')} (${curr})`, align: 'right', width: '8%' },
+            { label: `${t('common.amount')} (${curr})`, align: 'right', width: '10%' },
+            { label: colWithUnit(t('invWb.closing')), align: 'right', width: '8%' },
+            { label: `${t('invWb.closing')} ${t('stockItem.val')} (${curr})`, align: 'right', width: '10%' },
           ],
-          rows: [
-            {
-              cells: [
-                t('invWb.openingBalance'),
-                '',
-                '',
-                '',
-                formatQty(openingBalance),
-                '',
-                formatCurrency(openingValue),
-                formatQty(openingBalance),
-              ],
-            },
-            ...transactions.map((tx) => ({
-              cells: [
-                formatReportDate(tx.date || tx.created_at?.toDate?.() || '', settings.dateFormat),
-                tx.v_type,
-                tx.v_no && tx.v_no !== '-'
-                  ? `${tx.v_no}${tx.serial_no || tx.auto_serial_no ? ` / SN:${tx.serial_no || tx.auto_serial_no}` : ''}`
-                  : '-',
-                tx.party_name,
-                formatQty((Number(tx.qty) || 0) + (Number(tx.free_qty) || 0)),
-                formatCurrency(Number(tx.rate) || 0),
-                formatCurrency((Number(tx.qty) || 0) * (Number(tx.rate) || 0)),
-                formatQty(tx.closing_balance),
-              ],
-            })),
-          ],
+          rows: txRows,
         },
       ],
     });
@@ -671,18 +863,28 @@ export function StockItemReport() {
     if (!selectedItem) return;
     const html = buildPrintDocument();
     if (!html) return;
+    const safeItemSlug = String(selectedItem.name || 'Item').replace(/\s+/g, '_');
+    const effectiveFrom = startDate && endDate && startDate > endDate ? endDate : startDate;
+    const effectiveTo = startDate && endDate && startDate > endDate ? startDate : endDate;
     printToPDF({
       title: `${t('stockItem.title')} - ${selectedItem.name}`,
-      fileName: `Stock_Item_${selectedItem.name}_${viewMode}`,
+      subtitle: `${safeFormatStockDate(effectiveFrom)} ${t('common.to')} ${safeFormatStockDate(effectiveTo)}`,
+      fileName: `Stock_Item_${safeItemSlug}_${viewMode}_${effectiveFrom}_to_${effectiveTo}`,
       htmlContent: html,
       settings,
+      company,
+      orientation: 'landscape',
+      fitToOnePageIfClose: true,
     });
   };
 
   const handleDownloadExcel = () => {
     if (!selectedItem) return;
-    const unit = selectedItem.unitName || 'Pcs';
-    const subtitle = `${selectedItem.name} (${startDate} to ${endDate})`;
+    const unit = resolveItemUnit(selectedItem, units);
+    const colWithUnit = (label: string) => (unit ? `${label} (${unit})` : label);
+    const effectiveFrom = startDate && endDate && startDate > endDate ? endDate : startDate;
+    const effectiveTo = startDate && endDate && startDate > endDate ? startDate : endDate;
+    const subtitle = `${selectedItem.name} (${safeFormatStockDate(effectiveFrom)} to ${safeFormatStockDate(effectiveTo)})`;
 
     if (viewMode === 'summary') {
       const label = viewType === 'daily' ? t('common.date') : t('stockItem.month');
@@ -692,17 +894,18 @@ export function StockItemReport() {
         sheetName: 'Summary',
         title: `${t('stockItem.title')} - ${selectedItem.name}`,
         subtitle,
-        headers: [label, `Inward (${unit})`, 'Inward Value', `Outward (${unit})`, 'Outward Value', `Closing (${unit})`],
+        headers: [label, colWithUnit('Inward'), 'Inward Value', colWithUnit('Outward'), 'Outward Value', colWithUnit('Closing'), 'Closing Value'],
         rows: summaryData.map((r) =>
           r.isOpening
-            ? [t('invWb.openingBalance'), 0, 0, 0, 0, Number(openingBalance.toFixed(2))]
+            ? [t('invWb.openingBalance'), 0, 0, 0, 0, Number(openingBalance.toFixed(2)), Number(openingValue.toFixed(2))]
             : [
-                viewType === 'daily' ? formatReportDate(r.label, settings.dateFormat) : r.label,
+                viewType === 'daily' ? safeFormatStockDate(r.label) : r.label,
                 Number(r.inwardQty.toFixed(2)),
                 Number(r.inwardValue.toFixed(2)),
                 Number(r.outwardQty.toFixed(2)),
                 Number(r.outwardValue.toFixed(2)),
                 Number(r.closingQty.toFixed(2)),
+                Number(r.closingValue.toFixed(2)),
               ]
         ),
         footerRow: [
@@ -711,9 +914,11 @@ export function StockItemReport() {
           Number(nonOp.reduce((s, r) => s + r.inwardValue, 0).toFixed(2)),
           Number(nonOp.reduce((s, r) => s + r.outwardQty, 0).toFixed(2)),
           Number(nonOp.reduce((s, r) => s + r.outwardValue, 0).toFixed(2)),
-          Number((summaryData[summaryData.length - 1]?.closingQty || openingBalance).toFixed(2)),
+          Number((summaryData[summaryData.length - 1]?.closingQty ?? openingBalance).toFixed(2)),
+          Number((summaryData[summaryData.length - 1]?.closingValue ?? openingValue).toFixed(2)),
         ],
         settings,
+        company,
       });
     } else {
       exportStructuredExcel({
@@ -721,38 +926,44 @@ export function StockItemReport() {
         sheetName: 'Transactions',
         title: `${t('stockItem.title')} - ${selectedItem.name}`,
         subtitle,
-        headers: ['Date', 'Type', 'Vch No', 'Particulars', `Qty (${unit})`, 'Rate', 'Amount', `Closing (${unit})`],
+        headers: ['Date', 'Particulars', 'Type', 'Vch No', colWithUnit('Inward'), colWithUnit('Outward'), 'Rate', 'Amount', colWithUnit('Closing'), 'Closing Value'],
         rows: [
-          [t('invWb.openingBalance'), '', '', '', Number(openingBalance.toFixed(2)), '', Number(openingValue.toFixed(2)), Number(openingBalance.toFixed(2))],
+          [safeFormatStockDate(effectiveFrom), t('invWb.openingBalance'), '', '', 0, 0, '', '', Number(openingBalance.toFixed(2)), Number(openingValue.toFixed(2))],
           ...transactions.map((tx) => [
-            formatReportDate(tx.date || tx.created_at?.toDate?.() || '', settings.dateFormat),
-            tx.v_type,
-            tx.v_no || '-',
+            safeFormatStockDate(tx.date || tx.v_createdAt || tx.created_at),
             tx.party_name || '',
-            Number(((Number(tx.qty) || 0) + (Number(tx.free_qty) || 0)).toFixed(2)),
+            tx.v_type || '',
+            formatVoucherNo(tx.v_no),
+            Number((Number(tx.inward_qty) || 0).toFixed(2)),
+            Number((Number(tx.outward_qty) || 0).toFixed(2)),
             Number((Number(tx.rate) || 0).toFixed(2)),
-            Number(((Number(tx.qty) || 0) * (Number(tx.rate) || 0)).toFixed(2)),
+            Number((Number(tx.line_value ?? (Number(tx.qty) || 0) * (Number(tx.rate) || 0)) || 0).toFixed(2)),
             Number((Number(tx.closing_balance) || 0).toFixed(2)),
+            Number((Number(tx.closing_value) || 0).toFixed(2)),
           ]),
         ],
         settings,
+        company,
       });
     }
   };
 
   const handleEmailReport = () => {
     if (!selectedItem) return;
-    const unit = selectedItem.unitName || 'Pcs';
+    const unit = resolveItemUnit(selectedItem, units);
+    const curr = resolveCurrencyDisplaySymbol(settings.baseCurrencySymbol, settings);
+    const withUnit = (qty: number) => (unit ? `${formatQuantity(qty, unit)} ${unit}` : formatQuantity(qty, ''));
     const effStock = calculatedCurrentStock !== null ? calculatedCurrentStock : Number(selectedItem.current_stock || 0);
     shareReportViaEmail({
       title: `${t('stockItem.title')} - ${selectedItem.name}`,
-      subtitle: `${formatReportDate(startDate, settings.dateFormat)} ${t('common.to')} ${formatReportDate(endDate, settings.dateFormat)}`,
+      subtitle: `${safeFormatStockDate(startDate)} ${t('common.to')} ${safeFormatStockDate(endDate)}`,
       summaryLines: [
-        `${t('invWb.openingBalance')}: ${formatQuantity(openingBalance, unit)} ${unit}`,
-        `${t('stockItem.currentStock')} ${formatQuantity(effStock, unit)} ${unit}`,
-        `${t('invWb.stockValue')}: ${formatCurrency(closingValue)}`,
+        `${t('invWb.openingBalance')}: ${withUnit(openingBalance)} (${curr} ${formatBdAmount(openingValue)})`,
+        `${t('stockItem.currentStock')} ${withUnit(effStock)}`,
+        `${t('invWb.stockValue')}: ${curr} ${formatBdAmount(closingValue)}`,
       ],
       settings,
+      company,
     });
   };
 

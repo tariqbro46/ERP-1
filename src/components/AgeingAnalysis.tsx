@@ -16,11 +16,15 @@ import {
 } from '../lib/utils';
 import { exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
 import { printToPDF } from '../utils/pdfExportService';
-import { buildReportPrintHtml, executePrint } from '../utils/printUtils';
+import { buildReportPrintHtml, executePrint, type ReportPrintRow } from '../utils/printUtils';
+import {
+  formatStatementDate,
+  resolveReportCurrency,
+} from '../utils/reports/financialStatementReports';
 import { AgeingAnalysisWorkbench } from './reports/AgeingAnalysisWorkbench';
 
 export function AgeingAnalysis() {
-  const { user } = useAuth();
+  const { user, company } = useAuth();
   const navigate = useNavigate();
   const { t } = useLanguage();
   const settings = useSettings();
@@ -210,43 +214,97 @@ export function AgeingAnalysis() {
     [ageingData, searchTerm, selectedCategory]
   );
 
+  const reportCurrency = resolveReportCurrency(settings, company);
+  const todayStamp = new Date().toISOString().split('T')[0];
+  const activeCategoryName = selectedCategory
+    ? categories.find((c) => String(c.id) === String(selectedCategory))?.name || ''
+    : '';
+  const reportSubtitle = [
+    t('invWb.ageingSubtitle'),
+    `As on ${formatStatementDate(todayStamp, settings.dateFormat)}`,
+    activeCategoryName ? `Category: ${activeCategoryName}` : '',
+    searchTerm.trim() ? `Search: ${searchTerm.trim()}` : '',
+  ]
+    .filter(Boolean)
+    .join(' | ');
+
   const buildPrintDoc = () => {
     const totalQty = filteredItems.reduce((s, i) => s + (Number(i.current_stock) || 0), 0);
     const totalVal = filteredItems.reduce((s, i) => s + (Number(i.stockValue) || 0), 0);
+    const isWholeUnit = (u: string) => ['pcs', 'pc', 'nos'].includes(u.toLowerCase().trim());
+    const uniqueUnits = Array.from(
+      new Set(filteredItems.map((i) => String(i.unitName || 'Pcs').trim()).filter(Boolean))
+    );
+    const commonUnit =
+      uniqueUnits.length === 1
+        ? uniqueUnits[0]
+        : uniqueUnits.length > 1 && uniqueUnits.every(isWholeUnit)
+          ? 'Pcs'
+          : '';
+
+    const rows: ReportPrintRow[] = filteredItems.map((i) => ({
+      cells: [
+        i.name,
+        `${formatQuantity(i.current_stock, i.unitName)} ${i.unitName || 'Pcs'}`,
+        ...i.ageing.map((q: number) => (q > 0 ? formatQuantity(q, i.unitName) : '—')),
+        formatCurrency(i.stockValue, reportCurrency),
+      ],
+    }));
+
+    if (filteredItems.length > 0) {
+      rows.push({
+        isTotal: true,
+        cells: [
+          t('common.grandTotal'),
+          commonUnit ? `${formatQuantity(totalQty, commonUnit)} ${commonUnit}` : '—',
+          ...intervals.map((_, idx) =>
+            commonUnit
+              ? formatQuantity(
+                  filteredItems.reduce((s, i) => s + (Number(i.ageing[idx]) || 0), 0),
+                  commonUnit
+                )
+              : '—'
+          ),
+          formatCurrency(totalVal, reportCurrency),
+        ],
+      });
+    }
 
     return buildReportPrintHtml({
       title: t('invWb.ageingTitle'),
-      subtitle: t('invWb.ageingSubtitle'),
+      subtitle: reportSubtitle,
       settings,
+      company,
+      orientation: 'landscape',
+      summaryCards: [
+        { label: t('item.name'), value: String(filteredItems.length) },
+        {
+          label: t('invWb.totalQtyCol'),
+          value:
+            filteredItems.length === 0
+              ? '0'
+              : commonUnit
+                ? `${formatQuantity(totalQty, commonUnit)} ${commonUnit}`
+                : 'Mixed units',
+        },
+        { label: t('common.value'), value: formatCurrency(totalVal, reportCurrency) },
+      ],
       sections: [
         {
           columns: [
-            { label: t('item.name'), align: 'left' },
-            { label: t('invWb.totalQtyCol'), align: 'right' },
+            { label: t('item.name'), align: 'left', width: '26%' },
+            { label: t('invWb.totalQtyCol'), align: 'right', width: '13%' },
             ...intervals.map((int) => ({ label: int.label, align: 'right' as const })),
-            { label: t('common.value'), align: 'right' },
+            { label: `${t('common.value')} (${reportCurrency})`, align: 'right', width: '15%' },
           ],
-          rows: [
-            ...filteredItems.map((i) => ({
-              cells: [
-                i.name,
-                `${formatQuantity(i.current_stock, i.unitName)} ${i.unitName}`,
-                ...i.ageing.map((q: number) => (q > 0 ? formatQuantity(q, i.unitName) : '-')),
-                formatCurrency(i.stockValue),
-              ],
-            })),
-            {
-              isTotal: true,
-              cells: [
-                t('common.grandTotal'),
-                formatQuantity(totalQty),
-                ...intervals.map((_, idx) => formatQuantity(filteredItems.reduce((s, i) => s + (i.ageing[idx] || 0), 0))),
-                formatCurrency(totalVal),
-              ],
-            },
-          ],
+          rows,
+          emptyMessage: t('invWb.noPositiveStock'),
         },
       ],
+      note:
+        filteredItems.length > 0 && !commonUnit
+          ? 'Quantity totals are omitted because listed items use mixed units of measure.'
+          : undefined,
     });
   };
 
@@ -255,10 +313,13 @@ export function AgeingAnalysis() {
   const handleDownloadPDF = () => {
     printToPDF({
       title: t('invWb.ageingTitle'),
-      subtitle: t('invWb.ageingSubtitle'),
-      fileName: 'Stock_Ageing_Analysis',
+      subtitle: reportSubtitle,
+      fileName: `Stock_Ageing_Analysis_${todayStamp}`,
       htmlContent: buildPrintDoc(),
+      orientation: 'landscape',
+      fitToOnePageIfClose: true,
       settings,
+      company,
     });
   };
 
@@ -267,10 +328,10 @@ export function AgeingAnalysis() {
     const totalVal = filteredItems.reduce((s, i) => s + (Number(i.stockValue) || 0), 0);
 
     exportStructuredExcel({
-      fileName: 'Stock_Ageing_Analysis',
+      fileName: `Stock_Ageing_Analysis_${todayStamp}`,
       sheetName: 'Ageing',
       title: t('invWb.ageingTitle'),
-      subtitle: t('invWb.ageingSubtitle'),
+      subtitle: reportSubtitle,
       headers: [t('item.name'), t('invWb.totalQtyCol'), ...intervals.map((int) => int.label), t('common.value')],
       rows: filteredItems.map((i) => [
         i.name,
@@ -285,6 +346,7 @@ export function AgeingAnalysis() {
         Number(totalVal.toFixed(2)),
       ],
       settings,
+      company,
     });
   };
 
@@ -292,12 +354,13 @@ export function AgeingAnalysis() {
     const totalVal = filteredItems.reduce((s, i) => s + (Number(i.stockValue) || 0), 0);
     shareReportViaEmail({
       title: t('invWb.ageingTitle'),
-      subtitle: t('invWb.ageingSubtitle'),
+      subtitle: reportSubtitle,
       summaryLines: [
         `${t('invWb.itemsCount', { count: filteredItems.length })}`,
-        `${t('invWb.stockValue')}: ${formatCurrency(totalVal)}`,
+        `${t('invWb.stockValue')}: ${formatCurrency(totalVal, reportCurrency)}`,
       ],
       settings,
+      company,
     });
   };
 

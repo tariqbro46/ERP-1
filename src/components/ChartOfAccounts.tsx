@@ -16,7 +16,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { formatNumber, cn } from '../lib/utils';
+import { formatNumber, formatQuantity, cn } from '../lib/utils';
 import { soundService } from '../services/soundService';
 import { SkeletonLoader } from './SkeletonLoader';
 import { useSettings } from '../contexts/SettingsContext';
@@ -648,7 +648,7 @@ export function ChartOfAccounts() {
               [
                 unitLabel,
                 item.part_no ? `Part: ${item.part_no}` : '',
-                qtyVal !== 0 ? `${formatNumber(qtyVal)} ${unitLabel}`.trim() : '',
+                qtyVal !== 0 ? `${formatQuantity(qtyVal, unitLabel)} ${unitLabel}`.trim() : '',
               ]
                 .filter(Boolean)
                 .join(' · ') || '—',
@@ -937,6 +937,7 @@ export function ChartOfAccounts() {
 
   const accountsSubtitle = [
     selectedMasterDef ? t(selectedMasterDef.listTitleKey) : t('coa.listOfMasters'),
+    !selectedMaster && sectionFilter !== 'all' ? t(`coa.sec.${sectionFilter}`) : null,
     selectedMaster === 'ledgers' || selectedMaster === 'groups'
       ? natureFilter === 'all'
         ? t('wb.tab.all')
@@ -991,6 +992,7 @@ export function ChartOfAccounts() {
         cells: string[];
         tone?: 'positive' | 'negative' | 'neutral';
         isTotal?: boolean;
+        isGroupHeader?: boolean;
       }> = [];
 
       if (isSearch) {
@@ -1020,7 +1022,7 @@ export function ChartOfAccounts() {
               '—',
               grpBal.amount === 0 ? '0.00' : `${formatNumber(grpBal.amount)} ${grpBal.type}`,
             ],
-            isTotal: true,
+            isGroupHeader: true,
           });
           (group.ledgers || []).forEach((ledger: any) => {
             rowNum += 1;
@@ -1028,7 +1030,7 @@ export function ChartOfAccounts() {
             rows.push({
               cells: [
                 String(rowNum),
-                `  ${ledger.name || ''}`,
+                `    ↳ ${ledger.name || ''}`,
                 group.name || '',
                 ledger.contact_phone || ledger.primary_mobile || '—',
                 bal.amount === 0 ? '0.00' : `${formatNumber(bal.amount)} ${bal.type}`,
@@ -1039,6 +1041,14 @@ export function ChartOfAccounts() {
         });
       }
 
+      const scopedLedgerCount = isSearch
+        ? filteredLedgers.length
+        : new Set(
+            displayGroups.flatMap((g: any) =>
+              (g.ledgers || []).map((l: any) => l.id || l.name)
+            )
+          ).size;
+
       return buildReportPrintHtml({
         title: selectedMasterDef ? t(selectedMasterDef.listTitleKey) : t('accounts.chartOfAccounts'),
         subtitle: accountsSubtitle,
@@ -1047,7 +1057,7 @@ export function ChartOfAccounts() {
         summaryCards: [
           {
             label: t('coa.master.ledgers'),
-            value: String(isSearch ? filteredLedgers.length : ledgers.length),
+            value: String(scopedLedgerCount),
           },
           { label: t('coa.master.groups'), value: String(displayGroups.length) },
         ],
@@ -1231,18 +1241,36 @@ export function ChartOfAccounts() {
 
   const handleEmailReport = () => {
     if (!selectedMaster) {
+      const q = search.trim().toLowerCase();
+      const visibleMasters = COA_MASTER_TYPES.filter((m) => {
+        if (sectionFilter !== 'all' && m.section !== sectionFilter) return false;
+        if (!q) return true;
+        return (
+          t(m.labelKey).toLowerCase().includes(q) ||
+          t(m.descKey).toLowerCase().includes(q)
+        );
+      });
       shareReportViaEmail({
         title: t('coa.listOfMasters'),
         subtitle: accountsSubtitle,
         settings,
         company,
-        summaryLines: COA_MASTER_TYPES.map((m) => `- ${t(m.labelKey)}: ${t(m.descKey)}`),
+        summaryLines: visibleMasters.map((m) => `- ${t(m.labelKey)}: ${t(m.descKey)}`),
       });
       return;
     }
 
     if (selectedMaster === 'ledgers' || selectedMaster === 'groups') {
-      const sourceList = search.trim() ? filteredLedgers : ledgers;
+      const scopedList = search.trim()
+        ? filteredLedgers
+        : Array.from(
+            new Map(
+              displayGroups
+                .flatMap((g: any) => g.ledgers || [])
+                .map((l: any) => [l.id || l.name, l])
+            ).values()
+          );
+      const sourceList = scopedList;
       shareReportViaEmail({
         title: selectedMasterDef ? t(selectedMasterDef.listTitleKey) : 'Chart of Accounts',
         subtitle: accountsSubtitle,

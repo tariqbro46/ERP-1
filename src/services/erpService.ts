@@ -12406,21 +12406,77 @@ export const erpService: any = {
     };
   },
 
-  resolveCompanyPeriodInfo(companyDoc: any) {
+  resolveCompanyPeriodInfo(companyDoc: any, orders?: any[]) {
     const companyCreatedDate =
       parseOptionalDate(companyDoc?.companyCreatedAt) ||
       parseOptionalDate(companyDoc?.createdAt) ||
       parseOptionalDate(companyDoc?.created_at);
 
-    const subStartDate =
+    let subStartDate =
       parseOptionalDate(companyDoc?.subscriptionStartDate) ||
       parseOptionalDate(companyDoc?.startDate) ||
-      (companyDoc?.subscriptionStatus === 'trial' ? companyCreatedDate : null);
+      parseOptionalDate(companyDoc?.periodStart) ||
+      parseOptionalDate(companyDoc?.periodFrom) ||
+      parseOptionalDate(companyDoc?.activatedAt);
+
+    if (!subStartDate) {
+      const validStatuses = new Set(['approved', 'active']);
+      const validActions = new Set(['purchased', 'renewed', 'upgraded', 'active']);
+      const candidates: any[] = [];
+      if (Array.isArray(orders)) candidates.push(...orders);
+      if (Array.isArray(companyDoc?.subscriptionHistory)) {
+        candidates.push(...companyDoc.subscriptionHistory);
+      }
+
+      let latestTs = -1;
+      let latestStart: Date | null = null;
+      for (const item of candidates) {
+        if (!item) continue;
+        const status = String(item.status || item.paymentStatus || '').toLowerCase();
+        const action = String(item.actionType || '').toLowerCase();
+        if (!validStatuses.has(status) && !validActions.has(action)) continue;
+
+        const candidateStart =
+          parseOptionalDate(item.periodFrom) ||
+          parseOptionalDate(item.periodStart) ||
+          parseOptionalDate(item.startDate) ||
+          parseOptionalDate(item.activatedAt) ||
+          parseOptionalDate(item.eventDate) ||
+          parseOptionalDate(item.approvedAt) ||
+          parseOptionalDate(item.createdAt);
+        if (!candidateStart) continue;
+
+        const sortDate =
+          parseOptionalDate(item.approvedAt) ||
+          parseOptionalDate(item.periodFrom) ||
+          parseOptionalDate(item.periodStart) ||
+          parseOptionalDate(item.startDate) ||
+          parseOptionalDate(item.activatedAt) ||
+          parseOptionalDate(item.eventDate) ||
+          parseOptionalDate(item.updatedAt) ||
+          parseOptionalDate(item.createdAt) ||
+          candidateStart;
+        const ts = sortDate.getTime();
+        if (ts >= latestTs) {
+          latestTs = ts;
+          latestStart = candidateStart;
+        }
+      }
+      if (latestStart) {
+        subStartDate = latestStart;
+      }
+    }
+
+    if (!subStartDate && companyDoc?.subscriptionStatus === 'trial') {
+      subStartDate = companyCreatedDate;
+    }
 
     const subEndDate =
       parseOptionalDate(companyDoc?.subscriptionEndDate) ||
       parseOptionalDate(companyDoc?.endDate) ||
-      parseOptionalDate(companyDoc?.expiryDate);
+      parseOptionalDate(companyDoc?.expiryDate) ||
+      parseOptionalDate(companyDoc?.periodEnd) ||
+      parseOptionalDate(companyDoc?.periodTo);
 
     const daysRemaining = calculateRemainingDays(subEndDate);
 
@@ -12450,9 +12506,11 @@ export const erpService: any = {
 
     for (const order of sortedAsc) {
       if (!order) continue;
-      const eventDate = toIso(order.approvedAt || order.updatedAt || order.createdAt);
-      const startDate = toIso(order.periodFrom) || (order.status === 'approved' ? eventDate : null);
-      let endDate = toIso(order.periodTo);
+      const eventDate = toIso(order.approvedAt || order.activatedAt || order.updatedAt || order.createdAt);
+      const startDate =
+        toIso(order.periodFrom || order.periodStart || order.startDate || order.activatedAt) ||
+        (order.status === 'approved' ? eventDate : null);
+      let endDate = toIso(order.periodTo || order.periodEnd || order.endDate);
       if (!endDate && order.status === 'approved' && startDate) {
         const base = parseOptionalDate(startDate);
         if (base) {
@@ -12505,8 +12563,8 @@ export const erpService: any = {
           actionType: raw?.actionType || raw?.status || 'active',
           planName: raw?.planName || activePlanName || '—',
           planType: raw?.planType || companyDoc?.planType || 'monthly',
-          periodFrom: toIso(raw?.periodFrom || raw?.startDate),
-          periodTo: toIso(raw?.periodTo || raw?.endDate),
+          periodFrom: toIso(raw?.periodFrom || raw?.periodStart || raw?.startDate || raw?.activatedAt),
+          periodTo: toIso(raw?.periodTo || raw?.periodEnd || raw?.endDate),
           amountPaid: raw?.amountPaid !== undefined ? Number(raw.amountPaid) : null,
           currency: raw?.currency || undefined,
           paymentStatus: raw?.paymentStatus || raw?.status || 'active',

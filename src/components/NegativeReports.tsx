@@ -17,6 +17,7 @@ import { formatCurrency, formatQuantity } from '../lib/utils';
 import { buildReportPrintHtml, executePrint } from '../utils/printUtils';
 import { printToPDF } from '../utils/pdfExportService';
 import { exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
+import { resolveReportCurrency } from '../utils/reports/financialStatementReports';
 import { SkeletonLoader } from './SkeletonLoader';
 import { NegativeReportsWorkbench } from './reports/NegativeReportsWorkbench';
 
@@ -170,8 +171,14 @@ export const NegativeReports: React.FC<NegativeReportsProps> = ({ type }) => {
     );
   }, [items, searchQuery]);
 
+  const reportCurrency = resolveReportCurrency(settings, company);
   const reportTitle = type === 'ledger' ? t('negWb.ledgerTitle') : t('negWb.stockTitle');
-  const reportSubtitle = `${type === 'ledger' ? t('negWb.ledgerSubtitle') : t('negWb.stockSubtitle')} (${filteredItems.length})`;
+  const reportSubtitle = [
+    `${type === 'ledger' ? t('negWb.ledgerSubtitle') : t('negWb.stockSubtitle')} (${filteredItems.length})`,
+    searchQuery.trim() ? `Search: ${searchQuery.trim()}` : '',
+  ]
+    .filter(Boolean)
+    .join(' | ');
 
   const getGroupOrCategory = (item: any) =>
     type === 'ledger'
@@ -181,7 +188,7 @@ export const NegativeReports: React.FC<NegativeReportsProps> = ({ type }) => {
   const getFormattedBalanceOrQty = (item: any) => {
     if (type === 'ledger') {
       const bal = Number(item.current_balance ?? item.opening_balance ?? 0);
-      return `${formatCurrency(Math.abs(bal))} ${bal < 0 ? 'Cr' : 'Dr'}`;
+      return `${formatCurrency(Math.abs(bal), reportCurrency)} ${bal < 0 ? 'Cr' : 'Dr'}`;
     }
     const unitLabel = item.unit_name || item.unit || 'Pcs';
     return `${formatQuantity(Number(item.negativeQty ?? item.current_stock ?? 0), unitLabel)} ${unitLabel}`;
@@ -193,6 +200,7 @@ export const NegativeReports: React.FC<NegativeReportsProps> = ({ type }) => {
       subtitle: reportSubtitle,
       settings,
       company,
+      orientation: 'portrait',
       summaryCards: [
         { label: t('negWb.reportType'), value: reportTitle },
         { label: t('negWb.exceptionsFound'), value: String(filteredItems.length) },
@@ -204,7 +212,10 @@ export const NegativeReports: React.FC<NegativeReportsProps> = ({ type }) => {
             { label: type === 'ledger' ? t('ledger.name') : t('item.name'), width: '43%' },
             { label: type === 'ledger' ? t('ledger.group') : t('item.category'), width: '28%' },
             {
-              label: type === 'ledger' ? t('negWb.balanceCol') : t('negWb.stockQtyCol'),
+              label:
+                type === 'ledger'
+                  ? `${t('negWb.balanceCol')} (${reportCurrency})`
+                  : t('negWb.stockQtyCol'),
               align: 'right',
               width: '22%',
             },
@@ -235,6 +246,8 @@ export const NegativeReports: React.FC<NegativeReportsProps> = ({ type }) => {
       subtitle: reportSubtitle,
       fileName: `${type === 'ledger' ? 'Negative_Ledgers' : 'Negative_Stock'}_${new Date().toISOString().split('T')[0]}`,
       htmlContent: buildNegativePrintHtml(),
+      orientation: 'portrait',
+      fitToOnePageIfClose: true,
       settings,
       company,
     });

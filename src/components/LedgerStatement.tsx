@@ -8,7 +8,7 @@ import { erpService } from '../services/erpService';
 import { useAuth } from '../contexts/AuthContext';
 import { useSettings } from '../contexts/SettingsContext';
 import { useLanguage } from '../contexts/LanguageContext';
-import { executePrint } from '../utils/printUtils';
+import { DEFAULT_PRINT_FOOTER, executePrint, resolveLedgerStreetAddress } from '../utils/printUtils';
 import { exportToCSV, exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
 import { printToPDF } from '../utils/pdfExportService';
 import { generateLedgerStatementHtml } from '../utils/reports/ledgerStatementReport';
@@ -179,21 +179,80 @@ export function LedgerStatement() {
       const l = ledgers.find(l => l.id === selectedLedger);
       setOpeningBalance((l?.opening_balance || 0) + movementBefore);
       
+      const targetLedgerId = String(selectedLedger);
+      const selectedLedgerNameLower = String(l?.name || '').trim().toLowerCase();
+      const ledgerById = new Map<string, any>();
+      ledgers.forEach((ledgerItem) => {
+        const lid = String(ledgerItem?.id ?? '').trim();
+        if (lid) ledgerById.set(lid, ledgerItem);
+      });
+
+      const readLineAmounts = (line: any) => {
+        let debit = Number(line?.debit) || 0;
+        let credit = Number(line?.credit) || 0;
+        if (debit === 0 && credit === 0) {
+          const amt = Number(line?.amount) || 0;
+          if (amt !== 0) {
+            const side = String(line?.type || line?.dr_cr || line?.drcr || '').trim().toLowerCase();
+            if (side === 'cr' || side === 'credit') credit = Math.abs(amt);
+            else debit = Math.abs(amt);
+          }
+        }
+        return { debit, credit };
+      };
+
       const processed = data.map((v: any) => {
+        const allLines: any[] = Array.isArray(v.voucher_entries)
+          ? v.voucher_entries
+          : Array.isArray(v.entries)
+            ? v.entries
+            : Array.isArray(v.ledger_entries)
+              ? v.ledger_entries
+              : [];
         // Sum all entries for our selected ledger (handles compound vouchers cleanly)
-        const matchingEntries = (v.voucher_entries || []).filter((e: any) => e.ledger_id === selectedLedger);
-        const totalDebit = matchingEntries.reduce((sum: number, e: any) => sum + (Number(e.debit) || 0), 0);
-        const totalCredit = matchingEntries.reduce((sum: number, e: any) => sum + (Number(e.credit) || 0), 0);
-        
-        // Find the "other side" particulars from all_entries
-        const otherEntries = (v.voucher_entries || []).filter((e: any) => e.ledger_id !== selectedLedger);
-        
+        const matchingEntries = allLines.filter((e: any) => String(e?.ledger_id ?? e?.ledgerId ?? '') === targetLedgerId);
+        let totalDebit = 0;
+        let totalCredit = 0;
+        matchingEntries.forEach((e: any) => {
+          const amt = readLineAmounts(e);
+          totalDebit += amt.debit;
+          totalCredit += amt.credit;
+        });
+
+        // Find non-zero opposite/other ledger lines for accurate particulars
+        const otherEntries = allLines.filter((e: any) => {
+          const lid = String(e?.ledger_id ?? e?.ledgerId ?? '');
+          if (lid === targetLedgerId) return false;
+          const amt = readLineAmounts(e);
+          return amt.debit > 0 || amt.credit > 0;
+        });
+
+        const resolveOtherName = (line: any) => {
+          const lid = String(line?.ledger_id ?? line?.ledgerId ?? '').trim();
+          return (
+            String(ledgerById.get(lid)?.name || '').trim() ||
+            String(line?.ledger_name || '').trim() ||
+            String(line?.account_name || '').trim() ||
+            String(line?.particulars || '').trim() ||
+            String(line?.name || '').trim()
+          );
+        };
+
         let particulars = 'Self';
         if (otherEntries.length === 1) {
-          const otherLedger = ledgers.find(l => l.id === otherEntries[0].ledger_id);
-          particulars = otherLedger?.name || 'Unknown';
+          particulars = resolveOtherName(otherEntries[0]) || 'Unknown';
         } else if (otherEntries.length > 1) {
           particulars = 'As per details';
+        } else {
+          const fallbackName = [
+            v.party_ledger_name,
+            v.cash_bank_ledger_name,
+            v.sales_purchase_ledger_name,
+            v.particulars
+          ]
+            .map((val) => String(val ?? '').trim())
+            .find((val) => val && val.toLowerCase() !== selectedLedgerNameLower);
+          if (fallbackName) particulars = fallbackName;
         }
 
         return {
@@ -284,6 +343,9 @@ export function LedgerStatement() {
 
   const generateLedgerReportHtml = () => {
     if (!selectedLedger) return '';
+    const cachedUnits = user?.companyId
+      ? erpService.getCachedCollectionSnapshot('units', user.companyId) || []
+      : [];
     return generateLedgerStatementHtml({
       companyName: companyIdentity.companyName,
       companyAddress: companyIdentity.companyAddress,
@@ -293,21 +355,28 @@ export function LedgerStatement() {
       companyLogo: companyIdentity.companyLogo,
       vatBinTin: companyIdentity.vatBinTin || '',
       printHeader: settings.showPrintHeader !== false ? companyIdentity.printHeader : '',
-      printFooter: settings.showPrintFooter !== false ? settings.printFooter : '',
+      printFooter: companyIdentity.printFooter || settings.printFooter || '',
+      showPrintFooter: settings.showPrintFooter !== false,
       softwareFooterText: settings.appIdentity?.softwareFooterText || settings.developerContactText || DEFAULT_APP_BRANDING.softwareFooterText,
       showDeveloperContact: settings.showDeveloperContact !== false,
       reportLayout: settings.reportLayout,
+      dateFormat: settings.dateFormat || 'DD-MM-YYYY',
+      currencySymbol: settings.baseCurrencySymbol || '৳',
+      selectedLedgerId: selectedLedger,
       ledgerName: currentLedger?.name || 'Ledger Account',
-      ledgerAddress: currentLedger?.address || '',
+      ledgerAddress: resolveLedgerStreetAddress(currentLedger),
       startDate,
       endDate,
       openingBalance,
       entries,
+      ledgers,
       items,
+      units: cachedUnits,
       users,
       config: {
         format: config.format,
         showNarration: config.showNarration,
+        showInventoryDetails: config.showInventoryDetails,
         showEnteredBy: config.showEnteredBy,
         showRunningBalance: config.showRunningBalance,
         enableStripeView: config.enableStripeView,
@@ -365,8 +434,9 @@ export function LedgerStatement() {
 
       if (config.format === 'Detailed' && e.vouchers?.inventory?.length) {
         e.vouchers.inventory.forEach((inv: any) => {
-          const itemName = items.find(i => i.id === inv.item_id)?.name || inv.item_name || 'Item';
-          const unitLabel = inv.unit || 'Pcs';
+          const itemObj = items.find(i => i.id === inv.item_id);
+          const itemName = itemObj?.name || inv.item_name || 'Item';
+          const unitLabel = inv.unit || itemObj?.unit || itemObj?.units?.name || 'Pcs';
           const qtyDisplay = `${formatQuantity(inv.qty, unitLabel)} ${unitLabel}`;
           const itemAmount = Number((inv.amount ?? (Number(inv.qty || 0) * Number(inv.rate || 0))).toFixed(2));
           rows.push({
@@ -474,13 +544,16 @@ export function LedgerStatement() {
     const html = generateLedgerReportHtml();
     if (!html) return;
     const ledgerName = (currentLedger?.name || 'Ledger').replace(/\s+/g, '_');
+    const safeTitleName = currentLedger?.name || 'Ledger Account';
     printToPDF({
-      title: `Ledger Statement: ${currentLedger?.name}`,
-      subtitle: `Period: ${startDate} to ${endDate}`,
+      title: `Ledger Statement: ${safeTitleName}`,
+      subtitle: `Period: ${formatReportDate(startDate, settings.dateFormat)} to ${formatReportDate(endDate, settings.dateFormat)}`,
       fileName: `Ledger_Statement_${ledgerName}_${startDate}_to_${endDate}`,
       htmlContent: html,
       settings,
-      company
+      company,
+      orientation: 'portrait',
+      fitToOnePageIfClose: true
     });
   };
 
@@ -553,7 +626,7 @@ export function LedgerStatement() {
             phone: companyIdentity.printPhone || ''
           },
           ledgerName: currentLedger?.name || t('ledgerWb.ledgerAccount'),
-          period: `${startDate} to ${endDate}`
+          period: `${formatReportDate(startDate, settings.dateFormat)} to ${formatReportDate(endDate, settings.dateFormat)}`
         }}
       />
 
@@ -870,7 +943,6 @@ export function LedgerStatement() {
           )}>
           {settings.reportLayout === 'Layout 2' && (
             <div className="relative text-center mb-6 border-b-2 border-black pb-4">
-              <div className="absolute top-0 right-0 text-[10px] font-bold text-black">Page 1</div>
               {companyIdentity.companyName && (
                 <h2 className="text-xl font-bold uppercase text-black">{companyIdentity.companyName}</h2>
               )}
@@ -1131,7 +1203,11 @@ export function LedgerStatement() {
           </table>
           {settings.reportLayout === 'Layout 2' && (
             <div className="absolute bottom-4 left-8 right-8 text-center border-t border-gray-100 pt-4">
-              {settings.showPrintFooter && <p className="text-[10px] text-gray-600">{settings.printFooter}</p>}
+              {settings.showPrintFooter !== false && (
+                <p className="text-[10px] text-gray-600">
+                  {String(companyIdentity.printFooter || settings.printFooter || '').trim() || DEFAULT_PRINT_FOOTER}
+                </p>
+              )}
               {settings.showDeveloperContact && (
                 <p 
                   className={cn(

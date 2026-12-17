@@ -15,7 +15,6 @@ import {
   RotateCcw,
   RotateCw,
   Search,
-  Shield,
   SlidersHorizontal,
   Trash2,
   X,
@@ -23,7 +22,7 @@ import {
 import { useLanguage } from '../../contexts/LanguageContext';
 import { SubscriptionOrder, SubscriptionPlan, SubscriptionHistoryEntry } from '../../types';
 import { FeatureCategory } from '../../constants/features';
-import { cn, formatNumber, formatOptionalDate } from '../../lib/utils';
+import { cn, formatNumber, formatOptionalDateRange } from '../../lib/utils';
 import { SubscriptionUiConfig } from './SubscriptionConfigModal';
 
 export interface UsageRowMetric {
@@ -214,59 +213,48 @@ export const SubscriptionWorkbench: React.FC<SubscriptionWorkbenchProps> = ({
     <div className="flex flex-col h-[calc(100dvh-3.5rem)] bg-background text-foreground overflow-hidden">
       {/* Fixed Workbench Toolbar */}
       <div className="shrink-0 bg-card border-b border-border px-4 sm:px-6 py-3 z-20">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-primary/10 text-primary border border-primary/20 flex items-center justify-center shrink-0">
-              <Shield className="w-4 h-4" />
-            </div>
-            <div className="min-w-0">
-              <h1 className="text-sm sm:text-base font-bold tracking-tight text-foreground truncate">
-                {t('subWb.title')}
-              </h1>
-              <p className="text-[11px] text-muted-foreground truncate hidden sm:block">
-                {t('subWb.subtitle')}
-              </p>
-            </div>
-
-            <div className="flex items-center bg-muted/60 p-0.5 rounded-lg border border-border/70 ml-1">
-              <button
-                type="button"
-                onClick={() => onTabChange('overview')}
-                className={cn(
-                  'px-3 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer',
-                  activeTab === 'overview'
-                    ? 'bg-background text-foreground shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground'
-                )}
-              >
-                {t('subWb.tabOverview')}
-              </button>
-              <button
-                type="button"
-                onClick={() => onTabChange('orders')}
-                className={cn(
-                  'px-3 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer',
-                  activeTab === 'orders'
-                    ? 'bg-background text-foreground shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground'
-                )}
-              >
-                {t('subscription.historyTitle')}
-              </button>
-            </div>
+        <div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-2.5">
+          <div className="flex items-center bg-muted/60 p-0.5 rounded-lg border border-border/70 shrink-0">
+            <button
+              type="button"
+              onClick={() => onTabChange('overview')}
+              className={cn(
+                'px-2.5 xl:px-3 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap',
+                activeTab === 'overview'
+                  ? 'bg-background text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              )}
+            >
+              {t('subWb.tabOverview')}
+            </button>
+            <button
+              type="button"
+              onClick={() => onTabChange('orders')}
+              className={cn(
+                'px-2.5 xl:px-3 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap',
+                activeTab === 'orders'
+                  ? 'bg-background text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              )}
+            >
+              {t('subscription.historyTitle')}
+            </button>
           </div>
 
-          <div ref={menuContainerRef} className="flex flex-wrap items-center gap-2">
+          <div
+            ref={menuContainerRef}
+            className="flex flex-wrap lg:flex-nowrap items-center justify-end gap-1.5 xl:gap-2 flex-1 min-w-0"
+          >
             {activeTab === 'orders' && (
               <>
-                <div className="relative">
+                <div className="relative flex-1 min-w-[110px] xl:min-w-[160px] max-w-[240px]">
                   <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="text"
                     value={searchTerm}
                     onChange={(e) => onSearchChange(e.target.value)}
                     placeholder={t('subWb.searchOrders')}
-                    className="pl-8 pr-7 py-1.5 bg-background border border-border rounded-lg text-xs text-foreground placeholder:text-muted-foreground w-44 sm:w-56 focus:outline-none focus:border-primary"
+                    className="pl-8 pr-7 py-1.5 bg-background border border-border rounded-lg text-xs text-foreground placeholder:text-muted-foreground w-full focus:outline-none focus:border-primary"
                   />
                   {searchTerm && (
                     <button
@@ -284,7 +272,7 @@ export const SubscriptionWorkbench: React.FC<SubscriptionWorkbenchProps> = ({
                   value={statusFilter}
                   onChange={(e) => onStatusFilterChange(e.target.value)}
                   aria-label={t('subscription.status')}
-                  className="px-2.5 py-1.5 bg-background border border-border rounded-lg text-xs font-medium text-foreground focus:outline-none focus:border-primary"
+                  className="px-2 xl:px-2.5 py-1.5 bg-background border border-border rounded-lg text-xs font-medium text-foreground shrink-0 max-w-[125px] xl:max-w-[150px] focus:outline-none focus:border-primary"
                 >
                   <option value="all">{t('subWb.statusFilterAll')}</option>
                   <option value="pending">{t('subWb.statusPending')}</option>
@@ -295,15 +283,15 @@ export const SubscriptionWorkbench: React.FC<SubscriptionWorkbenchProps> = ({
             )}
 
             {/* Export Dropdown */}
-            <div className="relative">
+            <div className="relative shrink-0">
               <button
                 type="button"
                 onClick={() => setOpenMenu((m) => (m === 'export' ? null : 'export'))}
-                className="px-2.5 py-1.5 rounded-lg border border-border bg-background hover:bg-muted text-xs font-semibold text-foreground inline-flex items-center gap-1.5 cursor-pointer"
+                className="px-2 xl:px-2.5 py-1.5 rounded-lg border border-border bg-background hover:bg-muted text-xs font-semibold text-foreground inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
               >
-                <Printer className="w-3.5 h-3.5 text-muted-foreground" />
+                <Printer className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
                 <span>{t('usersWb.export')}</span>
-                <ChevronDown className="w-3 h-3 text-muted-foreground" />
+                <ChevronDown className="w-3 h-3 text-muted-foreground shrink-0" />
               </button>
               {openMenu === 'export' && (
                 <div className="absolute right-0 mt-1.5 w-48 bg-popover border border-border rounded-xl shadow-xl py-1.5 z-50">
@@ -356,14 +344,14 @@ export const SubscriptionWorkbench: React.FC<SubscriptionWorkbenchProps> = ({
             </div>
 
             {/* Actions Dropdown */}
-            <div className="relative">
+            <div className="relative shrink-0">
               <button
                 type="button"
                 onClick={() => setOpenMenu((m) => (m === 'actions' ? null : 'actions'))}
-                className="px-2.5 py-1.5 rounded-lg border border-border bg-background hover:bg-muted text-xs font-semibold text-foreground inline-flex items-center gap-1.5 cursor-pointer"
+                className="px-2 xl:px-2.5 py-1.5 rounded-lg border border-border bg-background hover:bg-muted text-xs font-semibold text-foreground inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
               >
                 <span>{t('usersWb.actionsBtn')}</span>
-                <ChevronDown className="w-3 h-3 text-muted-foreground" />
+                <ChevronDown className="w-3 h-3 text-muted-foreground shrink-0" />
               </button>
               {openMenu === 'actions' && (
                 <div className="absolute right-0 mt-1.5 w-48 bg-popover border border-border rounded-xl shadow-xl py-1.5 z-50">
@@ -419,9 +407,9 @@ export const SubscriptionWorkbench: React.FC<SubscriptionWorkbenchProps> = ({
               <button
                 type="button"
                 onClick={onOpenUpgrade}
-                className="px-3 py-1.5 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+                className="px-2.5 xl:px-3 py-1.5 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <ArrowUpCircle className="w-3.5 h-3.5" />
+                <ArrowUpCircle className="w-3.5 h-3.5 shrink-0" />
                 <span>{t('subscription.upgradePlan')}</span>
               </button>
             )}
@@ -429,15 +417,17 @@ export const SubscriptionWorkbench: React.FC<SubscriptionWorkbenchProps> = ({
             <button
               type="button"
               onClick={onOpenConfig}
+              title={t('settingsWb.configure')}
+              aria-label={t('settingsWb.configure')}
               className={cn(
-                'px-2.5 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors',
+                'px-2 xl:px-2.5 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors',
                 uiConfig.enableStripeView
                   ? 'border-emerald-600/40 bg-emerald-600/10 text-emerald-600 dark:text-emerald-400'
                   : 'border-border bg-background hover:bg-muted text-foreground'
               )}
             >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{t('settingsWb.configure')}</span>
+              <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline lg:hidden xl:inline">{t('settingsWb.configure')}</span>
             </button>
           </div>
         </div>
@@ -457,7 +447,10 @@ export const SubscriptionWorkbench: React.FC<SubscriptionWorkbenchProps> = ({
               <span className="text-[11px] font-medium text-muted-foreground shrink-0">
                 {t('subscription.subscriptionPeriod')}
               </span>
-              <span className="text-xs font-bold text-foreground truncate tabular-nums">
+              <span
+                title={subscriptionPeriodText}
+                className="text-[11px] xl:text-xs font-bold text-foreground truncate tabular-nums"
+              >
                 {subscriptionPeriodText}
               </span>
             </div>
@@ -556,7 +549,10 @@ export const SubscriptionWorkbench: React.FC<SubscriptionWorkbenchProps> = ({
                   <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
                     {t('subscription.subscriptionPeriod')}
                   </div>
-                  <div className="text-xs font-semibold text-foreground mt-0.5 tabular-nums">
+                  <div
+                    title={subscriptionPeriodText}
+                    className="text-[11px] xl:text-xs font-semibold text-foreground mt-0.5 tabular-nums"
+                  >
                     {subscriptionPeriodText}
                   </div>
                 </div>
@@ -795,9 +791,7 @@ export const SubscriptionWorkbench: React.FC<SubscriptionWorkbenchProps> = ({
                           <span className="text-[10px] text-muted-foreground ml-1 uppercase">({entry.planType})</span>
                         </td>
                         <td className="py-2.5 px-4 text-muted-foreground tabular-nums" style={{ verticalAlign: 'middle' }}>
-                          {entry.periodFrom || entry.periodTo
-                            ? `${formatOptionalDate(entry.periodFrom)} – ${formatOptionalDate(entry.periodTo)}`
-                            : '—'}
+                          {formatOptionalDateRange(entry.periodFrom, entry.periodTo)}
                         </td>
                         <td className="py-2.5 px-4 text-right font-semibold tabular-nums text-foreground" style={{ verticalAlign: 'middle' }}>
                           {entry.amountPaid !== null ? `${currency} ${formatNumber(entry.amountPaid)}` : '—'}
@@ -901,10 +895,7 @@ export const SubscriptionWorkbench: React.FC<SubscriptionWorkbenchProps> = ({
                 ) : (
                   filteredHistoryEntries.map((entry, idx) => {
                     const matchingOrder = entry.source === 'order' ? orders.find((o) => o.id === entry.id) : undefined;
-                    const periodStr =
-                      entry.periodFrom || entry.periodTo
-                        ? `${formatOptionalDate(entry.periodFrom)} – ${formatOptionalDate(entry.periodTo)}`
-                        : '—';
+                    const periodStr = formatOptionalDateRange(entry.periodFrom, entry.periodTo);
                     return (
                       <tr
                         key={entry.id}
