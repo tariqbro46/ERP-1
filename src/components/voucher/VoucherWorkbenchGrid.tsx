@@ -37,6 +37,8 @@ export const VoucherWorkbenchGrid: React.FC<VoucherWorkbenchProps> = ({
   showDiscPercent,
   showTaxPercent,
   showQuantityOption,
+  provideStockItemDesc,
+  stockItemDescMaxLength,
   fieldSize,
   isFieldCompact,
   voucherTableCompact,
@@ -790,6 +792,28 @@ export const VoucherWorkbenchGrid: React.FC<VoucherWorkbenchProps> = ({
                       entry.qty,
                       entry.unit
                     )}
+                    {provideStockItemDesc && (
+                      <div className="mt-1 flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          maxLength={stockItemDescMaxLength}
+                          tabIndex={20 + idx * 15 + 1}
+                          value={entry.description || ''}
+                          onChange={(e) => {
+                            const next = [...invEntries];
+                            next[idx].description = e.target.value.slice(0, stockItemDescMaxLength);
+                            setInvEntries(next);
+                          }}
+                          placeholder={t('voucher.itemDescPlaceholder')}
+                          className="w-full bg-background border border-border/80 rounded-md px-2 py-1 text-[11px] text-foreground placeholder:text-muted-foreground/70 outline-none focus:border-primary focus:ring-1 focus:ring-primary/20"
+                        />
+                        {(entry.description || '').length > 0 && (
+                          <span className="text-[10px] text-muted-foreground tabular-nums shrink-0">
+                            {(entry.description || '').length}/{stockItemDescMaxLength}
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </td>
                   {isGodownEnabled && (
                     <td data-valign="top" className={cn(tdTopClass, 'w-[24ch]')}>
@@ -1043,6 +1067,7 @@ export const VoucherWorkbenchGrid: React.FC<VoucherWorkbenchProps> = ({
                             unit: 'pcs',
                             batch_no: '',
                             expiry_date: '',
+                            description: '',
                             entry_type:
                               vType.toLowerCase() === 'sales' ||
                               vType.toLowerCase() === 'physical stock'
@@ -1148,6 +1173,28 @@ export const VoucherWorkbenchGrid: React.FC<VoucherWorkbenchProps> = ({
                   entry.godown_id,
                   entry.qty,
                   entry.unit
+                )}
+                {provideStockItemDesc && (
+                  <div className="mt-1.5 flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      maxLength={stockItemDescMaxLength}
+                      tabIndex={20 + idx * 15 + 1}
+                      value={entry.description || ''}
+                      onChange={(e) => {
+                        const next = [...invEntries];
+                        next[idx].description = e.target.value.slice(0, stockItemDescMaxLength);
+                        setInvEntries(next);
+                      }}
+                      placeholder={t('voucher.itemDescPlaceholder')}
+                      className="w-full bg-background border border-border rounded-md px-2.5 py-1.5 text-xs text-foreground placeholder:text-muted-foreground/70 outline-none focus:border-primary focus:ring-1 focus:ring-primary/20"
+                    />
+                    {(entry.description || '').length > 0 && (
+                      <span className="text-[10px] text-muted-foreground tabular-nums shrink-0">
+                        {(entry.description || '').length}/{stockItemDescMaxLength}
+                      </span>
+                    )}
+                  </div>
                 )}
               </div>
 
@@ -1426,6 +1473,7 @@ export const VoucherWorkbenchGrid: React.FC<VoucherWorkbenchProps> = ({
                     unit: 'pcs',
                     batch_no: '',
                     expiry_date: '',
+                    description: '',
                     entry_type:
                       vType === 'Sales' || vType === 'Physical Stock'
                         ? 'Outward'

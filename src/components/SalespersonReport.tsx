@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { erpService } from '../services/erpService';
 import { useAuth } from '../contexts/AuthContext';
 import { useSettings } from '../contexts/SettingsContext';
@@ -49,17 +49,36 @@ export function SalespersonReport() {
   const [searchTerm, setSearchTerm] = useState('');
   const [stripeView, setStripeView] = useState(false);
 
+  const tRef = useRef(t);
+  tRef.current = t;
+  const reqIdRef = useRef(0);
+  const lastCompanyIdRef = useRef<string | undefined>(undefined);
+
   const fetchStats = useCallback(async (forceRefresh = false) => {
-    if (!user?.companyId) {
+    const companyId = user?.companyId;
+    if (!companyId) {
       setLoading(false);
       return;
     }
+    const reqId = ++reqIdRef.current;
+    const allowNetwork = erpService.canQueryNetwork();
+    const effectiveForce = forceRefresh && allowNetwork;
     setLoading(true);
     try {
-      const [vouchers, users] = await Promise.all([
-        erpService.getVouchersByDateRange(user.companyId, startDate, endDate, forceRefresh),
-        erpService.getCompanyUsers(user.companyId, forceRefresh),
-      ]);
+      const [vouchers, users] = allowNetwork
+        ? await Promise.all([
+            erpService.getVouchersByDateRange(companyId, startDate, endDate, effectiveForce),
+            erpService.getCompanyUsers(companyId, effectiveForce),
+          ])
+        : [
+            (erpService.getCachedCollectionSnapshot('vouchers', companyId) || []).filter((v: any) => {
+              const d = String(v?.v_date || v?.date || '').slice(0, 10);
+              return !d || (d >= startDate && d <= endDate);
+            }),
+            erpService.getCachedCollectionSnapshot('users', companyId) || [],
+          ];
+
+      if (reqId !== reqIdRef.current) return;
 
       const salesVouchers = (vouchers || []).filter((v: any) => v.v_type === 'Sales');
 
@@ -71,7 +90,7 @@ export function SalespersonReport() {
 
         return {
           uid: String(u.uid || ''),
-          name: String(u.displayName || u.name || u.email || t('spWb.unnamed')),
+          name: String(u.displayName || u.name || u.email || tRef.current('spWb.unnamed')),
           email: String(u.email || ''),
           totalSales,
           target,
@@ -82,15 +101,24 @@ export function SalespersonReport() {
 
       setStats(salespersonStats.sort((a, b) => b.totalSales - a.totalSales));
     } catch (err) {
-      console.error('Error fetching salesperson stats:', err);
+      if (reqId === reqIdRef.current) {
+        console.error('Error fetching salesperson stats:', err);
+      }
     } finally {
-      setLoading(false);
+      if (reqId === reqIdRef.current) {
+        setLoading(false);
+      }
     }
-  }, [endDate, startDate, t, user?.companyId]);
+  }, [endDate, startDate, user?.companyId]);
 
   useEffect(() => {
+    const companyId = user?.companyId;
+    if (lastCompanyIdRef.current !== undefined && lastCompanyIdRef.current !== companyId) {
+      setStats([]);
+    }
+    lastCompanyIdRef.current = companyId;
     fetchStats(false);
-  }, [fetchStats]);
+  }, [fetchStats, user?.companyId]);
 
   const handleStartDateChange = (val: string) => {
     setStartDate(val);

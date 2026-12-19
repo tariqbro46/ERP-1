@@ -22,8 +22,6 @@ import { useAuth } from '../contexts/AuthContext';
 import { useSettings } from '../contexts/SettingsContext';
 import { useLanguage } from '../contexts/LanguageContext';
 import { erpService } from '../services/erpService';
-import { doc, updateDoc, getDoc } from 'firebase/firestore';
-import { db } from '../firebase';
 import { cn, formatOptionalDate } from '../lib/utils';
 import { ResilientImage } from './ImageNotFoundFrame';
 import { UserProfileWorkbench } from './profile/UserProfileWorkbench';
@@ -180,12 +178,14 @@ export default function UserProfile() {
           applyProfileFields(user);
         }
 
-        const userRef = doc(db, 'users', user.uid);
-        const snap = await getDoc(userRef);
-        if (snap.exists()) {
-          const data = snap.data();
-          applyProfileFields(data);
-          persistExtendedProfileCache(user.uid, data);
+        if (!erpService.canQueryNetwork()) {
+          applyProfileFields(user);
+          return;
+        }
+        const result = await erpService.getUserProfileDoc(user.uid);
+        if (result.exists && result.data) {
+          applyProfileFields(result.data);
+          persistExtendedProfileCache(user.uid, result.data);
         } else {
           applyProfileFields(user);
         }
@@ -242,14 +242,22 @@ export default function UserProfile() {
         }
 
         if (compressedBase64.length >= maxBytes) {
-          setSuccessMsg('Image is too large even after compression (must be under 100KB).');
+          setErrorMsg('Image is too large even after compression (must be under 100KB).');
           return;
         }
 
         try {
           setIsUploading(true);
-          const userRef = doc(db, 'users', user.uid);
-          await updateDoc(userRef, { photoURL: compressedBase64 });
+          setErrorMsg('');
+          const res = await erpService.updateUserProfileFields(user.uid, { photoURL: compressedBase64 });
+          if (!res.updated) {
+            setErrorMsg(
+              res.reason === 'offline'
+                ? 'You are offline. Profile photo cannot be updated right now.'
+                : 'Daily usage limit or cooldown active. Please try again later.'
+            );
+            return;
+          }
           setProfilePic(compressedBase64);
 
           const cachedPayload = {
@@ -329,8 +337,15 @@ export default function UserProfile() {
         bio: bio.trim(),
       };
 
-      const userRef = doc(db, 'users', user.uid);
-      await updateDoc(userRef, updates);
+      const res = await erpService.updateUserProfileFields(user.uid, updates);
+      if (!res.updated) {
+        setErrorMsg(
+          res.reason === 'offline'
+            ? 'You are offline. Profile changes cannot be saved right now.'
+            : 'Daily usage limit or cooldown active. Please try again later.'
+        );
+        return;
+      }
 
       persistExtendedProfileCache(user.uid, { ...updates, photoURL: profilePic });
       erpService._patchUserCache(user.uid, updates, user.companyId);

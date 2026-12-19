@@ -212,6 +212,11 @@ export function VoucherEntry() {
     showCurrency = true,
     showExRate = true,
     showSalesperson = true,
+    provideStockItemDesc = false,
+    showPrintItemDescription = true,
+    showPrintNarration = true,
+    voucherStockItemDescMaxLength = 45,
+    systemConfig,
     updateSettings, 
     voucherHeaderCompact, 
     voucherTableCompact,
@@ -239,6 +244,12 @@ export function VoucherEntry() {
     warningJournalDebitCreditAmount = 'Please enter Debit or Credit Amount.',
     warningJournalNotBalanced = 'Voucher is not balanced. Difference: ৳ {DIFF} (Debit: ৳ {DEBIT}, Credit: ৳ {CREDIT})'
   } = settings;
+  const _rawDescMaxLen = Math.round(
+    Number(systemConfig?.voucherStockItemDescMaxLength ?? voucherStockItemDescMaxLength ?? 45)
+  );
+  const stockItemDescMaxLength = Number.isFinite(_rawDescMaxLen)
+    ? Math.min(120, Math.max(10, _rawDescMaxLen))
+    : 45;
   const [vType, setVType] = useState('Sales');
 
   const isInventoryEnabled = features.find(f => f.id === 'inv')?.enabled ?? true;
@@ -437,14 +448,26 @@ export function VoucherEntry() {
     if (!itemId || !user?.companyId) return;
     const item = items.find(i => i.id === itemId);
     if (item) {
-      setItemStocks(prev => ({ ...prev, [`${itemId}-${godownId}`]: item.current_stock || 0 }));
+      const key = `${itemId}-${godownId}`;
+      const nextStock = item.current_stock || 0;
+      setItemStocks(prev => (prev[key] === nextStock ? prev : { ...prev, [key]: nextStock }));
     }
   };
 
   const fetchBalance = async (ledgerId: string) => {
     if (!ledgerId || !user?.companyId) return;
+    const localLedger =
+      ledgers.find(l => l.id === ledgerId) ||
+      (erpService.getCachedCollectionSnapshot('ledgers', user.companyId) || []).find((l: any) => l.id === ledgerId);
+    if (localLedger && (localLedger.current_balance !== undefined || localLedger.opening_balance !== undefined)) {
+      const localBal = Number(localLedger.current_balance ?? localLedger.opening_balance ?? 0);
+      if (Number.isFinite(localBal)) {
+        setBalances(prev => (prev[ledgerId] === localBal ? prev : { ...prev, [ledgerId]: localBal }));
+        return;
+      }
+    }
     const bal = await erpService.getLedgerBalance(ledgerId, user.companyId);
-    setBalances(prev => ({ ...prev, [ledgerId]: bal }));
+    setBalances(prev => (prev[ledgerId] === bal ? prev : { ...prev, [ledgerId]: bal }));
   };
 
   useEffect(() => {
@@ -462,7 +485,7 @@ export function VoucherEntry() {
   const formatBalance = (bal: number) => {
     const abs = Math.abs(bal);
     const type = bal >= 0 ? 'Dr' : 'Cr';
-    return `৳ ${formatNumber(abs)} ${type}`;
+    return `${baseCurrencySymbol || '৳'} ${formatNumber(abs)} ${type}`;
   };
 
   // Inventory Entries (Sales/Purchase)
@@ -481,9 +504,10 @@ export function VoucherEntry() {
     unit: string;
     batch_no: string;
     expiry_date: string;
+    description?: string;
     entry_type: string;
   }>>([
-    { item_id: '', item_name: '', isLegacyRow: false, godown_id: '', godown_name: '', qty: 0, free_qty: 0, rate: 0, disc_percent: 0, tax_percent: 0, amount: 0, unit: 'pcs', batch_no: '', expiry_date: '', entry_type: 'Inward' }
+    { item_id: '', item_name: '', isLegacyRow: false, godown_id: '', godown_name: '', qty: 0, free_qty: 0, rate: 0, disc_percent: 0, tax_percent: 0, amount: 0, unit: 'pcs', batch_no: '', expiry_date: '', description: '', entry_type: 'Inward' }
   ]);
 
   // Stock Journal specific entries
@@ -547,12 +571,11 @@ export function VoucherEntry() {
   useEffect(() => {
     if (isWorkbench) return;
     accEntries.forEach(e => {
-      if (e.ledger_id && !balances[e.ledger_id]) fetchBalance(e.ledger_id);
+      if (e.ledger_id && balances[e.ledger_id] === undefined) fetchBalance(e.ledger_id);
     });
   }, [accEntries, isWorkbench]);
 
   useEffect(() => {
-    fetchData();
     if (isEdit) {
       fetchVoucher();
     } else {
@@ -1106,6 +1129,7 @@ export function VoucherEntry() {
             tax_percent: taxVal,
             batch_no: i.batch_no || '',
             expiry_date: i.expiry_date || '',
+            description: String(i.description || ''),
             amount: computedAmount,
             unit: i.unit_name || i.unit || i.per || i.uom || matchedItem?.unit_name || unitFromMaster || 'pcs',
             entry_type: i.entry_type || i.movement_type || i.m_type || (isOutwardDefault ? 'Outward' : 'Inward')
@@ -1114,7 +1138,7 @@ export function VoucherEntry() {
         setInvEntries(
           inv.length > 0
             ? inv
-            : [{ item_id: '', item_name: '', isLegacyRow: false, godown_id: '', godown_name: '', qty: 0, free_qty: 0, rate: 0, disc_percent: 0, tax_percent: 0, amount: 0, unit: 'pcs', batch_no: '', expiry_date: '', entry_type: isOutwardDefault ? 'Outward' : 'Inward' }]
+            : [{ item_id: '', item_name: '', isLegacyRow: false, godown_id: '', godown_name: '', qty: 0, free_qty: 0, rate: 0, disc_percent: 0, tax_percent: 0, amount: 0, unit: 'pcs', batch_no: '', expiry_date: '', description: '', entry_type: isOutwardDefault ? 'Outward' : 'Inward' }]
         );
       } else if (resolvedVTypeLower === 'stock journal') {
         const consumptionRaw = vInventory.filter((i: any) => {
@@ -1521,25 +1545,106 @@ export function VoucherEntry() {
     }
   }, [vType, ledgers, isEdit]);
 
+  const mastersScopeEpochRef = useRef(0);
+  const loadedMastersScopeRef = useRef<{
+    companyId: string;
+    ledgers: boolean;
+    inv: boolean;
+    godowns: boolean;
+    users: boolean;
+  }>({ companyId: '', ledgers: false, inv: false, godowns: false, users: false });
+  const mastersInFlightRef = useRef<{
+    companyId: string;
+    ledgers: boolean;
+    inv: boolean;
+    godowns: boolean;
+    users: boolean;
+  }>({ companyId: '', ledgers: false, inv: false, godowns: false, users: false });
+
+  const isInvVoucherType = (tVal: string) => [
+    'sales', 'purchase', 'delivery note', 'receipt note',
+    'rejection out', 'rejection in', 'sales return', 'purchase return',
+    'physical stock', 'material in', 'material out', 'stock journal'
+  ].includes(String(tVal || '').toLowerCase());
+
   async function fetchData() {
     if (!user?.companyId) return;
+    const cid = user.companyId;
+    if (loadedMastersScopeRef.current.companyId !== cid) {
+      mastersScopeEpochRef.current += 1;
+      loadedMastersScopeRef.current = { companyId: cid, ledgers: false, inv: false, godowns: false, users: false };
+      mastersInFlightRef.current = { companyId: cid, ledgers: false, inv: false, godowns: false, users: false };
+      setLedgers([]);
+      setItems([]);
+      setUnits([]);
+      setGodowns([]);
+      setUsers([]);
+    }
+    const reqEpoch = mastersScopeEpochRef.current;
+    const needInvMasters = isInventoryEnabled && (isEdit || isInvVoucherType(vType));
+    const needGodowns = needInvMasters && isGodownEnabled;
+    const needUsers = Boolean(showSalesperson);
+
+    const shouldLoadLedgers = !loadedMastersScopeRef.current.ledgers && !mastersInFlightRef.current.ledgers;
+    const shouldLoadInv = needInvMasters && !loadedMastersScopeRef.current.inv && !mastersInFlightRef.current.inv;
+    const shouldLoadGodowns = needGodowns && !loadedMastersScopeRef.current.godowns && !mastersInFlightRef.current.godowns;
+    const shouldLoadUsers = needUsers && !loadedMastersScopeRef.current.users && !mastersInFlightRef.current.users;
+
+    if (!shouldLoadLedgers && !shouldLoadInv && !shouldLoadGodowns && !shouldLoadUsers) return;
+
+    if (shouldLoadLedgers) mastersInFlightRef.current.ledgers = true;
+    if (shouldLoadInv) mastersInFlightRef.current.inv = true;
+    if (shouldLoadGodowns) mastersInFlightRef.current.godowns = true;
+    if (shouldLoadUsers) mastersInFlightRef.current.users = true;
+
     try {
       const [lData, iData, gData, uData, unitData] = await Promise.all([
-        erpService.getLedgers(user.companyId),
-        erpService.getItems(user.companyId),
-        erpService.getGodowns(user.companyId),
-        erpService.getCompanyUsers(user.companyId),
-        erpService.getUnits(user.companyId)
+        shouldLoadLedgers ? erpService.getLedgers(cid) : Promise.resolve(null),
+        shouldLoadInv ? erpService.getItems(cid) : Promise.resolve(null),
+        shouldLoadGodowns ? erpService.getGodowns(cid) : Promise.resolve(null),
+        shouldLoadUsers ? erpService.getCompanyUsers(cid) : Promise.resolve(null),
+        shouldLoadInv ? erpService.getUnits(cid) : Promise.resolve(null),
       ]);
-      setLedgers(lData || []);
-      setItems(iData || []);
-      setGodowns(gData || []);
-      setUsers(uData || []);
-      setUnits(unitData || []);
+      if (reqEpoch !== mastersScopeEpochRef.current || loadedMastersScopeRef.current.companyId !== cid) return;
+
+      if (lData !== null) {
+        setLedgers(lData || []);
+        loadedMastersScopeRef.current.ledgers = true;
+      }
+      if (iData !== null) {
+        setItems(iData || []);
+      }
+      if (unitData !== null) {
+        setUnits(unitData || []);
+      }
+      if (shouldLoadInv) {
+        loadedMastersScopeRef.current.inv = true;
+      }
+      if (gData !== null) {
+        setGodowns(gData || []);
+        loadedMastersScopeRef.current.godowns = true;
+      }
+      if (uData !== null) {
+        setUsers(uData || []);
+        loadedMastersScopeRef.current.users = true;
+      }
     } catch (err) {
+      if (reqEpoch !== mastersScopeEpochRef.current) return;
       console.error('Error loading voucher master data:', err);
+    } finally {
+      if (reqEpoch === mastersScopeEpochRef.current && mastersInFlightRef.current.companyId === cid) {
+        if (shouldLoadLedgers) mastersInFlightRef.current.ledgers = false;
+        if (shouldLoadInv) mastersInFlightRef.current.inv = false;
+        if (shouldLoadGodowns) mastersInFlightRef.current.godowns = false;
+        if (shouldLoadUsers) mastersInFlightRef.current.users = false;
+      }
     }
   }
+
+  useEffect(() => {
+    if (!user?.companyId) return;
+    fetchData();
+  }, [user?.companyId, vType, isInventoryEnabled, isGodownEnabled, showSalesperson, isEdit]);
 
   const syncMasterFromCache = useCallback((colName: string) => {
     if (!user?.companyId) return;
@@ -1683,11 +1788,16 @@ export function VoucherEntry() {
       return partyLedgerId && salesPurchaseLedgerId && invEntries.length > 0 && invEntries.every(i => (i.item_id || i.isLegacyRow) && Number(i.qty) > 0);
     }
     if (isStockJournal) {
-      return consumptionEntries.every(e => (e.item_id || e.isLegacyRow) && e.qty > 0) && 
+      return consumptionEntries.length > 0 &&
+             productionEntries.length > 0 &&
+             consumptionEntries.every(e => (e.item_id || e.isLegacyRow) && e.qty > 0) && 
              productionEntries.every(e => (e.item_id || e.isLegacyRow) && e.qty > 0);
     }
     if (isSingleEntry) return bankCashLedgerId && accEntries.some(e => e.ledger_id && e.amount > 0);
-    if (isJournal) return Math.abs(totalDebit - totalCredit) < 0.01 && totalDebit > 0;
+    if (isJournal) {
+      const nonZeroRows = accEntries.filter(e => Number(e.debit) > 0 || Number(e.credit) > 0);
+      return nonZeroRows.length > 0 && nonZeroRows.every(e => Boolean(e.ledger_id)) && Math.abs(totalDebit - totalCredit) < 0.01 && totalDebit > 0;
+    }
     return false;
   };
 
@@ -2102,9 +2212,9 @@ export function VoucherEntry() {
         ledger_name: partyLedgerName,
         party_address: partyAddress,
         item_names: itemNames,
-        total_amount: finalTotal,
-        tax_amount: totalTaxAmount,
-        discount_amount: globalDiscount,
+        total_amount: Number((Number(finalTotal) || 0).toFixed(2)),
+        tax_amount: Number((Number(totalTaxAmount) || 0).toFixed(2)),
+        discount_amount: Number((Number(globalDiscount) || 0).toFixed(2)),
         discount_type: globalDiscountType,
         currency,
         exchange_rate: exchangeRate,
@@ -2135,22 +2245,28 @@ export function VoucherEntry() {
         // Physical Stock usually doesn't have accounting entries
         finalAccEntries = [];
       } else if (isSingleEntry) {
+        const roundedSingleTotal = Number((Number(totalSingleAmount) || 0).toFixed(2));
         const mainEntry = {
           ledger_id: bankCashLedgerId,
-          debit: vType === 'Receipt' ? totalSingleAmount : 0,
-          credit: vType === 'Payment' ? totalSingleAmount : 0,
+          debit: vType === 'Receipt' ? roundedSingleTotal : 0,
+          credit: vType === 'Payment' ? roundedSingleTotal : 0,
           entry_index: accEntries.length
         };
-        const subEntries = accEntries.filter(e => e.ledger_id && e.amount > 0).map((e, idx) => ({
-          ledger_id: e.ledger_id,
-          debit: vType === 'Payment' ? e.amount : 0,
-          credit: vType === 'Receipt' ? e.amount : 0,
-          entry_index: idx
-        }));
+        const subEntries = accEntries.filter(e => e.ledger_id && Number(e.amount) > 0).map((e, idx) => {
+          const roundedAmt = Number((Number(e.amount) || 0).toFixed(2));
+          return {
+            ledger_id: e.ledger_id,
+            debit: vType === 'Payment' ? roundedAmt : 0,
+            credit: vType === 'Receipt' ? roundedAmt : 0,
+            entry_index: idx
+          };
+        });
         finalAccEntries = [...subEntries, mainEntry];
       } else if (isJournal) {
-        finalAccEntries = accEntries.filter(e => e.ledger_id && (e.debit > 0 || e.credit > 0)).map((e, idx) => ({
+        finalAccEntries = accEntries.filter(e => e.ledger_id && (Number(e.debit) > 0 || Number(e.credit) > 0)).map((e, idx) => ({
           ...e,
+          debit: Number((Number(e.debit) || 0).toFixed(2)),
+          credit: Number((Number(e.credit) || 0).toFixed(2)),
           entry_index: idx
         }));
       }
@@ -2160,8 +2276,10 @@ export function VoucherEntry() {
         const isOutward = ['sales', 'delivery note', 'rejection out', 'purchase return', 'material out', 'debit note'].includes(vTypeLower);
         const direction = isOutward ? 'Outward' : 'Inward';
         const { isLegacyRow: _ignoredLegacy, ...cleanRow } = i;
+        const clampedDesc = String(i.description || '').trim().slice(0, stockItemDescMaxLength);
         return { 
           ...cleanRow, 
+          description: clampedDesc,
           entry_type: direction,
           m_type: direction,
           movement_type: direction,
@@ -2191,21 +2309,28 @@ export function VoucherEntry() {
           inventoryData
         );
         if (sourceOrder?.id && vType === 'Sales') {
-          await erpService.updateOrder(
-            sourceOrder.id,
-            { isConvertedToSalesVoucher: true },
-            user.companyId
-          );
+          try {
+            await erpService.updateOrder(
+              sourceOrder.id,
+              { isConvertedToSalesVoucher: true },
+              user.companyId
+            );
+          } catch (orderErr) {
+            console.warn('Voucher saved, but failed to mark source order converted:', orderErr);
+          }
           setSourceOrder(null);
         }
         showNotification(notifications.voucherSaved);
         if (!isEdit) {
           // Reset all fields for new entry
+          const resetIsOutward = ['sales', 'delivery note', 'rejection out', 'purchase return', 'material out', 'debit note'].includes(vType.toLowerCase());
           setNarration('');
           setPartyLedgerId('');
           setBankCashLedgerId('');
           setAccEntries([{ ledger_id: '', debit: 0, credit: 0, amount: 0, type: vType === 'Payment' || vType === 'Receipt' ? (vType === 'Payment' ? 'Dr' : 'Cr') : 'Dr' }]);
-          setInvEntries([{ item_id: '', godown_id: '', qty: 0, free_qty: 0, rate: 0, amount: 0, disc_percent: 0, tax_percent: 0, unit: '', batch_no: '', expiry_date: '', entry_type: vType === 'Sales' ? 'Outward' : 'Inward' }]);
+          setInvEntries([{ item_id: '', godown_id: '', qty: 0, free_qty: 0, rate: 0, amount: 0, disc_percent: 0, tax_percent: 0, unit: '', batch_no: '', expiry_date: '', entry_type: resetIsOutward ? 'Outward' : 'Inward' }]);
+          setConsumptionEntries([{ item_id: '', godown_id: '', godown_name: '', qty: 0, rate: 0, amount: 0, unit: 'pcs', entry_type: 'Consumption' }]);
+          setProductionEntries([{ item_id: '', godown_id: '', godown_name: '', qty: 0, rate: 0, amount: 0, unit: 'pcs', entry_type: 'Production' }]);
           setGlobalDiscount(0);
           setSalespersonId('');
           setRefNo(''); 
@@ -2420,6 +2545,7 @@ export function VoucherEntry() {
         mfg_date: i.mfg_date || i.mfg_dt || i.manufacturing_date || '',
         expiry_date: i.expiry_date || '',
         part_no: i.part_no || matchedItem?.part_no || '',
+        description: String(i.description || '').trim().slice(0, stockItemDescMaxLength),
         entry_type: entryTypeOverride || i.entry_type,
       };
     };
@@ -2607,6 +2733,8 @@ export function VoucherEntry() {
           showBalanceOption={settings.voucherShowBalance !== false}
           showQuantityOption={settings.voucherShowQuantity !== false}
           showBalancedBadge={settings.voucherShowBalancedBadge !== false}
+          provideStockItemDesc={provideStockItemDesc === true}
+          stockItemDescMaxLength={stockItemDescMaxLength}
           fieldSize={fieldSize}
           isFieldCompact={isFieldCompact}
           isLayout2={isLayout2}
@@ -3435,6 +3563,28 @@ export function VoucherEntry() {
                               })()}
                             </div>
                           )}
+                          {provideStockItemDesc && (
+                            <div className="flex items-center gap-1.5 w-full pt-0.5">
+                              <input
+                                type="text"
+                                maxLength={stockItemDescMaxLength}
+                                tabIndex={9 + idx * 10}
+                                value={entry.description || ''}
+                                onChange={(e) => {
+                                  const next = [...invEntries];
+                                  next[idx].description = e.target.value.slice(0, stockItemDescMaxLength);
+                                  setInvEntries(next);
+                                }}
+                                placeholder={t('voucher.itemDescPlaceholder')}
+                                className={cn(tableInputPaddingClass, 'h-7 text-[11px] font-normal')}
+                              />
+                              {(entry.description || '').length > 0 && (
+                                <span className="text-[9px] text-muted-foreground tabular-nums shrink-0">
+                                  {(entry.description || '').length}/{stockItemDescMaxLength}
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </div>
                       </td>
                       <td data-valign="top" className={cn("w-[30ch] lg:w-[40ch]", tableTopPaddingClass)}>
@@ -3656,7 +3806,7 @@ export function VoucherEntry() {
                       <div className="flex justify-end">
                         <button 
                           type="button"
-                          onClick={() => setInvEntries([...invEntries, { item_id: '', godown_id: '', qty: 0, free_qty: 0, rate: 0, disc_percent: 0, tax_percent: 0, amount: 0, unit: 'pcs', batch_no: '', expiry_date: '', entry_type: vType.toLowerCase() === 'sales' || vType.toLowerCase() === 'physical stock' ? 'Outward' : 'Inward' }])}
+                          onClick={() => setInvEntries([...invEntries, { item_id: '', godown_id: '', qty: 0, free_qty: 0, rate: 0, disc_percent: 0, tax_percent: 0, amount: 0, unit: 'pcs', batch_no: '', expiry_date: '', description: '', entry_type: vType.toLowerCase() === 'sales' || vType.toLowerCase() === 'physical stock' ? 'Outward' : 'Inward' }])}
                           tabIndex={500}
                           className={cn(
                             "text-white text-[10px] font-bold uppercase tracking-wider rounded-lg transition-all flex items-center gap-2 shadow-xs cursor-pointer",
@@ -3763,6 +3913,27 @@ export function VoucherEntry() {
                             }
                             return null;
                           })()}
+                        </div>
+                      )}
+                      {provideStockItemDesc && (
+                        <div className="mt-1.5 flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            maxLength={stockItemDescMaxLength}
+                            value={entry.description || ''}
+                            onChange={(e) => {
+                              const next = [...invEntries];
+                              next[idx].description = e.target.value.slice(0, stockItemDescMaxLength);
+                              setInvEntries(next);
+                            }}
+                            placeholder={t('voucher.itemDescPlaceholder')}
+                            className="w-full bg-background border border-border rounded-md px-2.5 py-1.5 text-xs text-foreground placeholder:text-muted-foreground/70 outline-none focus:border-primary"
+                          />
+                          {(entry.description || '').length > 0 && (
+                            <span className="text-[10px] text-muted-foreground tabular-nums shrink-0">
+                              {(entry.description || '').length}/{stockItemDescMaxLength}
+                            </span>
+                          )}
                         </div>
                       )}
                     </div>
@@ -4651,6 +4822,16 @@ export function VoucherEntry() {
                 enabled={showSalesperson} 
                 onChange={() => updateSettings({ showSalesperson: !showSalesperson })} 
               />
+              <Toggle 
+                label={t('voucher.provideStockItemDesc')} 
+                enabled={provideStockItemDesc === true} 
+                onChange={() => updateSettings({ provideStockItemDesc: !(provideStockItemDesc === true) })} 
+              />
+              {provideStockItemDesc === true && (
+                <p className="text-[10px] text-muted-foreground pb-2 -mt-1 tabular-nums">
+                  {t('voucher.itemDescMaxChars', { max: stockItemDescMaxLength })}
+                </p>
+              )}
             </div>
           </div>
 
@@ -4681,6 +4862,16 @@ export function VoucherEntry() {
                 label="Show Exchange Rate" 
                 enabled={showExRate} 
                 onChange={() => updateSettings({ showExRate: !showExRate })} 
+              />
+              <Toggle 
+                label={t('voucher.showPrintItemDesc')} 
+                enabled={showPrintItemDescription !== false} 
+                onChange={() => updateSettings({ showPrintItemDescription: !(showPrintItemDescription !== false) })} 
+              />
+              <Toggle 
+                label={t('voucher.showPrintNarration')} 
+                enabled={showPrintNarration !== false} 
+                onChange={() => updateSettings({ showPrintNarration: !(showPrintNarration !== false) })} 
               />
               <Toggle 
                 label={t('voucher.enableMultiCurrency')} 

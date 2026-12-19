@@ -5482,6 +5482,15 @@ export const translations: Record<Language, Record<string, string>> = {
     'vdWb.usageLimitMinutes': 'Minutes',
     'vdWb.usageLimitSeconds': 'Seconds',
     'vdWb.usageLimitSafeNote': 'Your existing voucher and ledger records are safe and unchanged. Access will resume automatically after the reset.',
+    'voucher.provideStockItemDesc': 'Provide Additional Descriptions for Stock Items',
+    'voucher.itemDescPlaceholder': 'Additional description...',
+    'voucher.itemDescMaxChars': 'Max {max} chars (Founder limit)',
+    'voucher.showPrintItemDesc': 'Show Item Description on Print/PDF',
+    'voucher.showPrintNarration': 'Show Narration on Print/PDF',
+    'settingsWb.showPrintItemDesc': 'Show Item Descriptions on Voucher Print/PDF',
+    'settingsWb.showPrintItemDescDesc': 'When enabled (and Additional Descriptions is turned ON in Voucher Configuration), prints each item description beneath the item name.',
+    'settingsWb.showPrintNarration': 'Show Narration / Remarks on Voucher Print/PDF',
+    'settingsWb.showPrintNarrationDesc': 'When disabled, hides the Narration / Remarks row in voucher printouts and PDFs.',
   },
   bn: {
     // Navbar
@@ -10955,6 +10964,15 @@ export const translations: Record<Language, Record<string, string>> = {
     'vdWb.usageLimitMinutes': 'মিনিট',
     'vdWb.usageLimitSeconds': 'সেকেন্ড',
     'vdWb.usageLimitSafeNote': 'আপনার বিদ্যমান ভাউচার ও লেজার রেকর্ডগুলো নিরাপদ ও অপরিবর্তিত রয়েছে। রিসেটের পর স্বয়ংক্রিয়ভাবে প্রবেশাধিকার ফিরে আসবে।',
+    'voucher.provideStockItemDesc': 'স্টক আইটেমের জন্য অতিরিক্ত বিবরণ যুক্ত করুন',
+    'voucher.itemDescPlaceholder': 'অতিরিক্ত বিবরণ...',
+    'voucher.itemDescMaxChars': 'সর্বোচ্চ {max} অক্ষর (ফাউন্ডার সীমা)',
+    'voucher.showPrintItemDesc': 'প্রিন্ট/PDF-এ আইটেম বিবরণ দেখান',
+    'voucher.showPrintNarration': 'প্রিন্ট/PDF-এ ন্যারেশন দেখান',
+    'settingsWb.showPrintItemDesc': 'ভাউচার প্রিন্ট/PDF-এ আইটেমের অতিরিক্ত বিবরণ দেখান',
+    'settingsWb.showPrintItemDescDesc': 'চালু থাকলে (এবং ভাউচার কনফিগে অতিরিক্ত বিবরণ চালু থাকলে) প্রিন্ট ও PDF-এ আইটেমের নামের নিচে বিবরণ ছাপা হবে।',
+    'settingsWb.showPrintNarration': 'ভাউচার প্রিন্ট/PDF-এ ন্যারেশন / মন্তব্য দেখান',
+    'settingsWb.showPrintNarrationDesc': 'বন্ধ থাকলে ভাউচার প্রিন্ট ও PDF-এ Narration / Remarks সারি লুকানো থাকবে।',
   }
 };
 

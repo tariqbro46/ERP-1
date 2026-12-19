@@ -1,8 +1,13 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { auth, db } from '../firebase';
 import { onAuthStateChanged, User as FirebaseUser, signOut } from 'firebase/auth';
-import { doc, getDoc, onSnapshot, setDoc, updateDoc, getDocs, collection, query, where, limit } from 'firebase/firestore';
-import { erpService } from '../services/erpService';
+import { doc, onSnapshot, setDoc, getDocs, collection, query, where, limit } from 'firebase/firestore';
+import {
+  erpService,
+  isQuotaErrorLike,
+  isResourceExhaustedCooldownActive,
+  activateResourceExhaustedCooldown,
+} from '../services/erpService';
 
 export type UserRole = 'Founder' | 'Marketing Manager' | 'Admin' | 'Manager' | 'Staff';
 
@@ -25,6 +30,7 @@ export interface Profile {
   lastActiveAt?: any;
   status?: string;
   emailVerified?: boolean;
+  settings?: Record<string, any>;
 }
 
 export interface CompanyData {
@@ -100,6 +106,38 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 const appLoadedAt = Date.now();
+
+const isQuotaOrPermissionError = (err: any): boolean => {
+  if (!err) return false;
+  const code = String(err?.code || '').toLowerCase();
+  const msg = String(err?.message || err || '').toLowerCase();
+  return (
+    isQuotaErrorLike(err) ||
+    code.includes('permission-denied') ||
+    code.includes('permission_denied') ||
+    msg.includes('permission-denied') ||
+    msg.includes('missing or insufficient permissions')
+  );
+};
+
+const isOfflineOrQuotaCooldown = (): boolean => {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+    if (isResourceExhaustedCooldownActive()) return true;
+    const cooldownUntil = Number(localStorage.getItem('erp_quota_cooldown_until') || '0');
+    return Number.isFinite(cooldownUntil) && cooldownUntil > Date.now();
+  } catch {
+    return false;
+  }
+};
+
+let _lastAuthGuardWarnAt = 0;
+const warnAuthGuardOnce = (label: string, err?: any) => {
+  const now = Date.now();
+  if (now - _lastAuthGuardWarnAt < 30000) return;
+  _lastAuthGuardWarnAt = now;
+  console.warn(`[Auth] ${label}:`, err?.code || err?.message || err || 'quota/offline fallback');
+};
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
@@ -252,6 +290,33 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       latestProfile = null;
 
       if (fUser) {
+        if (isOfflineOrQuotaCooldown()) {
+          warnAuthGuardOnce('profile/company listeners skipped (offline/cooldown)');
+          try {
+            const pRaw = localStorage.getItem('cached_auth_profile');
+            if (pRaw) {
+              const parsedProfile = JSON.parse(pRaw);
+              if (parsedProfile && parsedProfile.uid === fUser.uid) {
+                setUser(prev => prev || parsedProfile);
+                const cRaw = localStorage.getItem('cached_auth_company');
+                if (cRaw) {
+                  const parsedCompany = JSON.parse(cRaw);
+                  if (parsedCompany && (!parsedProfile.companyId || parsedCompany.id === parsedProfile.companyId)) {
+                    setCompany(prev => prev || parsedCompany);
+                  }
+                }
+                const rRaw = localStorage.getItem('cached_role_permissions');
+                if (rRaw) setRolePermissions(prev => prev || JSON.parse(rRaw));
+              } else {
+                localStorage.removeItem('cached_auth_profile');
+                localStorage.removeItem('cached_auth_company');
+                localStorage.removeItem('cached_role_permissions');
+              }
+            }
+          } catch {}
+          setLoading(false);
+          return;
+        }
         // Listen to user profile changes
         const userRef = doc(db, 'users', fUser.uid);
         unsubProfile = onSnapshot(userRef, async (docSnap) => {
@@ -267,8 +332,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 status: accountDateInfo.status,
               };
               if (userData.role === 'Founder' && userData.email?.toLowerCase() !== 'sapientman46@gmail.com') {
+                // Sanitize locally inside snapshot handler; never perform raw writes inside onSnapshot
                 userData.role = 'Admin';
-                updateDoc(userRef, { role: 'Admin' }).catch(err => console.error("Error sanitizing non-founder role:", err));
               }
               latestProfile = userData;
               setUser(userData);
@@ -279,10 +344,33 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               const nextCompanyId = userData.companyId || null;
 
               if (nextCompanyId !== activeCompanyListenerId) {
+                const isCompanySwitch = activeCompanyListenerId !== null && activeCompanyListenerId !== nextCompanyId;
                 cleanupCompanyListeners();
+                // Immediately clear stale cross-company state before attaching the new company's listeners
+                if (isCompanySwitch) {
+                  setCompany(null);
+                  setRolePermissions(null);
+                }
 
                 if (nextCompanyId) {
                   activeCompanyListenerId = nextCompanyId;
+                  if (isOfflineOrQuotaCooldown()) {
+                    try {
+                      const cRaw = localStorage.getItem('cached_auth_company');
+                      if (cRaw) {
+                        const parsedComp = JSON.parse(cRaw);
+                        if (parsedComp?.id === nextCompanyId) {
+                          setCompany(parsedComp);
+                        }
+                      }
+                      const rRaw = localStorage.getItem('cached_role_permissions');
+                      if (rRaw && !isCompanySwitch) {
+                        setRolePermissions(prev => prev || JSON.parse(rRaw));
+                      }
+                    } catch {}
+                    setLoading(false);
+                    return;
+                  }
                   // Background preload essential collections (ledgers, items, godowns, etc.) once per companyId
                   erpService.preloadCompanyData(nextCompanyId).catch(() => {});
 
@@ -309,6 +397,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
                       const mostRecentResetTime = erpService.getQuotaResetWindow(new Date()).mostRecentReset.getTime();
                       const lastReset = compData.quotaLastReset || 0;
+                      const isAuthoritativeServerSnap = !compSnap.metadata?.fromCache && !isOfflineOrQuotaCooldown();
                       if (lastReset < mostRecentResetTime) {
                         const updatedComp = {
                           ...compData,
@@ -319,21 +408,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                           quotaLastReset: mostRecentResetTime,
                           quotaLastResetDateStr: new Date(mostRecentResetTime).toISOString()
                         };
-                        setCompany(updatedComp);
-                        try {
-                          localStorage.setItem('cached_auth_company', JSON.stringify(updatedComp));
-                          localStorage.removeItem('company_quota_exceeded');
-                        } catch (e) {}
-                        if (autoResetTriggeredCycleRef.current[nextCompanyId] !== mostRecentResetTime) {
-                          autoResetTriggeredCycleRef.current[nextCompanyId] = mostRecentResetTime;
-                          erpService
-                            .resetCompanyQuota(nextCompanyId, mostRecentResetTime, {
-                              isAutoReset: true,
-                              syncUsersFirestore: false,
-                            })
-                            .catch(err => {
-                              console.error("[QUOTA] Background quota reset error:", err);
-                            });
+                        if (isAuthoritativeServerSnap) {
+                          setCompany(updatedComp);
+                          try {
+                            localStorage.setItem('cached_auth_company', JSON.stringify(updatedComp));
+                            localStorage.removeItem('company_quota_exceeded');
+                          } catch (e) {}
+                          if (autoResetTriggeredCycleRef.current[nextCompanyId] !== mostRecentResetTime) {
+                            autoResetTriggeredCycleRef.current[nextCompanyId] = mostRecentResetTime;
+                            erpService
+                              .resetCompanyQuota(nextCompanyId, mostRecentResetTime, {
+                                isAutoReset: true,
+                                syncUsersFirestore: false,
+                              })
+                              .catch(err => {
+                                if (isQuotaErrorLike(err)) activateResourceExhaustedCooldown(`companies/${nextCompanyId}`);
+                                warnAuthGuardOnce('background quota reset skipped', err);
+                              });
+                          }
+                        } else {
+                          // Do NOT wipe quota locks or trigger remote resets from cached/offline snapshots
+                          setCompany(compData);
                         }
                       } else {
                         const limitVal = compData.quotaLimit !== undefined ? Number(compData.quotaLimit) : 10000;
@@ -356,11 +451,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                           ((compData.quotaUsed !== undefined && compData.quotaUsed >= limitVal) || isUserExceeded);
                         if (isExceeded) {
                           localStorage.setItem('company_quota_exceeded', 'true');
-                        } else if (!erpService.isQuotaCooldownActive()) {
+                        } else if (isAuthoritativeServerSnap && !erpService.isQuotaCooldownActive()) {
                           localStorage.removeItem('company_quota_exceeded');
                         }
                       }
-                    } else {
+                    } else if (!compSnap.metadata?.fromCache && !isOfflineOrQuotaCooldown()) {
                       setCompany(null);
                       if (!erpService.isQuotaCooldownActive()) {
                         localStorage.removeItem('company_quota_exceeded');
@@ -368,7 +463,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                     }
                     setLoading(false);
                   }, (err) => {
-                    console.error("Company snapshot error:", err);
+                    if (isQuotaErrorLike(err)) {
+                      activateResourceExhaustedCooldown(`companies/${nextCompanyId}`);
+                      warnAuthGuardOnce('company listener paused (quota)', err);
+                      if (unsubCompany) { try { unsubCompany(); } catch {} unsubCompany = null; }
+                    } else if (isQuotaOrPermissionError(err)) {
+                      warnAuthGuardOnce('company listener paused (permission)', err);
+                      if (unsubCompany) { try { unsubCompany(); } catch {} unsubCompany = null; }
+                    } else {
+                      console.warn("Company snapshot notice:", err);
+                    }
                     setLoading(false);
                   });
 
@@ -381,11 +485,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                       try {
                         localStorage.setItem('cached_role_permissions', JSON.stringify(perms));
                       } catch (e) {}
-                    } else {
+                    } else if (!permsSnap.metadata?.fromCache && !isOfflineOrQuotaCooldown()) {
                       setRolePermissions(null);
                     }
                   }, (error) => {
-                    console.error("Permissions snapshot error:", error);
+                    if (isQuotaErrorLike(error)) {
+                      activateResourceExhaustedCooldown(`settings/${nextCompanyId}/config/role_permissions`);
+                      warnAuthGuardOnce('permissions listener paused (quota)', error);
+                      if (unsubPermissions) { try { unsubPermissions(); } catch {} unsubPermissions = null; }
+                    } else if (isQuotaOrPermissionError(error)) {
+                      warnAuthGuardOnce('permissions listener paused (permission)', error);
+                      if (unsubPermissions) { try { unsubPermissions(); } catch {} unsubPermissions = null; }
+                    } else {
+                      console.warn("Permissions snapshot notice:", error);
+                    }
                   });
                 } else {
                   console.warn("User profile exists but companyId is missing");
@@ -395,7 +508,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 }
               }
 
-            } else {
+            } else if (!docSnap.metadata?.fromCache && !isOfflineOrQuotaCooldown()) {
               cleanupCompanyListeners();
               latestProfile = null;
               // PROFILE RECOVERY: If the user profile is missing, attempt to find their company.
@@ -483,23 +596,53 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                   setLoading(false);
                 }
               } catch (err) {
-                console.error("Profile recovery failed:", err);
+                if (isQuotaErrorLike(err)) {
+                  activateResourceExhaustedCooldown(`users/${fUser.uid}`);
+                  warnAuthGuardOnce('profile recovery paused (quota); keeping cached session', err);
+                  setLoading(false);
+                  return;
+                }
+                if (isQuotaOrPermissionError(err)) {
+                  warnAuthGuardOnce('profile recovery paused (permission); keeping cached session', err);
+                  setLoading(false);
+                  return;
+                }
+                console.warn("Profile recovery failed:", err);
                 setUser(null);
                 setCompany(null);
                 setLoading(false);
               }
+            } else {
+              // Offline, cooldown active, or fromCache miss: keep cached session intact without querying Firestore
+              warnAuthGuardOnce('profile recovery skipped (fromCache/offline/cooldown)');
+              setLoading(false);
             }
           } catch (err) {
-            console.error("Profile snapshot processing error:", err);
+            if (isQuotaErrorLike(err)) {
+              activateResourceExhaustedCooldown(`users/${fUser.uid}`);
+              warnAuthGuardOnce('profile processing paused (quota)', err);
+            } else {
+              console.warn("Profile snapshot processing notice:", err);
+            }
             setLoading(false);
           }
         }, (error) => {
-          console.error("Auth profile snapshot error:", error);
+          if (isQuotaErrorLike(error)) {
+            activateResourceExhaustedCooldown(`users/${fUser.uid}`);
+            warnAuthGuardOnce('profile listener paused (quota)', error);
+            if (unsubProfile) { try { unsubProfile(); } catch {} unsubProfile = null; }
+          } else if (isQuotaOrPermissionError(error)) {
+            warnAuthGuardOnce('profile listener paused (permission)', error);
+            if (unsubProfile) { try { unsubProfile(); } catch {} unsubProfile = null; }
+          } else {
+            console.warn("Auth profile snapshot notice:", error);
+          }
           setLoading(false);
         });
       } else {
         setUser(null);
         setCompany(null);
+        setRolePermissions(null);
         setLoading(false);
       }
     });
@@ -524,6 +667,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       localStorage.removeItem('erp_demo_db_initialized');
       setUser(null);
       setCompany(null);
+      setRolePermissions(null);
       window.location.href = '/';
       return;
     }

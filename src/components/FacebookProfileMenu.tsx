@@ -15,16 +15,16 @@ import {
   Trash2,
   Clock,
   Loader2,
+  RefreshCw,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useNotification } from '../contexts/NotificationContext';
+import { useSettings } from '../contexts/SettingsContext';
 import { erpService } from '../services/erpService';
 import { AppNotification } from '../types';
-import { doc, updateDoc } from 'firebase/firestore';
-import { db } from '../firebase';
 import { format } from 'date-fns';
 import { cn, ensureDate } from '../lib/utils';
 import { ResilientImage } from './ImageNotFoundFrame';
@@ -37,7 +37,7 @@ interface FacebookProfileMenuProps {
   onNotificationsUpdated?: () => void;
 }
 
-type MenuSection = 'main' | 'help' | 'notifications' | 'theme';
+type MenuSection = 'main' | 'help' | 'notifications' | 'theme' | 'cache';
 
 export default function FacebookProfileMenu({
   isOpen,
@@ -46,7 +46,8 @@ export default function FacebookProfileMenu({
 }: FacebookProfileMenuProps) {
   const { user, logout, isAdmin, isSuperAdmin, isFounder } = useAuth();
   const { theme, setTheme } = useTheme();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
+  const { showTopbarNotifications } = useSettings();
   const { showNotification } = useNotification();
   const navigate = useNavigate();
 
@@ -60,20 +61,58 @@ export default function FacebookProfileMenu({
   const [isDeletingNotif, setIsDeletingNotif] = useState(false);
   const [isClearingCache, setIsClearingCache] = useState(false);
 
-  const handleClearCache = async () => {
+  const handleRefreshCurrentReport = () => {
+    erpService.requestCurrentReportRefresh(user?.companyId);
+    showNotification(
+      language === 'bn' ? 'বর্তমান রিপোর্ট রিফ্রেশ হচ্ছে' : 'Refreshing current report',
+      'success'
+    );
+    onClose();
+  };
+
+  const handleResyncData = () => {
+    if (!user?.companyId) return;
+    setIsClearingCache(true);
+    try {
+      const res = erpService.resyncCompanyData(user.companyId);
+      if (res.synced) {
+        showNotification(
+          language === 'bn'
+            ? 'ডেটা রি-সিঙ্ক শুরু হয়েছে (প্রিলোড ছাড়াই)'
+            : 'Targeted data re-sync started',
+          'success'
+        );
+      } else {
+        showNotification(
+          language === 'bn'
+            ? 'কোটা কুলডাউন বা অফলাইনের কারণে লোকাল ক্যাশ রাখা হয়েছে'
+            : 'Kept local cache (quota cooldown or offline)',
+          'warning'
+        );
+      }
+    } catch {
+      showNotification(t('profileMenu.cacheClearFailed'), 'error');
+    } finally {
+      setIsClearingCache(false);
+      onClose();
+    }
+  };
+
+  const handleLocalUiReset = () => {
     try {
       setIsClearingCache(true);
-      erpService.clearAllCaches();
-      showNotification(t('profileMenu.cacheClearedSuccess'), 'success');
-
-      setTimeout(() => {
-        setIsClearingCache(false);
-        onClose();
-        window.location.reload();
-      }, 1500);
+      erpService.localUiReset();
+      showNotification(
+        language === 'bn'
+          ? 'লোকাল UI ক্যাশ রিসেট সম্পন্ন (০ রিড, ডিফল্ট সংরক্ষিত)'
+          : 'Local UI cache reset complete (0 reads, defaults preserved)',
+        'success'
+      );
+      onClose();
     } catch (err) {
-      console.error('Failed clearing local caches:', err);
+      console.error('Failed resetting local UI cache:', err);
       showNotification(t('profileMenu.cacheClearFailed'), 'error');
+    } finally {
       setIsClearingCache(false);
     }
   };
@@ -105,10 +144,16 @@ export default function FacebookProfileMenu({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, pendingDeleteNotif, onClose]);
 
-  // Load notifications using 5-min cached service call (zero extra Firestore reads)
+  // Load notifications only when topbar notifications are enabled (uses 5-min cached service call)
   useEffect(() => {
+    if (showTopbarNotifications === false) {
+      setNotifications([]);
+      setLoadingNotifications(false);
+      return;
+    }
     if (!isOpen || !user) return;
 
+    let active = true;
     const loadNotifications = async () => {
       setLoadingNotifications(true);
       try {
@@ -117,16 +162,19 @@ export default function FacebookProfileMenu({
           user.companyId,
           isSuperAdmin
         );
-        setNotifications(list);
+        if (active) setNotifications(list);
       } catch (err) {
         console.error('Error loading menu notifications:', err);
       } finally {
-        setLoadingNotifications(false);
+        if (active) setLoadingNotifications(false);
       }
     };
 
     loadNotifications();
-  }, [isOpen, user, isSuperAdmin]);
+    return () => {
+      active = false;
+    };
+  }, [isOpen, user, isSuperAdmin, showTopbarNotifications]);
 
   const unreadCount = notifications.filter((n) => !n.readBy?.includes(user?.uid || '')).length;
 
@@ -174,9 +222,19 @@ export default function FacebookProfileMenu({
 
         try {
           setIsUploading(true);
-          const userRef = doc(db, 'users', user.uid);
-          await updateDoc(userRef, { photoURL: compressedBase64 });
-          setProfilePic(compressedBase64);
+          const result = await erpService.updateUserProfileFields(user.uid, {
+            photoURL: compressedBase64,
+          });
+          if (result.updated) {
+            setProfilePic(compressedBase64);
+          } else {
+            showNotification(
+              language === 'bn'
+                ? 'কোটা কুলডাউন বা অফলাইনের কারণে প্রোফাইল ছবি আপডেট বন্ধ আছে'
+                : 'Avatar update paused (quota cooldown or offline)',
+              'warning'
+            );
+          }
         } catch (err) {
           console.error('Failed uploading profile picture:', err);
           showNotification(t('profileMenu.avatarUploadFailed'), 'error');
@@ -386,31 +444,25 @@ export default function FacebookProfileMenu({
 
                   <button
                     type="button"
-                    onClick={handleClearCache}
-                    disabled={isClearingCache}
-                    className="w-full flex items-center justify-between p-2 rounded-lg hover:bg-muted/70 disabled:opacity-60 transition-colors text-left group cursor-pointer"
-                    title={t('profileMenu.clearCacheTooltip')}
+                    onClick={() => setActiveMenu('cache')}
+                    className="w-full flex items-center justify-between p-2 rounded-lg hover:bg-muted/70 transition-colors text-left group cursor-pointer"
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-8 h-8 rounded-lg bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/15 flex items-center justify-center shrink-0">
-                        {isClearingCache ? (
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                        ) : (
-                          <Trash2 className="w-4 h-4" />
-                        )}
+                      <div className="w-8 h-8 rounded-lg bg-sky-500/10 text-sky-600 dark:text-sky-400 border border-sky-500/15 flex items-center justify-center shrink-0">
+                        <RefreshCw className="w-4 h-4" />
                       </div>
                       <div className="min-w-0">
                         <span className="font-semibold text-xs block text-foreground">
-                          {t('profileMenu.clearCache')}
+                          {language === 'bn' ? 'ডেটা ও ক্যাশ' : 'Data & Cache'}
                         </span>
                         <span className="text-[10px] text-muted-foreground block truncate">
-                          {t('profileMenu.clearCacheDesc')}
+                          {language === 'bn'
+                            ? 'রিফ্রেশ, সিঙ্ক ও UI রিসেট'
+                            : 'Refresh, sync & reset UI'}
                         </span>
                       </div>
                     </div>
-                    <span className="text-[10px] font-mono font-bold uppercase bg-muted px-2 py-0.5 rounded text-muted-foreground border border-border shrink-0">
-                      {isClearingCache ? t('profileMenu.clearing') : t('profileMenu.clearBtn')}
-                    </span>
+                    <ChevronRight className="w-4 h-4 text-muted-foreground group-hover:translate-x-0.5 transition-transform shrink-0" />
                   </button>
 
                   {isSuperAdmin && (
@@ -578,11 +630,18 @@ export default function FacebookProfileMenu({
                       onClick={async () => {
                         if (!user) return;
                         try {
-                          const userRef = doc(db, 'users', user.uid);
                           const currentVal = user.showSystemGuide ?? true;
-                          await updateDoc(userRef, {
+                          const result = await erpService.updateUserProfileFields(user.uid, {
                             showSystemGuide: !currentVal,
                           });
+                          if (!result.updated) {
+                            showNotification(
+                              language === 'bn'
+                                ? 'কোটা কুলডাউন বা অফলাইনের কারণে আপডেট সংরক্ষণ করা যায়নি'
+                                : 'Setting update paused (quota cooldown or offline)',
+                              'warning'
+                            );
+                          }
                         } catch (e) {
                           console.error('Failed to update system guide visibility:', e);
                         }
@@ -672,6 +731,119 @@ export default function FacebookProfileMenu({
                       );
                     })}
                   </div>
+                </div>
+              </motion.div>
+            )}
+
+            {activeMenu === 'cache' && (
+              <motion.div
+                key="cache"
+                initial={{ opacity: 0, x: 12 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: 12 }}
+                transition={{ duration: 0.14 }}
+                className="p-3.5 space-y-3"
+              >
+                <div className="flex items-center gap-2 pb-2 border-b border-border">
+                  <button
+                    type="button"
+                    onClick={() => setActiveMenu('main')}
+                    className="p-1.5 hover:bg-muted rounded-lg transition-colors cursor-pointer"
+                    title={t('profileMenu.backToMenu')}
+                  >
+                    <ArrowLeft className="w-4 h-4 text-muted-foreground" />
+                  </button>
+                  <h3 className="font-bold text-sm text-foreground">
+                    {language === 'bn' ? 'ডেটা ও ক্যাশ' : 'Data & Cache'}
+                  </h3>
+                </div>
+
+                <div className="space-y-1">
+                  <button
+                    type="button"
+                    onClick={handleRefreshCurrentReport}
+                    className="w-full flex items-center justify-between gap-2 p-2.5 rounded-lg hover:bg-muted/70 transition-colors text-left cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-8 h-8 rounded-lg bg-sky-500/10 text-sky-600 dark:text-sky-400 border border-sky-500/15 flex items-center justify-center shrink-0">
+                        <RefreshCw className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <span className="font-semibold text-xs block text-foreground">
+                          {language === 'bn'
+                            ? 'বর্তমান রিপোর্ট রিফ্রেশ'
+                            : 'Refresh Current Report'}
+                        </span>
+                        <span className="text-[10px] text-muted-foreground block truncate">
+                          {language === 'bn'
+                            ? 'শুধু খোলা পেজটি আপডেট করুন'
+                            : 'Reload active report view only'}
+                        </span>
+                      </div>
+                    </div>
+                    <span className="min-w-[52px] text-center text-[10px] font-mono font-bold uppercase bg-muted px-2 py-0.5 rounded text-sky-700 dark:text-sky-300 border border-border shrink-0">
+                      {language === 'bn' ? 'রিফ্রেশ' : 'RUN'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleResyncData}
+                    disabled={isClearingCache}
+                    className="w-full flex items-center justify-between gap-2 p-2.5 rounded-lg hover:bg-muted/70 disabled:opacity-60 transition-colors text-left cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-8 h-8 rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/15 flex items-center justify-center shrink-0">
+                        {isClearingCache ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <RefreshCw className="w-4 h-4" />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <span className="font-semibold text-xs block text-foreground">
+                          {language === 'bn' ? 'ডেটা রি-সিঙ্ক' : 'Re-sync Data'}
+                        </span>
+                        <span className="text-[10px] text-muted-foreground block truncate">
+                          {language === 'bn'
+                            ? 'ফুল প্রিলোড ছাড়াই রিপোর্ট ক্যাশ রিফ্রেশ'
+                            : 'Clear report caches without preload storm'}
+                        </span>
+                      </div>
+                    </div>
+                    <span className="min-w-[52px] text-center text-[10px] font-mono font-bold uppercase bg-muted px-2 py-0.5 rounded text-amber-700 dark:text-amber-300 border border-border shrink-0">
+                      {language === 'bn' ? 'সিঙ্ক' : 'SYS'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleLocalUiReset}
+                    disabled={isClearingCache}
+                    title={t('profileMenu.clearCacheTooltip')}
+                    className="w-full flex items-center justify-between gap-2 p-2.5 rounded-lg hover:bg-muted/70 disabled:opacity-60 transition-colors text-left cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-8 h-8 rounded-lg bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/15 flex items-center justify-center shrink-0">
+                        <Trash2 className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <span className="font-semibold text-xs block text-foreground">
+                          {language === 'bn'
+                            ? 'লোকাল UI রিসেট (০ রিড)'
+                            : 'Local UI Reset (0 reads)'}
+                        </span>
+                        <span className="text-[10px] text-muted-foreground block truncate">
+                          {language === 'bn'
+                            ? 'ডিফল্ট ও কুলডাউন রেখে অস্থায়ী ক্যাশ মুছুন'
+                            : 'Clear transient cache; keeps defaults & cooldown'}
+                        </span>
+                      </div>
+                    </div>
+                    <span className="min-w-[52px] text-center text-[10px] font-mono font-bold uppercase bg-muted px-2 py-0.5 rounded text-rose-700 dark:text-rose-300 border border-border shrink-0">
+                      {t('profileMenu.clearBtn')}
+                    </span>
+                  </button>
                 </div>
               </motion.div>
             )}

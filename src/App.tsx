@@ -441,8 +441,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
 
   const [dynamicMenu, setDynamicMenu] = React.useState<MenuConfig | null>(() => {
     try {
-      const persisted = localStorage.getItem('swr_system_menu');
-      return persisted ? JSON.parse(persisted) : null;
+      return erpService.getCachedMenuConfig();
     } catch (e) {
       return null;
     }
@@ -450,8 +449,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
 
   const [menuLoading, setMenuLoading] = React.useState(() => {
     try {
-      const persisted = localStorage.getItem('swr_system_menu');
-      return !persisted;
+      return !erpService.getCachedMenuConfig();
     } catch (e) {
       return true;
     }
@@ -863,7 +861,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
   }, [company?.id]);
 
   React.useEffect(() => {
-    if (!user) {
+    if (!user || showTopbarNotifications === false) {
       setUnreadNotificationCount(0);
       return;
     }
@@ -880,7 +878,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
     // Refresh every 10 minutes to preserve free read quota
     const interval = setInterval(fetchUnreadCount, 600000);
     return () => clearInterval(interval);
-  }, [user?.uid, user?.companyId, isSuperAdmin]);
+  }, [user?.uid, user?.companyId, isSuperAdmin, showTopbarNotifications]);
 
   const refreshUnreadNotificationCount = React.useCallback(async () => {
     if (!user) return;
@@ -906,18 +904,26 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
   const [isOrgDropdownOpen, setIsOrgDropdownOpen] = React.useState(false);
   const [isSwitchingOrg, setIsSwitchingOrg] = React.useState(false);
 
+  const userCompaniesFetchedUidRef = React.useRef<string | null>(null);
+
   React.useEffect(() => {
-    if (!user?.uid) return;
+    if (!user?.uid) {
+      userCompaniesFetchedUidRef.current = null;
+      return;
+    }
+    if (userCompaniesFetchedUidRef.current === user.uid) return;
+    userCompaniesFetchedUidRef.current = user.uid;
     const fetchCompanies = async () => {
       try {
         const list = await erpService.getUserCompanies(user.uid);
         setUserCompanies(list);
       } catch (err) {
+        userCompaniesFetchedUidRef.current = null;
         console.error('Error fetching user companies:', err);
       }
     };
     fetchCompanies();
-  }, [user?.uid, user?.companyId]);
+  }, [user?.uid]);
 
   React.useEffect(() => {
     const handleClickOutsideOrg = (event: MouseEvent) => {
@@ -2088,7 +2094,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
             >
               {t('nav.dashboard')}
             </button>
-            {menuGroups.map(group => (
+            {menuGroups.filter(group => !group.hidden).map(group => (
               <button
                 key={group.group}
                 onClick={() => setActiveRibbonTab(group.group)}
@@ -2103,9 +2109,11 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
               </button>
             ))}
           </div>
-          <div className="flex items-center gap-3 pr-4">
-            <PageHelp />
-          </div>
+          {showTopbarInstructions && (
+            <div className="flex items-center gap-3 pr-4">
+              <PageHelp />
+            </div>
+          )}
         </div>
         <div className="p-2 flex items-center gap-6 overflow-x-auto no-scrollbar">
           {activeRibbonTab === 'Dashboard' ? (
@@ -2215,7 +2223,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
           >
             Business Intelligence
           </Link>
-          {menuGroups.map(group => (
+          {menuGroups.filter(group => !group.hidden).map(group => (
             <div 
               key={group.group} 
               className="relative"
@@ -2248,9 +2256,11 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                   }}
                 >
                   {group.items.map((item: any) => {
+                    if (item.hidden) return null;
                     if (item.feature && features.find(f => f.id === item.feature)?.enabled === false) return null;
                     if (item.adminOnly && !isAdmin) return null;
                     if (item.superAdminOnly && !isSuperAdmin) return null;
+                    if (item.permission && !hasPermission(item.permission)) return null;
                     
                     return (
                       <Link
@@ -2962,38 +2972,44 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
             } else {
               return (
                 <>
-                  <Link 
-                    to="/search" 
-                    className={cn(
-                      "flex flex-col items-center gap-1 px-2.5 py-1 transition-colors flex-1 min-w-0",
-                      location.pathname === '/search' ? "text-primary font-extrabold" : "text-gray-500"
-                    )}
-                  >
-                    <Search className="w-5 h-5 flex-shrink-0" />
-                    <span className="text-[9px] font-black uppercase tracking-tighter truncate w-full text-center">Search</span>
-                  </Link>
+                  {showTopbarSearch && (
+                    <Link 
+                      to="/search" 
+                      className={cn(
+                        "flex flex-col items-center gap-1 px-2.5 py-1 transition-colors flex-1 min-w-0",
+                        location.pathname === '/search' ? "text-primary font-extrabold" : "text-gray-500"
+                      )}
+                    >
+                      <Search className="w-5 h-5 flex-shrink-0" />
+                      <span className="text-[9px] font-black uppercase tracking-tighter truncate w-full text-center">Search</span>
+                    </Link>
+                  )}
 
-                  <Link 
-                    to="/instructions" 
-                    className={cn(
-                      "flex flex-col items-center gap-1 px-2.5 py-1 transition-colors flex-1 min-w-0",
-                      location.pathname === '/instructions' ? "text-primary font-extrabold" : "text-gray-500"
-                    )}
-                  >
-                    <BookOpen className="w-5 h-5 flex-shrink-0" />
-                    <span className="text-[9px] font-black uppercase tracking-tighter truncate w-full text-center">Guide</span>
-                  </Link>
+                  {showTopbarInstructions && (
+                    <Link 
+                      to="/instructions" 
+                      className={cn(
+                        "flex flex-col items-center gap-1 px-2.5 py-1 transition-colors flex-1 min-w-0",
+                        location.pathname === '/instructions' ? "text-primary font-extrabold" : "text-gray-500"
+                      )}
+                    >
+                      <BookOpen className="w-5 h-5 flex-shrink-0" />
+                      <span className="text-[9px] font-black uppercase tracking-tighter truncate w-full text-center">Guide</span>
+                    </Link>
+                  )}
 
-                  <Link 
-                    to="/notifications" 
-                    className={cn(
-                      "flex flex-col items-center gap-1 px-2.5 py-1 transition-colors flex-1 min-w-0",
-                      location.pathname === '/notifications' ? "text-primary font-extrabold" : "text-gray-500"
-                    )}
-                  >
-                    <LucideIcons.Bell className="w-5 h-5 flex-shrink-0" />
-                    <span className="text-[9px] font-black uppercase tracking-tighter truncate w-full text-center">Alerts</span>
-                  </Link>
+                  {showTopbarNotifications && (
+                    <Link 
+                      to="/notifications" 
+                      className={cn(
+                        "flex flex-col items-center gap-1 px-2.5 py-1 transition-colors flex-1 min-w-0",
+                        location.pathname === '/notifications' ? "text-primary font-extrabold" : "text-gray-500"
+                      )}
+                    >
+                      <LucideIcons.Bell className="w-5 h-5 flex-shrink-0" />
+                      <span className="text-[9px] font-black uppercase tracking-tighter truncate w-full text-center">Alerts</span>
+                    </Link>
+                  )}
                 </>
               );
             }

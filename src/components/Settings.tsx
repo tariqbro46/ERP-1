@@ -62,6 +62,11 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
     showPrintEmail,
     showPrintWebsite,
     showPrintFooter,
+    showPrintItemLocation = true,
+    showPrintItemDescription = true,
+    showPrintNarration = true,
+    voucherPrintLocationEnabled = false,
+    systemConfig,
     printSignature1,
     printSignature2,
     printSignature3,
@@ -171,6 +176,12 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
   const [localShowPrintEmail, setLocalShowPrintEmail] = useState(showPrintEmail ?? true);
   const [localShowPrintWebsite, setLocalShowPrintWebsite] = useState(showPrintWebsite ?? true);
   const [localShowPrintFooter, setLocalShowPrintFooter] = useState(showPrintFooter ?? true);
+  const [localShowPrintItemLocation, setLocalShowPrintItemLocation] = useState(showPrintItemLocation ?? true);
+  const [localShowPrintItemDescription, setLocalShowPrintItemDescription] = useState(showPrintItemDescription ?? true);
+  const [localShowPrintNarration, setLocalShowPrintNarration] = useState(showPrintNarration ?? true);
+  const canConfigurePrintLocation =
+    systemConfig?.voucherPrintLocationEnabled === true ||
+    (systemConfig?.voucherPrintLocationEnabled === undefined && voucherPrintLocationEnabled === true);
   const [localPrintSignature1, setLocalPrintSignature1] = useState(printSignature1 || '');
   const [localPrintSignature2, setLocalPrintSignature2] = useState(printSignature2 || '');
   const [localPrintSignature3, setLocalPrintSignature3] = useState(printSignature3 || '');
@@ -297,7 +308,13 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
     }
   }, [backupHistoryKey]);
 
-  const [dynamicMenu, setDynamicMenu] = React.useState<MenuConfig | null>(null);
+  const [dynamicMenu, setDynamicMenu] = React.useState<MenuConfig | null>(() => {
+    try {
+      return erpService.getCachedMenuConfig();
+    } catch {
+      return null;
+    }
+  });
 
   React.useEffect(() => {
     const unsubscribe = erpService.subscribeToMenuConfig((config) => {
@@ -364,6 +381,9 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
     setLocalShowPrintEmail(showPrintEmail ?? true);
     setLocalShowPrintWebsite(showPrintWebsite ?? true);
     setLocalShowPrintFooter(showPrintFooter ?? true);
+    setLocalShowPrintItemLocation(showPrintItemLocation ?? true);
+    setLocalShowPrintItemDescription(showPrintItemDescription ?? true);
+    setLocalShowPrintNarration(showPrintNarration ?? true);
     setLocalPrintSignature1(printSignature1 || '');
     setLocalPrintSignature2(printSignature2 || '');
     setLocalPrintSignature3(printSignature3 || '');
@@ -433,7 +453,7 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
   }, [
     companyName, companyLogo, companyAddress, slogan, printHeader, printFooter, printPhone,
     printEmail, printWebsite, showPrintHeader, showPrintPhone, showPrintEmail,
-    showPrintWebsite, showPrintFooter, printSignature1, printSignature2,
+    showPrintWebsite, showPrintFooter, showPrintItemLocation, showPrintItemDescription, showPrintNarration, printSignature1, printSignature2,
     printSignature3, showSignature1, showSignature2, showSignature3,
     signatureAlignment, financialYearStart,
     baseCurrencySymbol, timezone, refNoFormat, showFreeQty, showDiscPercent,
@@ -630,6 +650,9 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
       showPrintEmail: localShowPrintEmail,
       showPrintWebsite: localShowPrintWebsite,
       showPrintFooter: localShowPrintFooter,
+      showPrintItemLocation: localShowPrintItemLocation,
+      showPrintItemDescription: localShowPrintItemDescription,
+      showPrintNarration: localShowPrintNarration,
       printSignature1: localPrintSignature1,
       printSignature2: localPrintSignature2,
       printSignature3: localPrintSignature3,
@@ -2362,6 +2385,87 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                         )} 
                       />
                     </div>
+                    {canConfigurePrintLocation && (
+                      <div className="space-y-2 md:col-span-2">
+                        <div className="flex items-center justify-between p-4 bg-foreground/5 border border-border gap-4">
+                          <div>
+                            <h4 className="text-xs font-bold text-foreground uppercase">
+                              {language === 'bn'
+                                ? 'ভাউচার প্রিন্টে "Location:" লাইন দেখান'
+                                : 'Show "Location:" Line Under Item Name'}
+                            </h4>
+                            <p className="text-[10px] text-gray-500">
+                              {language === 'bn'
+                                ? 'চালু থাকলে প্রিন্ট ও PDF-এ আইটেমের নিচে গোডাউন/লোকেশন লাইন দেখাবে।'
+                                : 'When enabled, displays the godown/location subline under item names on voucher prints and PDFs.'}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setLocalShowPrintItemLocation(!localShowPrintItemLocation)}
+                            className={cn(
+                              "w-8 h-4 rounded-full transition-colors relative shrink-0",
+                              localShowPrintItemLocation ? "bg-emerald-500" : "bg-gray-600"
+                            )}
+                          >
+                            <div className={cn(
+                              "absolute top-0.5 w-3 h-3 rounded-full bg-white transition-all",
+                              localShowPrintItemLocation ? "right-0.5" : "left-0.5"
+                            )} />
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                    <div className="space-y-2 md:col-span-2">
+                      <div className="flex items-center justify-between p-4 bg-foreground/5 border border-border gap-4">
+                        <div>
+                          <h4 className="text-xs font-bold text-foreground uppercase">
+                            {t('settingsWb.showPrintItemDesc')}
+                          </h4>
+                          <p className="text-[10px] text-gray-500">
+                            {t('settingsWb.showPrintItemDescDesc')}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setLocalShowPrintItemDescription(!localShowPrintItemDescription)}
+                          className={cn(
+                            "w-8 h-4 rounded-full transition-colors relative shrink-0",
+                            localShowPrintItemDescription ? "bg-emerald-500" : "bg-gray-600"
+                          )}
+                        >
+                          <div className={cn(
+                            "absolute top-0.5 w-3 h-3 rounded-full bg-white transition-all",
+                            localShowPrintItemDescription ? "right-0.5" : "left-0.5"
+                          )} />
+                        </button>
+                      </div>
+                    </div>
+                    <div className="space-y-2 md:col-span-2">
+                      <div className="flex items-center justify-between p-4 bg-foreground/5 border border-border gap-4">
+                        <div>
+                          <h4 className="text-xs font-bold text-foreground uppercase">
+                            {t('settingsWb.showPrintNarration')}
+                          </h4>
+                          <p className="text-[10px] text-gray-500">
+                            {t('settingsWb.showPrintNarrationDesc')}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setLocalShowPrintNarration(!localShowPrintNarration)}
+                          className={cn(
+                            "w-8 h-4 rounded-full transition-colors relative shrink-0",
+                            localShowPrintNarration ? "bg-emerald-500" : "bg-gray-600"
+                          )}
+                        >
+                          <div className={cn(
+                            "absolute top-0.5 w-3 h-3 rounded-full bg-white transition-all",
+                            localShowPrintNarration ? "right-0.5" : "left-0.5"
+                          )} />
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 </div>
 
@@ -3546,6 +3650,13 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
         setLocalShowPrintWebsite={setLocalShowPrintWebsite}
         localShowPrintFooter={localShowPrintFooter}
         setLocalShowPrintFooter={setLocalShowPrintFooter}
+        voucherPrintLocationEnabled={canConfigurePrintLocation}
+        localShowPrintItemLocation={localShowPrintItemLocation}
+        setLocalShowPrintItemLocation={setLocalShowPrintItemLocation}
+        localShowPrintItemDescription={localShowPrintItemDescription}
+        setLocalShowPrintItemDescription={setLocalShowPrintItemDescription}
+        localShowPrintNarration={localShowPrintNarration}
+        setLocalShowPrintNarration={setLocalShowPrintNarration}
         localPrintSignature1={localPrintSignature1}
         setLocalPrintSignature1={setLocalPrintSignature1}
         localPrintSignature2={localPrintSignature2}

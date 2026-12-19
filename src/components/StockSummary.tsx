@@ -33,7 +33,7 @@ import {
 
 export function StockSummary() {
   const { user, company } = useAuth();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const settings = useSettings();
   const currencySymbol = resolveReportCurrency(settings, company);
   const legal = resolveCompanyLegalIdentity(settings, company);
@@ -108,9 +108,27 @@ export function StockSummary() {
 
   const handleRecalculateAll = async () => {
     if (!user?.companyId) return;
+    if (!erpService.canQueryNetwork()) {
+      showNotification(
+        language === 'bn'
+          ? 'অফলাইন বা কোটা কুলডাউন সক্রিয় থাকায় রিক্যালকুলেট করা যাচ্ছে না।'
+          : 'Cannot recalculate while offline or during quota cooldown.',
+        'error'
+      );
+      return;
+    }
     setRecalculating(true);
     try {
       for (const item of items) {
+        if (!erpService.canQueryNetwork()) {
+          showNotification(
+            language === 'bn'
+              ? 'কোটা কুলডাউন বা অফলাইন অবস্থার কারণে রিক্যালকুলেশন থামানো হয়েছে।'
+              : 'Recalculation paused due to offline state or quota cooldown.',
+            'error'
+          );
+          return;
+        }
         await erpService.recalculateItemStats(item.id, user.companyId, item);
       }
       // Bust stale cached collections so fresh complete data is retrieved
@@ -141,35 +159,69 @@ export function StockSummary() {
     showNotification(t('stock.itemCreated'));
   };
 
+  const stockReqIdRef = React.useRef(0);
+
   useEffect(() => {
+    const onRefreshReq = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (!detail?.companyId || detail.companyId === user?.companyId) {
+        setRefreshKey(prev => prev + 1);
+      }
+    };
+    window.addEventListener('erp_report_refresh_requested', onRefreshReq);
+    return () => window.removeEventListener('erp_report_refresh_requested', onRefreshReq);
+  }, [user?.companyId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const reqId = ++stockReqIdRef.current;
+    const isStaleReq = () => cancelled || reqId !== stockReqIdRef.current;
+
     async function fetchData() {
       if (!user?.companyId) return;
       setLoading(true);
       try {
         const isForced = !isInitialMount.current && refreshKey > 0;
         isInitialMount.current = false;
+        const canQueryNetwork = erpService.canQueryNetwork();
+        const hasValidEndDate = Boolean(endDate && /^\d{4}-\d{2}-\d{2}$/.test(endDate));
+        const allowForce = isForced && canQueryNetwork && hasValidEndDate;
+        const canQueryInvNow = canQueryNetwork && hasValidEndDate;
+        const cachedInvSnap = !canQueryInvNow
+          ? erpService.getCachedCollectionSnapshot('inventory_entries', user.companyId)
+          : null;
 
-        const [allItems, godownsRes, allInv, catsRes, groupsRes, forcedVouchers] = await Promise.all([
-          erpService.getItems(user.companyId, isForced),
-          erpService.getGodowns(user.companyId, isForced),
-          erpService.getCollection('inventory_entries', user.companyId, 5000, isForced),
-          isForced
+        // Load master collections first, then run inventory query sequentially to avoid concurrent limit-5000 bursts
+        const [allItems, godownsRes, catsRes, groupsRes] = await Promise.all([
+          erpService.getItems(user.companyId, allowForce),
+          erpService.getGodowns(user.companyId, allowForce),
+          allowForce
             ? erpService.getCollection('stock_categories', user.companyId, 500, true)
             : erpService.getStockCategories(user.companyId),
-          isForced
+          allowForce
             ? erpService.getCollection('stock_groups', user.companyId, 500, true)
             : erpService.getStockGroups(user.companyId),
-          isForced
-            ? erpService.getCollection('vouchers', user.companyId, 5000, true)
-            : Promise.resolve(erpService.getCachedCollectionSnapshot('vouchers', user.companyId) || [])
         ]);
+        if (isStaleReq()) return;
+
+        // Strictly gate limit-5000 forced reads and 1900-01-01 scoped reads on live network/quota/date validity
+        const canFetchInvAfterMasters = erpService.canQueryNetwork() && hasValidEndDate;
+        const allInv = allowForce && canFetchInvAfterMasters
+          ? await erpService.getCollection('inventory_entries', user.companyId, 5000, true)
+          : canFetchInvAfterMasters
+            ? await erpService.getInventoryEntriesByDate(user.companyId, '1900-01-01', endDate)
+            : (cachedInvSnap || erpService.getCachedCollectionSnapshot('inventory_entries', user.companyId) || []);
+        if (isStaleReq()) return;
+
+        // Reuse cached vouchers snapshot instead of firing a second concurrent limit-5000 vouchers sweep
+        const forcedVouchers = erpService.getCachedCollectionSnapshot('vouchers', user.companyId) || [];
 
         const vMap: Record<string, any> = (forcedVouchers || []).reduce((acc: any, v: any) => {
           if (v?.id) acc[v.id] = v;
           return acc;
         }, {});
 
-        if (!isForced && Array.isArray(allInv) && allInv.length > 0) {
+        if (canQueryNetwork && erpService.canQueryNetwork() && Array.isArray(allInv) && allInv.length > 0) {
           const missingVIds = Array.from(
             new Set(
               allInv
@@ -251,6 +303,7 @@ export function StockSummary() {
           }
         });
 
+        if (isStaleReq()) return;
         setInventory(enrichedInv);
         setItems(allItems);
         setGodowns(godownsRes || []);
@@ -260,12 +313,18 @@ export function StockSummary() {
         const groups = new Set<string>(allItems.map(i => (i.category as string) || t('stock.generalItems')));
         setExpandedGroups(groups);
       } catch (err) {
+        if (isStaleReq()) return;
         console.error('Error fetching stock data:', err);
       } finally {
-        setLoading(false);
+        if (!isStaleReq()) {
+          setLoading(false);
+        }
       }
     }
     fetchData();
+    return () => {
+      cancelled = true;
+    };
   }, [user?.companyId, refreshKey]);
 
   const syncStockSummaryFromCache = useCallback((colName: string) => {

@@ -169,6 +169,9 @@ export function Dashboard() {
   }>({ baseKey: '', stats: false, lowStock: false, ledgers: false, expenses50: false });
   const ledgersMemRef = React.useRef<any[] | null>(null);
   const vouchers50MemRef = React.useRef<any[] | null>(null);
+  const dashboardReqIdRef = React.useRef(0);
+  const languageRef = React.useRef(language);
+  languageRef.current = language;
 
   const needLowStock =
     showDashboardLowStockAlert !== false &&
@@ -180,18 +183,35 @@ export function Dashboard() {
       dashboardDesign === 'Design 4' ||
       dashboardDesign === 'Design 5' ||
       dashboardDesign === 'Design 6');
-  const needCashBank = Boolean(showDashboardCashBank) || dashboardDesign === 'Design 4';
-  const needTopExpenses = Boolean(showDashboardTopExpenses) || dashboardDesign === 'Design 4';
+  const needCashBank = Boolean(showDashboardCashBank);
+  const needTopExpenses = Boolean(showDashboardTopExpenses);
   const needLedgersSlice = needDueAlerts || needCashBank || needTopExpenses;
 
   useEffect(() => {
+    const onRefreshReq = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (!detail?.companyId || detail.companyId === user?.companyId) {
+        setRefreshKey((prev) => prev + 1);
+      }
+    };
+    window.addEventListener('erp_report_refresh_requested', onRefreshReq);
+    return () => window.removeEventListener('erp_report_refresh_requested', onRefreshReq);
+  }, [user?.companyId]);
+
+  useEffect(() => {
     let cancelled = false;
+    const reqId = ++dashboardReqIdRef.current;
+    const isStaleReq = () => cancelled || reqId !== dashboardReqIdRef.current;
 
     async function fetchData() {
       if (!user?.companyId) return;
       const companyId = user.companyId;
+      const statsCacheKey = `dashboard_stats_${periodStart}_${periodEnd}`;
+      const recentCacheKey = `dashboard_recent_vouchers_${periodStart}_${periodEnd}`;
       const baseKey = `${companyId}|${periodStart}|${periodEnd}|${refreshKey}`;
       const isNewBaseScope = loadedScopeRef.current.baseKey !== baseKey;
+      let cachedStats: any = null;
+      let cachedVouchers: any = null;
 
       if (isNewBaseScope) {
         loadedScopeRef.current = {
@@ -204,9 +224,9 @@ export function Dashboard() {
         ledgersMemRef.current = null;
         vouchers50MemRef.current = null;
 
-        // Check cache to immediately display cached data without a loading flash
-        const cachedStats = erpService.getCachedData('dashboard_stats', companyId);
-        const cachedVouchers = erpService.getCachedData('dashboard_recent_vouchers', companyId);
+        // Check period-scoped cache to immediately display matching period data without a loading flash
+        cachedStats = erpService.getCachedData(statsCacheKey, companyId);
+        cachedVouchers = erpService.getCachedData(recentCacheKey, companyId);
         if (cachedStats) {
           setStats(cachedStats);
           setRecentVouchers(cachedVouchers || []);
@@ -233,15 +253,17 @@ export function Dashboard() {
             erpService.getRecentVouchers(companyId, voucherFetchLimit),
           ]);
 
-          if (cancelled) return;
+          if (isStaleReq()) return;
 
           if (s) {
             const isErrFallback = Boolean((s as any)._isErrorFallback);
             const isCachedFallback = Boolean((s as any)._isCachedFallback);
             if (!isErrFallback && !isCachedFallback) {
-              erpService.setCachedData('dashboard_stats', companyId, s);
+              erpService.setCachedData(statsCacheKey, companyId, s);
             }
-            if (!isErrFallback || !cachedStats) {
+            const effectiveCachedStats =
+              cachedStats ?? (isErrFallback ? erpService.getCachedData(statsCacheKey, companyId) : null);
+            if (!isErrFallback || !effectiveCachedStats) {
               setStats(s);
             }
             loadedScopeRef.current.stats = true;
@@ -280,7 +302,7 @@ export function Dashboard() {
 
             if (!shouldSkipOverwrite) {
               if (!erpService.isCacheFallbackActive()) {
-                erpService.setCachedData('dashboard_recent_vouchers', companyId, processed);
+                erpService.setCachedData(recentCacheKey, companyId, processed);
               }
               setRecentVouchers(processed);
             }
@@ -291,7 +313,7 @@ export function Dashboard() {
         if (needLowStock && !loadedScopeRef.current.lowStock) {
           try {
             const items = await erpService.getItems(companyId);
-            if (cancelled) return;
+            if (isStaleReq()) return;
             if (items && Array.isArray(items)) {
               const count = items.filter((item: any) => {
                 const thresh = Number(item.low_stock_threshold ?? item.reorder_level ?? 0);
@@ -311,7 +333,7 @@ export function Dashboard() {
           try {
             if (!loadedScopeRef.current.ledgers) {
               const ledgers = await erpService.getLedgers(companyId);
-              if (cancelled) return;
+              if (isStaleReq()) return;
               ledgersMemRef.current = Array.isArray(ledgers) ? ledgers : [];
               loadedScopeRef.current.ledgers = true;
             }
@@ -502,7 +524,7 @@ export function Dashboard() {
                       expName = expName.replace(/^(Payment to |Payment - |Dr |Paid to )/i, '').trim();
                       if (!expName || expName.toLowerCase() === 'payment') {
                         expName =
-                          language === 'bn' ? 'সাধারণ পরিচালন ব্যয়' : 'General Operating Expense';
+                          languageRef.current === 'bn' ? 'সাধারণ পরিচালন ব্যয়' : 'General Operating Expense';
                       }
                       expenseMap[expName] = (expenseMap[expName] || 0) + amt;
                     }
@@ -582,7 +604,7 @@ export function Dashboard() {
       } catch (err) {
         console.error('Error fetching dashboard data:', err);
       } finally {
-        if (!cancelled) {
+        if (!isStaleReq()) {
           setLoading(false);
         }
       }
@@ -602,7 +624,6 @@ export function Dashboard() {
     needDueAlerts,
     needCashBank,
     needTopExpenses,
-    language,
   ]);
 
   const profitMarginPct = stats.revenue > 0

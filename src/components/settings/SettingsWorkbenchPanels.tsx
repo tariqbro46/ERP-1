@@ -183,6 +183,13 @@ export interface SettingsWorkbenchPanelsProps {
   setLocalShowPrintWebsite: (v: boolean) => void;
   localShowPrintFooter: boolean;
   setLocalShowPrintFooter: (v: boolean) => void;
+  voucherPrintLocationEnabled?: boolean;
+  localShowPrintItemLocation: boolean;
+  setLocalShowPrintItemLocation: (v: boolean) => void;
+  localShowPrintItemDescription: boolean;
+  setLocalShowPrintItemDescription: (v: boolean) => void;
+  localShowPrintNarration: boolean;
+  setLocalShowPrintNarration: (v: boolean) => void;
   localPrintSignature1: string;
   setLocalPrintSignature1: (v: string) => void;
   localPrintSignature2: string;
@@ -1417,6 +1424,64 @@ export const SettingsWorkbenchPanels: React.FC<SettingsWorkbenchPanelsProps> = (
               onChange={(e) => props.setLocalPrintFooter(e.target.value)}
               rows={2}
               className={textareaClass}
+            />
+          </div>
+
+          {props.voucherPrintLocationEnabled === true && (
+            <div className="md:col-span-2 flex items-center justify-between gap-4 p-3 rounded-lg border border-border bg-muted/20">
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-foreground">
+                  {language === 'bn'
+                    ? 'আইটেমের নিচে "Location:" লাইন দেখান'
+                    : 'Show "Location:" Line Under Item Name'}
+                </p>
+                <p className="text-[11px] text-muted-foreground mt-0.5">
+                  {language === 'bn'
+                    ? 'বন্ধ থাকলে ভাউচার প্রিন্ট ও PDF-এ আইটেমের নিচে গোডাউন/লোকেশন লাইন ছাপা হবে না।'
+                    : 'When disabled, hides the godown/location subline beneath item names on voucher prints and PDFs.'}
+                </p>
+              </div>
+              <SwitchToggle
+                checked={props.localShowPrintItemLocation}
+                onToggle={() => props.setLocalShowPrintItemLocation(!props.localShowPrintItemLocation)}
+                ariaLabel={
+                  language === 'bn'
+                    ? 'আইটেমের নিচে Location দেখান'
+                    : 'Show Location line under item name'
+                }
+              />
+            </div>
+          )}
+
+          <div className="md:col-span-2 flex items-center justify-between gap-4 p-3 rounded-lg border border-border bg-muted/20">
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-foreground">
+                {t('settingsWb.showPrintItemDesc')}
+              </p>
+              <p className="text-[11px] text-muted-foreground mt-0.5">
+                {t('settingsWb.showPrintItemDescDesc')}
+              </p>
+            </div>
+            <SwitchToggle
+              checked={props.localShowPrintItemDescription}
+              onToggle={() => props.setLocalShowPrintItemDescription(!props.localShowPrintItemDescription)}
+              ariaLabel={t('settingsWb.showPrintItemDesc')}
+            />
+          </div>
+
+          <div className="md:col-span-2 flex items-center justify-between gap-4 p-3 rounded-lg border border-border bg-muted/20">
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-foreground">
+                {t('settingsWb.showPrintNarration')}
+              </p>
+              <p className="text-[11px] text-muted-foreground mt-0.5">
+                {t('settingsWb.showPrintNarrationDesc')}
+              </p>
+            </div>
+            <SwitchToggle
+              checked={props.localShowPrintNarration}
+              onToggle={() => props.setLocalShowPrintNarration(!props.localShowPrintNarration)}
+              ariaLabel={t('settingsWb.showPrintNarration')}
             />
           </div>
         </div>

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Download, MapPin, Printer, Search } from 'lucide-react';
 import { SkeletonLoader } from './SkeletonLoader';
@@ -50,18 +50,33 @@ export function LocationStockReport() {
     });
   };
 
+  const reqIdRef = useRef(0);
+  const lastCompanyIdRef = useRef<string | undefined>(undefined);
+
   const fetchData = async (forceRefresh = false) => {
-    if (!user?.companyId) return;
+    const companyId = user?.companyId;
+    if (!companyId) return;
+    const reqId = ++reqIdRef.current;
+    const allowNetwork = erpService.canQueryNetwork();
+    const effectiveForce = forceRefresh && allowNetwork;
     setLoading(true);
     try {
-      const [godownsRes, allInv, allItems] = await Promise.all([
-        erpService.getGodowns(user.companyId, forceRefresh),
-        erpService.getCollection('inventory_entries', user.companyId, 5000, forceRefresh),
-        erpService.getItems(user.companyId, forceRefresh),
-      ]);
+      const [godownsRes, allInv, allItems] = allowNetwork
+        ? await Promise.all([
+            erpService.getGodowns(companyId, effectiveForce),
+            erpService.getCollection('inventory_entries', companyId, 5000, effectiveForce),
+            erpService.getItems(companyId, effectiveForce),
+          ])
+        : [
+            erpService.getCachedCollectionSnapshot('godowns', companyId) || [],
+            erpService.getCachedCollectionSnapshot('inventory_entries', companyId) || [],
+            erpService.getCachedCollectionSnapshot('items', companyId) || [],
+          ];
+
+      if (reqId !== reqIdRef.current) return;
 
       // Enrich with cached vouchers snapshot only (zero extra Firestore reads)
-      const cachedVouchers = erpService.getCachedCollectionSnapshot('vouchers', user.companyId) || [];
+      const cachedVouchers = erpService.getCachedCollectionSnapshot('vouchers', companyId) || [];
       const vMap: Record<string, any> = {};
       cachedVouchers.forEach((v: any) => {
         vMap[v.id] = v;
@@ -116,17 +131,29 @@ export function LocationStockReport() {
         }
       });
 
+      if (reqId !== reqIdRef.current) return;
       setGodowns(godownsRes || []);
       setInventory(enrichedInv);
       setItems(allItems || []);
     } catch (err) {
-      console.error('Error fetching location data:', err);
+      if (reqId === reqIdRef.current) {
+        console.error('Error fetching location data:', err);
+      }
     } finally {
-      setLoading(false);
+      if (reqId === reqIdRef.current) {
+        setLoading(false);
+      }
     }
   };
 
   useEffect(() => {
+    const companyId = user?.companyId;
+    if (lastCompanyIdRef.current !== undefined && lastCompanyIdRef.current !== companyId) {
+      setGodowns([]);
+      setInventory([]);
+      setItems([]);
+    }
+    lastCompanyIdRef.current = companyId;
     fetchData(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.companyId]);

@@ -18,6 +18,7 @@ export interface InventoryRow {
   unit: string;
   batch_no: string;
   expiry_date: string;
+  description?: string;
   entry_type: string;
 }
 
@@ -235,6 +236,8 @@ export interface VoucherWorkbenchProps {
   showBalanceOption: boolean;
   showQuantityOption: boolean;
   showBalancedBadge: boolean;
+  provideStockItemDesc: boolean;
+  stockItemDescMaxLength: number;
 
   fieldSize: VoucherUiFieldSize;
   isFieldCompact: boolean;

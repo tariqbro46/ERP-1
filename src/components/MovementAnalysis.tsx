@@ -693,8 +693,15 @@ export function MovementAnalysis() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [activeMode, flatHubRows, hubHasNavigated, hubOpenMenu, hubSearch, hubSelectedIndex, isWorkbenchMode, navigate]);
 
+  const reqIdRef = useRef(0);
+  const lastCompanyIdRef = useRef<string | undefined>(undefined);
+
   const fetchData = async (forceRefresh = false) => {
-    if (!user?.companyId) return;
+    const companyId = user?.companyId;
+    if (!companyId) return;
+    const reqId = ++reqIdRef.current;
+    const allowNetwork = erpService.canQueryNetwork();
+    const effectiveForce = forceRefresh && allowNetwork;
     setLoading(true);
     try {
       const needsLedgerData =
@@ -714,25 +721,37 @@ export function MovementAnalysis() {
         stockGroupsRes,
         ledgersRes,
         ledgerGroupsRes,
-      ] = await Promise.all([
-        erpService.getItems(user.companyId, forceRefresh),
-        forceRefresh
-          ? erpService.getCollection('stock_categories', user.companyId, 500, true)
-          : erpService.getStockCategories(user.companyId),
-        erpService.getCollection('inventory_entries', user.companyId, 5000, forceRefresh),
-        erpService.getCollection('units', user.companyId, 500, forceRefresh),
-        needsStockGroups
-          ? forceRefresh
-            ? erpService.getCollection('stock_groups', user.companyId, 500, true)
-            : erpService.getStockGroups(user.companyId)
-          : Promise.resolve(erpService.getCachedCollectionSnapshot('stock_groups', user.companyId) || []),
-        needsLedgerData
-          ? erpService.getLedgers(user.companyId, forceRefresh)
-          : Promise.resolve(erpService.getCachedCollectionSnapshot('ledgers', user.companyId) || []),
-        needsLedgerData
-          ? erpService.getLedgerGroups(user.companyId)
-          : Promise.resolve(erpService.getCachedCollectionSnapshot('ledger_groups', user.companyId) || []),
-      ]);
+      ] = allowNetwork
+        ? await Promise.all([
+            erpService.getItems(companyId, effectiveForce),
+            effectiveForce
+              ? erpService.getCollection('stock_categories', companyId, 500, true)
+              : erpService.getStockCategories(companyId),
+            erpService.getCollection('inventory_entries', companyId, 5000, effectiveForce),
+            erpService.getCollection('units', companyId, 500, effectiveForce),
+            needsStockGroups
+              ? effectiveForce
+                ? erpService.getCollection('stock_groups', companyId, 500, true)
+                : erpService.getStockGroups(companyId)
+              : Promise.resolve(erpService.getCachedCollectionSnapshot('stock_groups', companyId) || []),
+            needsLedgerData
+              ? erpService.getLedgers(companyId, effectiveForce)
+              : Promise.resolve(erpService.getCachedCollectionSnapshot('ledgers', companyId) || []),
+            needsLedgerData
+              ? erpService.getLedgerGroups(companyId)
+              : Promise.resolve(erpService.getCachedCollectionSnapshot('ledger_groups', companyId) || []),
+          ])
+        : [
+            erpService.getCachedCollectionSnapshot('items', companyId) || [],
+            erpService.getCachedCollectionSnapshot('stock_categories', companyId) || [],
+            erpService.getCachedCollectionSnapshot('inventory_entries', companyId) || [],
+            erpService.getCachedCollectionSnapshot('units', companyId) || [],
+            erpService.getCachedCollectionSnapshot('stock_groups', companyId) || [],
+            erpService.getCachedCollectionSnapshot('ledgers', companyId) || [],
+            erpService.getCachedCollectionSnapshot('ledger_groups', companyId) || [],
+          ];
+
+      if (reqId !== reqIdRef.current) return;
 
       setRawStockItems(stockItems || []);
       setCategories(catsRes || []);
@@ -742,13 +761,13 @@ export function MovementAnalysis() {
       setLedgerGroups(ledgerGroupsRes || []);
 
       // Enrich with cached vouchers snapshot first, plus targeted ID lookup only for missing voucher_ids when ledger data is needed
-      const cachedVouchers = erpService.getCachedCollectionSnapshot('vouchers', user.companyId) || [];
+      const cachedVouchers = erpService.getCachedCollectionSnapshot('vouchers', companyId) || [];
       const vMap: Record<string, any> = {};
       cachedVouchers.forEach((v: any) => {
         if (v?.id) vMap[v.id] = v;
       });
 
-      if (needsLedgerData && Array.isArray(allInvEntries) && allInvEntries.length > 0) {
+      if (allowNetwork && needsLedgerData && Array.isArray(allInvEntries) && allInvEntries.length > 0) {
         const missingVoucherIds = Array.from(
           new Set(
             allInvEntries
@@ -766,7 +785,8 @@ export function MovementAnalysis() {
           )
         );
         if (missingVoucherIds.length > 0) {
-          const fetchedByIds = await erpService.getVouchersByIds(user.companyId, missingVoucherIds);
+          const fetchedByIds = await erpService.getVouchersByIds(companyId, missingVoucherIds);
+          if (reqId !== reqIdRef.current) return;
           Object.entries(fetchedByIds || {}).forEach(([id, v]) => {
             if (v) vMap[id] = v;
           });
@@ -825,11 +845,16 @@ export function MovementAnalysis() {
         }
       });
 
+      if (reqId !== reqIdRef.current) return;
       setRawInvEntries(enrichedInv);
     } catch (err) {
-      console.error('Error fetching movement analysis:', err);
+      if (reqId === reqIdRef.current) {
+        console.error('Error fetching movement analysis:', err);
+      }
     } finally {
-      setLoading(false);
+      if (reqId === reqIdRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -944,6 +969,18 @@ export function MovementAnalysis() {
   }, [rawStockItems, rawInvEntries, units, dateRange]);
 
   useEffect(() => {
+    const companyId = user?.companyId;
+    if (lastCompanyIdRef.current !== undefined && lastCompanyIdRef.current !== companyId) {
+      setRawStockItems([]);
+      setCategories([]);
+      setUnits([]);
+      setStockGroups([]);
+      setLedgers([]);
+      setLedgerGroups([]);
+      setResolvedVouchersById({});
+      setRawInvEntries([]);
+    }
+    lastCompanyIdRef.current = companyId;
     // Only load movement data when in Classic mode OR when user opens a detail report (?mode=...)
     if (isWorkbenchMode && !activeMode) {
       setLoading(false);
@@ -999,9 +1036,9 @@ export function MovementAnalysis() {
       if (voucherId && Array.isArray(cachedEntriesByVoucherId[voucherId]) && cachedEntriesByVoucherId[voucherId].length > 0) {
         return cachedEntriesByVoucherId[voucherId];
       }
-      if (voucherId) {
+      if (voucherId && companyId) {
         try {
-          const raw = localStorage.getItem(`voucher_detail_${voucherId}`);
+          const raw = localStorage.getItem(`voucher_detail_${companyId}_${voucherId}`);
           if (raw) {
             const parsed = JSON.parse(raw);
             const detail = parsed?.data || parsed;

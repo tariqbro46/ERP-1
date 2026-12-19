@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, ChevronRight, Filter, Package, Search } from 'lucide-react';
 import { SkeletonLoader } from './SkeletonLoader';
@@ -68,6 +68,7 @@ export function StockGroupSummary() {
   const [rawStockGroups, setRawStockGroups] = useState<any[]>([]);
   const [rawStockItems, setRawStockItems] = useState<any[]>([]);
   const [rawEntriesByItem, setRawEntriesByItem] = useState<Record<string, any[]>>({});
+  const [hasFullInvSnapshot, setHasFullInvSnapshot] = useState(false);
   const [godowns, setGodowns] = useState<any[]>([]);
   const [selectedGodown, setSelectedGodown] = useState<string>('');
   const [searchTerm, setSearchTerm] = useState('');
@@ -92,23 +93,41 @@ export function StockGroupSummary() {
     });
   };
 
+  const reqIdRef = useRef(0);
+  const lastCompanyIdRef = useRef<string | undefined>(undefined);
+
   const fetchData = async (forceRefresh = false) => {
-    if (!user?.companyId) return;
+    const companyId = user?.companyId;
+    if (!companyId) return;
+    const reqId = ++reqIdRef.current;
+    const allowNetwork = erpService.canQueryNetwork();
+    const effectiveForce = forceRefresh && allowNetwork;
     setLoading(true);
     try {
-      const [stockGroups, stockItems, godownsRes, allInv] = await Promise.all([
-        forceRefresh
-          ? erpService.getCollection('stock_groups', user.companyId, 500, true)
-          : erpService.getStockGroups(user.companyId),
-        erpService.getItems(user.companyId, forceRefresh),
-        erpService.getGodowns(user.companyId, forceRefresh),
-        erpService.getCollection('inventory_entries', user.companyId, 5000, forceRefresh),
-      ]);
+      const [stockGroups, stockItems, godownsRes, allInv] = allowNetwork
+        ? await Promise.all([
+            effectiveForce
+              ? erpService.getCollection('stock_groups', companyId, 500, true)
+              : erpService.getStockGroups(companyId),
+            erpService.getItems(companyId, effectiveForce),
+            erpService.getGodowns(companyId, effectiveForce),
+            erpService.getCollection('inventory_entries', companyId, 5000, effectiveForce),
+          ])
+        : [
+            erpService.getCachedCollectionSnapshot('stock_groups', companyId) || [],
+            erpService.getCachedCollectionSnapshot('items', companyId) || [],
+            erpService.getCachedCollectionSnapshot('godowns', companyId) || [],
+            erpService.getCachedCollectionSnapshot('inventory_entries', companyId) || [],
+          ];
 
+      if (reqId !== reqIdRef.current) return;
+
+      const isCompleteInv = allowNetwork && Array.isArray(allInv) && allInv.length < 5000;
       setGodowns(godownsRes || []);
+      setHasFullInvSnapshot(isCompleteInv);
 
       // Enrich inventory entries with cached vouchers snapshot only (zero extra Firestore reads)
-      const cachedVouchers = erpService.getCachedCollectionSnapshot('vouchers', user.companyId) || [];
+      const cachedVouchers = erpService.getCachedCollectionSnapshot('vouchers', companyId) || [];
       const vMap: Record<string, any> = {};
       cachedVouchers.forEach((v: any) => {
         vMap[v.id] = v;
@@ -172,17 +191,32 @@ export function StockGroupSummary() {
       });
       Object.values(entriesByItem).forEach((list) => list.sort(compareInventorySequence));
 
+      if (reqId !== reqIdRef.current) return;
       setRawStockGroups(stockGroups || []);
       setRawStockItems(stockItems || []);
       setRawEntriesByItem(entriesByItem);
     } catch (err) {
-      console.error('Error fetching stock group summary:', err);
+      if (reqId === reqIdRef.current) {
+        console.error('Error fetching stock group summary:', err);
+      }
     } finally {
-      setLoading(false);
+      if (reqId === reqIdRef.current) {
+        setLoading(false);
+      }
     }
   };
 
   useEffect(() => {
+    const companyId = user?.companyId;
+    if (lastCompanyIdRef.current !== undefined && lastCompanyIdRef.current !== companyId) {
+      setRawStockGroups([]);
+      setRawStockItems([]);
+      setRawEntriesByItem({});
+      setHasFullInvSnapshot(false);
+      setGodowns([]);
+      setSelectedGodown('');
+    }
+    lastCompanyIdRef.current = companyId;
     fetchData(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.companyId]);
@@ -204,7 +238,7 @@ export function StockGroupSummary() {
       groupItems.forEach((item: any) => {
         const itemEntries = rawEntriesByItem[String(item.id)] || [];
         const qty =
-          itemEntries.length > 0 || selectedGodown
+          selectedGodown || (hasFullInvSnapshot && itemEntries.length > 0)
             ? simulateItemStock(item, itemEntries, selectedGodown || null)
             : Number(item.current_stock) || 0;
         totalQty += qty;
@@ -226,7 +260,7 @@ export function StockGroupSummary() {
       uncategorizedItems.forEach((item: any) => {
         const itemEntries = rawEntriesByItem[String(item.id)] || [];
         const qty =
-          itemEntries.length > 0 || selectedGodown
+          selectedGodown || (hasFullInvSnapshot && itemEntries.length > 0)
             ? simulateItemStock(item, itemEntries, selectedGodown || null)
             : Number(item.current_stock) || 0;
         totalQty += qty;
@@ -243,7 +277,7 @@ export function StockGroupSummary() {
     }
 
     return summary;
-  }, [rawStockGroups, rawStockItems, rawEntriesByItem, selectedGodown, t]);
+  }, [rawStockGroups, rawStockItems, rawEntriesByItem, hasFullInvSnapshot, selectedGodown, t]);
 
   const filteredGroups = useMemo(
     () =>

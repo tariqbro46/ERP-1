@@ -1,7 +1,12 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import { useAuth } from './AuthContext';
-import { erpService } from '../services/erpService';
-import { doc, onSnapshot, collection, getDoc, getDocs, updateDoc, setDoc, deleteField, serverTimestamp } from 'firebase/firestore';
+import {
+  erpService,
+  isQuotaErrorLike,
+  isResourceExhaustedCooldownActive,
+  activateResourceExhaustedCooldown,
+} from '../services/erpService';
+import { doc, onSnapshot, collection, getDoc, getDocs, updateDoc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { db, auth } from '../firebase';
 import { SubscriptionPlan } from '../types';
 import { FeatureCategory, APP_FEATURES } from '../constants/features';
@@ -169,6 +174,12 @@ interface SettingsContextType {
   showPrintEmail: boolean;
   showPrintWebsite: boolean;
   showPrintFooter: boolean;
+  showPrintItemLocation?: boolean;
+  showPrintItemDescription?: boolean;
+  showPrintNarration?: boolean;
+  provideStockItemDesc?: boolean;
+  voucherPrintLocationEnabled?: boolean;
+  voucherStockItemDescMaxLength?: number;
   printSignature1: string;
   printSignature2: string;
   printSignature3: string;
@@ -380,6 +391,8 @@ interface SettingsContextType {
   soundClick?: string;
   soundNavigation?: string;
   systemConfig: Record<string, any>;
+  daybookConfig?: any;
+  ledgerConfig?: any;
   updateSettings: (newSettings: Partial<SettingsContextType>) => void;
   updateSystemSettings: (newSettings: any) => Promise<void>;
   updateAppIdentity: (newBranding: Partial<AppBrandingConfig>) => Promise<void>;
@@ -421,6 +434,12 @@ const defaultSettings: SettingsContextType = {
   showPrintEmail: true,
   showPrintWebsite: true,
   showPrintFooter: true,
+  showPrintItemLocation: true,
+  showPrintItemDescription: true,
+  showPrintNarration: true,
+  provideStockItemDesc: false,
+  voucherPrintLocationEnabled: false,
+  voucherStockItemDescMaxLength: 45,
   printSignature1: 'Prepared By',
   printSignature2: 'Authorized Signatory',
   printSignature3: "Receiver's Signature",
@@ -703,6 +722,8 @@ const sanitizeCompanySettingsPayload = (raw: Record<string, any> | null | undefi
   delete cleaned.voucherShowBalance;
   delete cleaned.voucherShowQuantity;
   delete cleaned.voucherShowBalancedBadge;
+  delete cleaned.voucherPrintLocationEnabled;
+  delete cleaned.voucherStockItemDescMaxLength;
   delete cleaned.itemPageUiStyle;
   delete cleaned.accountsPageUiStyle;
   delete cleaned.daybookPageUiStyle;
@@ -782,7 +803,7 @@ const normalizeSystemConfig = (raw: Record<string, any> | null | undefined): Par
     'customControlCenterTheme', 'customWelcomeMessage', 'splashSubDesign',
     'skeletonEnabled', 'skeletonDashboardOnly', 'skeletonPageOverrides', 'skeletonType', 'skeletonSpeed', 'skeletonTheme', 'skeletonWaveColor',
     'voucherLayout', 'voucherEntryUiMode', 'voucherFieldSize',
-    'voucherShowBalance', 'voucherShowQuantity', 'voucherShowBalancedBadge',
+    'voucherShowBalance', 'voucherShowQuantity', 'voucherShowBalancedBadge', 'voucherPrintLocationEnabled',
     'warningSelectItemsInPhysicalStock', 'warningInvalidQtyInPhysicalStock', 'warningPrefixSelectFill',
     'warningPartyName', 'warningSupplierName', 'warningSalesLedger', 'warningPurchaseLedger',
     'warningItemsListEmpty', 'warningItemNameEmpty', 'warningQuantityEmpty', 'warningRateEmpty',
@@ -792,6 +813,7 @@ const normalizeSystemConfig = (raw: Record<string, any> | null | undefined): Par
     'warningJournalLedgerName', 'warningJournalDebitCreditAmount', 'warningJournalNotBalanced',
     'alterPageUiStyle', 'reportsPageUiStyle', 'groupPageUiStyle', 'searchPageUiStyle', 'itemPageUiStyle', 'accountsPageUiStyle', 'daybookPageUiStyle', 'balanceSheetPageUiStyle', 'profitAndLossPageUiStyle', 'stockSummaryPageUiStyle', 'ratioAnalysisPageUiStyle', 'productionOrdersPageUiStyle', 'productionMachinesPageUiStyle', 'productionReportsPageUiStyle', 'taxManagementPageUiStyle', 'crmPageUiStyle', 'supplyChainPageUiStyle', 'inventoryAdvancedPageUiStyle', 'dataCenterPageUiStyle', 'aiInsightsPageUiStyle', 'payrollPageUiStyle', 'settingsPageUiStyle', 'notesPageUiStyle', 'companiesPageUiStyle', 'usersPageUiStyle', 'subscriptionPageUiStyle', 'businessIntelligencePageUiStyle', 'notificationPageUiStyle', 'userProfilePageUiStyle', 'inventoryOverviewPageUiStyle', 'enableUserSortViewPref',
     'sidebarBgColor', 'sidebarTextColor', 'sidebarDefaultExpanded', 'layoutWidth', 'showScrollingBar',
+    'showMobileNav', 'mobileBottomNavItems', 'enableHelpButton',
     'showQuickActions', 'dashboardQuickActions', 'dashboardCards',
     'landingPageEnabled', 'heroThreeUiTheme', 'heroThreeUiGlowColor', 'heroThreeUiPerspective',
     'heroThreeUiShowParticles', 'heroThreeUiShowFloatingBadges', 'heroThreeUiShowExperienceHubDemo',
@@ -809,6 +831,10 @@ const normalizeSystemConfig = (raw: Record<string, any> | null | undefined): Par
   copyIfDefined('alterColumnsPerRow', (v) => Number(v) || 3);
   copyIfDefined('skeletonRows', (v) => Number(v) || 5);
   copyIfDefined('soundVolume', (v) => (typeof v === 'number' ? v : Number(v ?? 0.5)));
+  copyIfDefined('voucherStockItemDescMaxLength', (v) => {
+    const n = Math.round(Number(v));
+    return Number.isFinite(n) ? Math.min(120, Math.max(10, n)) : 45;
+  });
 
   copyIfDefined('colourSystemMode', (v) => (v === 'tallyflow_enterprise' ? 'tallyflow_enterprise' : 'current'));
   if (raw.heroDesignStyle !== undefined) {
@@ -832,23 +858,237 @@ const normalizeSystemConfig = (raw: Record<string, any> | null | undefined): Par
 
 const SettingsContext = createContext<SettingsContextType>(defaultSettings);
 
+const isQuotaOrPermissionError = (err: any): boolean => {
+  if (!err) return false;
+  const code = String(err?.code || '').toLowerCase();
+  const msg = String(err?.message || err || '').toLowerCase();
+  return (
+    isQuotaErrorLike(err) ||
+    code.includes('permission-denied') ||
+    code.includes('permission_denied') ||
+    msg.includes('permission-denied') ||
+    msg.includes('missing or insufficient permissions')
+  );
+};
+
+const isOfflineLikeError = (err: any): boolean => {
+  const msg = String(err?.message || err || '').toLowerCase();
+  const code = String(err?.code || '').toLowerCase();
+  return (
+    code.includes('unavailable') ||
+    msg.includes('offline') ||
+    msg.includes('backend') ||
+    msg.includes('failed to get document')
+  );
+};
+
+const isOfflineOrQuotaCooldown = (): boolean => {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+    if (isResourceExhaustedCooldownActive()) return true;
+    const cooldownUntil = Number(localStorage.getItem('erp_quota_cooldown_until') || '0');
+    return Number.isFinite(cooldownUntil) && cooldownUntil > Date.now();
+  } catch {
+    return false;
+  }
+};
+
+let _lastSettingsGuardWarnAt = 0;
+const warnSettingsGuardOnce = (label: string, err?: any) => {
+  const now = Date.now();
+  if (now - _lastSettingsGuardWarnAt < 30000) return;
+  _lastSettingsGuardWarnAt = now;
+  console.warn(`[Settings] ${label}:`, err?.code || err?.message || err || 'quota/offline fallback');
+};
+
+const FOUNDER_MASTER_DEFAULTS_KEY = 'tallyflow_founder_master_defaults_v1';
+const PINNED_SYSTEM_KEY = 'tallyflow_pinned_defaults_system';
+const getPinnedCompanyKey = (companyId: string) => `tallyflow_pinned_defaults_company_${companyId}`;
+const getPinnedUserKey = (uid: string) => `tallyflow_pinned_defaults_user_${uid}`;
+
+const MASTER_ANCHOR_EXCLUDED_KEYS = new Set<string>([
+  'companyName', 'companyAddress', 'printPhone', 'printEmail', 'printWebsite',
+  'companyLogo', 'slogan', 'taxId', 'bin', 'vatNo',
+  'financialYearStart', 'financialYearEnd', 'companyCreatedAt', 'companyCreatedBy',
+  'booksBeginningFrom', 'appVersion', 'loading', 'systemConfig', 'appFeatures',
+  'subscriptionPlans', 'appIdentity', 'updateSettings', 'updateSystemSettings',
+  'updateAppIdentity', 'updateFeaturesSettings', 'updateUserSettings', 'userSettings',
+]);
+
+const clampVoucherStockItemDescMaxLength = (val: any): number => {
+  const n = Math.round(Number(val));
+  return Number.isFinite(n) ? Math.min(120, Math.max(10, n)) : 45;
+};
+
+const readPinnedDefaults = (key: string): Record<string, any> => {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+};
+
+const writePinnedDefaults = (key: string, patch: Record<string, any>, onlyMissing = false): Record<string, any> => {
+  const prev = readPinnedDefaults(key);
+  const next: Record<string, any> = { ...prev };
+  Object.keys(patch || {}).forEach((k) => {
+    const v = patch[k];
+    if (v === undefined) return;
+    if (onlyMissing && prev[k] !== undefined) return;
+    next[k] = k === 'voucherStockItemDescMaxLength' ? clampVoucherStockItemDescMaxLength(v) : v;
+  });
+  try {
+    localStorage.setItem(key, JSON.stringify(next));
+  } catch {}
+  return next;
+};
+
+const readFounderMasterDefaults = (): Record<string, any> => {
+  const raw = readPinnedDefaults(FOUNDER_MASTER_DEFAULTS_KEY);
+  const out: Record<string, any> = { ...raw };
+  if (out.voucherStockItemDescMaxLength !== undefined) {
+    out.voucherStockItemDescMaxLength = clampVoucherStockItemDescMaxLength(out.voucherStockItemDescMaxLength);
+  }
+  return out;
+};
+
+const writeFounderMasterDefaults = (patch: Record<string, any>, stripTenantFields = false): Record<string, any> => {
+  const filtered: Record<string, any> = {};
+  Object.keys(patch || {}).forEach((k) => {
+    if (patch[k] === undefined) return;
+    if (stripTenantFields && MASTER_ANCHOR_EXCLUDED_KEYS.has(k)) return;
+    filtered[k] = k === 'voucherStockItemDescMaxLength' ? clampVoucherStockItemDescMaxLength(patch[k]) : patch[k];
+  });
+  if (filtered.uiStyle) filtered.systemUiStyle = filtered.uiStyle;
+  if (filtered.menuBarStyle) filtered.systemMenuBarStyle = filtered.menuBarStyle;
+  if (filtered.dashboardDesign) filtered.globalDashboardDesign = filtered.dashboardDesign;
+  if (Object.keys(filtered).length === 0) return readFounderMasterDefaults();
+  return writePinnedDefaults(FOUNDER_MASTER_DEFAULTS_KEY, filtered, false);
+};
+
+const pickNormalizedMasterOverlay = (rawMaster: Record<string, any>): Partial<SettingsContextType> => {
+  const normalized = normalizeSystemConfig(rawMaster);
+  const out: Record<string, any> = { ...normalized };
+  [
+    'provideStockItemDesc',
+    'showPrintItemDescription',
+    'showPrintNarration',
+    'showPrintItemLocation',
+    'voucherEntryUiMode',
+    'voucherLayout',
+    'voucherFieldSize',
+    'voucherShowBalance',
+    'voucherShowQuantity',
+    'voucherShowBalancedBadge',
+    'voucherPrintLocationEnabled',
+    'voucherStockItemDescMaxLength',
+    'showGoToShortcut',
+    'showTopbarSearch',
+    'showTopbarNotifications',
+    'showTopbarInstructions',
+    'showSearchShortcut',
+    'searchIconColor',
+    'showScrollingBar',
+    'sidebarDefaultExpanded',
+    'showMobileNav',
+    'mobileBottomNavItems',
+    'enableHelpButton',
+    'showQuickActions',
+    'dashboardQuickActions',
+    'dashboardCards',
+    'layoutWidth',
+    'systemUiStyle',
+    'systemMenuBarStyle',
+    'globalDashboardDesign',
+    'colourSystemMode',
+    'englishFont',
+    'banglaFont',
+  ].forEach((k) => {
+    if (rawMaster[k] !== undefined) {
+      out[k] = k === 'voucherStockItemDescMaxLength'
+        ? clampVoucherStockItemDescMaxLength(rawMaster[k])
+        : rawMaster[k];
+    }
+  });
+  return out;
+};
+
+const pickMasterUserPrefs = (rawMaster: Record<string, any>): Record<string, any> => {
+  const out: Record<string, any> = {};
+  [
+    'uiStyle', 'menuBarStyle', 'dashboardDesign', 'englishFont', 'banglaFont',
+    'glassBackground', 'sidebarBgColor', 'sidebarTextColor',
+    'sidebarDefaultExpanded', 'showScrollingBar', 'layoutWidth',
+    'showQuickActions', 'dashboardQuickActions', 'dashboardCards',
+    'notificationStyle', 'notificationPosition', 'notificationDuration', 'notificationAnimationStyle',
+    'soundEnabled', 'soundVolume', 'soundScheme',
+    'skeletonEnabled', 'skeletonDashboardOnly', 'skeletonTheme', 'skeletonSpeed', 'skeletonRows', 'skeletonWaveColor', 'skeletonType',
+  ].forEach((k) => {
+    if (rawMaster[k] !== undefined) out[k] = rawMaster[k];
+  });
+  return out;
+};
+
 export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const { user, company, loading: authLoading, isAdmin, isFounder } = useAuth();
   const prevManifestBlobUrlRef = React.useRef<string | null>(null);
   const systemConfigCacheRef = React.useRef<Record<string, any>>((() => {
+    const founderMaster = readFounderMasterDefaults();
+    const pinnedSystem = readPinnedDefaults(PINNED_SYSTEM_KEY);
     try {
       const persisted = localStorage.getItem('swr_system_config');
-      return persisted ? JSON.parse(persisted) : {};
+      const cached = persisted ? JSON.parse(persisted) : {};
+      // Precedence: pinnedSystem -> founderMaster -> cachedSystem
+      return {
+        ...(cached && typeof cached === 'object' ? cached : {}),
+        ...founderMaster,
+        ...pinnedSystem,
+      };
     } catch {
-      return {};
+      return { ...founderMaster, ...pinnedSystem };
     }
   })());
   const appIdentityDocCacheRef = React.useRef<Partial<AppBrandingConfig>>({});
+  const localSettingsOverridesRef = React.useRef<Record<string, Record<string, any>>>({});
+  const inFlightSettingsPatchRef = React.useRef<Record<string, Record<string, any>>>({});
+  const inFlightSystemPatchRef = React.useRef<Record<string, any>>({});
+  const getEffectiveLocalOverrides = (companyId?: string | null): Record<string, any> => {
+    if (!companyId) return {};
+    let persisted = localSettingsOverridesRef.current[companyId];
+    if (!persisted) {
+      try {
+        const raw = localStorage.getItem(`swr_settings_local_${companyId}`);
+        persisted = raw ? sanitizeCompanySettingsPayload(JSON.parse(raw)) : {};
+      } catch {
+        persisted = {};
+      }
+      localSettingsOverridesRef.current[companyId] = persisted;
+    }
+    return {
+      ...persisted,
+      ...(inFlightSettingsPatchRef.current[companyId] || {}),
+    };
+  };
   const [settings, setSettings] = useState<SettingsContextType>(() => {
     try {
       const explicitAppVersion = localStorage.getItem('tallyflow_active_version') || localStorage.getItem('swr_app_version');
       const systemPersisted = localStorage.getItem('swr_system_config');
-      const cachedSystem = systemPersisted ? JSON.parse(systemPersisted) : {};
+      const founderMaster = readFounderMasterDefaults();
+      const founderMasterOverlay = pickNormalizedMasterOverlay(founderMaster);
+      const pinnedSystem = readPinnedDefaults(PINNED_SYSTEM_KEY);
+      const rawCachedSystem = systemPersisted ? JSON.parse(systemPersisted) : {};
+      // Strict precedence: pinnedSystem -> founderMaster -> stale swr_system_config
+      const cachedSystem = {
+        ...(rawCachedSystem && typeof rawCachedSystem === 'object' ? rawCachedSystem : {}),
+        ...founderMaster,
+        ...pinnedSystem,
+      };
+      if (cachedSystem.voucherStockItemDescMaxLength !== undefined) {
+        cachedSystem.voucherStockItemDescMaxLength = clampVoucherStockItemDescMaxLength(cachedSystem.voucherStockItemDescMaxLength);
+      }
       const appIdentityPersisted = localStorage.getItem(APP_IDENTITY_STORAGE_KEY);
       const cachedAppIdentity = appIdentityPersisted ? JSON.parse(appIdentityPersisted) : {};
       const resolvedIdentity = resolveAppBranding(cachedAppIdentity, cachedSystem);
@@ -881,34 +1121,49 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       }
 
       // Prefer the active cached auth profile's companyId so we never hydrate a stale company's theme/UI preset
-      let targetCompanyKey: string | undefined;
+      let targetCompanyId: string | undefined;
       try {
         const isDemo = localStorage.getItem('erp_is_demo_mode') === 'true';
         if (isDemo) {
-          targetCompanyKey = 'swr_settings_demo_company_id';
+          targetCompanyId = 'demo_company_id';
         } else {
           const authProfileRaw = localStorage.getItem('cached_auth_profile');
           const authProfile = authProfileRaw ? JSON.parse(authProfileRaw) : null;
           if (authProfile?.companyId) {
-            targetCompanyKey = `swr_settings_${authProfile.companyId}`;
+            targetCompanyId = authProfile.companyId;
           }
         }
       } catch {}
 
-      const companyKey = (targetCompanyKey && localStorage.getItem(targetCompanyKey))
-        ? targetCompanyKey
-        : undefined;
-
       const normalizedSystem = normalizeSystemConfig(cachedSystem);
+      const effectiveDescMaxLen = clampVoucherStockItemDescMaxLength(
+        pinnedSystem.voucherStockItemDescMaxLength ??
+        founderMaster.voucherStockItemDescMaxLength ??
+        normalizedSystem.voucherStockItemDescMaxLength ??
+        defaultSettings.voucherStockItemDescMaxLength
+      );
 
-      if (companyKey) {
-        const cachedCompany = localStorage.getItem(companyKey);
-        if (cachedCompany) {
-          const cachedData = sanitizeCompanySettingsPayload(JSON.parse(cachedCompany));
+      if (targetCompanyId) {
+        const cachedCompanyRaw = localStorage.getItem(`swr_settings_${targetCompanyId}`);
+        const pinnedCompany = sanitizeCompanySettingsPayload(readPinnedDefaults(getPinnedCompanyKey(targetCompanyId)));
+        let cachedLocalOverrides: Record<string, any> = {};
+        try {
+          const rawLocal = localStorage.getItem(`swr_settings_local_${targetCompanyId}`);
+          if (rawLocal) {
+            cachedLocalOverrides = sanitizeCompanySettingsPayload(JSON.parse(rawLocal));
+          }
+        } catch {}
+        const cachedData = cachedCompanyRaw ? sanitizeCompanySettingsPayload(JSON.parse(cachedCompanyRaw)) : {};
+
+        if (cachedCompanyRaw || Object.keys(pinnedCompany).length > 0 || Object.keys(cachedLocalOverrides).length > 0 || Object.keys(founderMaster).length > 0) {
           return {
             ...defaultSettings,
             ...cachedData,
+            ...founderMasterOverlay,
             ...normalizedSystem,
+            ...pinnedCompany,
+            ...cachedLocalOverrides,
+            voucherStockItemDescMaxLength: effectiveDescMaxLen,
             systemConfig: cachedSystem,
             appIdentity: resolvedIdentity,
             systemLogo: resolvedIdentity.appLogoUrl,
@@ -928,10 +1183,12 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
-      if (systemPersisted || appIdentityPersisted) {
+      if (systemPersisted || appIdentityPersisted || Object.keys(pinnedSystem).length > 0 || Object.keys(founderMaster).length > 0) {
         return {
           ...defaultSettings,
+          ...founderMasterOverlay,
           ...normalizedSystem,
+          voucherStockItemDescMaxLength: effectiveDescMaxLen,
           systemConfig: cachedSystem,
           appIdentity: resolvedIdentity,
           systemLogo: resolvedIdentity.appLogoUrl,
@@ -949,20 +1206,23 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     return defaultSettings;
   });
   const [userSettings, setUserSettings] = useState<any>(() => {
+    const masterUserPrefs = pickMasterUserPrefs(readFounderMasterDefaults());
     try {
       const isDemo = localStorage.getItem('erp_is_demo_mode') === 'true';
       if (isDemo) {
         const raw = localStorage.getItem('swr_usersettings_demo_user_uid');
-        return raw ? JSON.parse(raw) : {};
+        const pinned = readPinnedDefaults(getPinnedUserKey('demo_user_uid'));
+        return { ...(raw ? JSON.parse(raw) : {}), ...masterUserPrefs, ...pinned };
       }
       const profRaw = localStorage.getItem('cached_auth_profile');
       const prof = profRaw ? JSON.parse(profRaw) : null;
       if (prof?.uid) {
         const raw = localStorage.getItem(`swr_usersettings_${prof.uid}`);
-        return raw ? JSON.parse(raw) : {};
+        const pinned = readPinnedDefaults(getPinnedUserKey(prof.uid));
+        return { ...(raw ? JSON.parse(raw) : {}), ...masterUserPrefs, ...pinned };
       }
     } catch {}
-    return {};
+    return masterUserPrefs;
   });
 
   // Synchronize soundService state dynamically with audio preferences
@@ -995,48 +1255,53 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     if (authLoading) return;
 
     if (localStorage.getItem('erp_is_demo_mode') === 'true') {
+      const demoUid = user?.uid || 'demo_user_uid';
+      const pinnedDemoUser = readPinnedDefaults(getPinnedUserKey(demoUid));
+      const masterUserPrefs = pickMasterUserPrefs(readFounderMasterDefaults());
       try {
-        const persisted = localStorage.getItem(`swr_usersettings_${user?.uid || 'demo_user_uid'}`);
-        if (persisted) {
-          setUserSettings(JSON.parse(persisted));
-        } else {
-          setUserSettings({});
-        }
+        const persisted = localStorage.getItem(`swr_usersettings_${demoUid}`);
+        const cachedDemo = persisted ? JSON.parse(persisted) : {};
+        setUserSettings({
+          ...(cachedDemo && typeof cachedDemo === 'object' ? cachedDemo : {}),
+          ...masterUserPrefs,
+          ...pinnedDemoUser,
+        });
       } catch (e) {
-        setUserSettings({});
+        setUserSettings({ ...masterUserPrefs, ...pinnedDemoUser });
       }
       return;
     }
 
     if (!user?.uid) {
-      setUserSettings({});
+      const masterUserPrefs = pickMasterUserPrefs(readFounderMasterDefaults());
+      setUserSettings(masterUserPrefs);
       return;
     }
 
-    // Hydrate cached user settings immediately while snapshot attaches
+    // Reuse live user.settings from AuthContext's single users/{uid} onSnapshot listener (zero duplicate listener)
+    const remoteUserSettings = user.settings && typeof user.settings === 'object' ? user.settings : {};
+    const pinnedUser = readPinnedDefaults(getPinnedUserKey(user.uid));
+    const masterUserPrefs = pickMasterUserPrefs(readFounderMasterDefaults());
     try {
       const persistedUser = localStorage.getItem(`swr_usersettings_${user.uid}`);
-      if (persistedUser) {
-        setUserSettings(JSON.parse(persistedUser));
-      }
-    } catch {}
+      const cachedUser = persistedUser ? JSON.parse(persistedUser) : {};
+      const mergedUserSettings = {
+        ...(cachedUser && typeof cachedUser === 'object' ? cachedUser : {}),
+        ...remoteUserSettings,
+        ...masterUserPrefs,
+        ...pinnedUser,
+      };
+      setUserSettings(mergedUserSettings);
+      localStorage.setItem(`swr_usersettings_${user.uid}`, JSON.stringify(mergedUserSettings));
+    } catch {
+      const mergedFallback = { ...remoteUserSettings, ...masterUserPrefs, ...pinnedUser };
+      setUserSettings(prev => ({ ...prev, ...mergedFallback }));
+    }
 
-    const userRef = doc(db, 'users', user.uid);
-    const unsubscribeUser = onSnapshot(userRef, (snap) => {
-      if (snap.exists()) {
-        const data = snap.data();
-        const nextUserSettings = data.settings || {};
-        setUserSettings(nextUserSettings);
-        try {
-          localStorage.setItem(`swr_usersettings_${user.uid}`, JSON.stringify(nextUserSettings));
-        } catch {}
-      }
-    }, (error) => {
-      console.error("User settings snapshot error:", error);
-    });
-
-    return () => unsubscribeUser();
-  }, [user?.uid, authLoading]);
+    if (!isOfflineOrQuotaCooldown() && Object.keys(remoteUserSettings).length > 0) {
+      writePinnedDefaults(getPinnedUserKey(user.uid), remoteUserSettings, true);
+    }
+  }, [user?.uid, user?.settings, authLoading]);
 
   // Global system config, app identity, plans & features (mount-once with proper listener cleanup & 30m TTL cache)
   useEffect(() => {
@@ -1045,15 +1310,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     }
 
     const SYSTEM_CACHE_TTL_MS = 30 * 60 * 1000;
-    const isOfflineOrCooldown = () => {
-      try {
-        if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
-        const cooldownUntil = Number(localStorage.getItem('erp_quota_cooldown_until') || '0');
-        return Number.isFinite(cooldownUntil) && cooldownUntil > Date.now();
-      } catch {
-        return false;
-      }
-    };
+    const isOfflineOrCooldown = isOfflineOrQuotaCooldown;
 
     let unsubSystem: (() => void) | null = null;
     let unsubAppIdentity: (() => void) | null = null;
@@ -1063,17 +1320,38 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       try {
         const persisted = localStorage.getItem('swr_system_config');
         const persistedAppIdentity = localStorage.getItem(APP_IDENTITY_STORAGE_KEY);
-        const cachedSystem = persisted ? JSON.parse(persisted) : {};
+        const founderMaster = readFounderMasterDefaults();
+        const founderMasterOverlay = pickNormalizedMasterOverlay(founderMaster);
+        const pinnedSystem = readPinnedDefaults(PINNED_SYSTEM_KEY);
+        const rawCachedSystem = persisted ? JSON.parse(persisted) : {};
+        // Strict precedence: in-flight -> pinnedSystem -> founderMaster -> stale swr_system_config
+        const cachedSystem = {
+          ...(rawCachedSystem && typeof rawCachedSystem === 'object' ? rawCachedSystem : {}),
+          ...founderMaster,
+          ...pinnedSystem,
+          ...inFlightSystemPatchRef.current,
+        };
+        if (cachedSystem.voucherStockItemDescMaxLength !== undefined) {
+          cachedSystem.voucherStockItemDescMaxLength = clampVoucherStockItemDescMaxLength(cachedSystem.voucherStockItemDescMaxLength);
+        }
         const cachedIdentity = persistedAppIdentity ? JSON.parse(persistedAppIdentity) : {};
         systemConfigCacheRef.current = cachedSystem;
         appIdentityDocCacheRef.current = cachedIdentity;
 
-        if (persisted || persistedAppIdentity) {
+        if (persisted || persistedAppIdentity || Object.keys(pinnedSystem).length > 0 || Object.keys(founderMaster).length > 0) {
           const normalizedCachedSystem = normalizeSystemConfig(cachedSystem);
           const resolvedIdentity = resolveAppBranding(cachedIdentity, cachedSystem);
           setSettings(prev => ({
             ...prev,
+            ...founderMasterOverlay,
             ...normalizedCachedSystem,
+            voucherStockItemDescMaxLength: clampVoucherStockItemDescMaxLength(
+              pinnedSystem.voucherStockItemDescMaxLength ??
+              founderMaster.voucherStockItemDescMaxLength ??
+              normalizedCachedSystem.voucherStockItemDescMaxLength ??
+              prev.voucherStockItemDescMaxLength ??
+              45
+            ),
             systemConfig: cachedSystem,
             appIdentity: resolvedIdentity,
             systemLogo: resolvedIdentity.appLogoUrl,
@@ -1108,7 +1386,14 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
             developerContactAlignment: resolvedIdentity.softwareFooterAlignment,
           }));
         }, (error) => {
-          if (!error.message?.includes('Quota exceeded') && !error.message?.includes('offline') && !error.message?.includes('backend')) {
+          if (isQuotaErrorLike(error)) {
+            activateResourceExhaustedCooldown('system/app_identity');
+            warnSettingsGuardOnce('app identity listener paused (quota)', error);
+            if (unsubAppIdentity) { try { unsubAppIdentity(); } catch {} unsubAppIdentity = null; }
+          } else if (isQuotaOrPermissionError(error)) {
+            warnSettingsGuardOnce('app identity listener paused (permission)', error);
+            if (unsubAppIdentity) { try { unsubAppIdentity(); } catch {} unsubAppIdentity = null; }
+          } else if (!isOfflineLikeError(error)) {
             console.warn("App identity fetch notice:", error);
           }
         });
@@ -1118,36 +1403,68 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         const systemRef = doc(db, 'system', 'config');
         unsubSystem = onSnapshot(systemRef, (snap) => {
           if (cancelled || !snap.exists()) return;
-          const data = snap.data();
-          systemConfigCacheRef.current = data;
-          const resolvedIdentity = resolveAppBranding(appIdentityDocCacheRef.current, data);
-          const incomingVer = data.appVersion;
+          const rawRemote = snap.data() || {};
+          const founderMaster = readFounderMasterDefaults();
+          const founderMasterOverlay = pickNormalizedMasterOverlay(founderMaster);
+          const pinnedSystem = readPinnedDefaults(PINNED_SYSTEM_KEY);
+          const isFromCache = Boolean(snap.metadata?.fromCache);
+          // Never let older/empty/quota-paused system/config overwrite Founder master or pinned defaults
+          const mergedData = {
+            ...rawRemote,
+            ...founderMaster,
+            ...pinnedSystem,
+            ...inFlightSystemPatchRef.current,
+          };
+          if (mergedData.voucherStockItemDescMaxLength !== undefined) {
+            mergedData.voucherStockItemDescMaxLength = clampVoucherStockItemDescMaxLength(mergedData.voucherStockItemDescMaxLength);
+          }
+          systemConfigCacheRef.current = mergedData;
+          const resolvedIdentity = resolveAppBranding(appIdentityDocCacheRef.current, mergedData);
+          const incomingVer = mergedData.appVersion;
           const effectiveVer = incomingVer && compareSemVer(incomingVer, LATEST_VERSION) > 0 ? incomingVer : LATEST_VERSION;
           try {
-            localStorage.setItem('swr_system_config', JSON.stringify(data));
+            localStorage.setItem('swr_system_config', JSON.stringify(mergedData));
             localStorage.setItem('swr_app_version', effectiveVer);
             localStorage.setItem('tallyflow_active_version', effectiveVer);
           } catch (e) {}
-          const normalizedData = normalizeSystemConfig(data);
+          if (!isFromCache && !isOfflineOrQuotaCooldown() && Object.keys(rawRemote).length > 0) {
+            writePinnedDefaults(PINNED_SYSTEM_KEY, rawRemote, true);
+          }
+          const normalizedData = normalizeSystemConfig(mergedData);
           setSettings(prev => ({
             ...prev,
+            ...founderMasterOverlay,
             ...normalizedData,
-            systemConfig: data,
+            voucherStockItemDescMaxLength: clampVoucherStockItemDescMaxLength(
+              pinnedSystem.voucherStockItemDescMaxLength ??
+              founderMaster.voucherStockItemDescMaxLength ??
+              normalizedData.voucherStockItemDescMaxLength ??
+              prev.voucherStockItemDescMaxLength ??
+              45
+            ),
+            systemConfig: mergedData,
             appIdentity: resolvedIdentity,
             developerContactText: resolvedIdentity.softwareFooterText,
             developerContactAlignment: resolvedIdentity.softwareFooterAlignment,
             appVersion: effectiveVer,
             systemLogo: resolvedIdentity.appLogoUrl,
             systemLogoBgColor: resolvedIdentity.appLogoBgColor,
-            logoBgColor: data.logoBgColor || resolvedIdentity.appLogoBgColor,
+            logoBgColor: mergedData.logoBgColor || resolvedIdentity.appLogoBgColor,
             systemFavicon: resolvedIdentity.faviconUrl,
-            systemUiStyle: data.uiStyle || undefined,
-            systemMenuBarStyle: data.menuBarStyle || undefined,
-            globalDashboardDesign: data.dashboardDesign || undefined,
+            systemUiStyle: mergedData.uiStyle || prev.systemUiStyle || undefined,
+            systemMenuBarStyle: mergedData.menuBarStyle || prev.systemMenuBarStyle || undefined,
+            globalDashboardDesign: mergedData.dashboardDesign || prev.globalDashboardDesign || undefined,
             heroDesignStyle: normalizedData.heroDesignStyle || prev.heroDesignStyle || 'monochrome-parallax',
           }));
         }, (error) => {
-          if (!error.message?.includes('Quota exceeded') && !error.message?.includes('offline') && !error.message?.includes('backend')) {
+          if (isQuotaErrorLike(error)) {
+            activateResourceExhaustedCooldown('system/config');
+            warnSettingsGuardOnce('system config listener paused (quota)', error);
+            if (unsubSystem) { try { unsubSystem(); } catch {} unsubSystem = null; }
+          } else if (isQuotaOrPermissionError(error)) {
+            warnSettingsGuardOnce('system config listener paused (permission)', error);
+            if (unsubSystem) { try { unsubSystem(); } catch {} unsubSystem = null; }
+          } else if (!isOfflineLikeError(error)) {
             console.warn("System settings fetch notice:", error);
           }
         });
@@ -1186,7 +1503,12 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         } catch {}
         setSettings(prev => ({ ...prev, subscriptionPlans: plans }));
       } catch (error: any) {
-        if (!error.message?.includes('Quota exceeded') && !error.message?.includes('offline') && !error.message?.includes('backend')) {
+        if (isQuotaErrorLike(error)) {
+          activateResourceExhaustedCooldown('subscription_plans');
+          warnSettingsGuardOnce('subscription plans fetch paused (quota)', error);
+        } else if (isQuotaOrPermissionError(error)) {
+          warnSettingsGuardOnce('subscription plans fetch paused (permission)', error);
+        } else if (!isOfflineLikeError(error)) {
           console.warn("Subscription plans fetch notice:", error);
         }
       }
@@ -1228,7 +1550,12 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
           setSettings(prev => ({ ...prev, appFeatures: APP_FEATURES }));
         }
       } catch (error: any) {
-        if (!error.message?.includes('Quota exceeded') && !error.message?.includes('offline') && !error.message?.includes('backend') && !error.message?.includes('Failed to get document')) {
+        if (isQuotaErrorLike(error)) {
+          activateResourceExhaustedCooldown('system/features');
+          warnSettingsGuardOnce('features config fetch paused (quota)', error);
+        } else if (isQuotaOrPermissionError(error)) {
+          warnSettingsGuardOnce('features config fetch paused (permission)', error);
+        } else if (!isOfflineLikeError(error)) {
           console.warn("Features configuration fetch notice:", error);
         }
         if (!hasCachedFeatures) {
@@ -1248,6 +1575,11 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
+  const isAdminRef = useRef(isAdmin);
+  const isFounderRef = useRef(isFounder);
+  isAdminRef.current = isAdmin;
+  isFounderRef.current = isFounder;
+
   useEffect(() => {
     if (localStorage.getItem('erp_is_demo_mode') === 'true') {
       const companyId = user?.companyId || 'demo_company_id';
@@ -1266,9 +1598,28 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         }
       } catch (e) {}
 
+      const founderMasterOverlay = pickNormalizedMasterOverlay(readFounderMasterDefaults());
+      const pinnedSystemOverlay = normalizeSystemConfig(readPinnedDefaults(PINNED_SYSTEM_KEY));
+      const pinnedCompanyDemo = sanitizeCompanySettingsPayload(readPinnedDefaults(getPinnedCompanyKey(companyId)));
+      let demoLocalOverrides: Record<string, any> = {};
+      try {
+        const rawLocal = localStorage.getItem(`swr_settings_local_${companyId}`);
+        if (rawLocal) demoLocalOverrides = sanitizeCompanySettingsPayload(JSON.parse(rawLocal));
+      } catch {}
+
       setSettings(prev => ({
         ...prev,
         ...companySettings,
+        ...founderMasterOverlay,
+        ...pinnedSystemOverlay,
+        ...pinnedCompanyDemo,
+        ...demoLocalOverrides,
+        voucherStockItemDescMaxLength: clampVoucherStockItemDescMaxLength(
+          pinnedSystemOverlay.voucherStockItemDescMaxLength ??
+          founderMasterOverlay.voucherStockItemDescMaxLength ??
+          prev.voucherStockItemDescMaxLength ??
+          defaultSettings.voucherStockItemDescMaxLength
+        ),
         appIdentity: demoIdentity,
         systemLogo: demoIdentity.appLogoUrl,
         systemFavicon: demoIdentity.faviconUrl,
@@ -1289,11 +1640,23 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     if (authLoading) return;
 
     if (!user?.companyId) {
-      // Keep system settings but reset company settings
+      // Never reset Founder master or pinned system defaults before companyId resolves or when logged out
+      const founderMasterRaw = readFounderMasterDefaults();
+      const founderMasterOverlay = pickNormalizedMasterOverlay(founderMasterRaw);
+      const pinnedSystemOverlay = normalizeSystemConfig(readPinnedDefaults(PINNED_SYSTEM_KEY));
       setSettings(prev => ({ 
         ...defaultSettings, 
-        systemUiStyle: prev.systemUiStyle,
-        systemMenuBarStyle: prev.systemMenuBarStyle,
+        ...founderMasterOverlay,
+        ...pinnedSystemOverlay,
+        voucherStockItemDescMaxLength: clampVoucherStockItemDescMaxLength(
+          pinnedSystemOverlay.voucherStockItemDescMaxLength ??
+          founderMasterOverlay.voucherStockItemDescMaxLength ??
+          prev.voucherStockItemDescMaxLength ??
+          defaultSettings.voucherStockItemDescMaxLength
+        ),
+        systemUiStyle: pinnedSystemOverlay.systemUiStyle || founderMasterOverlay.systemUiStyle || prev.systemUiStyle,
+        systemMenuBarStyle: pinnedSystemOverlay.systemMenuBarStyle || founderMasterOverlay.systemMenuBarStyle || prev.systemMenuBarStyle,
+        globalDashboardDesign: pinnedSystemOverlay.globalDashboardDesign || founderMasterOverlay.globalDashboardDesign || prev.globalDashboardDesign,
         alterPageUiStyle: prev.alterPageUiStyle,
         reportsPageUiStyle: prev.reportsPageUiStyle,
         groupPageUiStyle: prev.groupPageUiStyle,
@@ -1329,7 +1692,6 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         enableUserSortViewPref: prev.enableUserSortViewPref,
         sidebarBgColor: prev.sidebarBgColor,
         sidebarTextColor: prev.sidebarTextColor,
-        globalDashboardDesign: prev.globalDashboardDesign,
         landingPageEnabled: prev.landingPageEnabled,
         heroDesignStyle: prev.heroDesignStyle || 'monochrome-parallax',
         heroThreeUiTheme: prev.heroThreeUiTheme,
@@ -1473,60 +1835,141 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       subscriptionPlans: prev.subscriptionPlans,
     });
 
+    const founderMasterInitial = readFounderMasterDefaults();
+    const founderMasterOverlayInitial = pickNormalizedMasterOverlay(founderMasterInitial);
+    const pinnedCompanyInitial = sanitizeCompanySettingsPayload(readPinnedDefaults(getPinnedCompanyKey(user.companyId)));
     try {
       const persisted = localStorage.getItem(`swr_settings_${user.companyId}`);
       const sysOverlay = normalizeSystemConfig(systemConfigCacheRef.current);
-      if (persisted) {
-        const cachedData = sanitizeCompanySettingsPayload(JSON.parse(persisted));
+      const localOverrides = getEffectiveLocalOverrides(user.companyId);
+      const cachedData = persisted ? sanitizeCompanySettingsPayload(JSON.parse(persisted)) : {};
+      const hasAnyLocal =
+        Boolean(persisted) ||
+        Object.keys(pinnedCompanyInitial).length > 0 ||
+        Object.keys(localOverrides).length > 0 ||
+        Object.keys(founderMasterInitial).length > 0;
+      if (hasAnyLocal) {
         setSettings(prev => ({
           ...defaultSettings,
           ...cachedData,
+          ...founderMasterOverlayInitial,
           ...preserveGlobalSystemFields(prev),
           ...sysOverlay,
+          ...pinnedCompanyInitial,
+          ...localOverrides,
+          voucherStockItemDescMaxLength: clampVoucherStockItemDescMaxLength(
+            sysOverlay.voucherStockItemDescMaxLength ??
+            founderMasterInitial.voucherStockItemDescMaxLength ??
+            prev.voucherStockItemDescMaxLength ??
+            defaultSettings.voucherStockItemDescMaxLength
+          ),
           loading: false,
         }));
       } else {
         setSettings(prev => ({
           ...defaultSettings,
+          ...founderMasterOverlayInitial,
           ...preserveGlobalSystemFields(prev),
           ...sysOverlay,
+          voucherStockItemDescMaxLength: clampVoucherStockItemDescMaxLength(
+            sysOverlay.voucherStockItemDescMaxLength ??
+            founderMasterInitial.voucherStockItemDescMaxLength ??
+            prev.voucherStockItemDescMaxLength ??
+            defaultSettings.voucherStockItemDescMaxLength
+          ),
           loading: true,
         }));
       }
     } catch (e) {
       const sysOverlay = normalizeSystemConfig(systemConfigCacheRef.current);
+      const localOverrides = getEffectiveLocalOverrides(user.companyId);
       setSettings(prev => ({
         ...defaultSettings,
+        ...founderMasterOverlayInitial,
         ...preserveGlobalSystemFields(prev),
         ...sysOverlay,
-        loading: true,
+        ...pinnedCompanyInitial,
+        ...localOverrides,
+        voucherStockItemDescMaxLength: clampVoucherStockItemDescMaxLength(
+          sysOverlay.voucherStockItemDescMaxLength ??
+          founderMasterInitial.voucherStockItemDescMaxLength ??
+          prev.voucherStockItemDescMaxLength ??
+          defaultSettings.voucherStockItemDescMaxLength
+        ),
+        loading: !(Object.keys(pinnedCompanyInitial).length > 0 || Object.keys(localOverrides).length > 0 || Object.keys(founderMasterInitial).length > 0),
       }));
     }
 
-    const unsubscribe = onSnapshot(ref, (snap) => {
+    if (isOfflineOrQuotaCooldown()) {
+      const localOverrides = getEffectiveLocalOverrides(user.companyId);
+      const pinnedCompany = sanitizeCompanySettingsPayload(readPinnedDefaults(getPinnedCompanyKey(user.companyId)));
+      const sysOverlay = normalizeSystemConfig(systemConfigCacheRef.current);
+      setSettings(prev => ({
+        ...prev,
+        ...founderMasterOverlayInitial,
+        ...sysOverlay,
+        ...pinnedCompany,
+        ...localOverrides,
+        voucherStockItemDescMaxLength: clampVoucherStockItemDescMaxLength(
+          sysOverlay.voucherStockItemDescMaxLength ??
+          founderMasterInitial.voucherStockItemDescMaxLength ??
+          prev.voucherStockItemDescMaxLength ??
+          defaultSettings.voucherStockItemDescMaxLength
+        ),
+        loading: false,
+      }));
+      return;
+    }
+
+    let detached = false;
+    let unsubscribe: (() => void) | null = null;
+    const detachSettings = () => {
+      if (detached) return;
+      detached = true;
+      if (unsubscribe) {
+        try { unsubscribe(); } catch {}
+        unsubscribe = null;
+      }
+    };
+
+    unsubscribe = onSnapshot(ref, (snap) => {
+      const localOverrides = getEffectiveLocalOverrides(user.companyId);
+      const pinnedCompany = sanitizeCompanySettingsPayload(readPinnedDefaults(getPinnedCompanyKey(user.companyId)));
+      const isFromCache = Boolean(snap.metadata?.fromCache);
       if (snap.exists()) {
         const rawSnapData = snap.data();
-        // If company document contained legacy appVersion, clean it up (only for authorized admins/founders)
+        // Strip legacy appVersion locally only (never write inside onSnapshot)
         if (rawSnapData.appVersion !== undefined) {
           delete rawSnapData.appVersion;
-          if (isAdmin || isFounder) {
-            try {
-              const cooldownUntil = Number(localStorage.getItem('erp_quota_cooldown_until') || '0');
-              if (navigator.onLine !== false && !(Number.isFinite(cooldownUntil) && cooldownUntil > Date.now())) {
-                updateDoc(ref, { appVersion: deleteField() }).catch(() => {});
-              }
-            } catch (e) {}
-          }
         }
         const snapData = sanitizeCompanySettingsPayload(rawSnapData);
+        const founderMasterOverlay = pickNormalizedMasterOverlay(readFounderMasterDefaults());
+        // Strict precedence: in-flight/local overrides -> pinnedCompany -> founderMaster -> live/cached remote
+        const mergedSnapData = {
+          ...snapData,
+          ...founderMasterOverlay,
+          ...pinnedCompany,
+          ...localOverrides,
+        };
+        if (!isFromCache && !isOfflineOrQuotaCooldown() && Object.keys(snapData).length > 0) {
+          writePinnedDefaults(getPinnedCompanyKey(user.companyId), snapData, true);
+        }
         try {
-          localStorage.setItem(`swr_settings_${user.companyId}`, JSON.stringify(snapData));
+          localStorage.setItem(`swr_settings_${user.companyId}`, JSON.stringify(mergedSnapData));
         } catch (e) {}
         const sysOverlay = normalizeSystemConfig(systemConfigCacheRef.current);
         setSettings(prev => ({ 
           ...prev, 
-          ...snapData,
+          ...mergedSnapData,
           ...sysOverlay,
+          ...pinnedCompany,
+          ...localOverrides,
+          voucherStockItemDescMaxLength: clampVoucherStockItemDescMaxLength(
+            sysOverlay.voucherStockItemDescMaxLength ??
+            founderMasterOverlay.voucherStockItemDescMaxLength ??
+            prev.voucherStockItemDescMaxLength ??
+            defaultSettings.voucherStockItemDescMaxLength
+          ),
           systemConfig: systemConfigCacheRef.current,
           appIdentity: prev.appIdentity,
           systemLogo: prev.systemLogo,
@@ -1544,15 +1987,31 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
           subscriptionPlans: prev.subscriptionPlans
         }));
       } else {
-        // If no settings exist for this company, use defaults (but keep system settings)
+        // Never wipe master, pinned, or cached defaults on fromCache / offline / missing snapshot
+        const founderMasterOverlay = pickNormalizedMasterOverlay(readFounderMasterDefaults());
+        let cachedFallback: Record<string, any> = {};
+        if (isFromCache || isOfflineOrQuotaCooldown()) {
+          try {
+            const raw = localStorage.getItem(`swr_settings_${user.companyId}`);
+            cachedFallback = raw ? sanitizeCompanySettingsPayload(JSON.parse(raw)) : {};
+          } catch {}
+        }
         setSettings(prev => ({ 
           ...defaultSettings, 
+          ...cachedFallback,
+          ...founderMasterOverlay,
+          ...pinnedCompany,
+          ...localOverrides,
           colourSystemMode: prev.colourSystemMode,
           englishFont: prev.englishFont,
           banglaFont: prev.banglaFont,
           systemConfig: prev.systemConfig,
-          systemUiStyle: prev.systemUiStyle,
-          systemMenuBarStyle: prev.systemMenuBarStyle,
+          voucherPrintLocationEnabled: prev.voucherPrintLocationEnabled ?? founderMasterOverlay.voucherPrintLocationEnabled,
+          voucherStockItemDescMaxLength: clampVoucherStockItemDescMaxLength(
+            founderMasterOverlay.voucherStockItemDescMaxLength ?? prev.voucherStockItemDescMaxLength ?? defaultSettings.voucherStockItemDescMaxLength
+          ),
+          systemUiStyle: founderMasterOverlay.systemUiStyle || prev.systemUiStyle,
+          systemMenuBarStyle: founderMasterOverlay.systemMenuBarStyle || prev.systemMenuBarStyle,
           alterPageUiStyle: prev.alterPageUiStyle,
           reportsPageUiStyle: prev.reportsPageUiStyle,
           groupPageUiStyle: prev.groupPageUiStyle,
@@ -1640,14 +2099,35 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         }));
       }
     }, (error) => {
-      console.error("Settings snapshot error:", error);
-      setSettings(prev => ({ ...prev, loading: false }));
+      if (isQuotaErrorLike(error)) {
+        activateResourceExhaustedCooldown(`settings/${user.companyId}`);
+        warnSettingsGuardOnce('company settings listener paused (quota)', error);
+        detachSettings();
+      } else if (isQuotaOrPermissionError(error)) {
+        warnSettingsGuardOnce('company settings listener paused (permission)', error);
+        detachSettings();
+      } else if (!isOfflineLikeError(error)) {
+        console.warn("Settings snapshot notice:", error);
+      }
+      const localOverrides = getEffectiveLocalOverrides(user.companyId);
+      const founderMasterOverlay = pickNormalizedMasterOverlay(readFounderMasterDefaults());
+      const pinnedCompany = sanitizeCompanySettingsPayload(readPinnedDefaults(getPinnedCompanyKey(user.companyId)));
+      setSettings(prev => ({
+        ...prev,
+        ...founderMasterOverlay,
+        ...pinnedCompany,
+        ...localOverrides,
+        voucherStockItemDescMaxLength: clampVoucherStockItemDescMaxLength(
+          founderMasterOverlay.voucherStockItemDescMaxLength ?? prev.voucherStockItemDescMaxLength ?? defaultSettings.voucherStockItemDescMaxLength
+        ),
+        loading: false,
+      }));
     });
 
     return () => {
-      if (unsubscribe) unsubscribe();
+      detachSettings();
     };
-  }, [user?.companyId, authLoading, isAdmin, isFounder]);
+  }, [user?.companyId, authLoading]);
 
   // Synchronize browser title, OG metadata, favicon, and PWA Manifest strictly with App Identity (never tenant companyName)
   useEffect(() => {
@@ -1734,6 +2214,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
 
   const updateSettings = async (newSettings: Partial<SettingsContextType>) => {
     if (!user?.companyId) return;
+    const companyId = user.companyId;
     
     // Always strip system/app-identity properties so tenant settings never pollute global App Identity
     const {
@@ -1746,21 +2227,74 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     } = newSettings as any;
     const dataToSave = sanitizeCompanySettingsPayload(rawPayload);
 
+    // Apply immediately in React state, SWR cache, pinned defaults, and non-expiring Founder master anchor
+    setSettings(prev => ({ ...prev, ...dataToSave }));
+    writePinnedDefaults(getPinnedCompanyKey(companyId), dataToSave);
+    writeFounderMasterDefaults(dataToSave, true);
+    try {
+      const storageKey = `swr_settings_${companyId}`;
+      const rawPrev = localStorage.getItem(storageKey);
+      const prevStored = rawPrev ? sanitizeCompanySettingsPayload(JSON.parse(rawPrev)) : {};
+      localStorage.setItem(storageKey, JSON.stringify({ ...prevStored, ...dataToSave }));
+    } catch (e) {}
+
     if (localStorage.getItem('erp_is_demo_mode') === 'true') {
-      setSettings(prev => {
-        const next = { ...prev, ...dataToSave };
-        try {
-          localStorage.setItem(`swr_settings_${user.companyId}`, JSON.stringify(next));
-        } catch (e) {}
-        return next;
-      });
       return;
     }
 
+    inFlightSettingsPatchRef.current[companyId] = {
+      ...(inFlightSettingsPatchRef.current[companyId] || {}),
+      ...dataToSave,
+    };
+
     try {
-      await erpService.updateSettings(user.companyId, dataToSave);
+      await erpService.updateSettings(companyId, dataToSave);
+      // Clear only keys whose latest value matches this succeeded write
+      const inFlight = inFlightSettingsPatchRef.current[companyId];
+      const persisted = localSettingsOverridesRef.current[companyId];
+      let persistedChanged = false;
+      Object.keys(dataToSave).forEach((k) => {
+        if (inFlight && inFlight[k] === dataToSave[k]) {
+          delete inFlight[k];
+        }
+        if (persisted && k in persisted && persisted[k] === dataToSave[k]) {
+          delete persisted[k];
+          persistedChanged = true;
+        }
+      });
+      if (persistedChanged && persisted) {
+        try {
+          if (Object.keys(persisted).length > 0) {
+            localStorage.setItem(`swr_settings_local_${companyId}`, JSON.stringify(persisted));
+          } else {
+            localStorage.removeItem(`swr_settings_local_${companyId}`);
+          }
+        } catch (e) {}
+      }
     } catch (err) {
-      console.error('Error updating settings:', err);
+      if (isQuotaErrorLike(err)) {
+        activateResourceExhaustedCooldown(`settings/${companyId}`);
+        warnSettingsGuardOnce('company settings write saved locally (quota)', err);
+      } else if (isQuotaOrPermissionError(err) || isOfflineLikeError(err)) {
+        warnSettingsGuardOnce('company settings write saved locally', err);
+      } else {
+        console.warn('Error updating settings (saved locally):', err);
+      }
+      // Keep failed writes as local overrides (e.g., quota cooldown, offline, or non-admin role)
+      const inFlight = inFlightSettingsPatchRef.current[companyId];
+      const nextPersisted = { ...(localSettingsOverridesRef.current[companyId] || {}) };
+      Object.keys(dataToSave).forEach((k) => {
+        if (inFlight && inFlight[k] === dataToSave[k]) {
+          delete inFlight[k];
+        }
+        if (!inFlight || !(k in inFlight)) {
+          nextPersisted[k] = dataToSave[k];
+        }
+      });
+      localSettingsOverridesRef.current[companyId] = nextPersisted;
+      try {
+        localStorage.setItem(`swr_settings_local_${companyId}`, JSON.stringify(nextPersisted));
+      } catch (e) {}
     }
   };
 
@@ -1790,21 +2324,6 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    await setDoc(doc(db, 'system', 'app_identity'), {
-      ...sanitizedBranding,
-      updatedAt: serverTimestamp(),
-      updatedBy: user?.email || user?.uid || 'founder',
-    }, { merge: true });
-
-    // Keep legacy system/config branding keys synchronized cleanly
-    await erpService.updateSystemConfig({
-      systemLogo: sanitizedBranding.appLogoUrl,
-      systemFavicon: sanitizedBranding.faviconUrl,
-      systemLogoBgColor: sanitizedBranding.appLogoBgColor,
-      developerContactText: sanitizedBranding.softwareFooterText,
-      developerContactAlignment: sanitizedBranding.softwareFooterAlignment,
-    });
-
     setSettings(prev => ({
       ...prev,
       appIdentity: sanitizedBranding,
@@ -1814,6 +2333,37 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       developerContactText: sanitizedBranding.softwareFooterText,
       developerContactAlignment: sanitizedBranding.softwareFooterAlignment,
     }));
+
+    if (isOfflineOrQuotaCooldown()) {
+      warnSettingsGuardOnce('app identity saved locally (offline/cooldown)');
+      return;
+    }
+
+    try {
+      await setDoc(doc(db, 'system', 'app_identity'), {
+        ...sanitizedBranding,
+        updatedAt: serverTimestamp(),
+        updatedBy: user?.email || user?.uid || 'founder',
+      }, { merge: true });
+
+      // Keep legacy system/config branding keys synchronized cleanly
+      await erpService.updateSystemConfig({
+        systemLogo: sanitizedBranding.appLogoUrl,
+        systemFavicon: sanitizedBranding.faviconUrl,
+        systemLogoBgColor: sanitizedBranding.appLogoBgColor,
+        developerContactText: sanitizedBranding.softwareFooterText,
+        developerContactAlignment: sanitizedBranding.softwareFooterAlignment,
+      });
+    } catch (err) {
+      if (isQuotaErrorLike(err)) {
+        activateResourceExhaustedCooldown('system/app_identity');
+        warnSettingsGuardOnce('app identity saved locally (quota)', err);
+      } else if (isQuotaOrPermissionError(err) || isOfflineLikeError(err)) {
+        warnSettingsGuardOnce('app identity saved locally', err);
+      } else {
+        console.warn('Error updating app identity (saved locally):', err);
+      }
+    }
   };
 
   const updateSystemSettings = async (newSettings: any) => {
@@ -1849,12 +2399,18 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       newSettings.heroDesignStyle = 'monochrome-parallax';
     }
 
+    if (newSettings.voucherStockItemDescMaxLength !== undefined) {
+      newSettings.voucherStockItemDescMaxLength = clampVoucherStockItemDescMaxLength(newSettings.voucherStockItemDescMaxLength);
+    }
+
     const mergedSystemConfig = {
       ...systemConfigCacheRef.current,
       ...newSettings,
     };
     systemConfigCacheRef.current = mergedSystemConfig;
     const normalizedPatch = normalizeSystemConfig(mergedSystemConfig);
+    writePinnedDefaults(PINNED_SYSTEM_KEY, newSettings);
+    writeFounderMasterDefaults(newSettings, false);
 
     if (localStorage.getItem('erp_is_demo_mode') === 'true') {
       try {
@@ -1869,11 +2425,29 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
+    inFlightSystemPatchRef.current = {
+      ...inFlightSystemPatchRef.current,
+      ...newSettings,
+    };
+
     try {
       const persisted = localStorage.getItem('swr_system_config');
       const cur = persisted ? JSON.parse(persisted) : {};
       localStorage.setItem('swr_system_config', JSON.stringify({ ...cur, ...newSettings }));
     } catch (e) {}
+
+    // Update local state immediately so changes render cleanly across views and survive quota errors
+    setSettings(prev => ({
+      ...prev,
+      ...normalizedPatch,
+      systemConfig: mergedSystemConfig,
+      appIdentity: nextIdentity,
+    }));
+
+    if (isOfflineOrQuotaCooldown()) {
+      warnSettingsGuardOnce('system settings saved locally (offline/cooldown)');
+      return;
+    }
 
     try {
       await erpService.updateSystemConfig(newSettings);
@@ -1884,34 +2458,57 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
           updatedBy: user?.email || user?.uid || 'founder',
         }, { merge: true });
       }
-      // Update local state immediately so changes render cleanly across views with zero flash
-      setSettings(prev => ({
-        ...prev,
-        ...normalizedPatch,
-        systemConfig: mergedSystemConfig,
-        appIdentity: nextIdentity,
-      }));
+      Object.keys(newSettings).forEach((k) => {
+        if (inFlightSystemPatchRef.current[k] === newSettings[k]) {
+          delete inFlightSystemPatchRef.current[k];
+        }
+      });
     } catch (err) {
-      console.error('Error updating system settings:', err);
+      if (isQuotaErrorLike(err)) {
+        activateResourceExhaustedCooldown('system/config');
+        warnSettingsGuardOnce('system settings saved locally (quota)', err);
+        return;
+      }
+      if (isQuotaOrPermissionError(err) || isOfflineLikeError(err)) {
+        warnSettingsGuardOnce('system settings saved locally', err);
+        return;
+      }
+      console.warn('Error updating system settings:', err);
       throw err;
     }
   };
 
   const updateFeaturesSettings = async (newFeatures: FeatureCategory[]) => {
+    setSettings(prev => ({ ...prev, appFeatures: newFeatures }));
+    try {
+      localStorage.setItem('swr_system_features', JSON.stringify(newFeatures));
+    } catch {}
     if (localStorage.getItem('erp_is_demo_mode') === 'true') {
-      setSettings(prev => ({ ...prev, appFeatures: newFeatures }));
+      return;
+    }
+    if (isOfflineOrQuotaCooldown()) {
+      warnSettingsGuardOnce('features settings saved locally (offline/cooldown)');
       return;
     }
     try {
       await erpService.updateFeaturesConfig(newFeatures);
     } catch (err) {
-      console.error('Error updating features settings:', err);
+      if (isQuotaErrorLike(err)) {
+        activateResourceExhaustedCooldown('system/features');
+        warnSettingsGuardOnce('features settings saved locally (quota)', err);
+      } else if (isQuotaOrPermissionError(err) || isOfflineLikeError(err)) {
+        warnSettingsGuardOnce('features settings saved locally', err);
+      } else {
+        console.warn('Error updating features settings:', err);
+      }
     }
   };
 
   const updateUserSettings = async (newSettings: any) => {
     if (!user?.uid) return;
 
+    writePinnedDefaults(getPinnedUserKey(user.uid), newSettings);
+    writeFounderMasterDefaults(newSettings, true);
     setUserSettings(prev => {
       const next = { ...prev, ...newSettings };
       try {
@@ -1924,10 +2521,22 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
+    if (isOfflineOrQuotaCooldown()) {
+      warnSettingsGuardOnce('user settings saved locally (offline/cooldown)');
+      return;
+    }
+
     try {
       await erpService.updateUserSettings(user.uid, newSettings);
     } catch (err) {
-      console.error('Error updating user settings:', err);
+      if (isQuotaErrorLike(err)) {
+        activateResourceExhaustedCooldown(`users/${user.uid}`);
+        warnSettingsGuardOnce('user settings saved locally (quota)', err);
+      } else if (isQuotaOrPermissionError(err) || isOfflineLikeError(err)) {
+        warnSettingsGuardOnce('user settings saved locally', err);
+      } else {
+        console.warn('Error updating user settings:', err);
+      }
     }
   };
 
@@ -1981,6 +2590,21 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       uiStyle: settings.systemUiStyle || pickPref(userSettings.uiStyle, settings.uiStyle, 'UI/UX 1'),
       menuBarStyle: settings.systemMenuBarStyle || pickPref(userSettings.menuBarStyle, settings.menuBarStyle, 'classic'),
       dashboardDesign: settings.globalDashboardDesign || pickPref(userSettings.dashboardDesign, settings.dashboardDesign, 'workbench'),
+      showGoToShortcut: settings.showGoToShortcut !== undefined ? settings.showGoToShortcut : defaultSettings.showGoToShortcut,
+      showTopbarSearch: settings.showTopbarSearch !== undefined ? settings.showTopbarSearch : defaultSettings.showTopbarSearch,
+      showTopbarNotifications: settings.showTopbarNotifications !== undefined ? settings.showTopbarNotifications : defaultSettings.showTopbarNotifications,
+      showTopbarInstructions: settings.showTopbarInstructions !== undefined ? settings.showTopbarInstructions : defaultSettings.showTopbarInstructions,
+      showSearchShortcut: settings.showSearchShortcut !== undefined ? settings.showSearchShortcut : defaultSettings.showSearchShortcut,
+      searchIconColor: settings.searchIconColor !== undefined ? settings.searchIconColor : defaultSettings.searchIconColor,
+      enableHelpButton: settings.enableHelpButton !== undefined ? settings.enableHelpButton : defaultSettings.enableHelpButton,
+      showMobileNav: settings.showMobileNav !== undefined ? settings.showMobileNav : (userSettings.showMobileNav !== undefined ? userSettings.showMobileNav : defaultSettings.showMobileNav),
+      mobileBottomNavItems: settings.mobileBottomNavItems !== undefined ? settings.mobileBottomNavItems : (userSettings.mobileBottomNavItems !== undefined ? userSettings.mobileBottomNavItems : defaultSettings.mobileBottomNavItems),
+      sidebarDefaultExpanded: userSettings.sidebarDefaultExpanded !== undefined ? userSettings.sidebarDefaultExpanded : (settings.sidebarDefaultExpanded !== undefined ? settings.sidebarDefaultExpanded : defaultSettings.sidebarDefaultExpanded),
+      showScrollingBar: userSettings.showScrollingBar !== undefined ? userSettings.showScrollingBar : (settings.showScrollingBar !== undefined ? settings.showScrollingBar : defaultSettings.showScrollingBar),
+      layoutWidth: userSettings.layoutWidth !== undefined ? userSettings.layoutWidth : (settings.layoutWidth !== undefined ? settings.layoutWidth : defaultSettings.layoutWidth),
+      showQuickActions: userSettings.showQuickActions !== undefined ? userSettings.showQuickActions : (settings.showQuickActions !== undefined ? settings.showQuickActions : defaultSettings.showQuickActions),
+      dashboardQuickActions: userSettings.dashboardQuickActions !== undefined ? userSettings.dashboardQuickActions : (settings.dashboardQuickActions !== undefined ? settings.dashboardQuickActions : defaultSettings.dashboardQuickActions),
+      dashboardCards: userSettings.dashboardCards !== undefined ? userSettings.dashboardCards : (settings.dashboardCards !== undefined ? settings.dashboardCards : defaultSettings.dashboardCards),
       glassBackground: pickPref(userSettings.glassBackground, settings.glassBackground, 'default'),
       sidebarBgColor: pickPref(userSettings.sidebarBgColor, settings.sidebarBgColor, 'default'),
       sidebarTextColor: pickPref(userSettings.sidebarTextColor, settings.sidebarTextColor, 'default'),

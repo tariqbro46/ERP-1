@@ -78,7 +78,11 @@ export default function NotificationCenter({ position = 'top' }: { position?: 't
     loadInitial();
 
     // Auto-refresh every 10 minutes instead of real-time listener to save quota
-    const interval = setInterval(loadInitial, 600000);
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (erpService.isQuotaCooldownActive()) return;
+      loadInitial();
+    }, 600000);
     return () => clearInterval(interval);
   }, [user?.uid, user?.companyId, isSuperAdmin]);
 

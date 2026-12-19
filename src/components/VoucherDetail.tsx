@@ -26,6 +26,7 @@ import {
   getDailyDatabaseResetCountdown,
   isQuotaLimitErrorLike,
   containsDatabaseVendorName,
+  parseOptionalDate,
   type DailyResetCountdown,
 } from '../lib/utils';
 import { formatDate as formatReportDate } from '../utils/dateUtils';
@@ -364,9 +365,10 @@ export function VoucherDetail() {
         const lookupName = existingName.toLowerCase();
 
         // Check cached ledgers first to avoid unnecessary single-doc Firestore reads
+        const canFetchLiveLedger = !quotaLimitActive && !isQuotaFetchBlocked && !erpService.isQuotaCooldownActive();
         const needsLedgerFetch = !existingAddress || !existingName;
         const ledgers = needsLedgerFetch
-          ? (cachedLedgers || (await erpService.getLedgers(user.companyId)))
+          ? (cachedLedgers || (canFetchLiveLedger ? await erpService.getLedgers(user.companyId) : []))
           : (cachedLedgers || []);
         if (cancelled) return;
 
@@ -391,7 +393,7 @@ export function VoucherDetail() {
           return;
         }
 
-        if (needsLedgerFetch && partyId) {
+        if (needsLedgerFetch && partyId && canFetchLiveLedger) {
           const ledger = await erpService.getLedgerById(partyId);
           applyLedger(ledger);
         }
@@ -441,16 +443,17 @@ export function VoucherDetail() {
 
   const handleEmailVoucher = () => {
     if (!voucher) return;
+    const emailPartyName = partyName || voucher.party_ledger_name || voucher.ledger_name || t('vdWb.genericTransaction');
     shareReportViaEmail({
       title: `${voucher.v_type || ''} ${t('vdWb.voucherSuffix')} (${formatVoucherNo(voucher.v_no || voucher.reference_no || '-')})`,
-      subtitle: `${formatReportDate(voucher.v_date, settings.dateFormat)} | ${voucher.party_ledger_name || voucher.ledger_name || t('vdWb.genericTransaction')}`,
+      subtitle: `${formatReportDate(voucher.v_date, settings.dateFormat)} | ${emailPartyName}`,
       settings,
       company,
       summaryLines: [
         `${t('vdWb.refNoLabel')} ${formatVoucherNo(voucher.reference_no || voucher.v_no || '-')}`,
         `${t('vdWb.serialNoLabel')} ${voucher.serial_no || voucher.auto_serial_no || '-'}`,
         `${t('vdWb.dateLabel')} ${formatReportDate(voucher.v_date, settings.dateFormat)}`,
-        `${t('vdWb.particulars')}: ${voucher.party_ledger_name || voucher.ledger_name || t('vdWb.genericTransaction')}`,
+        `${t('vdWb.particulars')}: ${emailPartyName}`,
         `${t('common.total')}: ${curr} ${formatNumber(Number(voucher.total_amount) || 0)}`,
       ],
     });
@@ -650,11 +653,23 @@ export function VoucherDetail() {
 
   const displayVNo = formatVoucherNo(voucher.v_no || voucher.reference_no || '-');
   const displaySerial = voucher.serial_no || voucher.auto_serial_no || '-';
+  const displayPartyName = partyName || voucher.party_ledger_name || voucher.ledger_name || t('vdWb.genericTransaction');
+  const rawPartyAddr = String(partyAddress || voucher.party_address || '').trim();
+  const displayPartyAddress =
+    !rawPartyAddr || ['n/a', 'null', 'undefined', '-', '–', '—'].includes(rawPartyAddr.toLowerCase())
+      ? '—'
+      : rawPartyAddr;
+  const parsedCreatedAt = parseOptionalDate(voucher.createdAt);
+  const displayCreatedAt = parsedCreatedAt ? parsedCreatedAt.toLocaleString() : '—';
   const safeEntries: any[] = Array.isArray(voucher.entries)
     ? voucher.entries
     : Array.isArray(voucher.voucher_entries)
       ? voucher.voucher_entries
       : [];
+  const rawEntryDebit = safeEntries.reduce((sum, e) => sum + (Number(e?.debit) || 0), 0);
+  const rawEntryCredit = safeEntries.reduce((sum, e) => sum + (Number(e?.credit) || 0), 0);
+  const entryTotalDebit = rawEntryDebit > 0 || rawEntryCredit > 0 ? rawEntryDebit : (Number(voucher.total_amount) || 0);
+  const entryTotalCredit = rawEntryDebit > 0 || rawEntryCredit > 0 ? rawEntryCredit : (Number(voucher.total_amount) || 0);
   const safeInventory: any[] = Array.isArray(voucher.inventory)
     ? voucher.inventory
     : Array.isArray(voucher.inventory_entries)
@@ -808,13 +823,11 @@ export function VoucherDetail() {
                         {t('vdWb.particulars')}
                       </span>
                       <span className="font-bold text-foreground text-base block">
-                        {voucher.party_ledger_name || voucher.ledger_name || t('vdWb.genericTransaction')}
+                        {displayPartyName}
                       </span>
-                      {(partyAddress || voucher.party_address) && (
-                        <span className="text-xs text-muted-foreground block mt-1">
-                          {t('vdWb.addressLabel')} {partyAddress || voucher.party_address}
-                        </span>
-                      )}
+                      <span className="text-xs text-muted-foreground block mt-1">
+                        {t('vdWb.addressLabel')} {displayPartyAddress}
+                      </span>
                     </div>
                   </div>
                   {voucher.reference_no && (
@@ -864,10 +877,10 @@ export function VoucherDetail() {
                             {t('common.total')}
                           </td>
                           <td className="px-4 py-2.5 text-right font-mono align-middle">
-                            {formatNumber(voucher.total_amount)}
+                            {formatNumber(entryTotalDebit)}
                           </td>
                           <td className="px-4 py-2.5 text-right font-mono align-middle">
-                            {formatNumber(voucher.total_amount)}
+                            {formatNumber(entryTotalCredit)}
                           </td>
                         </tr>
                       </tfoot>
@@ -972,7 +985,7 @@ export function VoucherDetail() {
                     </div>
                     <div>
                       {t('vdWb.createdAt')}{' '}
-                      {voucher.createdAt?.seconds ? new Date(voucher.createdAt.seconds * 1000).toLocaleString() : 'N/A'}
+                      {displayCreatedAt}
                     </div>
                   </div>
                   <div className="w-48 text-center border-t border-foreground pt-2">
@@ -1090,13 +1103,11 @@ export function VoucherDetail() {
                         {t('vdWb.particulars')}
                       </span>
                       <span className="font-bold text-foreground text-base block">
-                        {voucher.party_ledger_name || voucher.ledger_name || t('vdWb.genericTransaction')}
+                        {displayPartyName}
                       </span>
-                      {(partyAddress || voucher.party_address) && (
-                        <span className="text-xs text-muted-foreground block mt-1">
-                          {t('vdWb.addressLabel')} {partyAddress || voucher.party_address}
-                        </span>
-                      )}
+                      <span className="text-xs text-muted-foreground block mt-1">
+                        {t('vdWb.addressLabel')} {displayPartyAddress}
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -1139,10 +1150,10 @@ export function VoucherDetail() {
                   <div className="grid grid-cols-12 gap-4 py-4 font-bold text-foreground text-sm border-t-2 border-border items-center">
                     <div className="col-span-8 uppercase text-[10px] tracking-widest pt-1">{t('common.total')}</div>
                     <div className="col-span-2 text-right font-mono">
-                      {formatNumber(voucher.total_amount)}
+                      {formatNumber(entryTotalDebit)}
                     </div>
                     <div className="col-span-2 text-right font-mono">
-                      {formatNumber(voucher.total_amount)}
+                      {formatNumber(entryTotalCredit)}
                     </div>
                   </div>
                 </div>
@@ -1232,7 +1243,7 @@ export function VoucherDetail() {
                   </div>
                   <div>
                     {t('vdWb.createdAt')}{' '}
-                    {voucher.createdAt?.seconds ? new Date(voucher.createdAt.seconds * 1000).toLocaleString() : 'N/A'}
+                    {displayCreatedAt}
                   </div>
                 </div>
                 <div className="w-48 text-center border-t border-foreground pt-2">

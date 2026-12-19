@@ -80,63 +80,88 @@
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
     <script>
-      if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
-        const isDevOrPreview = window.location.hostname === 'localhost' || window.location.hostname.includes('run.app');
-        if (isDevOrPreview) {
-          // In development/preview container, unregister all workers and purge all caches
-          if ('caches' in window) {
-            caches.keys().then((names) => {
-              for (const name of names) {
-                caches.delete(name);
+      (function () {
+        var isReloadScheduled = false;
+        function safeReloadWithCap(storageKey, maxAttempts, windowMs) {
+          if (isReloadScheduled) return false;
+          try {
+            var now = Date.now();
+            var raw = sessionStorage.getItem(storageKey);
+            var state = raw ? JSON.parse(raw) : null;
+            var count = state && typeof state.count === 'number' && typeof state.ts === 'number' && (now - state.ts) < windowMs
+              ? state.count
+              : 0;
+            if (count >= maxAttempts) {
+              return false;
+            }
+            sessionStorage.setItem(storageKey, JSON.stringify({ count: count + 1, ts: now }));
+            isReloadScheduled = true;
+            window.location.reload();
+            return true;
+          } catch (e) {
+            return false;
+          }
+        }
+
+        if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
+          const isDevOrPreview = window.location.hostname === 'localhost' || window.location.hostname.includes('run.app');
+          if (isDevOrPreview) {
+            // In development/preview container, unregister all workers and purge all caches
+            if ('caches' in window) {
+              caches.keys().then((names) => {
+                for (const name of names) {
+                  caches.delete(name);
+                }
+              });
+            }
+            navigator.serviceWorker.getRegistrations().then((registrations) => {
+              let hadRegistration = false;
+              for (const registration of registrations) {
+                registration.unregister();
+                hadRegistration = true;
+              }
+              if (hadRegistration && navigator.serviceWorker.controller) {
+                safeReloadWithCap('sw_purged_dev_v4', 1, 60000);
               }
             });
+          } else {
+            window.addEventListener('load', () => {
+              navigator.serviceWorker.register('/sw.js')
+                .then((registration) => {
+                  registration.onupdatefound = () => {
+                    const installingWorker = registration.installing;
+                    if (installingWorker) {
+                      installingWorker.onstatechange = () => {
+                        if (installingWorker.state === 'installed' && navigator.serviceWorker.controller) {
+                          safeReloadWithCap('sw_update_reload_guard_v1', 1, 60000);
+                        }
+                      };
+                    }
+                  };
+                })
+                .catch((error) => {
+                  console.error('Service Worker registration failed:', error);
+                });
+            });
+
+            navigator.serviceWorker.addEventListener('controllerchange', () => {
+              safeReloadWithCap('sw_update_reload_guard_v1', 1, 60000);
+            });
           }
-          navigator.serviceWorker.getRegistrations().then((registrations) => {
-            let hadRegistration = false;
-            for (const registration of registrations) {
-              registration.unregister();
-              hadRegistration = true;
-            }
-            if (hadRegistration && navigator.serviceWorker.controller) {
-              if (!sessionStorage.getItem('sw_purged_dev_v4')) {
-                sessionStorage.setItem('sw_purged_dev_v4', '1');
-                window.location.reload();
-              }
-            }
-          });
-        } else {
-          window.addEventListener('load', () => {
-            navigator.serviceWorker.register('/sw.js')
-              .then((registration) => {
-                registration.onupdatefound = () => {
-                  const installingWorker = registration.installing;
-                  if (installingWorker) {
-                    installingWorker.onstatechange = () => {
-                      if (installingWorker.state === 'installed' && navigator.serviceWorker.controller) {
-                        window.location.reload();
-                      }
-                    };
-                  }
-                };
-              })
-              .catch((error) => {
-                console.error('Service Worker registration failed:', error);
-              });
-          });
-
-          navigator.serviceWorker.addEventListener('controllerchange', () => {
-            window.location.reload();
-          });
         }
-      }
 
-      // Global error handler to catch chunk load errors and force refresh
-      window.addEventListener('error', (event) => {
-        if (event.message && (event.message.includes('ChunkLoadError') || event.message.includes('Loading chunk'))) {
-          console.warn('Chunk load error detected, forcing reload...');
-          window.location.reload();
-        }
-      }, true);
+        // Global error handler to catch chunk load errors and refresh with retry cap
+        window.addEventListener('error', (event) => {
+          if (event.message && (event.message.includes('ChunkLoadError') || event.message.includes('Loading chunk'))) {
+            const reloaded = safeReloadWithCap('chunk_reload_guard_v1', 2, 60000);
+            if (reloaded) {
+              console.warn('Chunk load error detected, forcing guarded reload...');
+            } else {
+              console.error('Chunk load error persisted; reload cap reached to prevent infinite loop.');
+            }
+          }
+        }, true);
+      })();
     </script>
   </body>
 </html>

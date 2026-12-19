@@ -22,10 +22,43 @@ export interface ReleaseVersion {
   bugFixes: ReleaseNoteItem[];
 }
 
-export const LATEST_VERSION = "v1.9.9.54-alpha.1";
+export const LATEST_VERSION = "v1.9.9.54-alpha.2";
 export const LAST_SEEN_VERSION_KEY = "tallyflow_last_seen_release_version";
 
 export const RELEASE_NOTES: ReleaseVersion[] = [
+  {
+    version: "v1.9.9.54-alpha.2",
+    releaseDate: "December 19, 2026",
+    bnReleaseDate: "১৯ ডিসেম্বর, ২০২৬",
+    title: "Quota-Cooldown Guards, Multi-Company Cache Isolation & Report Read-Leak Hardening",
+    bnTitle: "কোটা-কুলডাউন গার্ড, মাল্টি-কোম্পানি ক্যাশ আইসোলেশন ও রিপোর্ট রিড-লিক হার্ডেনিং",
+    summary: "Alpha hardening release eliminating background Firestore read leaks, enforcing strict quota-cooldown and offline gating across auth/profile/audit/error services and inventory/financial reports, isolating voucher detail caches by company, decoupling language toggles from data refetches, and fixing 4-segment pre-release version bumping.",
+    bnSummary: "আলফা হার্ডেনিং রিলিজ: ব্যাকগ্রাউন্ড ফায়ারস্টোর রিড-লিক বন্ধ করা হয়েছে, অথ/প্রোফাইল/অডিট/এরর সার্ভিস এবং ইনভেন্টরি ও আর্থিক রিপোর্টে কঠোর কোটা-কুলডাউন ও অফলাইন গার্ড যুক্ত করা হয়েছে, ভাউচার ডিটেইল ক্যাশ কোম্পানি অনুযায়ী আলাদা করা হয়েছে, ভাষা পরিবর্তনে অপ্রয়োজনীয় রিফেচ বন্ধ করা হয়েছে এবং ৪-সেগমেন্ট প্রি-রিলিজ ভার্সন বাম্পিং ঠিক করা হয়েছে।",
+    isLatest: true,
+    newFeatures: [],
+    improvements: [
+      {
+        id: "imp-quota-cooldown-service-guards",
+        title: "Centralized Quota-Cooldown & Offline Gating Across Core Services & Reports",
+        bnTitle: "মূল সার্ভিস ও রিপোর্টে একীভূত কোটা-কুলডাউন ও অফলাইন গার্ড",
+        description: "Guarded AuthContext, UserProfile, useSiteContent, errorService, securityAuditService, and major inventory/analysis reports against firing network queries during active cooldown, quota-exceeded, or offline states, with request-ID cancellation guards and company-switch resets.",
+        bnDescription: "AuthContext, UserProfile, useSiteContent, errorService, securityAuditService এবং প্রধান ইনভেন্টরি ও অ্যানালাইসিস রিপোর্টগুলোতে সক্রিয় কুলডাউন, কোটা-এক্সিডেড বা অফলাইন অবস্থায় নেটওয়ার্ক কোয়েরি ব্লক করা হয়েছে এবং রিকোয়েস্ট-আইডি গার্ড ও কোম্পানি পরিবর্তনে স্টেট রিসেট যুক্ত করা হয়েছে।",
+        module: "Reliability & Quota",
+        badge: "IMPROVEMENT"
+      }
+    ],
+    bugFixes: [
+      {
+        id: "fix-cache-isolation-language-refetch-semver",
+        title: "Cross-Company Cache Isolation, Language Toggle Stability & Pre-Release Semver",
+        bnTitle: "ক্রস-কোম্পানি ক্যাশ আইসোলেশন, ভাষা পরিবর্তনে স্থিতিশীলতা ও প্রি-রিলিজ ভার্সন বাম্পিং",
+        description: "Scoped voucher_detail cache keys by companyId in MovementAnalysis and StockQuery, removed translation function dependencies from Statistics/SalespersonReport/FundsFlow fetch hooks and useSiteContent listener, guarded partial inventory cache simulation, fixed UserProfile oversized-image error feedback, and fixed 4-segment pre-release version bumping in ReleaseManagerModal.",
+        bnDescription: "MovementAnalysis ও StockQuery-তে voucher_detail ক্যাশ কি কোম্পানি অনুযায়ী স্কোপ করা হয়েছে, Statistics/SalespersonReport/FundsFlow এবং useSiteContent-এ ভাষা পরিবর্তনে পুনরায় ডেটা ফেচ/সাবস্ক্রিপশন বন্ধ করা হয়েছে, আংশিক ইনভেন্টরি ক্যাশ সিমুলেশন গার্ড করা হয়েছে, UserProfile-এর বড় ছবির এরর বার্তা ঠিক করা হয়েছে এবং ReleaseManagerModal-এ ৪-সেগমেন্ট প্রি-রিলিজ ভার্সন বাম্পিং সমাধান করা হয়েছে।",
+        module: "Cache, UI & Release",
+        badge: "FIX"
+      }
+    ]
+  },
   {
     version: "v1.9.9.54-alpha.1",
     releaseDate: "December 17, 2026",
@@ -34,7 +67,7 @@ export const RELEASE_NOTES: ReleaseVersion[] = [
     bnTitle: "একীভূত সিলেক্টেবল-টেক্সট প্রিন্ট ও PDF ইঞ্জিন এবং পূর্ণ-প্রস্থ দৈনিক ব্যবহার সীমা ওয়ার্কবেঞ্চ",
     summary: "Alpha release unifying Print and PDF output across vouchers and all reporting stages with real selectable/copyable text, crisp Bangla/Unicode and currency rendering, accurate Buyer (Bill to) resolution, consistent bottom footers, and a calm, full-width Enterprise Ledger & Workbench daily database usage limit view with a live reset countdown.",
     bnSummary: "আলফা রিলিজ: ভাউচার ও সব ধাপের রিপোর্টে অভিন্ন প্রিন্ট ও PDF আউটপুট যুক্ত করা হয়েছে—যেখানে বাস্তব সিলেক্টেবল/কপিযোগ্য টেক্সট, পরিষ্কার বাংলা/ইউনিকোড ও মুদ্রার চিহ্ন, সঠিক Buyer (Bill to) তথ্য ও নিচের ফুটার এবং দৈনিক ডেটাবেস ব্যবহার সীমা পূর্ণ হলে লাইভ কাউন্টডাউনসহ পূর্ণ-প্রস্থ এন্টারপ্রাইজ লেজার ও ওয়ার্কবেঞ্চ ভিউ যুক্ত হয়েছে।",
-    isLatest: true,
+    isLatest: false,
     newFeatures: [
       {
         id: "feat-unified-selectable-print-pdf",

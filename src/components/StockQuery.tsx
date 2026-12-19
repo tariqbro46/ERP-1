@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, ExternalLink, History, MapPin, Package, Search, ShoppingCart, Tag, TrendingUp } from 'lucide-react';
 import { SkeletonLoader } from './SkeletonLoader';
@@ -73,16 +73,33 @@ export function StockQuery() {
     [items, searchTerm]
   );
 
+  const reqIdRef = useRef(0);
+  const selectReqIdRef = useRef(0);
+  const lastCompanyIdRef = useRef<string | undefined>(undefined);
+
   const loadMasterData = async (forceRefresh = false, preferredItemId?: string) => {
-    if (!user?.companyId) return;
+    const companyId = user?.companyId;
+    if (!companyId) return;
+    const reqId = ++reqIdRef.current;
+    const allowNetwork = erpService.canQueryNetwork();
+    const effectiveForce = forceRefresh && allowNetwork;
     setLoading(true);
     try {
-      const [stockItems, unitsRes, godownsRes, ledgersRes] = await Promise.all([
-        erpService.getItems(user.companyId, forceRefresh),
-        erpService.getCollection('units', user.companyId, 500, forceRefresh),
-        erpService.getGodowns(user.companyId, forceRefresh),
-        erpService.getLedgers(user.companyId, forceRefresh),
-      ]);
+      const [stockItems, unitsRes, godownsRes, ledgersRes] = allowNetwork
+        ? await Promise.all([
+            erpService.getItems(companyId, effectiveForce),
+            erpService.getCollection('units', companyId, 500, effectiveForce),
+            erpService.getGodowns(companyId, effectiveForce),
+            erpService.getLedgers(companyId, effectiveForce),
+          ])
+        : [
+            erpService.getCachedCollectionSnapshot('items', companyId) || [],
+            erpService.getCachedCollectionSnapshot('units', companyId) || [],
+            erpService.getCachedCollectionSnapshot('godowns', companyId) || [],
+            erpService.getCachedCollectionSnapshot('ledgers', companyId) || [],
+          ];
+
+      if (reqId !== reqIdRef.current) return;
 
       const mappedItems = stockItems.map((item: any) => ({
         ...item,
@@ -96,17 +113,28 @@ export function StockQuery() {
       const targetItem =
         (preferredItemId && mappedItems.find((i) => String(i.id) === String(preferredItemId))) || mappedItems[0];
       if (targetItem) {
-        await handleItemSelect(targetItem, godownsRes || [], ledgersRes || [], forceRefresh);
+        await handleItemSelect(targetItem, godownsRes || [], ledgersRes || [], effectiveForce);
       } else {
         setLoading(false);
       }
     } catch (err) {
-      console.error('Error fetching items for stock query:', err);
-      setLoading(false);
+      if (reqId === reqIdRef.current) {
+        console.error('Error fetching items for stock query:', err);
+        setLoading(false);
+      }
     }
   };
 
   useEffect(() => {
+    const companyId = user?.companyId;
+    if (lastCompanyIdRef.current !== undefined && lastCompanyIdRef.current !== companyId) {
+      setItems([]);
+      setGodowns([]);
+      setLedgers([]);
+      setSelectedItem(null);
+      setDetails(null);
+    }
+    lastCompanyIdRef.current = companyId;
     loadMasterData(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.companyId]);
@@ -117,13 +145,27 @@ export function StockQuery() {
     ledgerList: any[] = ledgers,
     forceRefresh = false
   ) {
-    if (!user?.companyId || !item) return;
+    const companyId = user?.companyId;
+    if (!companyId || !item) return;
+    const selectReqId = ++selectReqIdRef.current;
+    const allowNetwork = erpService.canQueryNetwork();
+    const effectiveForce = forceRefresh && allowNetwork;
     setSelectedItem(item);
     setLoading(true);
     try {
-      const itemInvEntries = await erpService.getItemInventoryEntries(user.companyId, item.id, forceRefresh);
+      const itemInvEntries = allowNetwork
+        ? await erpService.getItemInventoryEntries(companyId, item.id, effectiveForce)
+        : (erpService.getCachedCollectionSnapshot('inventory_entries', companyId) || []).filter(
+            (e: any) => String(e.item_id) === String(item.id)
+          );
+      if (selectReqId !== selectReqIdRef.current) return;
       const uniqueVoucherIds = Array.from(new Set(itemInvEntries.map((e: any) => e.voucher_id).filter(Boolean)));
-      const voucherMap = await erpService.getVouchersByIds(user.companyId, uniqueVoucherIds);
+      const voucherMap: Record<string, any> = {};
+      if (allowNetwork && uniqueVoucherIds.length > 0) {
+        const fetchedMap = await erpService.getVouchersByIds(companyId, uniqueVoucherIds);
+        Object.assign(voucherMap, fetchedMap || {});
+      }
+      if (selectReqId !== selectReqIdRef.current) return;
 
       // Inspect cached vouchers snapshot only (zero extra Firestore reads)
       const existingIds = new Set(itemInvEntries.map((e: any) => e.id).filter(Boolean));
@@ -178,9 +220,9 @@ export function StockQuery() {
         if (voucherId && Array.isArray(cachedEntriesByVoucherId[voucherId]) && cachedEntriesByVoucherId[voucherId].length > 0) {
           return cachedEntriesByVoucherId[voucherId];
         }
-        if (voucherId) {
+        if (voucherId && companyId) {
           try {
-            const rawDetail = localStorage.getItem(`voucher_detail_${voucherId}`);
+            const rawDetail = localStorage.getItem(`voucher_detail_${companyId}_${voucherId}`);
             if (rawDetail) {
               const parsed = JSON.parse(rawDetail);
               const detailData = parsed?.data || parsed;

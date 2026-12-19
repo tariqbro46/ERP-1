@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
@@ -40,21 +40,43 @@ export const NegativeReports: React.FC<NegativeReportsProps> = ({ type }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [stripeView, setStripeView] = useState(false);
 
-  useEffect(() => {
-    if (company) {
-      fetchData();
-    }
-  }, [company, type]);
+  const reqIdRef = useRef(0);
+  const lastScopeRef = useRef<string>('');
 
-  const fetchData = async () => {
-    if (!company) return;
+  useEffect(() => {
+    const companyId = company?.id;
+    const scopeKey = `${companyId || ''}:${type}`;
+    if (lastScopeRef.current && lastScopeRef.current !== scopeKey) {
+      setItems([]);
+    }
+    lastScopeRef.current = scopeKey;
+    if (companyId) {
+      fetchData(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [company?.id, type]);
+
+  const fetchData = async (forceRefresh = false) => {
+    const companyId = company?.id;
+    if (!companyId) return;
+    const reqId = ++reqIdRef.current;
+    const allowNetwork = erpService.canQueryNetwork();
+    const effectiveForce = forceRefresh && allowNetwork;
     setLoading(true);
     try {
       if (type === 'ledger') {
-        const [ledgers, groups] = await Promise.all([
-          erpService.getLedgers(company.id),
-          erpService.getLedgerGroups(company.id),
-        ]);
+        const [ledgers, groups] = allowNetwork
+          ? await Promise.all([
+              erpService.getLedgers(companyId, effectiveForce),
+              effectiveForce
+                ? erpService.getCollection('ledger_groups', companyId, 500, true)
+                : erpService.getLedgerGroups(companyId),
+            ])
+          : [
+              erpService.getCachedCollectionSnapshot('ledgers', companyId) || [],
+              erpService.getCachedCollectionSnapshot('ledger_groups', companyId) || [],
+            ];
+        if (reqId !== reqIdRef.current) return;
         const groupMap = new Map<string, any>();
         const groupNameMap = new Map<string, any>();
         groups.forEach((g: any) => {
@@ -100,13 +122,21 @@ export const NegativeReports: React.FC<NegativeReportsProps> = ({ type }) => {
           }
           return balance > 0.001;
         });
+        if (reqId !== reqIdRef.current) return;
         setItems(negativeLedgers);
       } else {
-        const [stockItems, godownStockRows, godowns] = await Promise.all([
-          erpService.getItems(company.id),
-          erpService.getCollection('godown_stock', company.id, 5000).catch(() => []),
-          erpService.getGodowns(company.id).catch(() => []),
-        ]);
+        const [stockItems, godownStockRows, godowns] = allowNetwork
+          ? await Promise.all([
+              erpService.getItems(companyId, effectiveForce),
+              erpService.getCollection('godown_stock', companyId, 5000, effectiveForce).catch(() => []),
+              erpService.getGodowns(companyId, effectiveForce).catch(() => []),
+            ])
+          : [
+              erpService.getCachedCollectionSnapshot('items', companyId) || [],
+              erpService.getCachedCollectionSnapshot('godown_stock', companyId) || [],
+              erpService.getCachedCollectionSnapshot('godowns', companyId) || [],
+            ];
+        if (reqId !== reqIdRef.current) return;
         const itemMap = new Map<string, any>();
         stockItems.forEach((it: any) => {
           if (it?.id) itemMap.set(it.id, it);
@@ -152,12 +182,17 @@ export const NegativeReports: React.FC<NegativeReportsProps> = ({ type }) => {
           }
         });
 
+        if (reqId !== reqIdRef.current) return;
         setItems(negativeRows);
       }
     } catch (error) {
-      console.error('Error fetching negative reports:', error);
+      if (reqId === reqIdRef.current) {
+        console.error('Error fetching negative reports:', error);
+      }
     } finally {
-      setLoading(false);
+      if (reqId === reqIdRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -318,7 +353,7 @@ export const NegativeReports: React.FC<NegativeReportsProps> = ({ type }) => {
         getGroupOrCategory={getGroupOrCategory}
         getFormattedBalanceOrQty={getFormattedBalanceOrQty}
         onOpenItem={handleOpenItem}
-        onRefresh={fetchData}
+        onRefresh={() => fetchData(true)}
         onResetFilters={() => setSearchQuery('')}
         onPrint={handlePrint}
         onDownloadPDF={handleDownloadPDF}

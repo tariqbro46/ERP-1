@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlignLeft,
   CheckCircle2,
   Eye,
   LayoutTemplate,
+  MapPin,
   PackageCheck,
   Receipt,
   RotateCcw,
@@ -40,8 +42,15 @@ export const FounderVoucherSettingsView: React.FC<
     voucherShowBalance,
     voucherShowQuantity,
     voucherShowBalancedBadge,
+    voucherPrintLocationEnabled,
+    voucherStockItemDescMaxLength,
     updateSystemSettings,
   } = useSettings();
+
+  const clampDescMaxLen = (val: unknown): number => {
+    const n = Math.round(Number(val));
+    return Number.isFinite(n) ? Math.min(120, Math.max(10, n)) : 45;
+  };
 
   const initialSnapshot = useMemo(() => {
     const sc = systemConfig || {};
@@ -67,6 +76,12 @@ export const FounderVoucherSettingsView: React.FC<
       voucherShowBalancedBadge: sc.voucherShowBalancedBadge !== undefined
         ? sc.voucherShowBalancedBadge !== false
         : voucherShowBalancedBadge !== false,
+      voucherPrintLocationEnabled: sc.voucherPrintLocationEnabled !== undefined
+        ? sc.voucherPrintLocationEnabled === true
+        : voucherPrintLocationEnabled === true,
+      voucherStockItemDescMaxLength: clampDescMaxLen(
+        sc.voucherStockItemDescMaxLength ?? voucherStockItemDescMaxLength ?? 45
+      ),
     };
   }, [
     systemConfig,
@@ -76,6 +91,8 @@ export const FounderVoucherSettingsView: React.FC<
     voucherShowBalance,
     voucherShowQuantity,
     voucherShowBalancedBadge,
+    voucherPrintLocationEnabled,
+    voucherStockItemDescMaxLength,
   ]);
 
   const [draft, setDraft] = useState(initialSnapshot);
@@ -103,8 +120,12 @@ export const FounderVoucherSettingsView: React.FC<
   const handleSave = async () => {
     const patch: Record<string, unknown> = {};
     (Object.keys(draft) as Array<keyof typeof draft>).forEach((key) => {
-      if (draft[key] !== initialSnapshot[key]) {
-        patch[key] = draft[key];
+      const nextVal =
+        key === 'voucherStockItemDescMaxLength'
+          ? clampDescMaxLen(draft[key])
+          : draft[key];
+      if (nextVal !== initialSnapshot[key]) {
+        patch[key] = nextVal;
       }
     });
 
@@ -453,6 +474,94 @@ export const FounderVoucherSettingsView: React.FC<
                 )}
               />
             </button>
+          </div>
+
+          {/* Toggle 4: Master Switch for Location: Line in Voucher Print/PDF */}
+          <div className="py-3.5 flex items-center justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <MapPin className="w-4 h-4 text-primary mt-0.5 shrink-0" />
+              <div>
+                <p className="text-xs font-bold text-foreground">
+                  {language === 'bn'
+                    ? 'ভাউচার প্রিন্ট/PDF-এ "Location:" লাইন চালু করার মাস্টার সুইচ'
+                    : 'Allow "Location:" Line in Voucher Print/PDF (System Settings Access)'}
+                </p>
+                <p className="text-[11px] text-muted-foreground mt-0.5">
+                  {language === 'bn'
+                    ? 'বন্ধ থাকলে সিস্টেম সেটিংসে Location Show/Hide অপশন লুকানো থাকবে এবং প্রিন্ট/PDF-এ Location: লাইন ছাপা হবে না; চালু থাকলে ইউজাররা সিস্টেম সেটিংস থেকে নিয়ন্ত্রণ করতে পারবেন।'
+                    : 'When OFF, hides the Location Show/Hide control in System Settings and suppresses "Location:" in voucher print/PDF; when ON, companies control it from System Settings.'}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={draft.voucherPrintLocationEnabled}
+              onClick={() =>
+                setDraft((p) => ({
+                  ...p,
+                  voucherPrintLocationEnabled: !p.voucherPrintLocationEnabled,
+                }))
+              }
+              className={cn(
+                'relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors cursor-pointer',
+                draft.voucherPrintLocationEnabled
+                  ? 'bg-primary'
+                  : 'bg-muted-foreground/30'
+              )}
+            >
+              <span
+                className={cn(
+                  'inline-block h-5 w-5 transform rounded-full bg-white shadow transition',
+                  draft.voucherPrintLocationEnabled
+                    ? 'translate-x-5'
+                    : 'translate-x-0'
+                )}
+              />
+            </button>
+          </div>
+
+          {/* Setting 5: Max Character Limit for Stock Item Additional Descriptions */}
+          <div className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <AlignLeft className="w-4 h-4 text-primary mt-0.5 shrink-0" />
+              <div>
+                <p className="text-xs font-bold text-foreground">
+                  {language === 'bn'
+                    ? 'স্টক আইটেম অতিরিক্ত বিবরণের সর্বোচ্চ অক্ষর সীমা'
+                    : 'Stock Item Additional Description Max Length'}
+                </p>
+                <p className="text-[11px] text-muted-foreground mt-0.5">
+                  {language === 'bn'
+                    ? 'ভাউচার এন্ট্রি, সেভ ও প্রিন্ট/PDF-এ প্রতি আইটেমের অতিরিক্ত বিবরণের অক্ষর সীমা নির্ধারণ করুন (১০–১২০, ডিফল্ট ৪৫)। কোম্পানিগুলো এটি পরিবর্তন করতে পারবে না।'
+                    : 'Global locked character limit per stock item description across entry, save, and print/PDF (10–120, default 45). Tenant-immutable.'}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0 pl-7 sm:pl-0">
+              <input
+                type="number"
+                min={10}
+                max={120}
+                value={draft.voucherStockItemDescMaxLength}
+                onChange={(e) =>
+                  setDraft((p) => ({
+                    ...p,
+                    voucherStockItemDescMaxLength: Number(e.target.value),
+                  }))
+                }
+                onBlur={(e) =>
+                  setDraft((p) => ({
+                    ...p,
+                    voucherStockItemDescMaxLength: clampDescMaxLen(e.target.value),
+                  }))
+                }
+                className="w-20 bg-background border border-border rounded-xl px-3 py-2 text-xs font-bold text-center tabular-nums outline-none focus:border-primary"
+              />
+              <span className="text-[11px] text-muted-foreground font-semibold">
+                {language === 'bn' ? 'অক্ষর' : 'chars'}
+              </span>
+            </div>
           </div>
         </div>
       </div>

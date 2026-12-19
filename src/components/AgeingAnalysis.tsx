@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Search } from 'lucide-react';
 import { SkeletonLoader } from './SkeletonLoader';
@@ -69,23 +69,39 @@ export function AgeingAnalysis() {
     [t]
   );
 
+  const reqIdRef = useRef(0);
+  const lastCompanyIdRef = useRef<string | undefined>(undefined);
+
   const fetchData = async (forceRefresh = false) => {
-    if (!user?.companyId) return;
+    const companyId = user?.companyId;
+    if (!companyId) return;
+    const reqId = ++reqIdRef.current;
+    const allowNetwork = erpService.canQueryNetwork();
+    const effectiveForce = forceRefresh && allowNetwork;
     setLoading(true);
     try {
-      const [stockItems, invEntries, catsRes, unitsRes] = await Promise.all([
-        erpService.getItems(user.companyId, forceRefresh),
-        erpService.getCollection('inventory_entries', user.companyId, 5000, forceRefresh),
-        forceRefresh
-          ? erpService.getCollection('stock_categories', user.companyId, 500, true)
-          : erpService.getStockCategories(user.companyId),
-        erpService.getCollection('units', user.companyId, 500, forceRefresh),
-      ]);
+      const [stockItems, invEntries, catsRes, unitsRes] = allowNetwork
+        ? await Promise.all([
+            erpService.getItems(companyId, effectiveForce),
+            erpService.getCollection('inventory_entries', companyId, 5000, effectiveForce),
+            effectiveForce
+              ? erpService.getCollection('stock_categories', companyId, 500, true)
+              : erpService.getStockCategories(companyId),
+            erpService.getCollection('units', companyId, 500, effectiveForce),
+          ])
+        : [
+            erpService.getCachedCollectionSnapshot('items', companyId) || [],
+            erpService.getCachedCollectionSnapshot('inventory_entries', companyId) || [],
+            erpService.getCachedCollectionSnapshot('stock_categories', companyId) || [],
+            erpService.getCachedCollectionSnapshot('units', companyId) || [],
+          ];
+
+      if (reqId !== reqIdRef.current) return;
 
       setCategories(catsRes || []);
 
       // Enrich with cached vouchers snapshot only (zero extra Firestore reads)
-      const cachedVouchers = erpService.getCachedCollectionSnapshot('vouchers', user.companyId) || [];
+      const cachedVouchers = erpService.getCachedCollectionSnapshot('vouchers', companyId) || [];
       const vMap: Record<string, any> = {};
       cachedVouchers.forEach((v: any) => {
         vMap[v.id] = v;
@@ -189,15 +205,27 @@ export function AgeingAnalysis() {
         })
         .filter((item: any) => (Number(item.current_stock) || 0) > 0);
 
+      if (reqId !== reqIdRef.current) return;
       setAgeingData(analysis);
     } catch (err) {
-      console.error('Error fetching ageing data:', err);
+      if (reqId === reqIdRef.current) {
+        console.error('Error fetching ageing data:', err);
+      }
     } finally {
-      setLoading(false);
+      if (reqId === reqIdRef.current) {
+        setLoading(false);
+      }
     }
   };
 
   useEffect(() => {
+    const companyId = user?.companyId;
+    if (lastCompanyIdRef.current !== undefined && lastCompanyIdRef.current !== companyId) {
+      setAgeingData([]);
+      setCategories([]);
+      setSelectedCategory('');
+    }
+    lastCompanyIdRef.current = companyId;
     fetchData(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.companyId]);

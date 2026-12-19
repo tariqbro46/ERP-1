@@ -58,7 +58,7 @@ let _lastCacheFallbackAt = 0;
 let _lastCacheFallbackEventAt = 0;
 let _lastCacheFallbackReason = '';
 
-function isQuotaErrorLike(err: any): boolean {
+export function isQuotaErrorLike(err: any): boolean {
   if (!err) return false;
   const msg = String(err?.message || err || '').toLowerCase();
   const code = String(err?.code || '').toLowerCase();
@@ -97,7 +97,7 @@ function getResourceExhaustedCooldownUntil(): number {
   return until;
 }
 
-function isResourceExhaustedCooldownActive(): boolean {
+export function isResourceExhaustedCooldownActive(): boolean {
   const until = getResourceExhaustedCooldownUntil();
   if (until > Date.now()) {
     return true;
@@ -119,7 +119,7 @@ function isResourceExhaustedCooldownActive(): boolean {
   return false;
 }
 
-function activateResourceExhaustedCooldown(path: string, durationMs: number = QUOTA_COOLDOWN_MS) {
+export function activateResourceExhaustedCooldown(path: string, durationMs: number = QUOTA_COOLDOWN_MS) {
   const now = Date.now();
   const until = now + durationMs;
   _memQuotaCooldownUntil = Math.max(_memQuotaCooldownUntil, until);
@@ -768,11 +768,21 @@ function handleFirestoreError(error: unknown, operationType: OperationType, path
         componentName: 'erpService'
       });
     } catch (logErr) {
-      console.error('Failed to log error to Firestore:', logErr);
+      if (!isQuotaErrorLike(logErr)) {
+        console.warn('Failed to log error to Firestore:', logErr);
+      }
     }
   }
 
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  if (inQuotaState) {
+    const now = Date.now();
+    if (now - _lastCacheFallbackEventAt > 4000) {
+      _lastCacheFallbackEventAt = now;
+      console.warn('Firestore quota/cooldown active:', operationType, path);
+    }
+  } else {
+    console.error('Firestore Error: ', JSON.stringify(errInfo));
+  }
   throw new Error(JSON.stringify(errInfo));
 }
 
@@ -1439,6 +1449,132 @@ export const erpService: any = {
     } catch (e) {}
   },
 
+  _parseLedgerRangeKey(key: string, companyId: string): { ledgerId: string; startDate: string; endDate: string } | null {
+    const prefix = `${companyId}_`;
+    if (!key.startsWith(prefix)) return null;
+    const rest = key.slice(prefix.length);
+    const m = rest.match(/^(.+)_(\d{4}-\d{2}-\d{2})_(\d{4}-\d{2}-\d{2})$/);
+    if (!m) return null;
+    return { ledgerId: m[1], startDate: m[2], endDate: m[3] };
+  },
+
+  _parseLedgerDateKey(key: string, companyId: string): { ledgerId: string; date: string } | null {
+    const prefix = `${companyId}_`;
+    if (!key.startsWith(prefix)) return null;
+    const rest = key.slice(prefix.length);
+    const m = rest.match(/^(.+)_(\d{4}-\d{2}-\d{2})$/);
+    if (!m) return null;
+    return { ledgerId: m[1], date: m[2] };
+  },
+
+  invalidateReportCaches(companyId: string) {
+    if (!companyId) return;
+    const prefix = `${companyId}_`;
+    const suffix = `_${companyId}`;
+
+    const clearMapByCompanyPrefix = (map: Record<string, any> | undefined) => {
+      if (!map) return;
+      Object.keys(map).forEach((k) => {
+        if (k === companyId || k.startsWith(prefix) || k.endsWith(suffix)) {
+          delete map[k];
+        }
+      });
+    };
+
+    clearMapByCompanyPrefix(this._dashboardStatsCache);
+    clearMapByCompanyPrefix(this._groupSummaryCache);
+    clearMapByCompanyPrefix(this._cashBankSummaryCache);
+    clearMapByCompanyPrefix(this._ledgerBalanceCache);
+    clearMapByCompanyPrefix(this._vouchersByDateRangeCache);
+    clearMapByCompanyPrefix(this._vouchersByTypeCache);
+    clearMapByCompanyPrefix(this._vouchersByGroupCache);
+    clearMapByCompanyPrefix(this._voucherEntriesByDateCache);
+    clearMapByCompanyPrefix(this._voucherEntriesByDateRangeCache);
+    clearMapByCompanyPrefix(this._inventoryEntriesByDateCache);
+
+    const swrPrefixes = [
+      'balancesheet_',
+      'profitloss_',
+      'dashboard_stats',
+      'dashboard_recent_vouchers',
+    ];
+    Object.keys(this._swrCache).forEach((k) => {
+      if (k.endsWith(suffix) && swrPrefixes.some((p) => k.startsWith(p))) {
+        delete this._swrCache[k];
+        try {
+          localStorage.removeItem(`swr_${k}`);
+        } catch {}
+      }
+    });
+
+    const lsQueryPrefixes = [
+      `vouchers_range_${companyId}_`,
+      `vouchers_type_${companyId}_`,
+      `vouchers_group_${companyId}_`,
+      `entries_range_${companyId}_`,
+      `entries_by_date_${companyId}_`,
+      `inv_entries_range_${companyId}_`,
+      `group_summary_${companyId}_`,
+    ];
+    try {
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const k = localStorage.key(i);
+        if (!k) continue;
+        if (lsQueryPrefixes.some((p) => k.startsWith(p))) {
+          localStorage.removeItem(k);
+        } else if (k.startsWith('swr_') && k.endsWith(suffix)) {
+          const inner = k.slice(4);
+          if (swrPrefixes.some((p) => inner.startsWith(p))) {
+            localStorage.removeItem(k);
+          }
+        }
+      }
+    } catch {}
+  },
+
+  requestCurrentReportRefresh(companyId?: string) {
+    if (typeof window === 'undefined') return;
+    window.dispatchEvent(new CustomEvent('erp_report_refresh_requested', {
+      detail: { companyId: companyId || '', mode: 'current', timestamp: Date.now() }
+    }));
+  },
+
+  resyncCompanyData(companyId: string): { synced: boolean; reason?: string } {
+    if (!companyId) return { synced: false, reason: 'missing_company' };
+    if (isResourceExhaustedCooldownActive() || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+      markCacheFallbackUsed('resync_blocked_cooldown_or_offline');
+      return { synced: false, reason: 'cooldown_or_offline' };
+    }
+    this.invalidateReportCaches(companyId);
+    delete this._recentVouchersCache[companyId];
+    Object.keys(this._recentVouchersCache || {}).forEach((k) => {
+      if (k.startsWith(`${companyId}_`)) delete this._recentVouchersCache[k];
+    });
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('erp_report_refresh_requested', {
+        detail: { companyId, mode: 'resync', timestamp: Date.now() }
+      }));
+    }
+    return { synced: true };
+  },
+
+  localUiReset(): void {
+    // 0 Firestore reads — clears only transient report/SWR view caches, preserving cooldown, auth, and pinned/master defaults
+    this._swrCache = {};
+    this._recentVouchersCache = {};
+    this._searchVouchersCache = { companyId: '', data: [], timestamp: 0 };
+    const preserveSwrPrefixes = ['swr_system_', 'swr_settings_', 'swr_usersettings_', 'swr_subscription_'];
+    try {
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const k = localStorage.key(i);
+        if (!k) continue;
+        if (k.startsWith('swr_') && !preserveSwrPrefixes.some((p) => k.startsWith(p))) {
+          localStorage.removeItem(k);
+        }
+      }
+    } catch {}
+  },
+
   _patchCachesOnCreate(companyId: string, voucher: any, entries: any[], inventoryEntries: any[]) {
     if (!companyId || !voucher) return;
     const safeEntries = Array.isArray(entries) ? entries : [];
@@ -1468,6 +1604,7 @@ export const erpService: any = {
         return l;
       });
       this._ledgersCache[companyId] = ledgersCache;
+      this._genericCollectionsCache[`ledgers_${companyId}`] = ledgersCache;
       try {
         localStorage.setItem(`col_cache_ledgers_${companyId}`, JSON.stringify(ledgersCache));
       } catch (e) {}
@@ -1526,23 +1663,20 @@ export const erpService: any = {
       this._voucherDetailCache[voucher.id] = { data: fullDetail, timestamp: now };
       this._voucherHeaderCache[voucher.id] = { data: voucher, timestamp: now };
       try {
-        localStorage.setItem(`voucher_detail_${voucher.id}`, JSON.stringify({ data: fullDetail, timestamp: now }));
+        localStorage.setItem(`voucher_detail_${companyId}_${voucher.id}`, JSON.stringify({ data: fullDetail, timestamp: now }));
+        localStorage.removeItem(`voucher_detail_${voucher.id}`);
       } catch (e) {}
     }
 
     // 4. Insert into appropriate positions of the voucherWithEntriesCache lists
     for (const key of Object.keys(this._voucherWithEntriesCache)) {
-      if (key.startsWith(companyId)) {
-        const parts = key.split('_');
-        if (parts.length >= 4) {
-          const ledgerId = parts[1];
-          const startDate = parts[2];
-          const endDate = parts[3];
+      const parsedKey = this._parseLedgerRangeKey(key, companyId);
+      if (parsedKey) {
+        const { ledgerId, startDate, endDate } = parsedKey;
+        const hasLedger = safeEntries.some((e: any) => e && e.ledger_id === ledgerId);
+        const inRange = voucher.v_date >= startDate && voucher.v_date <= endDate;
 
-          const hasLedger = safeEntries.some((e: any) => e && e.ledger_id === ledgerId);
-          const inRange = voucher.v_date >= startDate && voucher.v_date <= endDate;
-
-          if (hasLedger && inRange) {
+        if (hasLedger && inRange) {
             const cached = this._voucherWithEntriesCache[key];
             if (cached && Array.isArray(cached.data)) {
               const fullVoucher = {
@@ -1572,8 +1706,7 @@ export const erpService: any = {
                 return serialA - serialB;
               });
 
-              cached.data = filtered;
-            }
+            cached.data = filtered;
           }
         }
       }
@@ -1581,21 +1714,18 @@ export const erpService: any = {
 
     // 5. Adjust ledgerMovementBeforeDateCache
     for (const key of Object.keys(this._ledgerMovementBeforeDateCache)) {
-      if (key.startsWith(companyId)) {
-        const parts = key.split('_');
-        if (parts.length >= 3) {
-          const ledgerId = parts[1];
-          const date = parts[2];
-          if (voucher.v_date < date) {
-            const matchingEntries = safeEntries.filter((e: any) => e && e.ledger_id === ledgerId);
-            if (matchingEntries.length > 0) {
-              const prevMovement = this._ledgerMovementBeforeDateCache[key].data || 0;
-              const movementChange = matchingEntries.reduce(
-                (sum: number, e: any) => sum + ((Number(e.debit) || 0) - (Number(e.credit) || 0)),
-                0
-              );
-              this._ledgerMovementBeforeDateCache[key].data = prevMovement + movementChange;
-            }
+      const parsedKey = this._parseLedgerDateKey(key, companyId);
+      if (parsedKey) {
+        const { ledgerId, date } = parsedKey;
+        if (voucher.v_date < date) {
+          const matchingEntries = safeEntries.filter((e: any) => e && e.ledger_id === ledgerId);
+          if (matchingEntries.length > 0) {
+            const prevMovement = this._ledgerMovementBeforeDateCache[key].data || 0;
+            const movementChange = matchingEntries.reduce(
+              (sum: number, e: any) => sum + ((Number(e.debit) || 0) - (Number(e.credit) || 0)),
+              0
+            );
+            this._ledgerMovementBeforeDateCache[key].data = prevMovement + movementChange;
           }
         }
       }
@@ -1641,6 +1771,9 @@ export const erpService: any = {
         } catch (e) {}
       }
     });
+
+    // 9. Invalidate derived reports, period/range queries, and dashboard aggregates
+    this.invalidateReportCaches(companyId);
   },
 
   _patchCachesOnUpdate(companyId: string, id: string, oldVoucher: any, newVoucher: any, newEntries: any[], newInventory: any[]) {
@@ -1679,6 +1812,7 @@ export const erpService: any = {
         return l;
       });
       this._ledgersCache[companyId] = ledgersCache;
+      this._genericCollectionsCache[`ledgers_${companyId}`] = ledgersCache;
       try {
         localStorage.setItem(`col_cache_ledgers_${companyId}`, JSON.stringify(ledgersCache));
       } catch (e) {}
@@ -1755,23 +1889,20 @@ export const erpService: any = {
       timestamp: now
     };
     try {
-      localStorage.setItem(`voucher_detail_${id}`, JSON.stringify({ data: updatedDetail, timestamp: now }));
+      localStorage.setItem(`voucher_detail_${companyId}_${id}`, JSON.stringify({ data: updatedDetail, timestamp: now }));
+      localStorage.removeItem(`voucher_detail_${id}`);
     } catch (e) {}
 
     // 4. Update in voucherWithEntriesCache
     for (const key of Object.keys(this._voucherWithEntriesCache)) {
-      if (key.startsWith(companyId)) {
-        const parts = key.split('_');
-        if (parts.length >= 4) {
-          const ledgerId = parts[1];
-          const startDate = parts[2];
-          const endDate = parts[3];
+      const parsedKey = this._parseLedgerRangeKey(key, companyId);
+      if (parsedKey) {
+        const { ledgerId, startDate, endDate } = parsedKey;
+        const hasLedger = safeNewEntries.some((e: any) => e && e.ledger_id === ledgerId);
+        const inRange = newVoucher.v_date >= startDate && newVoucher.v_date <= endDate;
 
-          const hasLedger = safeNewEntries.some((e: any) => e && e.ledger_id === ledgerId);
-          const inRange = newVoucher.v_date >= startDate && newVoucher.v_date <= endDate;
-
-          const cached = this._voucherWithEntriesCache[key];
-          if (cached && Array.isArray(cached.data)) {
+        const cached = this._voucherWithEntriesCache[key];
+        if (cached && Array.isArray(cached.data)) {
             let filtered = cached.data.filter((v: any) => v.id !== id);
 
             if (hasLedger && inRange) {
@@ -1803,38 +1934,34 @@ export const erpService: any = {
             }
 
             cached.data = filtered;
-          }
         }
       }
     }
 
     // 5. Adjust ledgerMovementBeforeDateCache
     for (const key of Object.keys(this._ledgerMovementBeforeDateCache)) {
-      if (key.startsWith(companyId)) {
-        const parts = key.split('_');
-        if (parts.length >= 3) {
-          const ledgerId = parts[1];
-          const date = parts[2];
+      const parsedKey = this._parseLedgerDateKey(key, companyId);
+      if (parsedKey) {
+        const { ledgerId, date } = parsedKey;
 
-          let adjustment = 0;
-          if ((oldVoucher?.v_date || '') < date) {
-            safeOldEntries
-              .filter((e: any) => e && e.ledger_id === ledgerId)
-              .forEach((oldEntry: any) => {
-                adjustment -= (Number(oldEntry.debit) || 0) - (Number(oldEntry.credit) || 0);
-              });
-          }
-          if ((newVoucher?.v_date || '') < date) {
-            safeNewEntries
-              .filter((e: any) => e && e.ledger_id === ledgerId)
-              .forEach((newEntry: any) => {
-                adjustment += (Number(newEntry.debit) || 0) - (Number(newEntry.credit) || 0);
-              });
-          }
+        let adjustment = 0;
+        if ((oldVoucher?.v_date || '') < date) {
+          safeOldEntries
+            .filter((e: any) => e && e.ledger_id === ledgerId)
+            .forEach((oldEntry: any) => {
+              adjustment -= (Number(oldEntry.debit) || 0) - (Number(oldEntry.credit) || 0);
+            });
+        }
+        if ((newVoucher?.v_date || '') < date) {
+          safeNewEntries
+            .filter((e: any) => e && e.ledger_id === ledgerId)
+            .forEach((newEntry: any) => {
+              adjustment += (Number(newEntry.debit) || 0) - (Number(newEntry.credit) || 0);
+            });
+        }
 
-          if (adjustment !== 0) {
-            this._ledgerMovementBeforeDateCache[key].data = (this._ledgerMovementBeforeDateCache[key].data || 0) + adjustment;
-          }
+        if (adjustment !== 0) {
+          this._ledgerMovementBeforeDateCache[key].data = (this._ledgerMovementBeforeDateCache[key].data || 0) + adjustment;
         }
       }
     }
@@ -1870,6 +1997,9 @@ export const erpService: any = {
         localStorage.removeItem(`item_inv_entries_${companyId}_${itemId}`);
       } catch (e) {}
     });
+
+    // 9. Invalidate derived reports, period/range queries, and dashboard aggregates
+    this.invalidateReportCaches(companyId);
   },
 
   _patchCachesOnDelete(companyId: string, id: string, voucher: any) {
@@ -1900,6 +2030,7 @@ export const erpService: any = {
         return l;
       });
       this._ledgersCache[companyId] = ledgersCache;
+      this._genericCollectionsCache[`ledgers_${companyId}`] = ledgersCache;
       try {
         localStorage.setItem(`col_cache_ledgers_${companyId}`, JSON.stringify(ledgersCache));
       } catch (e) {}
@@ -1943,11 +2074,12 @@ export const erpService: any = {
     delete this._voucherDetailCache[id];
     delete this._voucherHeaderCache[id];
     try {
+      localStorage.removeItem(`voucher_detail_${companyId}_${id}`);
       localStorage.removeItem(`voucher_detail_${id}`);
     } catch (e) {}
 
     for (const key of Object.keys(this._voucherWithEntriesCache)) {
-      if (key.startsWith(companyId)) {
+      if (key.startsWith(`${companyId}_`)) {
         const cached = this._voucherWithEntriesCache[key];
         if (cached && Array.isArray(cached.data)) {
           cached.data = cached.data.filter((v: any) => v.id !== id);
@@ -1956,21 +2088,18 @@ export const erpService: any = {
     }
 
     for (const key of Object.keys(this._ledgerMovementBeforeDateCache)) {
-      if (key.startsWith(companyId)) {
-        const parts = key.split('_');
-        if (parts.length >= 3) {
-          const ledgerId = parts[1];
-          const date = parts[2];
-          if ((voucher?.v_date || '') < date) {
-            const matchingEntries = safeEntries.filter((e: any) => e && e.ledger_id === ledgerId);
-            if (matchingEntries.length > 0) {
-              const prevMovement = this._ledgerMovementBeforeDateCache[key].data || 0;
-              const movementChange = matchingEntries.reduce(
-                (sum: number, entry: any) => sum + ((Number(entry.debit) || 0) - (Number(entry.credit) || 0)),
-                0
-              );
-              this._ledgerMovementBeforeDateCache[key].data = prevMovement - movementChange;
-            }
+      const parsedKey = this._parseLedgerDateKey(key, companyId);
+      if (parsedKey) {
+        const { ledgerId, date } = parsedKey;
+        if ((voucher?.v_date || '') < date) {
+          const matchingEntries = safeEntries.filter((e: any) => e && e.ledger_id === ledgerId);
+          if (matchingEntries.length > 0) {
+            const prevMovement = this._ledgerMovementBeforeDateCache[key].data || 0;
+            const movementChange = matchingEntries.reduce(
+              (sum: number, entry: any) => sum + ((Number(entry.debit) || 0) - (Number(entry.credit) || 0)),
+              0
+            );
+            this._ledgerMovementBeforeDateCache[key].data = prevMovement - movementChange;
           }
         }
       }
@@ -1982,7 +2111,7 @@ export const erpService: any = {
     }
     this._clearSearchMissQueriesForCompany(companyId);
     for (const key of Object.keys(this._recentVouchersCache)) {
-      if (key.startsWith(companyId)) {
+      if (key === companyId || key.startsWith(`${companyId}_`)) {
         const cached = this._recentVouchersCache[key];
         if (cached && Array.isArray(cached.data)) {
           cached.data = cached.data.filter((v: any) => v.id !== id);
@@ -2004,25 +2133,46 @@ export const erpService: any = {
         localStorage.removeItem(`item_inv_entries_${companyId}_${itemId}`);
       } catch (e) {}
     });
+
+    // 9. Invalidate derived reports, period/range queries, and dashboard aggregates
+    this.invalidateReportCaches(companyId);
   },
 
   _pendingRequests: {} as Record<string, Promise<any>>,
 
-  // Browser Client/Session Cache for zero-flash transitions (SWR style)
+  // Browser Client/Session Cache for zero-flash transitions (SWR style with schemaVersion + TTL)
   _swrCache: {} as Record<string, any>,
+  _SWR_SCHEMA_VERSION: 'v1',
+  _SWR_DEFAULT_TTL_MS: 1800000, // 30 minutes
 
-  getCachedData: function(key: string, companyId: string): any {
+  getCachedData: function(key: string, companyId: string, ttlMs?: number): any {
     if (!companyId) return null;
     const cacheKey = `${key}_${companyId}`;
+    const effectiveTtl = ttlMs ?? this._SWR_DEFAULT_TTL_MS;
+    const now = Date.now();
+
+    const unwrap = (raw: any): any => {
+      if (!raw || typeof raw !== 'object' || !raw._swrEnvelope) return undefined;
+      if (raw.schemaVersion !== this._SWR_SCHEMA_VERSION) return undefined;
+      if (!raw.timestamp || (now - Number(raw.timestamp)) >= effectiveTtl) return undefined;
+      return raw.data;
+    };
+
     if (this._swrCache[cacheKey]) {
-      return this._swrCache[cacheKey];
+      const memVal = unwrap(this._swrCache[cacheKey]);
+      if (memVal !== undefined) return memVal;
+      delete this._swrCache[cacheKey];
     }
     try {
       const persisted = localStorage.getItem(`swr_${cacheKey}`);
       if (persisted) {
         const parsed = JSON.parse(persisted);
-        this._swrCache[cacheKey] = parsed;
-        return parsed;
+        const lsVal = unwrap(parsed);
+        if (lsVal !== undefined) {
+          this._swrCache[cacheKey] = parsed;
+          return lsVal;
+        }
+        localStorage.removeItem(`swr_${cacheKey}`);
       }
     } catch (e) {}
     return null;
@@ -2031,25 +2181,20 @@ export const erpService: any = {
   setCachedData: function(key: string, companyId: string, data: any) {
     if (!companyId) return;
     const cacheKey = `${key}_${companyId}`;
-    this._swrCache[cacheKey] = data;
+    const envelope = {
+      _swrEnvelope: true,
+      schemaVersion: this._SWR_SCHEMA_VERSION,
+      timestamp: Date.now(),
+      data,
+    };
+    this._swrCache[cacheKey] = envelope;
     try {
-      localStorage.setItem(`swr_${cacheKey}`, JSON.stringify(data));
+      localStorage.setItem(`swr_${cacheKey}`, JSON.stringify(envelope));
     } catch (e) {}
   },
 
-  hasCache: function(key: string, companyId: string): boolean {
-    if (!companyId) return false;
-    const cacheKey = `${key}_${companyId}`;
-    if (this._swrCache[cacheKey]) return true;
-    try {
-      const persisted = localStorage.getItem(`swr_${cacheKey}`);
-      if (persisted) {
-        const parsed = JSON.parse(persisted);
-        this._swrCache[cacheKey] = parsed;
-        return true;
-      }
-    } catch (e) {}
-    return false;
+  hasCache: function(key: string, companyId: string, ttlMs?: number): boolean {
+    return this.getCachedData(key, companyId, ttlMs) !== null;
   },
 
   getCollection: async function<T = any>(colName: string, companyId: string, limitCount: number = 5000, forceRefresh = false): Promise<T[]> {
@@ -2134,8 +2279,8 @@ export const erpService: any = {
         const data = snapshot.docs.map((doc: any) => ({ ...(doc.data() as any), id: doc.id } as unknown as T));
 
         if (res.fromCache) {
+          markCacheFallbackUsed(colName);
           if (data.length === 0 && staleFallback) {
-            markCacheFallbackUsed(colName);
             return staleFallback;
           }
           if (data.length === 0) {
@@ -2186,17 +2331,13 @@ export const erpService: any = {
     this._preloadedCompanies[companyId] = now;
     const preloadPromise = (async () => {
       try {
+        // Keep bootstrap preload lean: only essential core masters; defer godowns/stock_groups/stock_categories/employees to on-demand loads
         const collections = [
           'ledgers',
           'items',
-          'godowns',
-          'units',
           'ledger_groups',
           'voucher_types',
-          'stock_groups',
-          'stock_categories',
-          'employees',
-          'employee_groups'
+          'units'
         ];
         await Promise.allSettled(collections.map(col => this.getCollection(col, companyId)));
       } catch (e) {
@@ -3229,14 +3370,17 @@ export const erpService: any = {
   },
 
   async updateUserSettings(uid: string, settings: any) {
+    if (!uid || !settings || typeof settings !== 'object') return;
     const userRef = doc(db, 'users', uid);
-    await updateDoc(userRef, {
-      settings: {
-        ...(await getDoc(userRef)).data()?.settings || {},
-        ...settings,
-        updatedAt: new Date().toISOString()
+    const patch: Record<string, any> = {
+      'settings.updatedAt': new Date().toISOString(),
+    };
+    Object.keys(settings).forEach((k) => {
+      if (settings[k] !== undefined) {
+        patch[`settings.${k}`] = settings[k];
       }
     });
+    await updateDoc(userRef, patch);
   },
 
   async getVouchersByType(companyId: string, type: string, from: string, to: string, forceRefresh = false) {
@@ -3426,16 +3570,34 @@ export const erpService: any = {
   },
 
 
-  async getVouchersByGroup(companyId: string, groupId: string, from: string, to: string) {
+  async getVouchersByGroup(companyId: string, groupId: string, from: string, to: string, forceRefresh = false) {
     const cacheKey = `${companyId}_${groupId}_${from}_${to}`;
     const now = Date.now();
-    if (this._vouchersByGroupCache[cacheKey]) {
-      return this._vouchersByGroupCache[cacheKey].data;
+    const GROUP_CACHE_TTL = 1800000; // 30 minutes
+    const GROUP_SCHEMA_VERSION = 'v1';
+
+    if (!forceRefresh && this._vouchersByGroupCache[cacheKey]) {
+      const mem = this._vouchersByGroupCache[cacheKey];
+      if (mem && (now - (mem.timestamp || 0) < GROUP_CACHE_TTL) && (mem as any).schemaVersion === GROUP_SCHEMA_VERSION) {
+        return mem.data;
+      }
+    }
+    if (!forceRefresh) {
+      try {
+        const persisted = localStorage.getItem(`vouchers_group_${cacheKey}`);
+        if (persisted) {
+          const parsed = JSON.parse(persisted);
+          if (parsed && Array.isArray(parsed.data) && parsed.schemaVersion === GROUP_SCHEMA_VERSION && (now - (parsed.timestamp || 0) < GROUP_CACHE_TTL)) {
+            this._vouchersByGroupCache[cacheKey] = parsed;
+            return parsed.data;
+          }
+        }
+      } catch (e) {}
     }
     try {
       const [allGroups, ledgers] = await Promise.all([
-        this.getCollection('ledger_groups', companyId),
-        this.getCollection('ledgers', companyId)
+        this.getCollection('ledger_groups', companyId, 5000, forceRefresh),
+        this.getCollection('ledgers', companyId, 5000, forceRefresh)
       ]);
       
       const getChildGroupIds = (parentId: string): string[] => {
@@ -3559,7 +3721,11 @@ export const erpService: any = {
       }
 
       if (!hasSubqueryError && !isResourceExhaustedCooldownActive()) {
-        this._vouchersByGroupCache[cacheKey] = { data: result, timestamp: now };
+        const entry = { data: result, timestamp: now, schemaVersion: GROUP_SCHEMA_VERSION };
+        this._vouchersByGroupCache[cacheKey] = entry as any;
+        try {
+          localStorage.setItem(`vouchers_group_${cacheKey}`, JSON.stringify(entry));
+        } catch (e) {}
       }
       return result;
     } catch (error) {
@@ -10602,7 +10768,12 @@ export const erpService: any = {
       const snap = await getDoc(ref);
       return snap.exists() ? snap.data() as Record<string, string[]> : null;
     } catch (error) {
-      console.error('Error fetching role permissions:', error);
+      if (isQuotaErrorLike(error)) {
+        activateResourceExhaustedCooldown(`settings/${companyId}/config/role_permissions`);
+        console.warn('Role permissions read paused due to quota:', companyId);
+      } else {
+        console.warn('Error fetching role permissions:', error);
+      }
       return null;
     }
   },
@@ -10629,7 +10800,12 @@ export const erpService: any = {
         appVersion: LATEST_VERSION || 'v1.8.5'
       };
     } catch (error) {
-      console.error('Error getting system config:', error);
+      if (isQuotaErrorLike(error)) {
+        activateResourceExhaustedCooldown('system/config');
+        console.warn('System config read paused due to quota; using defaults/cache.');
+      } else {
+        console.warn('Error getting system config:', error);
+      }
       return {
         statusOnlineText: 'Status: Online',
         statusOfflineText: 'Status: Offline',
@@ -11992,29 +12168,98 @@ export const erpService: any = {
   // Menu Configuration
   _menuConfigCache: null as MenuConfig | null,
   _menuConfigTimestamp: 0,
-  async getMenuConfig(forceRefresh = false): Promise<MenuConfig | null> {
-    const MENU_TTL = 1800000; // 30 minutes
-    const now = Date.now();
-    if (!this._menuConfigCache || !this._menuConfigTimestamp) {
-      try {
-        const persisted = localStorage.getItem('swr_system_menu');
-        const persistedTs = Number(localStorage.getItem('swr_system_menu_ts') || '0');
-        if (persisted) {
-          this._menuConfigCache = deduplicateMenuConfig(JSON.parse(persisted));
+  _readPinnedMenuConfig(): { config: MenuConfig | null; timestamp: number } {
+    if (this._menuConfigCache && Array.isArray(this._menuConfigCache.groups)) {
+      return { config: this._menuConfigCache, timestamp: this._menuConfigTimestamp || 0 };
+    }
+    const parseValidMenu = (raw: any): MenuConfig | null => {
+      if (!raw || typeof raw !== 'object' || !Array.isArray(raw.groups)) return null;
+      return deduplicateMenuConfig(raw as MenuConfig);
+    };
+    try {
+      const persisted = localStorage.getItem('swr_system_menu');
+      const persistedTs = Number(localStorage.getItem('swr_system_menu_ts') || '0');
+      if (persisted) {
+        const parsed = parseValidMenu(JSON.parse(persisted));
+        if (parsed && parsed.groups.length > 0) {
+          this._menuConfigCache = parsed;
           this._menuConfigTimestamp = persistedTs || 0;
+          return { config: parsed, timestamp: persistedTs || 0 };
+        }
+      }
+    } catch (e) {}
+
+    // Fallback precedence: tallyflow_pinned_defaults_system -> tallyflow_founder_master_defaults_v1
+    const fallbackKeys = ['tallyflow_pinned_defaults_system', 'tallyflow_founder_master_defaults_v1'];
+    for (const key of fallbackKeys) {
+      try {
+        const rawAnchor = localStorage.getItem(key);
+        if (!rawAnchor) continue;
+        const parsedAnchor = JSON.parse(rawAnchor);
+        const menuCandidate = parseValidMenu(parsedAnchor?.menuConfig);
+        if (menuCandidate && menuCandidate.groups.length > 0) {
+          const ts = Number(parsedAnchor?.menuConfigUpdatedAt || 0);
+          this._menuConfigCache = menuCandidate;
+          this._menuConfigTimestamp = ts;
+          try {
+            localStorage.setItem('swr_system_menu', JSON.stringify(menuCandidate));
+            if (ts > 0) localStorage.setItem('swr_system_menu_ts', String(ts));
+          } catch {}
+          return { config: menuCandidate, timestamp: ts };
         }
       } catch (e) {}
     }
 
-    if (!forceRefresh && this._menuConfigCache && (now - this._menuConfigTimestamp < MENU_TTL)) {
-      return this._menuConfigCache;
+    return { config: this._menuConfigCache, timestamp: this._menuConfigTimestamp || 0 };
+  },
+  _persistPinnedMenuConfig(cleaned: MenuConfig, ts = Date.now(), writeAnchors = true, onlyMissingAnchors = false): void {
+    this._menuConfigCache = cleaned;
+    this._menuConfigTimestamp = ts;
+    try {
+      localStorage.setItem('swr_system_menu', JSON.stringify(cleaned));
+      localStorage.setItem('swr_system_menu_ts', String(ts));
+    } catch (e) {}
+    if (writeAnchors) {
+      const anchorKeys = ['tallyflow_pinned_defaults_system', 'tallyflow_founder_master_defaults_v1'];
+      for (const key of anchorKeys) {
+        try {
+          const raw = localStorage.getItem(key);
+          const prev = raw ? JSON.parse(raw) : {};
+          const safePrev = prev && typeof prev === 'object' ? prev : {};
+          if (onlyMissingAnchors && safePrev.menuConfig && Array.isArray(safePrev.menuConfig.groups) && safePrev.menuConfig.groups.length > 0) {
+            continue;
+          }
+          localStorage.setItem(key, JSON.stringify({
+            ...safePrev,
+            menuConfig: cleaned,
+            menuConfigUpdatedAt: ts,
+          }));
+        } catch (e) {}
+      }
+    }
+    if (typeof window !== 'undefined') {
+      try {
+        window.dispatchEvent(new CustomEvent('erp_menu_config_updated', { detail: cleaned }));
+      } catch (e) {}
+    }
+  },
+  getCachedMenuConfig(): MenuConfig | null {
+    return this._readPinnedMenuConfig().config;
+  },
+  async getMenuConfig(forceRefresh = false): Promise<MenuConfig | null> {
+    const MENU_TTL = 1800000; // 30 minutes
+    const now = Date.now();
+    const { config: cachedMenu, timestamp: cachedTs } = this._readPinnedMenuConfig();
+
+    if (!forceRefresh && cachedMenu && cachedTs > 0 && (now - cachedTs < MENU_TTL)) {
+      return cachedMenu;
     }
 
     if (shouldUseCacheOnlyRead('system/menu') || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
-      if (this._menuConfigCache) {
+      if (cachedMenu) {
         markCacheFallbackUsed('system/menu');
       }
-      return this._menuConfigCache;
+      return cachedMenu;
     }
 
     try {
@@ -12022,30 +12267,32 @@ export const erpService: any = {
       if (menuDoc.exists()) {
         const data = menuDoc.data() as MenuConfig;
         const cleaned = deduplicateMenuConfig(data);
-        this._menuConfigCache = cleaned;
-        this._menuConfigTimestamp = now;
-        try {
-          localStorage.setItem('swr_system_menu', JSON.stringify(cleaned));
-          localStorage.setItem('swr_system_menu_ts', String(now));
-        } catch (e) {}
+        // Never let an empty remote snapshot wipe an existing pinned/master sidebar menu
+        if (!cleaned || !Array.isArray(cleaned.groups) || cleaned.groups.length === 0) {
+          return cachedMenu || null;
+        }
+        // Only backfill anchors if empty (preserve user/founder pinned customization on quota recovery)
+        this._persistPinnedMenuConfig(cleaned, now, true, !forceRefresh);
         return cleaned;
       }
     } catch (error) {
       handleFirestoreError(error, OperationType.GET, 'system/menu');
     }
-    return this._menuConfigCache;
+    return cachedMenu || this._menuConfigCache;
   },
 
   async updateMenuConfig(config: MenuConfig): Promise<void> {
+    const cleaned = deduplicateMenuConfig(config);
+    const now = Date.now();
+    // Always persist locally into SWR cache + scoped system pinned + non-expiring Founder master anchor first
+    this._persistPinnedMenuConfig(cleaned, now, true, false);
+
+    if (shouldUseCacheOnlyRead('system/menu') || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+      markCacheFallbackUsed('system/menu');
+      return;
+    }
+
     try {
-      const cleaned = deduplicateMenuConfig(config);
-      const now = Date.now();
-      this._menuConfigCache = cleaned;
-      this._menuConfigTimestamp = now;
-      try {
-        localStorage.setItem('swr_system_menu', JSON.stringify(cleaned));
-        localStorage.setItem('swr_system_menu_ts', String(now));
-      } catch (e) {}
       const cleanedConfig = cleanData(cleaned);
       await setDoc(doc(db, 'system', 'menu'), {
         ...cleanedConfig,
@@ -12059,27 +12306,28 @@ export const erpService: any = {
   subscribeToMenuConfig(callback: (config: MenuConfig | null) => void) {
     const MENU_TTL = 1800000; // 30 minutes
     const now = Date.now();
-    // 1. Immediately invoke with the memory or localStorage cache to prevent visual flashing
-    let cache: MenuConfig | null = this._menuConfigCache;
-    let cacheTs = this._menuConfigTimestamp;
-    if (!cache) {
-      try {
-        const persisted = localStorage.getItem('swr_system_menu');
-        const persistedTs = Number(localStorage.getItem('swr_system_menu_ts') || '0');
-        if (persisted) {
-          cache = deduplicateMenuConfig(JSON.parse(persisted));
-          this._menuConfigCache = cache;
-          cacheTs = persistedTs || 0;
-          this._menuConfigTimestamp = cacheTs;
-        }
-      } catch (e) {}
-    }
+    // 1. Immediately invoke with memory, swr_system_menu, pinned system, or founder master anchor
+    const { config: cache, timestamp: cacheTs } = this._readPinnedMenuConfig();
 
     if (cache) {
       callback(cache);
     }
 
-    // 2. Only fetch from Firestore if cache is missing or expired and not in quota cooldown/offline
+    // 2. Listen for in-app menu updates (zero extra Firestore reads/listeners)
+    const onMenuUpdated = (e: Event) => {
+      const detail = (e as CustomEvent<MenuConfig>).detail;
+      if (detail && Array.isArray(detail.groups)) {
+        callback(detail);
+      } else {
+        const latest = this._readPinnedMenuConfig().config;
+        if (latest) callback(latest);
+      }
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('erp_menu_config_updated', onMenuUpdated);
+    }
+
+    // 3. Only fetch from Firestore if cache is missing or expired and not in quota cooldown/offline
     const cacheFresh = Boolean(cache && cacheTs > 0 && (now - cacheTs < MENU_TTL));
     if (!cacheFresh && !shouldUseCacheOnlyRead('system/menu') && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
       this.getMenuConfig(false).then((fresh) => {
@@ -12089,7 +12337,11 @@ export const erpService: any = {
       });
     }
 
-    return () => {};
+    return () => {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('erp_menu_config_updated', onMenuUpdated);
+      }
+    };
   },
 
   async createSubscriptionPlan(plan: Omit<SubscriptionPlan, 'id'>) {
@@ -15760,9 +16012,111 @@ export const erpService: any = {
     }, 1000);
   },
 
+  canQueryNetwork: function(): boolean {
+    if (isResourceExhaustedCooldownActive()) return false;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+    if (
+      !isFounderBypass() &&
+      typeof localStorage !== 'undefined' &&
+      localStorage.getItem('company_quota_exceeded') === 'true'
+    ) {
+      return false;
+    }
+    return true;
+  },
+
+  updateUserProfileFields: async function(
+    uid: string,
+    patch: Record<string, any>
+  ): Promise<{ updated: boolean; reason?: 'invalid' | 'cooldown' | 'offline' | 'quota' }> {
+    if (!uid || !patch || typeof patch !== 'object') {
+      return { updated: false, reason: 'invalid' };
+    }
+    if (isResourceExhaustedCooldownActive()) {
+      triggerQuotaEvent(`users/${uid}`);
+      return { updated: false, reason: 'cooldown' };
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return { updated: false, reason: 'offline' };
+    }
+    if (
+      !isFounderBypass() &&
+      typeof localStorage !== 'undefined' &&
+      localStorage.getItem('company_quota_exceeded') === 'true'
+    ) {
+      triggerQuotaEvent(`users/${uid}`);
+      return { updated: false, reason: 'quota' };
+    }
+    try {
+      await firestoreUpdateDoc(doc(db, 'users', uid), patch);
+      if (this._usersCache && typeof this._usersCache === 'object') {
+        Object.keys(this._usersCache).forEach((k) => {
+          const entry = this._usersCache[k];
+          if (Array.isArray(entry?.data)) {
+            entry.data = entry.data.map((u: any) =>
+              u?.uid === uid || u?.id === uid ? { ...u, ...patch } : u
+            );
+          }
+        });
+      }
+      try {
+        const raw = localStorage.getItem('cached_auth_profile');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed?.uid === uid) {
+            localStorage.setItem('cached_auth_profile', JSON.stringify({ ...parsed, ...patch }));
+          }
+        }
+      } catch {}
+      return { updated: true };
+    } catch (err: any) {
+      if (isQuotaErrorLike(err)) {
+        activateResourceExhaustedCooldown(`users/${uid}`);
+        return { updated: false, reason: 'quota' };
+      }
+      throw err;
+    }
+  },
+
+  getUserProfileDoc: async function(
+    uid: string
+  ): Promise<{ exists: boolean; data: Record<string, any> | null; blocked?: boolean; reason?: 'invalid' | 'cooldown' | 'offline' | 'quota' }> {
+    if (!uid) return { exists: false, data: null, blocked: true, reason: 'invalid' };
+    if (isResourceExhaustedCooldownActive()) {
+      return { exists: false, data: null, blocked: true, reason: 'cooldown' };
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return { exists: false, data: null, blocked: true, reason: 'offline' };
+    }
+    if (
+      !isFounderBypass() &&
+      typeof localStorage !== 'undefined' &&
+      localStorage.getItem('company_quota_exceeded') === 'true'
+    ) {
+      return { exists: false, data: null, blocked: true, reason: 'quota' };
+    }
+    try {
+      const snap = await firestoreGetDoc(doc(db, 'users', uid));
+      this.trackQuota('reads', 1);
+      if (snap.exists()) {
+        const data = snap.data() as Record<string, any>;
+        return { exists: true, data };
+      }
+      return { exists: false, data: null };
+    } catch (err: any) {
+      if (isQuotaErrorLike(err)) {
+        activateResourceExhaustedCooldown(`users/${uid}`);
+        return { exists: false, data: null, blocked: true, reason: 'quota' };
+      }
+      throw err;
+    }
+  },
+
   clearAllCaches: function() {
-    // 1. Reset all in-memory caches to empty objects
+    // 1. Reset all in-memory caches (never reset _memQuotaCooldownUntil)
     this._serialsCache = {};
+    this._serialsCounterCache = {};
+    this._collectionCountCache = {};
     this._ordersCache = {};
     this._machinesCache = {};
     this._ledgersCache = {};
@@ -15771,6 +16125,7 @@ export const erpService: any = {
     this._employeesCache = {};
     this._unitsCache = {};
     this._dashboardStatsCache = {};
+    this._recentVouchersCache = {};
     this._ledgerGroupsCache = {};
     this._voucherTypesCache = {};
     this._stockGroupsCache = {};
@@ -15779,6 +16134,7 @@ export const erpService: any = {
     this._employeeCategoriesCache = {};
     this._attendanceTypesCache = {};
     this._usersCache = {};
+    this._activityLogsCache = {};
     this._singleLedgerCache = {};
     this._singleItemCache = {};
     this._genericCollectionsCache = {};
@@ -15791,6 +16147,7 @@ export const erpService: any = {
     this._voucherWithEntriesCache = {};
     this._ledgerMovementBeforeDateCache = {};
     this._itemStatsCache = {};
+    this._itemInventoryEntriesCache = {};
     this._cashBankSummaryCache = {};
     this._voucherEntriesByDateCache = {};
     this._voucherEntriesByDateRangeCache = {};
@@ -15800,6 +16157,13 @@ export const erpService: any = {
     this._preloadedCompanies = {};
     this._userCompaniesCache = {};
     this._allUsersCache = null;
+    this._subscriptionOrdersCache = {};
+    this._subscriptionHistoryCache = {};
+    this._searchVouchersCache = { companyId: '', data: [], timestamp: 0 };
+    this._swrCache = {};
+    this._menuConfigCache = null;
+    this._menuConfigTimestamp = 0;
+    this._subscriptionPlansCache = null;
     this._flushingCompanies = {};
     this._pendingFlushCompanies = {};
     this._resettingCompanies = {};
@@ -15809,18 +16173,38 @@ export const erpService: any = {
       this._quotaTimer = null;
     }
 
-    // 2. Clear relevant localStorage caches without logging out
-    const preserveKeys = ['theme', 'app_language', 'erp_is_demo_mode', 'erp_demo_visitor', 'erp_demo_db', 'erp_demo_db_initialized'];
+    // 2. Clear relevant localStorage caches without logging out or wiping cooldown/unsaved quota/pinned/master defaults
+    const preserveKeys = [
+      'theme',
+      'app_language',
+      'erp_is_demo_mode',
+      'erp_demo_visitor',
+      'erp_demo_db',
+      'erp_demo_db_initialized',
+      'cached_auth_profile',
+      'erp_quota_cooldown_until',
+      'erp_quota_cooldown_started_at',
+      'erp_quota_cooldown_reason',
+      'company_quota_exceeded',
+      'tallyflow_founder_master_defaults_v1',
+      'swr_system_menu',
+      'swr_system_menu_ts',
+      'swr_system_config',
+    ];
     const keysToRemove: string[] = [];
     
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
       if (!key) continue;
       
-      // Preserve Firebase auth/login, theme, app language, and demo mode keys
+      // Preserve auth, theme, language, demo, quota cooldown, unsaved quota buffer, and pinned/master UI defaults
       if (
         key.startsWith('firebase:') || 
-        key.includes('auth') || 
+        key.startsWith('firebaseui::') ||
+        key.startsWith('__firebase_auth') ||
+        key.startsWith('unsaved_quota_') ||
+        key.startsWith('tallyflow_pinned_defaults_') ||
+        key.startsWith('swr_settings_local_') ||
         preserveKeys.includes(key)
       ) {
         continue;
@@ -15829,7 +16213,7 @@ export const erpService: any = {
     }
     
     keysToRemove.forEach(key => localStorage.removeItem(key));
-    console.log('App caches cleared successfully.');
+    console.log('App caches cleared safely (cooldown & pinned defaults preserved).');
   },
 
   // --- DATA EXPORT ---

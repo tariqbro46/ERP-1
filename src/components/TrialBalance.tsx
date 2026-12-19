@@ -14,7 +14,8 @@ import {
   SlidersHorizontal,
   ExternalLink,
   FileSpreadsheet,
-  Mail
+  Mail,
+  AlertCircle
 } from 'lucide-react';
 import { SkeletonLoader } from './SkeletonLoader';
 import { erpService } from '../services/erpService';
@@ -92,7 +93,7 @@ const PRIMARY_GROUP_ORDER = [
 export function TrialBalance() {
   const navigate = useNavigate();
   const { user, company } = useAuth();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const settings = useSettings();
   const isWorkbenchMode =
     settings.reportsPageUiStyle !== 'classic' &&
@@ -101,6 +102,7 @@ export function TrialBalance() {
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [isPartialFallback, setIsPartialFallback] = useState(false);
   const [rawLedgers, setRawLedgers] = useState<any[]>([]);
   const [rawGroups, setRawGroups] = useState<any[]>([]);
   const [vouchers, setVouchers] = useState<any[]>([]);
@@ -140,34 +142,62 @@ export function TrialBalance() {
     return new Date(now.getFullYear(), now.getMonth() + 1, 0).toLocaleDateString('en-CA');
   });
 
+  const tbReqIdRef = React.useRef(0);
+
   const fetchData = async (forceRefresh = false) => {
-    if (!user?.companyId) return;
+    if (!user?.companyId || !endDate || !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) return;
+    const reqId = ++tbReqIdRef.current;
+    const effectiveQueryEnd = startDate && /^\d{4}-\d{2}-\d{2}$/.test(startDate) && startDate > endDate ? startDate : endDate;
     try {
       if (forceRefresh) setRefreshing(true);
       else setLoading(true);
 
-      const [ledgersData, groupsData, vouchersData, itemsData] = await Promise.all([
-        erpService.getLedgers(user.companyId, forceRefresh),
-        erpService.getLedgerGroups(user.companyId),
-        erpService.getVoucherEntriesByDateRange(user.companyId, '1900-01-01', endDate, forceRefresh),
-        erpService.getItems(user.companyId, forceRefresh).catch(() => [])
-      ]);
+      const canQueryNetwork = erpService.canQueryNetwork();
+      const hasValidQueryEnd = Boolean(effectiveQueryEnd && /^\d{4}-\d{2}-\d{2}$/.test(effectiveQueryEnd));
+      const allowForce = forceRefresh && canQueryNetwork;
 
+      const usedCachedVouchers = !(canQueryNetwork && hasValidQueryEnd);
+      const [ledgersData, groupsData, vouchersData, itemsData] = await Promise.all([
+        erpService.getLedgers(user.companyId, allowForce),
+        erpService.getLedgerGroups(user.companyId),
+        !usedCachedVouchers
+          ? erpService.getVoucherEntriesByDateRange(user.companyId, '1900-01-01', effectiveQueryEnd, allowForce)
+          : Promise.resolve(erpService.getCachedCollectionSnapshot('voucher_entries', user.companyId) || []),
+        erpService.getItems(user.companyId, allowForce).catch(() => [])
+      ]);
+      if (reqId !== tbReqIdRef.current) return;
+
+      setIsPartialFallback(usedCachedVouchers || !erpService.canQueryNetwork() || erpService.isCacheFallbackActive());
       setRawLedgers(ledgersData || []);
       setRawGroups(groupsData || []);
       setVouchers(vouchersData || []);
       setStockItems(itemsData || []);
     } catch (err) {
+      if (reqId !== tbReqIdRef.current) return;
       console.error('Error fetching trial balance data:', err);
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (reqId === tbReqIdRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   };
 
   useEffect(() => {
+    if (!endDate || !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) return;
     fetchData();
   }, [user?.companyId, endDate]);
+
+  useEffect(() => {
+    const onRefreshReq = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (!detail?.companyId || detail.companyId === user?.companyId) {
+        fetchData(true);
+      }
+    };
+    window.addEventListener('erp_report_refresh_requested', onRefreshReq);
+    return () => window.removeEventListener('erp_report_refresh_requested', onRefreshReq);
+  }, [user?.companyId, startDate, endDate]);
 
   // Keyboard shortcut for toggling Condensed / Detailed (Alt+F1 or F5 in Tally)
   useEffect(() => {
@@ -182,16 +212,36 @@ export function TrialBalance() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  // Compute calculated balances for each ledger
+  // Compute calculated balances for each ledger using O(L + V) index map
   const computedLedgers = useMemo<LedgerItem[]>(() => {
-    return rawLedgers.map(l => {
-      const entriesBeforeStart = vouchers.filter(e => e.ledger_id === l.id && e.v_date < startDate);
-      const entriesInRange = vouchers.filter(e => e.ledger_id === l.id && e.v_date >= startDate && e.v_date <= endDate);
+    const { effectiveStart, effectiveEnd } = normalizeStatementDatePair(startDate, endDate);
+    const byLedger = new Map<string, any[]>();
+    vouchers.forEach((e) => {
+      const lid = e?.ledger_id;
+      if (!lid) return;
+      const bucket = byLedger.get(lid);
+      if (bucket) bucket.push(e);
+      else byLedger.set(lid, [e]);
+    });
 
-      const openingBalance = (Number(l.opening_balance) || 0) + 
-        entriesBeforeStart.reduce((sum, e) => sum + (Number(e.debit || 0) - Number(e.credit || 0)), 0);
-      const periodDebit = entriesInRange.reduce((sum, e) => sum + Number(e.debit || 0), 0);
-      const periodCredit = entriesInRange.reduce((sum, e) => sum + Number(e.credit || 0), 0);
+    return rawLedgers.map(l => {
+      const ledgerEntries = byLedger.get(l.id) || [];
+      let movementBefore = 0;
+      let periodDebit = 0;
+      let periodCredit = 0;
+
+      for (let i = 0; i < ledgerEntries.length; i++) {
+        const e = ledgerEntries[i];
+        if (!e.v_date) continue;
+        if (e.v_date < effectiveStart) {
+          movementBefore += Number(e.debit || 0) - Number(e.credit || 0);
+        } else if (e.v_date <= effectiveEnd) {
+          periodDebit += Number(e.debit || 0);
+          periodCredit += Number(e.credit || 0);
+        }
+      }
+
+      const openingBalance = (Number(l.opening_balance) || 0) + movementBefore;
       const closingBalance = openingBalance + periodDebit - periodCredit;
 
       const debit = closingBalance > 0 ? closingBalance : 0;
@@ -874,8 +924,22 @@ export function TrialBalance() {
     navigate(`/reports/ledger?ledgerId=${ledgerId}&from=${startDate}&to=${endDate}`);
   };
 
+  const partialFallbackBanner = isPartialFallback ? (
+    <div
+      role="status"
+      className="flex-none flex items-center gap-2 px-4 lg:px-6 py-2 bg-amber-500/10 border-b border-amber-500/30 text-amber-800 dark:text-amber-300 text-xs font-medium"
+    >
+      <AlertCircle className="w-4 h-4 shrink-0" />
+      <span>
+        {language === 'bn'
+          ? 'অফলাইন বা কোটা কুলডাউন সক্রিয়: আংশিক ক্যাশড ডেটা থেকে এই রিপোর্ট দেখানো হচ্ছে। সম্পূর্ণ হিসাবের জন্য অনলাইনে এসে রিফ্রেশ করুন।'
+          : 'Offline or quota cooldown active: displaying report from partial cached snapshots. Reconnect and refresh for complete figures.'}
+      </span>
+    </div>
+  ) : null;
+
   if (isWorkbenchMode) {
-    return (
+    const workbenchContent = (
       <TrialBalanceWorkbench
         loading={loading}
         refreshing={refreshing}
@@ -910,6 +974,15 @@ export function TrialBalance() {
         onOpenLedger={handleOpenLedger}
       />
     );
+    if (isPartialFallback) {
+      return (
+        <div className="flex flex-col h-full min-h-0 overflow-hidden">
+          {partialFallbackBanner}
+          <div className="flex-1 min-h-0 overflow-hidden">{workbenchContent}</div>
+        </div>
+      );
+    }
+    return workbenchContent;
   }
 
   if (loading) {
@@ -921,6 +994,7 @@ export function TrialBalance() {
       "flex flex-col h-full bg-background transition-colors text-[11px] overflow-hidden select-none",
       settings.reportsPageUiStyle === 'modern' ? "bg-muted/30" : "bg-background"
     )}>
+      {partialFallbackBanner}
       {/* Permanent Fixed Header */}
       <div className={cn(
         "flex-none border-b shadow-sm px-4 lg:px-6 py-3.5 space-y-3 z-[40]",

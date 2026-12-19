@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Activity, TrendingUp, Scale, Package, Loader2, Download, Printer, FileSpreadsheet, Mail, ArrowLeft, Info, BarChart2, Calendar } from 'lucide-react';
 import { SkeletonLoader } from './SkeletonLoader';
 import { useNavigate } from 'react-router-dom';
@@ -56,17 +56,34 @@ export function RatioAnalysis() {
     });
   };
 
+  const reqIdRef = useRef(0);
+  const lastCompanyIdRef = useRef<string | undefined>(undefined);
+
   const fetchAnalysisData = async (forceRefresh = false) => {
-    if (!user?.companyId) return;
+    const companyId = user?.companyId;
+    if (!companyId || !/^\d{4}-\d{2}-\d{2}$/.test(asOnDate)) return;
+    const reqId = ++reqIdRef.current;
+    const allowNetwork = erpService.canQueryNetwork();
+    const effectiveForce = forceRefresh && allowNetwork;
     setLoading(true);
     try {
-        const [ledgers, vEntries, items, invEntries, vouchers] = await Promise.all([
-          erpService.getLedgers(user.companyId, forceRefresh),
-          erpService.getVoucherEntriesByDate(user.companyId, asOnDate, forceRefresh),
-          erpService.getItems(user.companyId, forceRefresh),
-          erpService.getInventoryEntriesByDate(user.companyId, '1900-01-01', asOnDate, forceRefresh),
-          erpService.getVouchersByDateRange(user.companyId, '1900-01-01', asOnDate, forceRefresh)
-        ]);
+        const [ledgers, vEntries, items, invEntries, vouchers] = allowNetwork
+          ? await Promise.all([
+              erpService.getLedgers(companyId, effectiveForce),
+              erpService.getVoucherEntriesByDate(companyId, asOnDate, effectiveForce),
+              erpService.getItems(companyId, effectiveForce),
+              erpService.getInventoryEntriesByDate(companyId, '1900-01-01', asOnDate, effectiveForce),
+              erpService.getVouchersByDateRange(companyId, '1900-01-01', asOnDate, effectiveForce)
+            ])
+          : [
+              erpService.getCachedCollectionSnapshot('ledgers', companyId) || [],
+              erpService.getCachedCollectionSnapshot('voucher_entries', companyId) || [],
+              erpService.getCachedCollectionSnapshot('items', companyId) || [],
+              erpService.getCachedCollectionSnapshot('inventory_entries', companyId) || [],
+              erpService.getCachedCollectionSnapshot('vouchers', companyId) || []
+            ];
+
+        if (reqId !== reqIdRef.current) return;
 
         // Determine active financial year start (falls back to inception if unset or > asOnDate)
         const rawFyStart = settings.financialYearStart ? formatToYMD(settings.financialYearStart) : '';
@@ -403,15 +420,26 @@ export function RatioAnalysis() {
             },
           ]
         });
+        if (reqId !== reqIdRef.current) return;
       } catch (err) {
-        console.error('Ratio analysis error:', err);
+        if (reqId === reqIdRef.current) {
+          console.error('Ratio analysis error:', err);
+        }
       } finally {
-        setLoading(false);
+        if (reqId === reqIdRef.current) {
+          setLoading(false);
+        }
       }
   };
 
   useEffect(() => {
+    const companyId = user?.companyId;
+    if (lastCompanyIdRef.current !== undefined && lastCompanyIdRef.current !== companyId) {
+      setData(null);
+    }
+    lastCompanyIdRef.current = companyId;
     fetchAnalysisData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.companyId, asOnDate, settings.financialYearStart]);
 
   const reportCurrency = resolveReportCurrency(settings, company);

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { BarChart2, Book, Users, Package, FileText } from 'lucide-react';
 import { SkeletonLoader } from './SkeletonLoader';
 import { erpService } from '../services/erpService';
@@ -25,11 +25,19 @@ export function Statistics() {
   const [searchTerm, setSearchTerm] = useState('');
   const [stripeView, setStripeView] = useState(false);
 
+  const tRef = useRef(t);
+  tRef.current = t;
+  const reqIdRef = useRef(0);
+  const lastCompanyIdRef = useRef<string | undefined>(undefined);
+
   const fetchStats = useCallback(async () => {
-    if (!user?.companyId) {
+    const companyId = user?.companyId;
+    if (!companyId) {
       setLoading(false);
       return;
     }
+    const reqId = ++reqIdRef.current;
+    const allowNetwork = erpService.canQueryNetwork();
     setLoading(true);
     try {
       const [
@@ -43,26 +51,53 @@ export function Statistics() {
         voucherCount,
         vEntryCount,
         invEntryCount,
-      ] = await Promise.all([
-        erpService.getLedgers(user.companyId),
-        erpService.getLedgerGroups(user.companyId),
-        erpService.getItems(user.companyId),
-        erpService.getVoucherTypes(user.companyId),
-        erpService.getGodowns(user.companyId),
-        erpService.getUnits(user.companyId),
-        erpService.getEmployees(user.companyId),
-        erpService.getCollectionCount('vouchers', user.companyId),
-        erpService.getCollectionCount('voucher_entries', user.companyId),
-        erpService.getCollectionCount('inventory_entries', user.companyId),
-      ]);
+        vouchers,
+      ] = allowNetwork
+        ? await Promise.all([
+            erpService.getLedgers(companyId),
+            erpService.getLedgerGroups(companyId),
+            erpService.getItems(companyId),
+            erpService.getVoucherTypes(companyId),
+            erpService.getGodowns(companyId),
+            erpService.getUnits(companyId),
+            erpService.getEmployees(companyId),
+            erpService.getCollectionCount('vouchers', companyId),
+            erpService.getCollectionCount('voucher_entries', companyId),
+            erpService.getCollectionCount('inventory_entries', companyId),
+            erpService.getRecentVouchers(companyId, 50),
+          ])
+        : (() => {
+            const cLedgers = erpService.getCachedCollectionSnapshot('ledgers', companyId) || [];
+            const cGroups = erpService.getCachedCollectionSnapshot('ledger_groups', companyId) || [];
+            const cItems = erpService.getCachedCollectionSnapshot('items', companyId) || [];
+            const cVTypes = erpService.getCachedCollectionSnapshot('voucher_types', companyId) || [];
+            const cGodowns = erpService.getCachedCollectionSnapshot('godowns', companyId) || [];
+            const cUnits = erpService.getCachedCollectionSnapshot('units', companyId) || [];
+            const cEmployees = erpService.getCachedCollectionSnapshot('employees', companyId) || [];
+            const cVouchers = erpService.getCachedCollectionSnapshot('vouchers', companyId) || [];
+            const cVEntries = erpService.getCachedCollectionSnapshot('voucher_entries', companyId) || [];
+            const cInvEntries = erpService.getCachedCollectionSnapshot('inventory_entries', companyId) || [];
+            return [
+              cLedgers,
+              cGroups,
+              cItems,
+              cVTypes,
+              cGodowns,
+              cUnits,
+              cEmployees,
+              cVouchers.length,
+              cVEntries.length,
+              cInvEntries.length,
+              cVouchers.slice(0, 50),
+            ];
+          })();
 
-      // Get recent vouchers for the sample breakdown (protects read quota)
-      const vouchers = await erpService.getRecentVouchers(user.companyId, 50);
+      if (reqId !== reqIdRef.current) return;
 
       // Count vouchers by type
       const vouchersByType: Record<string, number> = {};
       (vouchers || []).forEach((v: any) => {
-        const vType = v.v_type || t('statWb.others');
+        const vType = v.v_type || tRef.current('statWb.others');
         vouchersByType[vType] = (vouchersByType[vType] || 0) + 1;
       });
 
@@ -82,15 +117,24 @@ export function Statistics() {
         vouchersByType,
       });
     } catch (err) {
-      console.error('Error fetching statistics:', err);
+      if (reqId === reqIdRef.current) {
+        console.error('Error fetching statistics:', err);
+      }
     } finally {
-      setLoading(false);
+      if (reqId === reqIdRef.current) {
+        setLoading(false);
+      }
     }
-  }, [t, user?.companyId]);
+  }, [user?.companyId]);
 
   useEffect(() => {
+    const companyId = user?.companyId;
+    if (lastCompanyIdRef.current !== undefined && lastCompanyIdRef.current !== companyId) {
+      setStats(null);
+    }
+    lastCompanyIdRef.current = companyId;
     fetchStats();
-  }, [fetchStats]);
+  }, [fetchStats, user?.companyId]);
 
   const counts = stats?.counts || {
     ledgers: 0,

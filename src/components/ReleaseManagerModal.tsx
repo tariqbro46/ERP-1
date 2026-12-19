@@ -43,19 +43,32 @@ export function ReleaseManagerModal({ isOpen, onClose, onPublished }: ReleaseMan
   const isBn = language === 'bn';
   const { showNotification } = useNotification();
 
-  // Helper to compute next semver
+  // Helper to compute next semver (supports 3/4-segment core versions and pre-release tags)
   const getNextVersion = (type: 'patch' | 'minor' | 'major') => {
-    const clean = LATEST_VERSION.replace(/^v/, '');
-    const parts = clean.split('.').map(p => parseInt(p, 10) || 0);
-    while (parts.length < 3) parts.push(0);
+    const raw = LATEST_VERSION.trim();
+    const match = raw.match(/^v?(\d+(?:\.\d+)*)(?:-([a-zA-Z]+)\.?(\d+)?)?$/);
+    if (!match) {
+      return `${LATEST_VERSION}-1`;
+    }
+    const coreParts = match[1].split('.').map((p) => parseInt(p, 10) || 0);
+    while (coreParts.length < 3) coreParts.push(0);
+    const preTag = match[2];
+    const preNum = match[3] !== undefined ? parseInt(match[3], 10) || 0 : undefined;
 
     if (type === 'patch') {
-      return `v${parts[0]}.${parts[1]}.${parts[2] + 1}`;
-    } else if (type === 'minor') {
-      return `v${parts[0]}.${parts[1] + 1}.0`;
-    } else {
-      return `v${parts[0] + 1}.0.0`;
+      if (preTag) {
+        return `v${coreParts.join('.')}-${preTag}.${(preNum ?? 0) + 1}`;
+      }
+      const nextCore = [...coreParts];
+      nextCore[nextCore.length - 1] += 1;
+      return `v${nextCore.join('.')}`;
     }
+    if (type === 'minor') {
+      const nextCore = coreParts.map((num, idx) => (idx === 1 ? num + 1 : idx > 1 ? 0 : num));
+      return `v${nextCore.join('.')}`;
+    }
+    const nextCore = coreParts.map((num, idx) => (idx === 0 ? num + 1 : 0));
+    return `v${nextCore.join('.')}`;
   };
 
   const [version, setVersion] = useState<string>(getNextVersion('patch'));

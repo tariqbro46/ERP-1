@@ -3,7 +3,7 @@ import { Search, Filter, Download, Printer, FileSpreadsheet, ArrowRight, Message
 import { SkeletonLoader } from './SkeletonLoader';
 import { EnterpriseModal } from './ui/EnterpriseModal';
 import { useNavigate } from 'react-router-dom';
-import { cn, formatNumber, formatQuantity, formatVoucherNo, parseEntryDate } from '../lib/utils';
+import { cn, formatNumber, formatQuantity, formatVoucherNo, parseEntryDate, parseOptionalDate } from '../lib/utils';
 import { erpService } from '../services/erpService';
 import { pdfService } from '../services/pdfService';
 import { useAuth } from '../contexts/AuthContext';
@@ -89,8 +89,25 @@ export function Daybook() {
     }
   }, [company?.id, company?.enableDaybookDateHighlight]);
 
+  const daybookConfigCompanyRef = React.useRef('');
+  const daybookConfigDirtyRef = React.useRef(false);
+  const daybookMountedRef = React.useRef(true);
+
   useEffect(() => {
-    let active = true;
+    daybookMountedRef.current = true;
+    return () => {
+      daybookMountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const cid = user?.companyId || '';
+    const companyChanged = daybookConfigCompanyRef.current !== cid;
+    if (companyChanged) {
+      daybookConfigCompanyRef.current = cid;
+      daybookConfigDirtyRef.current = false;
+    }
+
     let savedStripe: string | null = null;
     try {
       savedStripe = localStorage.getItem('wb_stripe_daybook');
@@ -98,49 +115,120 @@ export function Daybook() {
       // Ignore storage errors
     }
 
-    if (!user?.companyId) {
-      if (savedStripe !== null) {
-        setConfig((prev) => ({ ...prev, enableStripeView: savedStripe === 'true' }));
-      }
+    if (isConfigOpen || (daybookConfigDirtyRef.current && !companyChanged)) {
       return;
     }
 
-    erpService.getSettings(user.companyId)
-      .then((sData) => {
-        if (!active) return;
-        if (sData?.daybookConfig) {
-          setConfig({
-            ...sData.daybookConfig,
-            ...(savedStripe !== null ? { enableStripeView: savedStripe === 'true' } : {}),
-          });
-        } else if (savedStripe !== null) {
-          setConfig((prev) => ({ ...prev, enableStripeView: savedStripe === 'true' }));
-        }
-      })
-      .catch(() => {});
+    if (settings.daybookConfig) {
+      setConfig({
+        ...settings.daybookConfig,
+        ...(savedStripe !== null ? { enableStripeView: savedStripe === 'true' } : {}),
+      });
+    } else if (companyChanged) {
+      setConfig({
+        ...DEFAULT_CONFIG,
+        ...(savedStripe !== null ? { enableStripeView: savedStripe === 'true' } : {}),
+      });
+    } else if (savedStripe !== null) {
+      setConfig((prev) => ({ ...prev, enableStripeView: savedStripe === 'true' }));
+    }
+  }, [user?.companyId, settings.daybookConfig, isConfigOpen]);
 
-    return () => {
-      active = false;
-    };
-  }, [user?.companyId]);
+  const daybookReqIdRef = React.useRef(0);
+  const daybookMastersEpochRef = React.useRef(0);
+  const daybookLoadedMastersRef = React.useRef<{ companyId: string; items: boolean; godowns: boolean; users: boolean }>({
+    companyId: '',
+    items: false,
+    godowns: false,
+    users: false,
+  });
+  const daybookMastersInFlightRef = React.useRef<{ companyId: string; items: boolean; godowns: boolean; users: boolean }>({
+    companyId: '',
+    items: false,
+    godowns: false,
+    users: false,
+  });
+
+  const ensureDaybookScope = (cid: string) => {
+    if (daybookLoadedMastersRef.current.companyId !== cid) {
+      daybookReqIdRef.current += 1;
+      daybookMastersEpochRef.current += 1;
+      daybookLoadedMastersRef.current = { companyId: cid, items: false, godowns: false, users: false };
+      daybookMastersInFlightRef.current = { companyId: cid, items: false, godowns: false, users: false };
+      setItems([]);
+      setGodowns([]);
+      setUsers([]);
+      setLedgers([]);
+      setVouchers([]);
+    }
+    return daybookMastersEpochRef.current;
+  };
+
+  const needDaybookItems =
+    config.format === 'Detailed' ||
+    Boolean(config.showInventoryDetails) ||
+    Boolean(config.showStockDescriptions);
+  const needDaybookGodowns = needDaybookItems;
+  const needDaybookUsers = Boolean(config.showEnteredBy);
 
   const fetchVouchers = async (forceRefresh = false) => {
-    if (!user?.companyId) return;
+    if (!user?.companyId || !startDate || !endDate) return;
+    const cid = user.companyId;
+    const mastersEpoch = ensureDaybookScope(cid);
+    const reqId = ++daybookReqIdRef.current;
+    const allowForce = forceRefresh && erpService.canQueryNetwork();
+    const { effectiveStart: qStart, effectiveEnd: qEnd } = normalizeStatementDatePair(startDate, endDate);
+
+    const shouldFetchItems =
+      needDaybookItems &&
+      ((allowForce && !daybookMastersInFlightRef.current.items) ||
+        (!daybookLoadedMastersRef.current.items && !daybookMastersInFlightRef.current.items));
+    const shouldFetchGodowns =
+      needDaybookGodowns &&
+      ((allowForce && !daybookMastersInFlightRef.current.godowns) ||
+        (!daybookLoadedMastersRef.current.godowns && !daybookMastersInFlightRef.current.godowns));
+    const shouldFetchUsers =
+      needDaybookUsers &&
+      ((allowForce && !daybookMastersInFlightRef.current.users) ||
+        (!daybookLoadedMastersRef.current.users && !daybookMastersInFlightRef.current.users));
+
+    if (shouldFetchItems) daybookMastersInFlightRef.current.items = true;
+    if (shouldFetchGodowns) daybookMastersInFlightRef.current.godowns = true;
+    if (shouldFetchUsers) daybookMastersInFlightRef.current.users = true;
+
     setLoading(true);
     try {
       const [vData, iData, gData, uData, lData] = await Promise.all([
         config.format === 'Detailed'
-          ? erpService.getVouchersDetailedByDateRange(user.companyId, startDate, endDate, forceRefresh)
-          : erpService.getVouchersByDateRange(user.companyId, startDate, endDate, forceRefresh),
-        erpService.getItems(user.companyId, forceRefresh),
-        erpService.getGodowns(user.companyId, forceRefresh),
-        erpService.getUsersByCompany(user.companyId),
-        erpService.getLedgers(user.companyId, forceRefresh)
+          ? erpService.getVouchersDetailedByDateRange(cid, qStart, qEnd, allowForce)
+          : erpService.getVouchersByDateRange(cid, qStart, qEnd, allowForce),
+        shouldFetchItems
+          ? erpService.getItems(cid, allowForce)
+          : Promise.resolve(null),
+        shouldFetchGodowns
+          ? erpService.getGodowns(cid, allowForce)
+          : Promise.resolve(null),
+        shouldFetchUsers
+          ? erpService.getUsersByCompany(cid)
+          : Promise.resolve(null),
+        erpService.getLedgers(cid, allowForce)
       ]);
+      if (mastersEpoch === daybookMastersEpochRef.current && daybookMountedRef.current) {
+        if (iData !== null) {
+          setItems(iData);
+          daybookLoadedMastersRef.current.items = true;
+        }
+        if (gData !== null) {
+          setGodowns(gData);
+          daybookLoadedMastersRef.current.godowns = true;
+        }
+        if (uData !== null) {
+          setUsers(uData);
+          daybookLoadedMastersRef.current.users = true;
+        }
+      }
+      if (reqId !== daybookReqIdRef.current || mastersEpoch !== daybookMastersEpochRef.current) return;
 
-      setItems(iData);
-      setGodowns(gData);
-      setUsers(uData);
       setLedgers(lData);
 
       const processed = (vData || []).map(v => ({
@@ -154,12 +242,72 @@ export function Daybook() {
       setCurrentPage(1);
       setIsCachedFallback(erpService.isCacheFallbackActive());
     } catch (err) {
+      if (reqId !== daybookReqIdRef.current || mastersEpoch !== daybookMastersEpochRef.current) return;
       console.error('Error fetching vouchers:', err);
       setIsCachedFallback(erpService.isCacheFallbackActive());
     } finally {
-      setLoading(false);
+      if (mastersEpoch === daybookMastersEpochRef.current && daybookMastersInFlightRef.current.companyId === cid) {
+        if (shouldFetchItems) daybookMastersInFlightRef.current.items = false;
+        if (shouldFetchGodowns) daybookMastersInFlightRef.current.godowns = false;
+        if (shouldFetchUsers) daybookMastersInFlightRef.current.users = false;
+      }
+      if (reqId === daybookReqIdRef.current) {
+        setLoading(false);
+      }
     }
   };
+
+  useEffect(() => {
+    const cid = user?.companyId;
+    if (!cid) return;
+    const mastersEpoch = ensureDaybookScope(cid);
+    const fetchMissingItems =
+      needDaybookItems &&
+      !daybookLoadedMastersRef.current.items &&
+      !daybookMastersInFlightRef.current.items;
+    const fetchMissingGodowns =
+      needDaybookGodowns &&
+      !daybookLoadedMastersRef.current.godowns &&
+      !daybookMastersInFlightRef.current.godowns;
+    const fetchMissingUsers =
+      needDaybookUsers &&
+      !daybookLoadedMastersRef.current.users &&
+      !daybookMastersInFlightRef.current.users;
+    if (!fetchMissingItems && !fetchMissingGodowns && !fetchMissingUsers) return;
+
+    if (fetchMissingItems) daybookMastersInFlightRef.current.items = true;
+    if (fetchMissingGodowns) daybookMastersInFlightRef.current.godowns = true;
+    if (fetchMissingUsers) daybookMastersInFlightRef.current.users = true;
+
+    Promise.all([
+      fetchMissingItems ? erpService.getItems(cid) : Promise.resolve(null),
+      fetchMissingGodowns ? erpService.getGodowns(cid) : Promise.resolve(null),
+      fetchMissingUsers ? erpService.getUsersByCompany(cid) : Promise.resolve(null),
+    ])
+      .then(([iData, gData, uData]) => {
+        if (!daybookMountedRef.current || mastersEpoch !== daybookMastersEpochRef.current) return;
+        if (iData !== null) {
+          setItems(iData);
+          daybookLoadedMastersRef.current.items = true;
+        }
+        if (gData !== null) {
+          setGodowns(gData);
+          daybookLoadedMastersRef.current.godowns = true;
+        }
+        if (uData !== null) {
+          setUsers(uData);
+          daybookLoadedMastersRef.current.users = true;
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (mastersEpoch === daybookMastersEpochRef.current && daybookMastersInFlightRef.current.companyId === cid) {
+          if (fetchMissingItems) daybookMastersInFlightRef.current.items = false;
+          if (fetchMissingGodowns) daybookMastersInFlightRef.current.godowns = false;
+          if (fetchMissingUsers) daybookMastersInFlightRef.current.users = false;
+        }
+      });
+  }, [user?.companyId, needDaybookItems, needDaybookGodowns, needDaybookUsers]);
 
   const sortVouchers = (data: any[]) => {
     const sorted = [...data];
@@ -171,10 +319,10 @@ export function Daybook() {
         sorted.sort((a, b) => (b.particulars || '').localeCompare(a.particulars || ''));
         break;
       case 'Amount (Decreasing)':
-        sorted.sort((a, b) => b.total_amount - a.total_amount);
+        sorted.sort((a, b) => (Number(b.total_amount) || 0) - (Number(a.total_amount) || 0));
         break;
       case 'Amount (Increasing)':
-        sorted.sort((a, b) => a.total_amount - b.total_amount);
+        sorted.sort((a, b) => (Number(a.total_amount) || 0) - (Number(b.total_amount) || 0));
         break;
       case 'Voucher Number (Ascending)':
         sorted.sort((a, b) => (a.v_no || '').localeCompare(b.v_no || '', undefined, { numeric: true }));
@@ -187,8 +335,8 @@ export function Daybook() {
         break;
       case 'In Sequence of entry':
         sorted.sort((a, b) => {
-          const timeA = a.createdAt?.seconds || 0;
-          const timeB = b.createdAt?.seconds || 0;
+          const timeA = parseOptionalDate(a.createdAt)?.getTime() || 0;
+          const timeB = parseOptionalDate(b.createdAt)?.getTime() || 0;
           return timeA - timeB;
         });
         break;
@@ -231,6 +379,18 @@ export function Daybook() {
   }, [user?.companyId, startDate, endDate, config.format]);
 
   useEffect(() => {
+    const onRefreshReq = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (!detail?.companyId || detail.companyId === user?.companyId) {
+        fetchVouchers(true);
+      }
+    };
+    window.addEventListener('erp_report_refresh_requested', onRefreshReq);
+    return () => window.removeEventListener('erp_report_refresh_requested', onRefreshReq);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.companyId, startDate, endDate, config.format]);
+
+  useEffect(() => {
     if (vouchers.length > 0) {
       setVouchers(prev => sortVouchers(prev));
     }
@@ -245,6 +405,7 @@ export function Daybook() {
       } catch {
         // Ignore storage errors
       }
+      daybookConfigDirtyRef.current = false;
       setConfig(newConfig);
       setIsConfigOpen(false);
       showNotification('Configuration saved', 'success');

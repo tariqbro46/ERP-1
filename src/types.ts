@@ -156,6 +156,7 @@ export interface InventoryEntry {
   batch_no?: string;
   expiry_date?: string;
   godown_id?: string;
+  description?: string;
   entry_type?: 'Consumption' | 'Production';
 }
 

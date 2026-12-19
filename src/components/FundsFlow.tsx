@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -71,14 +71,30 @@ export function FundsFlow() {
   const effectiveFrom = dateRange.from <= dateRange.to ? dateRange.from : dateRange.to;
   const effectiveTo = dateRange.from <= dateRange.to ? dateRange.to : dateRange.from;
 
+  const tRef = useRef(t);
+  tRef.current = t;
+  const reqIdRef = useRef(0);
+  const lastCompanyIdRef = useRef<string | undefined>(undefined);
+
   const fetchFundsFlow = useCallback(async (forceRefresh = false) => {
-    if (!user?.companyId) return;
+    const companyId = user?.companyId;
+    if (!companyId) return;
+    const reqId = ++reqIdRef.current;
+    const allowNetwork = erpService.canQueryNetwork();
+    const effectiveForce = forceRefresh && allowNetwork;
     setLoading(true);
     try {
-      const [ledgers, vEntries] = await Promise.all([
-        erpService.getLedgers(user.companyId, forceRefresh),
-        erpService.getVoucherEntriesByDate(user.companyId, effectiveTo, forceRefresh),
-      ]);
+      const [ledgers, vEntries] = allowNetwork
+        ? await Promise.all([
+            erpService.getLedgers(companyId, effectiveForce),
+            erpService.getVoucherEntriesByDate(companyId, effectiveTo, effectiveForce),
+          ])
+        : [
+            erpService.getCachedCollectionSnapshot('ledgers', companyId) || [],
+            erpService.getCachedCollectionSnapshot('voucher_entries', companyId) || [],
+          ];
+
+      if (reqId !== reqIdRef.current) return;
 
       const fromDate = parseEntryDate(effectiveFrom, null);
       const toDate = parseEntryDate(effectiveTo, null);
@@ -150,9 +166,9 @@ export function FundsFlow() {
 
       const fundsFromOps = income - expense;
       if (fundsFromOps > 0) {
-        sourceItems.push({ name: t('ffWb.fundsFromOps'), amount: fundsFromOps });
+        sourceItems.push({ name: tRef.current('ffWb.fundsFromOps'), amount: fundsFromOps });
       } else if (fundsFromOps < 0) {
-        applicationItems.push({ name: t('ffWb.lossFromOps'), amount: Math.abs(fundsFromOps) });
+        applicationItems.push({ name: tRef.current('ffWb.lossFromOps'), amount: Math.abs(fundsFromOps) });
       }
 
       const groupItems = (items: any[]) => {
@@ -168,6 +184,7 @@ export function FundsFlow() {
       const finalSources = groupItems(sourceItems);
       const finalApps = groupItems(applicationItems);
 
+      if (reqId !== reqIdRef.current) return;
       setSources(finalSources);
       setApplications(finalApps);
 
@@ -175,15 +192,26 @@ export function FundsFlow() {
       const totalApp = finalApps.reduce((sum, i) => sum + i.amount, 0);
       setWorkingCapitalChange(totalSrc - totalApp);
     } catch (err) {
-      console.error('Error fetching funds flow:', err);
+      if (reqId === reqIdRef.current) {
+        console.error('Error fetching funds flow:', err);
+      }
     } finally {
-      setLoading(false);
+      if (reqId === reqIdRef.current) {
+        setLoading(false);
+      }
     }
-  }, [user?.companyId, effectiveFrom, effectiveTo, t]);
+  }, [user?.companyId, effectiveFrom, effectiveTo]);
 
   useEffect(() => {
+    const companyId = user?.companyId;
+    if (lastCompanyIdRef.current !== undefined && lastCompanyIdRef.current !== companyId) {
+      setSources([]);
+      setApplications([]);
+      setWorkingCapitalChange(0);
+    }
+    lastCompanyIdRef.current = companyId;
     fetchFundsFlow();
-  }, [fetchFundsFlow]);
+  }, [fetchFundsFlow, user?.companyId]);
 
   const totalSources = sources.reduce((sum, item) => sum + item.amount, 0);
   const totalApplications = applications.reduce((sum, item) => sum + item.amount, 0);

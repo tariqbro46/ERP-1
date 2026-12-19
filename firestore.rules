@@ -203,10 +203,11 @@ service cloud.firestore {
       let dd = nd - oldData.get('quotaDeletes', 0);
       let du = nu - oldData.get('quotaUsed', 0);
       return nr is int && nw is int && nd is int && nu is int &&
-             dr >= 0 && dr <= 1000 &&
-             dw >= 0 && dw <= 500 &&
-             dd >= 0 && dd <= 500 &&
-             du >= 0 && du <= 2000;
+             dr >= 0 && dr <= 250 &&
+             dw >= 0 && dw <= 100 &&
+             dd >= 0 && dd <= 50 &&
+             du >= 0 && du <= 400 &&
+             du <= (dr + dw + dd);
     }
 
     function isValidCompanyQuotaUpdatePayload(oldData) {
@@ -225,6 +226,8 @@ service cloud.firestore {
       let affected = newData.diff(oldData).affectedKeys();
       let newReset = newData.get('quotaLastReset', 0);
       let oldReset = oldData.get('quotaLastReset', 0);
+      let newDateStr = newData.get('quotaLastResetDateStr', '');
+      let oldDateStr = oldData.get('quotaLastResetDateStr', '');
       return affected.hasOnly([
                'quotaReads', 'quotaWrites', 'quotaDeletes', 'quotaUsed',
                'quotaHourly', 'quotaLastReset', 'quotaLastResetDateStr'
@@ -235,9 +238,12 @@ service cloud.firestore {
              newData.get('quotaDeletes', -1) == 0 &&
              (!('quotaHourly' in newData) || newData.quotaHourly == {}) &&
              newReset is int &&
-             newReset >= oldReset + 43200000 &&
+             newReset >= oldReset + 82800000 &&
              newReset <= request.time.toMillis() + 300000 &&
-             newData.get('quotaLastResetDateStr', '') is string;
+             newDateStr is string &&
+             newDateStr.size() > 0 &&
+             newDateStr.size() <= 20 &&
+             newDateStr != oldDateStr;
     }
 
     function isValidCompanyAdminProfileUpdate(oldData) {
@@ -419,11 +425,16 @@ service cloud.firestore {
       );
       allow update: if isAuthenticated() && resource != null && (
         isFounder() ||
-        (isCompanyAdmin(companyId) && isValidCompanyAdminProfileUpdate(resource.data)) ||
+        (isCompanyAdmin(companyId) && (
+          isValidCompanyAdminProfileUpdate(resource.data) ||
+          isValidCompanyDailyQuotaReset(resource.data)
+        )) ||
         (isCompanyMember(companyId) && (
           isValidCompanyQuotaUpdatePayload(resource.data) ||
-          isValidCompanyDailyQuotaReset(resource.data) ||
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['quotaResetRequested', 'quotaResetRequestedAt', 'quotaResetRequestedBy'])
+          (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['quotaResetRequested', 'quotaResetRequestedAt', 'quotaResetRequestedBy']) &&
+           request.resource.data.get('quotaResetRequested', false) == true &&
+           request.resource.data.get('quotaResetRequestedBy', '') is string &&
+           request.resource.data.get('quotaResetRequestedBy', '').size() <= 128)
         ))
       );
       allow delete: if isFounder();
@@ -476,7 +487,7 @@ service cloud.firestore {
         !('quotaUsed' in affected) ||
         (newD.quotaUsed is number &&
          newD.quotaUsed >= oldD.get('quotaUsed', 0) &&
-         newD.quotaUsed <= oldD.get('quotaUsed', 0) + 2000)
+         newD.quotaUsed <= oldD.get('quotaUsed', 0) + 250)
       );
       let switchOwnedCompany = affected.hasOnly(['companyId']) &&
         newD.companyId is string &&
@@ -831,6 +842,88 @@ service cloud.firestore {
       );
     }
 
+    function isValidNotificationReadByToggle(oldData, newData) {
+      let oldList = oldData.get('readBy', []);
+      let newList = newData.get('readBy', []);
+      return oldList is list &&
+        newList is list &&
+        newList.size() <= 5000 &&
+        newList.toSet().difference(oldList.toSet()).hasOnly([request.auth.uid]) &&
+        oldList.toSet().difference(newList.toSet()).hasOnly([request.auth.uid]) &&
+        (newList.toSet().difference(oldList.toSet()).size() +
+         oldList.toSet().difference(newList.toSet()).size()) <= 1;
+    }
+
+    function isValidErrorLogCreate() {
+      let d = request.resource.data;
+      return isAuthenticated() &&
+        d.keys().hasOnly([
+          'userId', 'userEmail', 'companyId', 'message', 'stack',
+          'componentName', 'path', 'browserInfo', 'severity', 'status',
+          'timestamp', 'metadata'
+        ]) &&
+        d.get('userId', null) == request.auth.uid &&
+        d.get('status', '') == 'new' &&
+        d.get('severity', 'error') in ['info', 'warn', 'warning', 'error', 'critical', 'fatal'] &&
+        d.get('message', '') is string &&
+        d.get('message', '').size() > 0 &&
+        d.get('message', '').size() <= 4000 &&
+        (d.get('stack', null) == null || (d.stack is string && d.stack.size() <= 12000)) &&
+        d.get('componentName', 'Global') is string &&
+        d.get('componentName', 'Global').size() <= 200 &&
+        d.get('path', '') is string &&
+        d.get('path', '').size() <= 500 &&
+        (d.get('companyId', null) == null || (d.companyId is string && d.companyId.size() <= 128)) &&
+        (!('timestamp' in d) || d.timestamp == request.time);
+    }
+
+    function isValidInquiryCreate() {
+      let d = request.resource.data;
+      return d.keys().size() >= 2 &&
+        d.keys().size() <= 15 &&
+        d.keys().hasOnly([
+          'name', 'email', 'phone', 'company', 'companyName', 'subject',
+          'message', 'source', 'type', 'status', 'createdAt', 'timestamp', 'plan'
+        ]) &&
+        d.get('status', 'new') in ['new', 'pending'] &&
+        d.get('name', '') is string &&
+        d.get('name', '').size() >= 2 &&
+        d.get('name', '').size() <= 120 &&
+        d.get('message', '') is string &&
+        d.get('message', '').size() >= 5 &&
+        d.get('message', '').size() <= 3000 &&
+        (!('email' in d) || (d.email is string && d.email.size() <= 160)) &&
+        (!('phone' in d) || (d.phone is string && d.phone.size() <= 40)) &&
+        (!('company' in d) || (d.company is string && d.company.size() <= 160)) &&
+        (!('companyName' in d) || (d.companyName is string && d.companyName.size() <= 160)) &&
+        (!('subject' in d) || (d.subject is string && d.subject.size() <= 200)) &&
+        (!('createdAt' in d) || d.createdAt == request.time) &&
+        (!('timestamp' in d) || d.timestamp == request.time);
+    }
+
+    function isValidSystemAuditLogCreate() {
+      let d = request.resource.data;
+      return isAuthenticated() &&
+        d.keys().hasOnly([
+          'timestamp', 'eventType', 'severity', 'status', 'action',
+          'actor', 'network', 'databaseTarget', 'changeHistory',
+          'threatDetails', 'metadata', 'createdAt'
+        ]) &&
+        d.get('eventType', '') is string &&
+        d.get('eventType', '').size() > 0 &&
+        d.get('eventType', '').size() <= 80 &&
+        d.get('action', '') is string &&
+        d.get('action', '').size() > 0 &&
+        d.get('action', '').size() <= 300 &&
+        d.get('severity', 'low') in ['low', 'medium', 'high', 'critical'] &&
+        d.get('status', 'allowed') in ['allowed', 'blocked', 'warning', 'error'] &&
+        d.get('actor', null) is map &&
+        (isFounder() || d.actor.get('uid', '') == request.auth.uid) &&
+        d.get('databaseTarget', null) is map &&
+        d.databaseTarget.get('operation', '') in ['CREATE', 'READ', 'UPDATE', 'DELETE', 'EXECUTE'] &&
+        d.get('createdAt', null) == request.time;
+    }
+
     match /notifications/{id} {
       allow read: if isAuthenticated() && (
         isFounder() ||
@@ -842,7 +935,7 @@ service cloud.firestore {
         resource != null &&
         isNotificationRecipient(resource.data) &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readBy']) &&
-        request.resource.data.get('readBy', []) is list
+        isValidNotificationReadByToggle(resource.data, request.resource.data)
       );
     }
 
@@ -852,7 +945,7 @@ service cloud.firestore {
     }
 
     match /error_logs/{logId} {
-      allow create: if isAuthenticated();
+      allow create: if isValidErrorLogCreate();
       allow read, update, delete: if isFounder();
     }
 
@@ -901,13 +994,13 @@ service cloud.firestore {
     }
 
     match /inquiries/{inquiryId} {
-      allow create: if true;
+      allow create: if isValidInquiryCreate();
       allow read, update, delete: if isFounder();
     }
 
     match /system_audit_logs/{id} {
       allow read, delete: if isFounder();
-      allow create: if isAuthenticated();
+      allow create: if isValidSystemAuditLogCreate();
       allow update: if false; // Immutable tamper-proof audit records
     }
 

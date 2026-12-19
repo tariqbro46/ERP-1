@@ -1282,7 +1282,7 @@ async function renderIframeToSelectableVectorPdf(
     scene.footerBottom > scene.footerTop;
   const footerHeightPx = hasFooter ? (scene.footerBottom! - scene.footerTop!) : 0;
   const minFooterGapPx = 10;
-  const bottomMarginMm = 7.5;
+  const bottomMarginMm = 8;
   const contTopMarginMm = 11;
   const contBottomMarginMm = 9.5;
 
@@ -1304,10 +1304,10 @@ async function renderIframeToSelectableVectorPdf(
     !hasForcedBreaks &&
     fitToOnePageIfClose &&
     totalNaturalHeightMm > maxSinglePageHeightMm &&
-    totalNaturalHeightMm <= pageHeightMm * 1.18;
+    totalNaturalHeightMm <= pageHeightMm * 1.32;
 
   if (fitsSinglePageScaled) {
-    pxToMm = (pageHeightMm - bottomMarginMm - 1.5) / totalNaturalHeightPx;
+    pxToMm = (pageHeightMm - bottomMarginMm - 2) / totalNaturalHeightPx;
     offsetXMm = Math.max(0, (pageWidthMm - captureWidthPx * pxToMm) / 2);
   }
 
@@ -1692,14 +1692,39 @@ export async function printToPDF(options: PrintToPdfOptions): Promise<void> {
     iframeDoc.write(finalHtml);
     iframeDoc.close();
 
-    // Neutralize viewport/print min-heights so short documents never generate trailing blank pages
+    // Neutralize viewport/print min-heights so short documents (including vouchers) flow naturally with zero artificial blank voids or trailing blank pages.
+    const isVoucherDoc = Boolean(iframeDoc.querySelector('.voucher-doc'));
     const resetStyle = iframeDoc.createElement('style');
     resetStyle.setAttribute('data-pdf-capture-reset', 'true');
-    resetStyle.textContent = `
-      html, body { height: auto !important; min-height: 0 !important; overflow-x: visible !important; }
-      .print-layout-wrapper, .voucher-doc, .report-doc, .ledger-doc { height: auto !important; min-height: 0 !important; }
-      tfoot { display: table-row-group !important; }
-    `;
+    const voucherMinHeightPx = effectiveOrientation === 'landscape' ? 726 : 1044;
+    resetStyle.textContent = isVoucherDoc
+      ? `
+        html, body {
+          width: ${targetWidthPx}px !important;
+          max-width: ${targetWidthPx}px !important;
+          margin: 0 !important;
+          box-sizing: border-box !important;
+          height: auto !important;
+          min-height: 0 !important;
+          overflow-x: hidden !important;
+        }
+        .voucher-doc {
+          width: 100% !important;
+          max-width: 100% !important;
+          height: auto !important;
+          min-height: ${voucherMinHeightPx}px !important;
+          max-height: none !important;
+          overflow-x: hidden !important;
+          display: flex !important;
+          flex-direction: column !important;
+        }
+        tfoot { display: table-row-group !important; }
+      `
+      : `
+        html, body { height: auto !important; min-height: 0 !important; overflow-x: visible !important; }
+        .print-layout-wrapper, .voucher-doc, .report-doc, .ledger-doc { height: auto !important; min-height: 0 !important; }
+        tfoot { display: table-row-group !important; }
+      `;
     (iframeDoc.head || iframeDoc.documentElement).appendChild(resetStyle);
 
     // Wait briefly for fonts and images inside iframe with bounded timeout
@@ -1727,26 +1752,33 @@ export async function printToPDF(options: PrintToPdfOptions): Promise<void> {
     ]);
     await new Promise<void>(resolve => setTimeout(resolve, 120));
 
-    // If a template relies purely on @page margins (padding: 0 on screen), apply clean A4 screen padding
-    const computedBodyStyle = iframe.contentWindow?.getComputedStyle(iframeDoc.body);
-    if (computedBodyStyle) {
-      const padTop = parseFloat(computedBodyStyle.paddingTop) || 0;
-      const padLeft = parseFloat(computedBodyStyle.paddingLeft) || 0;
-      if (padTop < 22 || padLeft < 14) {
-        iframeDoc.body.style.padding = `${Math.max(padTop, 32)}px ${Math.max(parseFloat(computedBodyStyle.paddingRight) || 0, 26)}px ${Math.max(parseFloat(computedBodyStyle.paddingBottom) || 0, 22)}px ${Math.max(padLeft, 26)}px`;
+    // If a non-voucher template relies purely on @page margins (padding: 0 on screen), apply clean A4 screen padding.
+    // Voucher templates define exact 8mm margins and must never be overwritten.
+    if (!isVoucherDoc) {
+      const computedBodyStyle = iframe.contentWindow?.getComputedStyle(iframeDoc.body);
+      if (computedBodyStyle) {
+        const padTop = parseFloat(computedBodyStyle.paddingTop) || 0;
+        const padLeft = parseFloat(computedBodyStyle.paddingLeft) || 0;
+        if (padTop < 22 || padLeft < 14) {
+          iframeDoc.body.style.padding = `${Math.max(padTop, 32)}px ${Math.max(parseFloat(computedBodyStyle.paddingRight) || 0, 26)}px ${Math.max(parseFloat(computedBodyStyle.paddingBottom) || 0, 22)}px ${Math.max(padLeft, 26)}px`;
+        }
       }
     }
 
-    // Measure exact rendered dimensions so nothing clips horizontally or pads vertically
+    // Measure exact rendered dimensions so nothing clips horizontally or shrinks/double-scales
+    iframe.style.width = `${targetWidthPx}px`;
     iframe.style.height = '1px';
-    const rawScrollWidth = Math.max(
-      targetWidthPx,
-      Math.ceil(iframeDoc.body.scrollWidth || targetWidthPx),
-      Math.ceil(iframeDoc.documentElement?.scrollWidth || targetWidthPx)
-    );
-    const captureWidth = rawScrollWidth > targetWidthPx ? rawScrollWidth + 6 : targetWidthPx;
-    if (captureWidth > targetWidthPx) {
-      iframe.style.width = `${captureWidth}px`;
+    let captureWidth = targetWidthPx;
+    if (!isVoucherDoc) {
+      const rawScrollWidth = Math.max(
+        targetWidthPx,
+        Math.ceil(iframeDoc.body.scrollWidth || targetWidthPx),
+        Math.ceil(iframeDoc.documentElement?.scrollWidth || targetWidthPx)
+      );
+      captureWidth = rawScrollWidth > targetWidthPx ? rawScrollWidth + 6 : targetWidthPx;
+      if (captureWidth > targetWidthPx) {
+        iframe.style.width = `${captureWidth}px`;
+      }
     }
     const contentHeight = Math.max(
       100,
@@ -1754,6 +1786,7 @@ export async function printToPDF(options: PrintToPdfOptions): Promise<void> {
         Math.max(
           iframeDoc.body.scrollHeight || 0,
           iframeDoc.body.offsetHeight || 0,
+          iframeDoc.body.getBoundingClientRect?.().height || 0,
           iframeDoc.documentElement?.scrollHeight || 0
         )
       )
@@ -1802,6 +1835,8 @@ export async function printToPDF(options: PrintToPdfOptions): Promise<void> {
         height: contentHeight,
         windowWidth: captureWidth,
         windowHeight: contentHeight,
+        x: 0,
+        y: 0,
         scrollX: 0,
         scrollY: 0
       });
@@ -1819,7 +1854,7 @@ export async function printToPDF(options: PrintToPdfOptions): Promise<void> {
       const singlePageOverflowRatio = pageSliceHeightPx > 0 ? canvas.height / pageSliceHeightPx : 1;
       const fitsOnSinglePage =
         canvas.height <= pageSliceHeightPx ||
-        (fitToOnePageIfClose && singlePageOverflowRatio <= 1.18);
+        (fitToOnePageIfClose && singlePageOverflowRatio <= 1.32);
 
       if (fitsOnSinglePage) {
         slices.push({ sy: 0, sh: canvas.height });

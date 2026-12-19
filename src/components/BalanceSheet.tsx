@@ -28,9 +28,10 @@ import {
 export function BalanceSheet() {
   const navigate = useNavigate();
   const { user, company } = useAuth();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const settings = useSettings();
   const [loading, setLoading] = useState(true);
+  const [isPartialFallback, setIsPartialFallback] = useState(false);
   const [asOnDate, setAsOnDate] = useState(() => {
     const now = new Date();
     return new Date(now.getFullYear(), now.getMonth() + 1, 0).toLocaleDateString('en-CA');
@@ -75,31 +76,51 @@ export function BalanceSheet() {
     }
   };
 
+  const bsReqIdRef = React.useRef(0);
+
   const fetchBalances = async (forceRefresh = false) => {
     if (!user?.companyId) return;
+    const reqId = ++bsReqIdRef.current;
 
+    const canQueryNetwork = erpService.canQueryNetwork();
+    const hasValidAsOnDate = Boolean(asOnDate && /^\d{4}-\d{2}-\d{2}$/.test(asOnDate));
+    const allowForce = forceRefresh && canQueryNetwork;
     if (!forceRefresh) {
       const cached = erpService.getCachedData(`balancesheet_${asOnDate}`, user.companyId);
       if (cached) {
+        if (reqId !== bsReqIdRef.current) return;
         setAssetGroups(cached.assetsFinal || []);
         setLiabilityGroups(cached.liabilitiesFinal || []);
         setOpeningBalanceDiff(cached.openingDiff || 0);
+        setIsPartialFallback(false);
         setLoading(false);
         return;
       }
       setLoading(true);
     } else {
+      if (canQueryNetwork) {
+        erpService.invalidateReportCaches(user.companyId);
+      }
       setLoading(true);
     }
 
       try {
+        const useScopedInventoryQuery = canQueryNetwork && hasValidAsOnDate;
+        const usedFallbackInv = !useScopedInventoryQuery;
+        const cachedInvSnap = usedFallbackInv
+          ? erpService.getCachedCollectionSnapshot('inventory_entries', user.companyId)
+          : null;
+
         const [ledgers, vEntries, items, invEntries, groupsData] = await Promise.all([
-          erpService.getLedgers(user.companyId),
+          erpService.getLedgers(user.companyId, allowForce),
           erpService.getVoucherEntriesByDate(user.companyId, asOnDate),
-          erpService.getItems(user.companyId),
-          erpService.getInventoryEntriesByDate(user.companyId, '1900-01-01', asOnDate),
+          erpService.getItems(user.companyId, allowForce),
+          useScopedInventoryQuery
+            ? erpService.getInventoryEntriesByDate(user.companyId, '1900-01-01', asOnDate)
+            : Promise.resolve(cachedInvSnap || []),
           erpService.getLedgerGroups(user.companyId),
         ]);
+        if (reqId !== bsReqIdRef.current) return;
 
         const cachedVouchers = erpService.getCachedCollectionSnapshot('vouchers', user.companyId) || [];
         const voucherMap: Record<string, any> = cachedVouchers.reduce((acc: any, v: any) => {
@@ -115,7 +136,7 @@ export function BalanceSheet() {
               .filter(Boolean)
           )
         );
-        if (missingVoucherIds.length > 0) {
+        if (missingVoucherIds.length > 0 && canQueryNetwork) {
           const resolvedVouchers = await erpService.getVouchersByIds(user.companyId, missingVoucherIds);
           Object.entries(resolvedVouchers || {}).forEach(([id, v]) => {
             if (v) voucherMap[id] = v;
@@ -406,27 +427,47 @@ export function BalanceSheet() {
         const totalOpeningCredit = ledgers.reduce((sum, l) => sum + (Number(l.opening_balance) < 0 ? Math.abs(Number(l.opening_balance)) : 0), 0);
         const openingDiff = totalOpeningDebit - totalOpeningCredit;
 
-        // Save fresh results to cache
-        erpService.setCachedData(`balancesheet_${asOnDate}`, user.companyId, {
-          assetsFinal,
-          liabilitiesFinal,
-          openingDiff
-        });
+        if (reqId !== bsReqIdRef.current) return;
+
+        // Save fresh results to cache only when complete network/scoped data was used
+        const fallbackActive = usedFallbackInv || !erpService.canQueryNetwork() || erpService.isCacheFallbackActive();
+        setIsPartialFallback(fallbackActive);
+        if (!fallbackActive) {
+          erpService.setCachedData(`balancesheet_${asOnDate}`, user.companyId, {
+            assetsFinal,
+            liabilitiesFinal,
+            openingDiff
+          });
+        }
 
         setAssetGroups(assetsFinal);
         setLiabilityGroups(liabilitiesFinal);
         setOpeningBalanceDiff(openingDiff);
 
       } catch (err) {
+        if (reqId !== bsReqIdRef.current) return;
         console.error('Error fetching balance sheet:', err);
       } finally {
-        setLoading(false);
+        if (reqId === bsReqIdRef.current) {
+          setLoading(false);
+        }
       }
   };
 
   useEffect(() => {
     fetchBalances();
   }, [asOnDate, user?.companyId]);
+
+  useEffect(() => {
+    const onRefreshReq = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (!detail?.companyId || detail.companyId === user?.companyId) {
+        fetchBalances(true);
+      }
+    };
+    window.addEventListener('erp_report_refresh_requested', onRefreshReq);
+    return () => window.removeEventListener('erp_report_refresh_requested', onRefreshReq);
+  }, [user?.companyId, asOnDate]);
 
   const toggleGroup = (name: string) => {
     const newSet = new Set(expandedGroups);
@@ -633,8 +674,22 @@ export function BalanceSheet() {
   const liabilitiesToRender = liabilityGroups;
   const assetsToRender = assetGroups;
 
+  const partialFallbackBanner = isPartialFallback ? (
+    <div
+      role="status"
+      className="flex-none flex items-center gap-2 px-4 lg:px-6 py-2 bg-amber-500/10 border-b border-amber-500/30 text-amber-800 dark:text-amber-300 text-xs font-medium"
+    >
+      <AlertCircle className="w-4 h-4 shrink-0" />
+      <span>
+        {language === 'bn'
+          ? 'অফলাইন বা কোটা কুলডাউন সক্রিয়: আংশিক ক্যাশড ডেটা থেকে এই রিপোর্ট দেখানো হচ্ছে। সম্পূর্ণ হিসাবের জন্য অনলাইনে এসে রিফ্রেশ করুন।'
+          : 'Offline or quota cooldown active: displaying report from partial cached snapshots. Reconnect and refresh for complete figures.'}
+      </span>
+    </div>
+  ) : null;
+
   if (settings.balanceSheetPageUiStyle === 'workbench') {
-    return (
+    const workbenchContent = (
       <>
         <BalanceSheetWorkbench
           asOnDate={asOnDate}
@@ -710,10 +765,20 @@ export function BalanceSheet() {
         </EnterpriseModal>
       </>
     );
+    if (isPartialFallback) {
+      return (
+        <div className="flex flex-col h-full min-h-0 overflow-hidden">
+          {partialFallbackBanner}
+          <div className="flex-1 min-h-0 overflow-hidden">{workbenchContent}</div>
+        </div>
+      );
+    }
+    return workbenchContent;
   }
 
   return (
     <div className="flex flex-col h-screen bg-background transition-colors overflow-hidden">
+      {partialFallbackBanner}
       {/* Fixed Header Section */}
       <div className="flex-none bg-background border-b border-border shadow-sm px-4 lg:px-6 py-4 space-y-6 sticky top-0 z-30">
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-end border-b border-border pb-4 gap-4">

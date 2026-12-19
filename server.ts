@@ -233,7 +233,7 @@ async function startServer() {
       res.status(201).json({ uid: userRecord.uid });
     } catch (error: any) {
       console.error("Error creating user:", error);
-      res.status(500).json({ error: error.message });
+      res.status(500).json({ error: "Failed to create user" });
     }
   });
 
@@ -281,7 +281,7 @@ async function startServer() {
       res.json({ message: "User deleted successfully" });
     } catch (error: any) {
       console.error("Error deleting user:", error);
-      res.status(500).json({ error: error.message });
+      res.status(500).json({ error: "Failed to delete user" });
     }
   });
 
@@ -322,7 +322,7 @@ async function startServer() {
       res.json({ message: "Password reset successfully" });
     } catch (error: any) {
       console.error("Error resetting password:", error);
-      res.status(500).json({ error: error.message });
+      res.status(500).json({ error: "Failed to reset password" });
     }
   });
 
@@ -449,7 +449,167 @@ async function startServer() {
     }
   };
 
-  const escapeRegExp = (str: string): string => str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const sanitizeRemoteUrl = (url: string): string =>
+    url.replace(/\/\/[^@/\s]+@/, "//***@");
+
+  const getPublicErrorMessage = (err: unknown, fallback: string): string => {
+    if (err instanceof HttpError) return err.message;
+    return fallback;
+  };
+
+  const findMatchingDelimiter = (
+    src: string,
+    openIndex: number,
+    openChar: string,
+    closeChar: string
+  ): number => {
+    let depth = 0;
+    let inSingle = false;
+    let inDouble = false;
+    let inTemplate = false;
+    let inLineComment = false;
+    let inBlockComment = false;
+    let escaped = false;
+
+    for (let i = openIndex; i < src.length; i++) {
+      const ch = src[i];
+      const next = src[i + 1];
+
+      if (inLineComment) {
+        if (ch === "\n") inLineComment = false;
+        continue;
+      }
+      if (inBlockComment) {
+        if (ch === "*" && next === "/") {
+          inBlockComment = false;
+          i++;
+        }
+        continue;
+      }
+      if (inSingle || inDouble || inTemplate) {
+        if (escaped) {
+          escaped = false;
+          continue;
+        }
+        if (ch === "\\") {
+          escaped = true;
+          continue;
+        }
+        if (inSingle && ch === "'") inSingle = false;
+        else if (inDouble && ch === '"') inDouble = false;
+        else if (inTemplate && ch === "`") inTemplate = false;
+        continue;
+      }
+
+      if (ch === "/" && next === "/") {
+        inLineComment = true;
+        i++;
+        continue;
+      }
+      if (ch === "/" && next === "*") {
+        inBlockComment = true;
+        i++;
+        continue;
+      }
+      if (ch === "'") {
+        inSingle = true;
+        continue;
+      }
+      if (ch === '"') {
+        inDouble = true;
+        continue;
+      }
+      if (ch === "`") {
+        inTemplate = true;
+        continue;
+      }
+
+      if (ch === openChar) depth++;
+      else if (ch === closeChar) {
+        depth--;
+        if (depth === 0) return i;
+      }
+    }
+    return -1;
+  };
+
+  const replaceOrPrependReleaseEntry = (
+    source: string,
+    normalizedTag: string,
+    serializedEntry: string
+  ): string => {
+    const markerMatch = source.match(/export\s+const\s+RELEASE_NOTES\s*(?::\s*ReleaseVersion\[\])?\s*=\s*\[/);
+    if (!markerMatch || markerMatch.index === undefined) {
+      throw new HttpError(500, "Release notes array anchor not found");
+    }
+
+    const arrayOpenIdx = markerMatch.index + markerMatch[0].length - 1;
+    const arrayCloseIdx = findMatchingDelimiter(source, arrayOpenIdx, "[", "]");
+    if (arrayCloseIdx === -1) {
+      throw new HttpError(500, "Release notes array bounds could not be parsed");
+    }
+
+    const beforeArray = source.slice(0, arrayOpenIdx + 1);
+    const arrayInner = source.slice(arrayOpenIdx + 1, arrayCloseIdx);
+    const afterArray = source.slice(arrayCloseIdx);
+
+    // Clear previous isLatest flags strictly inside the RELEASE_NOTES array body
+    const clearedInner = arrayInner.replace(/(["']?isLatest["']?\s*:\s*)true/g, "$1false");
+
+    // Walk top-level release object literals safely using brace-balanced scanning
+    let pos = 0;
+    let foundStart = -1;
+    let foundEnd = -1;
+    while (pos < clearedInner.length) {
+      const ch = clearedInner[pos];
+      const next = clearedInner[pos + 1];
+      if (ch === "/" && next === "/") {
+        const nl = clearedInner.indexOf("\n", pos + 2);
+        pos = nl === -1 ? clearedInner.length : nl + 1;
+        continue;
+      }
+      if (ch === "/" && next === "*") {
+        const endC = clearedInner.indexOf("*/", pos + 2);
+        pos = endC === -1 ? clearedInner.length : endC + 2;
+        continue;
+      }
+      if (ch === "{") {
+        const objEnd = findMatchingDelimiter(clearedInner, pos, "{", "}");
+        if (objEnd === -1) {
+          throw new HttpError(500, "Release notes entry bounds could not be parsed");
+        }
+        const objText = clearedInner.slice(pos, objEnd + 1);
+        const versionMatch = objText.match(/^\{\s*["']?version["']?\s*:\s*["']([^"']+)["']/);
+        if (versionMatch && versionMatch[1] === normalizedTag) {
+          foundStart = pos;
+          let endWithComma = objEnd + 1;
+          while (endWithComma < clearedInner.length && (clearedInner[endWithComma] === " " || clearedInner[endWithComma] === "\t")) {
+            endWithComma++;
+          }
+          if (clearedInner[endWithComma] === ",") endWithComma++;
+          foundEnd = endWithComma;
+          break;
+        }
+        pos = objEnd + 1;
+        continue;
+      }
+      pos++;
+    }
+
+    let nextInner: string;
+    if (foundStart !== -1 && foundEnd !== -1) {
+      nextInner =
+        clearedInner.slice(0, foundStart) +
+        serializedEntry.trim() +
+        clearedInner.slice(foundEnd);
+    } else {
+      const newlineMatch = clearedInner.match(/^\r?\n/);
+      const lead = newlineMatch ? newlineMatch[0] : "\n";
+      nextInner = `${lead}${serializedEntry}${clearedInner.slice(newlineMatch ? newlineMatch[0].length : 0)}`;
+    }
+
+    return beforeArray + nextInner + afterArray;
+  };
 
   const validateSemverTag = (version: unknown): string => {
     if (typeof version !== "string") {
@@ -556,7 +716,7 @@ async function startServer() {
       res.json({
         isGitRepo,
         currentBranch,
-        remoteUrl,
+        remoteUrl: sanitizeRemoteUrl(remoteUrl),
         hasChanges,
         lastCommit,
         gitTags,
@@ -566,7 +726,8 @@ async function startServer() {
         timestamp: new Date().toISOString()
       });
     } catch (err: any) {
-      res.status(500).json({ error: err.message });
+      console.error("Error reading GitHub status:", err);
+      res.status(500).json({ error: "Failed to read repository status" });
     }
   });
 
@@ -605,13 +766,13 @@ async function startServer() {
       let rnContent = fs.readFileSync(rnPath, "utf8");
       
       // Update LATEST_VERSION
+      if (!/export const LATEST_VERSION = ["'][^"']+["'];/.test(rnContent)) {
+        throw new HttpError(500, "LATEST_VERSION anchor not found in release notes");
+      }
       rnContent = rnContent.replace(
         /export const LATEST_VERSION = ["'][^"']+["'];/,
         `export const LATEST_VERSION = "${normalizedTag}";`
       );
-
-      // Set previous entries isLatest to false
-      rnContent = rnContent.replace(/isLatest:\s*true/g, "isLatest: false");
 
       const today = new Date();
       const enDate = today.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
@@ -676,18 +837,13 @@ async function startServer() {
 
       const serializedEntry = "  " + JSON.stringify(newReleaseObj, null, 2).replace(/\n/g, "\n  ") + ",\n";
 
-      // If version entry already exists in release notes, replace it; otherwise prepend
-      const versionRegex = new RegExp(`\\{\\s*version:\\s*["']${escapeRegExp(normalizedTag)}["'][\\s\\S]*?\\n\\s*\\},?`, 'm');
-      if (versionRegex.test(rnContent)) {
-        rnContent = rnContent.replace(versionRegex, serializedEntry.trimEnd());
-      } else {
-        rnContent = rnContent.replace(
-          /(export const RELEASE_NOTES: ReleaseVersion\[\] = \[\n)/,
-          `$1${serializedEntry}`
-        );
-      }
+      // Replace existing entry or prepend safely using brace-balanced scanner
+      rnContent = replaceOrPrependReleaseEntry(rnContent, normalizedTag, serializedEntry);
 
-      fs.writeFileSync(rnPath, rnContent, "utf8");
+      // Atomic write via temp file to prevent partial/corrupted releaseNotes.ts
+      const tmpRnPath = `${rnPath}.tmp.${Date.now()}`;
+      fs.writeFileSync(tmpRnPath, rnContent, "utf8");
+      fs.renameSync(tmpRnPath, rnPath);
     }
 
     // 3. Git Stage & Commit locally
@@ -721,9 +877,10 @@ async function startServer() {
       });
     } catch (err: any) {
       const status = err instanceof HttpError ? err.statusCode : 500;
+      console.error("Error in /api/github/release:", err);
       res.status(status).json({
         success: false,
-        error: err.message
+        error: getPublicErrorMessage(err, "Failed to save release update")
       });
     }
   });
@@ -757,7 +914,8 @@ async function startServer() {
       const isGitRepo = fs.existsSync(path.resolve(process.cwd(), ".git"));
       if (!isGitRepo) {
         const initRes = runGitArgs(["init"]);
-        logs.push(`git init: ${initRes.output}`);
+        if (!initRes.success) console.error("git init failed:", initRes.output);
+        logs.push(`git init: ${initRes.success ? "OK" : "Failed"}`);
       }
 
       runGitArgs(["config", "user.name", gitAuthorName]);
@@ -767,7 +925,8 @@ async function startServer() {
       if (validRemote) {
         runGitArgs(["remote", "remove", "origin"]);
         const addRemoteRes = runGitArgs(["remote", "add", "origin", validRemote]);
-        logs.push(`Configured remote origin: ${validRemote} (${addRemoteRes.success ? "OK" : addRemoteRes.output})`);
+        if (!addRemoteRes.success) console.error("git remote add failed:", addRemoteRes.output);
+        logs.push(`Configured remote origin: ${addRemoteRes.success ? "OK" : "Failed"}`);
       }
 
       // 2. Synchronize release notes, package.json, and commit
@@ -793,12 +952,14 @@ async function startServer() {
 
       if (remoteCheck.success && remoteCheck.output) {
         const pushRes = runGitArgs(["push", "origin", validBranch, "--tags"]);
-        logs.push(`git push: ${pushRes.output}`);
         if (pushRes.success) {
           pushSuccess = true;
-          pushMessage = `Successfully pushed ${normalizedTag} to GitHub (${remoteCheck.output})`;
+          logs.push("git push: Succeeded");
+          pushMessage = `Successfully pushed ${normalizedTag} to GitHub (${sanitizeRemoteUrl(remoteCheck.output)})`;
         } else {
-          pushMessage = `Local commit & release notes created for ${normalizedTag}. Push notice: ${pushRes.output}`;
+          console.error("git push failed:", pushRes.output);
+          logs.push("git push: Failed (see server logs for details)");
+          pushMessage = `Local commit & release notes created for ${normalizedTag}, but remote push failed. Check server logs for details.`;
         }
       } else {
         pushMessage = `Version ${normalizedTag} and Release Notes committed locally. Set GitHub Remote URL or use AI Studio's "Push changes to GitHub" button to push to GitHub and trigger Vercel deployment.`;
@@ -817,13 +978,20 @@ async function startServer() {
       });
     } catch (err: any) {
       const status = err instanceof HttpError ? err.statusCode : 500;
-      logs.push(`Error: ${err.message}`);
+      console.error("Error in /api/github/push:", err);
+      const publicMsg = getPublicErrorMessage(err, "Failed to process GitHub push");
+      logs.push(`Error: ${publicMsg}`);
       res.status(status).json({
         success: false,
-        error: err.message,
+        error: publicMsg,
         logs: logs.join("\n")
       });
     }
+  });
+
+  // Unknown API routes must return JSON 404 instead of SPA HTML fallback
+  app.all("/api/*", (_req, res) => {
+    res.status(404).json({ error: "API route not found" });
   });
 
   // Vite middleware for development

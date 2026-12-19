@@ -107,55 +107,230 @@ export function LedgerStatement() {
   const [openingBalance, setOpeningBalance] = useState(0);
   const [fullPageHtml, setFullPageHtml] = useState<string | null>(null);
 
+  const urlLedgerId = searchParams.get('ledgerId') || '';
+
   const formatDate = (dateStr: string) => {
-    if (!dateStr) return '';
+    if (!dateStr) return '—';
     const date = new Date(dateStr);
+    if (Number.isNaN(date.getTime())) return '—';
     const day = date.getDate();
     const month = date.toLocaleString('en-GB', { month: 'short' });
     const year = date.getFullYear().toString().slice(-2);
     return `${day}-${month}-${year}`;
   };
 
+  const ledgerMountedRef = React.useRef(true);
+  const ledgerConfigCompanyRef = React.useRef('');
+  const ledgerConfigDirtyRef = React.useRef(false);
+  const ledgerFetchReqIdRef = React.useRef(0);
+  const entriesReqIdRef = React.useRef(0);
+  const ledgerMastersEpochRef = React.useRef(0);
+  const ledgerLoadedMastersRef = React.useRef<{ companyId: string; items: boolean; godowns: boolean; users: boolean }>({
+    companyId: '',
+    items: false,
+    godowns: false,
+    users: false,
+  });
+  const ledgerMastersInFlightRef = React.useRef<{ companyId: string; items: boolean; godowns: boolean; users: boolean }>({
+    companyId: '',
+    items: false,
+    godowns: false,
+    users: false,
+  });
+
+  useEffect(() => {
+    ledgerMountedRef.current = true;
+    return () => {
+      ledgerMountedRef.current = false;
+    };
+  }, []);
+
+  const ensureLedgerScope = (cid: string) => {
+    if (ledgerLoadedMastersRef.current.companyId !== cid) {
+      ledgerFetchReqIdRef.current += 1;
+      ledgerMastersEpochRef.current += 1;
+      entriesReqIdRef.current += 1;
+      ledgerLoadedMastersRef.current = { companyId: cid, items: false, godowns: false, users: false };
+      ledgerMastersInFlightRef.current = { companyId: cid, items: false, godowns: false, users: false };
+      setItems([]);
+      setGodowns([]);
+      setUsers([]);
+      setLedgers([]);
+      setLedgersLoaded(false);
+      setEntries([]);
+    }
+    return ledgerMastersEpochRef.current;
+  };
+
+  useEffect(() => {
+    const cid = user?.companyId || '';
+    const companyChanged = ledgerConfigCompanyRef.current !== cid;
+    if (companyChanged) {
+      ledgerConfigCompanyRef.current = cid;
+      ledgerConfigDirtyRef.current = false;
+    }
+    if (isConfigOpen || (ledgerConfigDirtyRef.current && !companyChanged)) {
+      return;
+    }
+    if (settings.ledgerConfig) {
+      setConfig(settings.ledgerConfig);
+    } else {
+      setConfig({ ...DEFAULT_CONFIG, showRunningBalance: settings.showRunningBalance });
+    }
+  }, [user?.companyId, settings.ledgerConfig, settings.showRunningBalance, isConfigOpen]);
+
+  const needLedgerItems =
+    config.format === 'Detailed' ||
+    Boolean(config.showInventoryDetails) ||
+    Boolean(config.showStockDescriptions);
+  const needLedgerGodowns = needLedgerItems;
+  const needLedgerUsers = Boolean(config.showEnteredBy);
+
   useEffect(() => {
     async function fetchData() {
       if (!user?.companyId) return;
-      const [lData, iData, gData, uData, sData] = await Promise.all([
-        erpService.getLedgers(user.companyId),
-        erpService.getItems(user.companyId),
-        erpService.getGodowns(user.companyId),
-        erpService.getUsersByCompany(user.companyId),
-        erpService.getSettings(user.companyId)
-      ]);
-      if (lData) {
-        setLedgers(lData);
-        // Set selected ledger from URL if present
-        const urlLedgerId = searchParams.get('ledgerId');
-        if (urlLedgerId) {
-          setSelectedLedger(urlLedgerId);
-          const l = lData.find((l: any) => l.id === urlLedgerId);
-          if (l) setLedgerSearch(l.name);
-        } else if (selectedLedger) {
-          const l = lData.find((l: any) => l.id === selectedLedger);
-          if (l) setLedgerSearch(l.name);
+      const cid = user.companyId;
+      const mastersEpoch = ensureLedgerScope(cid);
+      const fetchReqId = ++ledgerFetchReqIdRef.current;
+      const effCfg =
+        settings.ledgerConfig || { ...DEFAULT_CONFIG, showRunningBalance: settings.showRunningBalance };
+      const effNeedItems =
+        effCfg.format === 'Detailed' ||
+        Boolean(effCfg.showInventoryDetails) ||
+        Boolean(effCfg.showStockDescriptions);
+      const effNeedGodowns = effNeedItems;
+      const effNeedUsers = Boolean(effCfg.showEnteredBy);
+
+      const shouldFetchItems =
+        effNeedItems &&
+        !ledgerLoadedMastersRef.current.items &&
+        !ledgerMastersInFlightRef.current.items;
+      const shouldFetchGodowns =
+        effNeedGodowns &&
+        !ledgerLoadedMastersRef.current.godowns &&
+        !ledgerMastersInFlightRef.current.godowns;
+      const shouldFetchUsers =
+        effNeedUsers &&
+        !ledgerLoadedMastersRef.current.users &&
+        !ledgerMastersInFlightRef.current.users;
+
+      if (shouldFetchItems) ledgerMastersInFlightRef.current.items = true;
+      if (shouldFetchGodowns) ledgerMastersInFlightRef.current.godowns = true;
+      if (shouldFetchUsers) ledgerMastersInFlightRef.current.users = true;
+
+      try {
+        const [lData, iData, gData, uData] = await Promise.all([
+          erpService.getLedgers(cid),
+          shouldFetchItems ? erpService.getItems(cid) : Promise.resolve(null),
+          shouldFetchGodowns ? erpService.getGodowns(cid) : Promise.resolve(null),
+          shouldFetchUsers ? erpService.getUsersByCompany(cid) : Promise.resolve(null),
+        ]);
+        if (ledgerMountedRef.current && mastersEpoch === ledgerMastersEpochRef.current) {
+          if (iData !== null) {
+            setItems(iData);
+            ledgerLoadedMastersRef.current.items = true;
+          }
+          if (gData !== null) {
+            setGodowns(gData);
+            ledgerLoadedMastersRef.current.godowns = true;
+          }
+          if (uData !== null) {
+            setUsers(uData);
+            ledgerLoadedMastersRef.current.users = true;
+          }
         }
-      }
-      setLedgersLoaded(true);
-      setItems(iData);
-      setGodowns(gData);
-      setUsers(uData);
-      if (sData?.ledgerConfig) {
-        setConfig(sData.ledgerConfig);
-      } else {
-        setConfig({ ...DEFAULT_CONFIG, showRunningBalance: settings.showRunningBalance });
+        if (
+          !ledgerMountedRef.current ||
+          fetchReqId !== ledgerFetchReqIdRef.current ||
+          mastersEpoch !== ledgerMastersEpochRef.current
+        ) {
+          return;
+        }
+        if (lData) {
+          setLedgers(lData);
+          // Set selected ledger from URL if present
+          if (urlLedgerId) {
+            setSelectedLedger(urlLedgerId);
+            const l = lData.find((l: any) => l.id === urlLedgerId);
+            if (l) setLedgerSearch(l.name);
+          } else if (selectedLedger) {
+            const l = lData.find((l: any) => l.id === selectedLedger);
+            if (l) setLedgerSearch(l.name);
+          }
+        }
+        setLedgersLoaded(true);
+      } catch (err) {
+        if (fetchReqId === ledgerFetchReqIdRef.current) {
+          console.error('Error loading ledger statement masters:', err);
+        }
+      } finally {
+        if (mastersEpoch === ledgerMastersEpochRef.current && ledgerMastersInFlightRef.current.companyId === cid) {
+          if (shouldFetchItems) ledgerMastersInFlightRef.current.items = false;
+          if (shouldFetchGodowns) ledgerMastersInFlightRef.current.godowns = false;
+          if (shouldFetchUsers) ledgerMastersInFlightRef.current.users = false;
+        }
       }
     }
     fetchData();
-  }, [user?.companyId, searchParams]);
+  }, [user?.companyId, urlLedgerId]);
+
+  useEffect(() => {
+    const cid = user?.companyId;
+    if (!cid) return;
+    const mastersEpoch = ensureLedgerScope(cid);
+    const fetchMissingItems =
+      needLedgerItems &&
+      !ledgerLoadedMastersRef.current.items &&
+      !ledgerMastersInFlightRef.current.items;
+    const fetchMissingGodowns =
+      needLedgerGodowns &&
+      !ledgerLoadedMastersRef.current.godowns &&
+      !ledgerMastersInFlightRef.current.godowns;
+    const fetchMissingUsers =
+      needLedgerUsers &&
+      !ledgerLoadedMastersRef.current.users &&
+      !ledgerMastersInFlightRef.current.users;
+    if (!fetchMissingItems && !fetchMissingGodowns && !fetchMissingUsers) return;
+
+    if (fetchMissingItems) ledgerMastersInFlightRef.current.items = true;
+    if (fetchMissingGodowns) ledgerMastersInFlightRef.current.godowns = true;
+    if (fetchMissingUsers) ledgerMastersInFlightRef.current.users = true;
+
+    Promise.all([
+      fetchMissingItems ? erpService.getItems(cid) : Promise.resolve(null),
+      fetchMissingGodowns ? erpService.getGodowns(cid) : Promise.resolve(null),
+      fetchMissingUsers ? erpService.getUsersByCompany(cid) : Promise.resolve(null),
+    ])
+      .then(([iData, gData, uData]) => {
+        if (!ledgerMountedRef.current || mastersEpoch !== ledgerMastersEpochRef.current) return;
+        if (iData !== null) {
+          setItems(iData);
+          ledgerLoadedMastersRef.current.items = true;
+        }
+        if (gData !== null) {
+          setGodowns(gData);
+          ledgerLoadedMastersRef.current.godowns = true;
+        }
+        if (uData !== null) {
+          setUsers(uData);
+          ledgerLoadedMastersRef.current.users = true;
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (mastersEpoch === ledgerMastersEpochRef.current && ledgerMastersInFlightRef.current.companyId === cid) {
+          if (fetchMissingItems) ledgerMastersInFlightRef.current.items = false;
+          if (fetchMissingGodowns) ledgerMastersInFlightRef.current.godowns = false;
+          if (fetchMissingUsers) ledgerMastersInFlightRef.current.users = false;
+        }
+      });
+  }, [user?.companyId, needLedgerItems, needLedgerGodowns, needLedgerUsers]);
 
   const handleSaveConfig = async (newConfig: ReportConfig) => {
     if (!user?.companyId) return;
     try {
       await erpService.updateSettings(user.companyId, { ledgerConfig: newConfig });
+      ledgerConfigDirtyRef.current = false;
       setConfig(newConfig);
       setIsConfigOpen(false);
     } catch (err) {
@@ -164,17 +339,23 @@ export function LedgerStatement() {
   };
 
   const fetchEntries = async () => {
-    if (!selectedLedger || !user?.companyId) {
+    if (!selectedLedger || !user?.companyId || !startDate || !endDate) {
       setEntries([]);
       return;
     }
+
+    const reqId = ++entriesReqIdRef.current;
+    const isSwapped = startDate > endDate;
+    const queryStart = isSwapped ? endDate : startDate;
+    const queryEnd = isSwapped ? startDate : endDate;
     
     setLoading(true);
     try {
       const [data, movementBefore] = await Promise.all([
-        erpService.getVoucherWithEntries(user.companyId, selectedLedger, startDate, endDate),
-        erpService.getLedgerMovementBeforeDate(user.companyId, selectedLedger, startDate)
+        erpService.getVoucherWithEntries(user.companyId, selectedLedger, queryStart, queryEnd),
+        erpService.getLedgerMovementBeforeDate(user.companyId, selectedLedger, queryStart)
       ]);
+      if (reqId !== entriesReqIdRef.current) return;
       
       const l = ledgers.find(l => l.id === selectedLedger);
       setOpeningBalance((l?.opening_balance || 0) + movementBefore);
@@ -265,11 +446,15 @@ export function LedgerStatement() {
       });
 
       processed.sort(compareLedgerVouchers);
+      if (reqId !== entriesReqIdRef.current) return;
       setEntries(processed);
     } catch (err) {
+      if (reqId !== entriesReqIdRef.current) return;
       console.error('LedgerStatement Error:', err);
     } finally {
-      setLoading(false);
+      if (reqId === entriesReqIdRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -277,6 +462,17 @@ export function LedgerStatement() {
     if (!ledgersLoaded) return;
     fetchEntries();
   }, [selectedLedger, startDate, endDate, ledgersLoaded]);
+
+  useEffect(() => {
+    const onRefreshReq = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (!detail?.companyId || detail.companyId === user?.companyId) {
+        if (ledgersLoaded) fetchEntries();
+      }
+    };
+    window.addEventListener('erp_report_refresh_requested', onRefreshReq);
+    return () => window.removeEventListener('erp_report_refresh_requested', onRefreshReq);
+  }, [user?.companyId, selectedLedger, startDate, endDate, ledgersLoaded]);
 
   useEffect(() => {
     const onF12 = (e: KeyboardEvent) => {
@@ -380,7 +576,12 @@ export function LedgerStatement() {
         showEnteredBy: config.showEnteredBy,
         showRunningBalance: config.showRunningBalance,
         enableStripeView: config.enableStripeView,
-        showStockDescriptions: config.showStockDescriptions
+        showStockDescriptions: config.showStockDescriptions,
+        provideStockItemDesc: settings.provideStockItemDesc === true,
+        stockItemDescMaxLength:
+          settings.systemConfig?.voucherStockItemDescMaxLength ??
+          settings.voucherStockItemDescMaxLength ??
+          45
       }
     });
   };

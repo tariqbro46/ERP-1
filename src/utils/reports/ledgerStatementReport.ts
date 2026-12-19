@@ -47,6 +47,8 @@ export interface LedgerReportData {
     showRunningBalance?: boolean;
     enableStripeView?: boolean;
     showStockDescriptions?: boolean;
+    provideStockItemDesc?: boolean;
+    stockItemDescMaxLength?: number;
   };
 }
 
@@ -394,9 +396,13 @@ export function generateLedgerStatementHtml(data: LedgerReportData): string {
                   : '—'
               );
               const amountStr = escapeHtml(formatLedgerAmount(amtNum));
-              const descText = cleanLabel(inv?.description);
+              const descAllowed =
+                config.showStockDescriptions === true && config.provideStockItemDesc === true;
+              const rawMaxLen = Math.round(Number(config.stockItemDescMaxLength ?? 45));
+              const maxDescLen = Number.isFinite(rawMaxLen) ? Math.min(120, Math.max(10, rawMaxLen)) : 45;
+              const descText = descAllowed ? cleanLabel(inv?.description).slice(0, maxDescLen) : '';
               const descHtml =
-                config.showStockDescriptions && descText
+                descText
                   ? `<div style="font-size: 8px; font-style: italic; color: #4b5563; padding-left: 20px;">${escapeHtml(descText)}</div>`
                   : '';
 
