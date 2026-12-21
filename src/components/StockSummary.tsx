@@ -1098,7 +1098,7 @@ export function StockSummary() {
                   <button 
                     onClick={() => setIsQuickItemOpen(true)}
                     disabled={loading}
-                    className="px-3 py-1.5 bg-amber-600/10 border border-amber-600/20 text-amber-600 hover:bg-amber-600 hover:text-white transition-all flex items-center gap-2 text-[10px] font-bold uppercase rounded-lg shadow-sm disabled:opacity-50"
+                    className="px-3 py-1.5 bg-primary/10 border border-primary/20 text-primary hover:bg-primary hover:text-primary-foreground transition-all flex items-center gap-2 text-[10px] font-bold uppercase rounded-lg shadow-sm disabled:opacity-50"
                     title={t('stock.quickCreateItem')}
                   >
                     <Package className="w-3.5 h-3.5" /> {t('item.new')}
@@ -1124,7 +1124,7 @@ export function StockSummary() {
                   {selectedCategory && (
                     <div className="flex items-center gap-2 bg-primary/10 border border-primary/20 text-primary px-3 py-1.5 text-[10px] font-bold uppercase rounded-lg">
                       {activeCategoryName}
-                      <button type="button" onClick={() => setSelectedCategory('')} className="hover:text-amber-700" title={t('wb.clearFilter')}>
+                      <button type="button" onClick={() => setSelectedCategory('')} className="hover:text-primary/70" title={t('wb.clearFilter')}>
                         <X className="w-3 h-3" />
                       </button>
                     </div>
@@ -1132,7 +1132,7 @@ export function StockSummary() {
                   {selectedGroup && (
                     <div className="flex items-center gap-2 bg-primary/10 border border-primary/20 text-primary px-3 py-1.5 text-[10px] font-bold uppercase rounded-lg">
                       {activeGroupName}
-                      <button type="button" onClick={() => setSelectedGroup('')} className="hover:text-amber-700" title={t('wb.clearFilter')}>
+                      <button type="button" onClick={() => setSelectedGroup('')} className="hover:text-primary/70" title={t('wb.clearFilter')}>
                         <X className="w-3 h-3" />
                       </button>
                     </div>
@@ -1153,7 +1153,7 @@ export function StockSummary() {
                       id="lowStockOnly"
                       checked={showLowStockOnly}
                       onChange={e => setShowLowStockOnly(e.target.checked)}
-                      className="w-3.5 h-3.5 accent-foreground"
+                      className="w-3.5 h-3.5 accent-primary"
                     />
                     <label htmlFor="lowStockOnly" className="text-[10px] text-muted-foreground uppercase tracking-widest cursor-pointer whitespace-nowrap">
                       {t('stock.lowStockOnly')}
@@ -1290,7 +1290,7 @@ export function StockSummary() {
                       <th className="px-4 py-3 font-medium text-right w-24 border-b border-border sticky top-0 bg-inherit border-l align-middle">{t('repWb.outward')}</th>
                     </>
                   )}
-                  <th className="px-4 py-3 font-medium text-right w-24 border-b border-border sticky top-0 border-l bg-amber-600 text-white z-10 shadow-sm align-middle">{t('common.quantity')}</th>
+                  <th className="px-4 py-3 font-medium text-right w-24 border-b border-border sticky top-0 border-l bg-highlight text-highlight-foreground z-10 shadow-sm align-middle">{t('common.quantity')}</th>
                   {uiConfig.showValuation && (
                     <>
                       <th className="px-4 py-3 font-medium text-right w-28 border-b border-border sticky top-0 bg-inherit border-l align-middle">{t('repWb.rateAvg')}</th>
@@ -1337,7 +1337,7 @@ export function StockSummary() {
                             </td>
                           </>
                         )}
-                        <td className="px-4 py-3 text-right text-amber-700 tabular-nums font-bold border-l border-amber-500/10 bg-amber-500/5 align-middle">
+                        <td className="px-4 py-3 text-right text-highlight tabular-nums font-bold border-l border-highlight/15 bg-highlight/10 align-middle">
                           {formatQuantity(groupQty, groupAggregateUnit || undefined)}
                         </td>
                         {uiConfig.showValuation && (
@@ -1392,7 +1392,7 @@ export function StockSummary() {
                             </td>
                           </>
                         )}
-                         <td className="px-4 py-2.5 text-right text-amber-700 font-bold tabular-nums border-l border-amber-500/20 bg-amber-500/10 align-middle">
+                         <td className="px-4 py-2.5 text-right text-highlight font-bold tabular-nums border-l border-highlight/25 bg-highlight/10 align-middle">
                            {formatQuantity(item.displayStock, itemUnit)}
                          </td>
                         {uiConfig.showValuation && (
@@ -1433,7 +1433,7 @@ export function StockSummary() {
                       </td>
                     </>
                   )}
-                  <td className="px-4 py-3 text-right tabular-nums border-l border-amber-600 bg-amber-600 text-white align-middle">
+                  <td className="px-4 py-3 text-right tabular-nums border-l border-highlight bg-highlight text-highlight-foreground align-middle">
                     {formatQuantity(grandClosing, grandAggregateUnit || undefined)}
                   </td>
                   {uiConfig.showValuation && (

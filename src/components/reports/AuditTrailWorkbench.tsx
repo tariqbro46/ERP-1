@@ -317,7 +317,7 @@ export const AuditTrailWorkbench: React.FC<AuditTrailWorkbenchProps> = ({
               <button
                 type="button"
                 onClick={onOpenSystemAuditModal}
-                className="h-8 px-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] font-semibold transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                className="h-8 px-2.5 bg-secondary hover:bg-secondary/90 text-secondary-foreground rounded-lg text-[11px] font-semibold transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap"
                 title={t('audWb.systemAuditBtn')}
               >
                 <Shield className="w-3.5 h-3.5" />
@@ -328,7 +328,7 @@ export const AuditTrailWorkbench: React.FC<AuditTrailWorkbenchProps> = ({
             <button
               type="button"
               onClick={onOpenRemarkModal}
-              className="h-8 px-2.5 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-[11px] font-semibold transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap"
+              className="h-8 px-2.5 bg-primary hover:bg-primary/90 text-primary-foreground rounded-lg text-[11px] font-semibold transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>{t('audWb.addRemark')}</span>
@@ -395,7 +395,7 @@ export const AuditTrailWorkbench: React.FC<AuditTrailWorkbenchProps> = ({
                     className="w-full px-3 py-2 text-left text-xs text-foreground hover:bg-muted flex items-center justify-between gap-2 cursor-pointer"
                   >
                     <span>{t('wb.stripeView')}</span>
-                    <span className={cn('text-[10px] tracking-wide', stripeView ? 'px-1.5 py-0.5 rounded font-bold bg-emerald-600 text-white' : 'text-muted-foreground')}>
+                    <span className={cn('text-[10px] tracking-wide', stripeView ? 'px-1.5 py-0.5 rounded font-bold bg-highlight text-highlight-foreground' : 'text-muted-foreground')}>
                       {stripeView ? t('wb.on') : t('wb.off')}
                     </span>
                   </button>
@@ -446,7 +446,7 @@ export const AuditTrailWorkbench: React.FC<AuditTrailWorkbenchProps> = ({
         {/* Metric Strip + Compact Preset Filter on smaller screens */}
         <div className="flex-none grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
           <div className="bg-card border border-border rounded-xl px-3.5 py-2 flex items-center gap-2.5 shadow-2xs">
-            <div className="p-1.5 rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400">
+            <div className="p-1.5 rounded-lg bg-primary/10 text-primary">
               <Clock className="w-3.5 h-3.5" />
             </div>
             <div>
@@ -546,7 +546,7 @@ export const AuditTrailWorkbench: React.FC<AuditTrailWorkbenchProps> = ({
                             <div className="text-[11px] text-muted-foreground flex items-center gap-1 mt-0.5">
                               <span>{dateObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
                               {isRecent && (
-                                <span className="px-1.5 py-0.2 rounded text-[9px] font-black bg-cyan-500/10 text-cyan-600 dark:text-cyan-400">
+                                <span className="px-1.5 py-0.2 rounded text-[9px] font-black bg-highlight/10 text-highlight">
                                   NEW
                                 </span>
                               )}

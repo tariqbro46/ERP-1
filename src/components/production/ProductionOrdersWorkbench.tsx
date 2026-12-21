@@ -519,7 +519,7 @@ export const ProductionOrdersWorkbench: React.FC<ProductionOrdersWorkbenchProps>
               className={cn(
                 'h-8 px-2.5 rounded-lg border transition-colors text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap',
                 uiConfig.enableStripeView
-                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20'
+                  ? 'border-highlight/40 bg-highlight/10 text-highlight hover:bg-highlight/20'
                   : 'border-border bg-card text-foreground hover:bg-muted'
               )}
             >
@@ -527,7 +527,7 @@ export const ProductionOrdersWorkbench: React.FC<ProductionOrdersWorkbenchProps>
                 className={cn(
                   'w-3.5 h-3.5',
                   uiConfig.enableStripeView
-                    ? 'text-emerald-600 dark:text-emerald-400'
+                    ? 'text-highlight'
                     : 'text-muted-foreground'
                 )}
               />
@@ -881,7 +881,7 @@ export const ProductionOrdersWorkbench: React.FC<ProductionOrdersWorkbenchProps>
                                   className={cn(
                                     'inline-flex items-center text-[10px] font-bold uppercase px-1.5 py-0.5 rounded border',
                                     (orderItems[0]?.printType || order.printType) === 'Digital'
-                                      ? 'text-purple-600 dark:text-purple-400 border-purple-500/25 bg-purple-500/10'
+                                      ? 'text-secondary border-secondary/25 bg-secondary/10'
                                       : 'text-muted-foreground border-border bg-muted/60'
                                   )}
                                 >
@@ -938,7 +938,7 @@ export const ProductionOrdersWorkbench: React.FC<ProductionOrdersWorkbenchProps>
                                   type="button"
                                   onClick={() => onEditOrder(order)}
                                   title={t('common.edit')}
-                                  className="h-7 px-2.5 text-[11px] font-semibold rounded-md bg-emerald-600 text-white hover:bg-emerald-700 transition-colors cursor-pointer inline-flex items-center gap-1 shadow-2xs whitespace-nowrap"
+                                  className="h-7 px-2.5 text-[11px] font-semibold rounded-md bg-primary text-primary-foreground hover:bg-primary/90 transition-colors cursor-pointer inline-flex items-center gap-1 shadow-2xs whitespace-nowrap"
                                 >
                                   <Edit2 className="w-3 h-3 shrink-0" />
                                   <span>{t('common.edit')}</span>
@@ -969,7 +969,7 @@ export const ProductionOrdersWorkbench: React.FC<ProductionOrdersWorkbenchProps>
                                         type="button"
                                         onClick={() => onConvertToFinishGoods(order.id)}
                                         disabled={converting === order.id}
-                                        className="h-7 px-2.5 text-[11px] font-semibold bg-teal-600 text-white rounded-md hover:bg-teal-700 transition-colors disabled:opacity-50 whitespace-nowrap cursor-pointer inline-flex items-center shadow-2xs"
+                                        className="h-7 px-2.5 text-[11px] font-semibold bg-secondary text-secondary-foreground rounded-md hover:bg-secondary/90 transition-colors disabled:opacity-50 whitespace-nowrap cursor-pointer inline-flex items-center shadow-2xs"
                                       >
                                         {converting === order.id ? '...' : t('production.finishGoods')}
                                       </button>
@@ -982,7 +982,7 @@ export const ProductionOrdersWorkbench: React.FC<ProductionOrdersWorkbenchProps>
                                       <button
                                         type="button"
                                         onClick={() => onConvertToSalesVoucher(order)}
-                                        className="h-7 px-2.5 text-[11px] font-semibold bg-blue-600 text-white rounded-md hover:bg-blue-700 transition-colors whitespace-nowrap cursor-pointer inline-flex items-center shadow-2xs"
+                                        className="h-7 px-2.5 text-[11px] font-semibold bg-primary text-primary-foreground rounded-md hover:bg-primary/90 transition-colors whitespace-nowrap cursor-pointer inline-flex items-center shadow-2xs"
                                       >
                                         {t('production.salesVoucher')}
                                       </button>
@@ -1141,7 +1141,7 @@ export const ProductionOrdersWorkbench: React.FC<ProductionOrdersWorkbenchProps>
                               type="button"
                               onClick={() => onEditOrder(order)}
                               title={t('common.edit')}
-                              className="h-7 px-2.5 text-[11px] font-semibold rounded-md bg-emerald-600 text-white hover:bg-emerald-700 transition-colors cursor-pointer inline-flex items-center gap-1 shadow-2xs whitespace-nowrap"
+                              className="h-7 px-2.5 text-[11px] font-semibold rounded-md bg-primary text-primary-foreground hover:bg-primary/90 transition-colors cursor-pointer inline-flex items-center gap-1 shadow-2xs whitespace-nowrap"
                             >
                               <Edit2 className="w-3 h-3 shrink-0" />
                               <span>{t('common.edit')}</span>
@@ -1261,7 +1261,7 @@ export const ProductionOrdersWorkbench: React.FC<ProductionOrdersWorkbenchProps>
                                 type="button"
                                 onClick={() => onConvertToFinishGoods(order.id)}
                                 disabled={converting === order.id}
-                                className="h-7 text-[11px] font-semibold px-3 bg-teal-600 text-white rounded-md hover:bg-teal-700 transition-colors disabled:opacity-50 cursor-pointer"
+                                className="h-7 text-[11px] font-semibold px-3 bg-secondary text-secondary-foreground rounded-md hover:bg-secondary/90 transition-colors disabled:opacity-50 cursor-pointer"
                               >
                                 {converting === order.id ? '...' : t('production.finishGoods')}
                               </button>
@@ -1273,7 +1273,7 @@ export const ProductionOrdersWorkbench: React.FC<ProductionOrdersWorkbenchProps>
                               <button
                                 type="button"
                                 onClick={() => onConvertToSalesVoucher(order)}
-                                className="h-7 text-[11px] font-semibold px-3 bg-blue-600 text-white rounded-md hover:bg-blue-700 transition-colors cursor-pointer"
+                                className="h-7 text-[11px] font-semibold px-3 bg-primary text-primary-foreground rounded-md hover:bg-primary/90 transition-colors cursor-pointer"
                               >
                                 {t('production.salesVoucher')}
                               </button>

@@ -423,7 +423,7 @@ export const CashFlowWorkbench: React.FC<CashFlowWorkbenchProps> = ({
                       className={cn(
                         'text-[10px] tracking-wide',
                         stripeView
-                          ? 'px-1.5 py-0.5 rounded font-bold bg-emerald-600 text-white'
+                          ? 'px-1.5 py-0.5 rounded font-bold bg-highlight text-highlight-foreground'
                           : 'font-normal text-muted-foreground'
                       )}
                     >

@@ -41,7 +41,7 @@
   --surface-subtle: #f1f5f9;
   --border-hairline: rgba(15, 23, 42, 0.09);
   --border-strong: rgba(15, 23, 42, 0.16);
-  --ring-focus: rgba(37, 99, 235, 0.22);
+  --ring-focus: color-mix(in srgb, var(--primary) 22%, transparent);
   --radius-control: 0.5rem;
   --radius-card: 0.75rem;
   --radius-modal: 1rem;
@@ -172,7 +172,8 @@
    Activated when Founder sets colourSystemMode === 'tallyflow_enterprise'.
    Preserves UI/UX 1-4 structural overrides and classic layout semantics.
    ========================================================================== */
-:root[data-colour-system="tallyflow_enterprise"] {
+:root[data-colour-system="tallyflow_enterprise"],
+[data-colour-system="tallyflow_enterprise"] {
   --background: #f8fafc;
   --foreground: #0f172a;
   --card: #ffffff;
@@ -188,7 +189,8 @@
   --ring-focus: rgba(29, 78, 216, 0.24);
 }
 
-:root.light[data-colour-system="tallyflow_enterprise"] {
+:root.light[data-colour-system="tallyflow_enterprise"],
+.light [data-colour-system="tallyflow_enterprise"] {
   --background: #ffffff;
   --foreground: #0f172a;
   --card: #ffffff;
@@ -204,7 +206,8 @@
   --ring-focus: rgba(29, 78, 216, 0.24);
 }
 
-:root.classic[data-colour-system="tallyflow_enterprise"] {
+:root.classic[data-colour-system="tallyflow_enterprise"],
+.classic [data-colour-system="tallyflow_enterprise"] {
   --background: #f8fafc;
   --foreground: #0f172a;
   --card: #ffffff;
@@ -220,7 +223,8 @@
   --ring-focus: rgba(29, 78, 216, 0.24);
 }
 
-:root.dark[data-colour-system="tallyflow_enterprise"] {
+:root.dark[data-colour-system="tallyflow_enterprise"],
+.dark [data-colour-system="tallyflow_enterprise"] {
   --background: #080d17;
   --foreground: #f1f5f9;
   --card: #0f1726;
@@ -236,7 +240,8 @@
   --ring-focus: rgba(59, 130, 246, 0.30);
 }
 
-:root.emerald[data-colour-system="tallyflow_enterprise"] {
+:root.emerald[data-colour-system="tallyflow_enterprise"],
+.emerald [data-colour-system="tallyflow_enterprise"] {
   --primary: #047857;
   --primary-foreground: #ffffff;
   --secondary: #064e3b;
@@ -246,7 +251,8 @@
   --ring-focus: rgba(4, 120, 87, 0.24);
 }
 
-:root.amber[data-colour-system="tallyflow_enterprise"] {
+:root.amber[data-colour-system="tallyflow_enterprise"],
+.amber [data-colour-system="tallyflow_enterprise"] {
   --primary: #b45309;
   --primary-foreground: #ffffff;
   --secondary: #78350f;
@@ -256,7 +262,8 @@
   --ring-focus: rgba(180, 83, 9, 0.24);
 }
 
-:root.rose[data-colour-system="tallyflow_enterprise"] {
+:root.rose[data-colour-system="tallyflow_enterprise"],
+.rose [data-colour-system="tallyflow_enterprise"] {
   --primary: #be123c;
   --primary-foreground: #ffffff;
   --secondary: #881337;
@@ -266,7 +273,8 @@
   --ring-focus: rgba(190, 18, 60, 0.24);
 }
 
-:root.slate[data-colour-system="tallyflow_enterprise"] {
+:root.slate[data-colour-system="tallyflow_enterprise"],
+.slate [data-colour-system="tallyflow_enterprise"] {
   --primary: #334155;
   --primary-foreground: #ffffff;
   --secondary: #0f172a;
@@ -525,19 +533,20 @@
      UI/UX 2: Structured Modern Workspace
      ========================================================================== */
   [data-ui-style="UI/UX 2"] {
-    --primary: #2563eb;
-    --ring-focus: rgba(37, 99, 235, 0.22);
+    --ring-focus: color-mix(in srgb, var(--primary) 24%, transparent);
   }
 
   [data-ui-style="UI/UX 2"] .bg-card {
     border-radius: 0.75rem;
-    border: 1px solid rgba(37, 99, 235, 0.12);
-    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(37, 99, 235, 0.03);
+    border: 1px solid color-mix(in srgb, var(--primary) 16%, var(--border));
+    box-shadow:
+      0 1px 3px rgba(15, 23, 42, 0.05),
+      0 1px 2px color-mix(in srgb, var(--primary) 6%, transparent);
   }
 
   [data-ui-style="UI/UX 2"] button.bg-foreground {
     background-color: var(--primary) !important;
-    color: #ffffff !important;
+    color: var(--primary-foreground) !important;
     border-radius: 0.5rem;
   }
 
@@ -551,27 +560,28 @@
      Note: Never place backdrop-filter on <main> so fixed modals aren't trapped.
      ========================================================================== */
   [data-ui-style="UI/UX 3"] {
-    --glass-bg: rgba(255, 255, 255, 0.78);
-    --glass-border: rgba(148, 163, 184, 0.26);
+    --glass-bg: color-mix(in srgb, var(--card) 82%, transparent);
+    --glass-border: color-mix(in srgb, var(--border) 88%, transparent);
     --glass-blur: blur(14px);
     --glass-shadow: 0 4px 20px -2px rgba(15, 23, 42, 0.06);
-    --glass-text: #0f172a;
-    background-color: #f1f5f9 !important;
+    --glass-text: var(--foreground);
+    background-color: var(--background) !important;
     color: var(--glass-text);
   }
 
+  .dark [data-ui-style="UI/UX 3"],
   [data-ui-style="UI/UX 3"].dark {
-    --glass-bg: rgba(17, 24, 39, 0.78);
-    --glass-border: rgba(148, 163, 184, 0.16);
+    --glass-bg: color-mix(in srgb, var(--card) 80%, transparent);
+    --glass-border: color-mix(in srgb, var(--border) 90%, transparent);
     --glass-shadow: 0 8px 28px -4px rgba(0, 0, 0, 0.45);
-    --glass-text: #f1f5f9;
-    background-color: #090d16 !important;
+    --glass-text: var(--foreground);
+    background-color: var(--background) !important;
   }
 
   [data-ui-style="UI/UX 3"][data-glass-bg="default"] {
     background-image:
-      radial-gradient(at 0% 0%, rgba(37, 99, 235, 0.08) 0px, transparent 52%),
-      radial-gradient(at 100% 100%, rgba(16, 185, 129, 0.07) 0px, transparent 52%) !important;
+      radial-gradient(at 0% 0%, color-mix(in srgb, var(--primary) 9%, transparent) 0px, transparent 52%),
+      radial-gradient(at 100% 100%, color-mix(in srgb, var(--highlight) 8%, transparent) 0px, transparent 52%) !important;
     background-attachment: fixed !important;
   }
 
@@ -585,13 +595,13 @@
   [data-ui-style="UI/UX 3"][data-glass-bg="ocean"] {
     background-image:
       radial-gradient(at 0% 0%, rgba(14, 165, 233, 0.09) 0px, transparent 52%),
-      radial-gradient(at 100% 100%, rgba(37, 99, 235, 0.07) 0px, transparent 52%) !important;
+      radial-gradient(at 100% 100%, color-mix(in srgb, var(--primary) 8%, transparent) 0px, transparent 52%) !important;
     background-attachment: fixed !important;
   }
 
   [data-ui-style="UI/UX 3"][data-glass-bg="aurora"] {
     background-image:
-      radial-gradient(at 0% 0%, rgba(16, 185, 129, 0.08) 0px, transparent 52%),
+      radial-gradient(at 0% 0%, color-mix(in srgb, var(--highlight) 8%, transparent) 0px, transparent 52%),
       radial-gradient(at 100% 100%, rgba(6, 182, 212, 0.07) 0px, transparent 52%) !important;
     background-attachment: fixed !important;
   }
@@ -621,15 +631,18 @@
   [data-ui-style="UI/UX 3"] input,
   [data-ui-style="UI/UX 3"] select,
   [data-ui-style="UI/UX 3"] textarea {
-    background-color: rgba(255, 255, 255, 0.72);
+    background-color: color-mix(in srgb, var(--card) 74%, transparent);
     border-color: var(--glass-border);
     border-radius: 0.625rem;
   }
 
+  .dark [data-ui-style="UI/UX 3"] input,
+  .dark [data-ui-style="UI/UX 3"] select,
+  .dark [data-ui-style="UI/UX 3"] textarea,
   [data-ui-style="UI/UX 3"].dark input,
   [data-ui-style="UI/UX 3"].dark select,
   [data-ui-style="UI/UX 3"].dark textarea {
-    background-color: rgba(15, 23, 42, 0.68);
+    background-color: color-mix(in srgb, var(--background) 72%, var(--card));
   }
 
   [data-ui-style="UI/UX 3"] input:focus,
@@ -643,29 +656,45 @@
      UI/UX 4: Balanced Obsidian Slate Dark (Crisp Enterprise Dark Workspace)
      ========================================================================== */
   [data-ui-style="UI/UX 4"] {
-    --primary: #6366f1;
+    --primary: #3b82f6;
     --primary-foreground: #ffffff;
     --secondary: #1e293b;
     --secondary-foreground: #e2e8f0;
-    --highlight: #22d3ee;
-    --highlight-foreground: #083344;
+    --highlight: #10b981;
+    --highlight-foreground: #022c22;
     --background: #070b14;
     --foreground: #f1f5f9;
     --card: #0f1624;
     --border: rgba(148, 163, 184, 0.16);
     --muted: #151e30;
     --muted-foreground: #94a3b8;
-    --ring-focus: rgba(99, 102, 241, 0.28);
-    background-color: #070b14 !important;
-    color: #f1f5f9 !important;
+    --ring-focus: color-mix(in srgb, var(--primary) 28%, transparent);
+    background-color: var(--background) !important;
+    color: var(--foreground) !important;
     color-scheme: dark;
+  }
+
+  [data-ui-style="UI/UX 4"][data-colour-system="tallyflow_enterprise"] {
+    --primary: #3b82f6;
+    --primary-foreground: #ffffff;
+    --secondary: #1e293b;
+    --secondary-foreground: #e2e8f0;
+    --highlight: #10b981;
+    --highlight-foreground: #022c22;
+    --background: #080d17;
+    --foreground: #f1f5f9;
+    --card: #0f1726;
+    --border: #1e293b;
+    --muted: #162033;
+    --muted-foreground: #94a3b8;
+    --ring-focus: rgba(59, 130, 246, 0.30);
   }
 
   [data-ui-style="UI/UX 4"][data-glass-bg="default"],
   [data-ui-style="UI/UX 4"]:not([data-glass-bg]) {
     background-image:
-      radial-gradient(at 0% 0%, rgba(99, 102, 241, 0.1) 0px, transparent 50%),
-      radial-gradient(at 100% 100%, rgba(14, 165, 233, 0.08) 0px, transparent 50%) !important;
+      radial-gradient(at 0% 0%, color-mix(in srgb, var(--primary) 11%, transparent) 0px, transparent 50%),
+      radial-gradient(at 100% 100%, color-mix(in srgb, var(--highlight) 8%, transparent) 0px, transparent 50%) !important;
     background-attachment: fixed !important;
   }
 
@@ -679,14 +708,14 @@
   [data-ui-style="UI/UX 4"][data-glass-bg="ocean"] {
     background-image:
       radial-gradient(at 0% 0%, rgba(14, 165, 233, 0.11) 0px, transparent 50%),
-      radial-gradient(at 100% 100%, rgba(59, 130, 246, 0.09) 0px, transparent 50%) !important;
+      radial-gradient(at 100% 100%, color-mix(in srgb, var(--primary) 9%, transparent) 0px, transparent 50%) !important;
     background-attachment: fixed !important;
   }
 
   [data-ui-style="UI/UX 4"][data-glass-bg="aurora"] {
     background-image:
-      radial-gradient(at 0% 0%, rgba(16, 185, 129, 0.1) 0px, transparent 50%),
-      radial-gradient(at 100% 100%, rgba(99, 102, 241, 0.09) 0px, transparent 50%) !important;
+      radial-gradient(at 0% 0%, color-mix(in srgb, var(--highlight) 10%, transparent) 0px, transparent 50%),
+      radial-gradient(at 100% 100%, color-mix(in srgb, var(--primary) 9%, transparent) 0px, transparent 50%) !important;
     background-attachment: fixed !important;
   }
 
@@ -704,9 +733,9 @@
   [data-ui-style="UI/UX 4"] .bg-white,
   [data-ui-style="UI/UX 4"] .bg-slate-50,
   [data-ui-style="UI/UX 4"] .bg-gray-50 {
-    background-color: #0f1624 !important;
-    border-color: rgba(148, 163, 184, 0.16) !important;
-    color: #f1f5f9 !important;
+    background-color: var(--card) !important;
+    border-color: var(--border) !important;
+    color: var(--foreground) !important;
   }
 
   [data-ui-style="UI/UX 4"] .bg-card {
@@ -717,45 +746,45 @@
   [data-ui-style="UI/UX 4"] aside,
   [data-ui-style="UI/UX 4"] header {
     border-radius: 0 !important;
-    background-color: rgba(9, 13, 22, 0.94) !important;
+    background-color: color-mix(in srgb, var(--background) 94%, transparent) !important;
   }
 
   [data-ui-style="UI/UX 4"] .bg-primary,
   [data-ui-style="UI/UX 4"] .bg-blue-600 {
-    background-color: #4f46e5 !important;
-    color: #ffffff !important;
+    background-color: var(--primary) !important;
+    color: var(--primary-foreground) !important;
   }
 
   [data-ui-style="UI/UX 4"] .text-primary,
   [data-ui-style="UI/UX 4"] .text-blue-600 {
-    color: #818cf8 !important;
+    color: var(--primary) !important;
   }
 
   [data-ui-style="UI/UX 4"] input,
   [data-ui-style="UI/UX 4"] select,
   [data-ui-style="UI/UX 4"] textarea {
-    background-color: #131b2c !important;
-    border: 1px solid rgba(148, 163, 184, 0.22) !important;
+    background-color: var(--muted) !important;
+    border: 1px solid color-mix(in srgb, var(--border) 130%, rgba(148, 163, 184, 0.14)) !important;
     border-radius: 0.5rem !important;
-    color: #f1f5f9 !important;
+    color: var(--foreground) !important;
   }
 
   [data-ui-style="UI/UX 4"] input:focus,
   [data-ui-style="UI/UX 4"] select:focus,
   [data-ui-style="UI/UX 4"] textarea:focus {
-    border-color: #6366f1 !important;
-    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.25) !important;
+    border-color: var(--primary) !important;
+    box-shadow: 0 0 0 3px var(--ring-focus) !important;
     outline: none !important;
   }
 
   [data-ui-style="UI/UX 4"] tr:hover {
-    background-color: rgba(99, 102, 241, 0.06) !important;
+    background-color: color-mix(in srgb, var(--primary) 8%, transparent) !important;
   }
 
   [data-ui-style="UI/UX 4"] table thead {
-    background-color: #0b101b !important;
-    border-bottom: 1px solid rgba(148, 163, 184, 0.22) !important;
-    color: #e2e8f0 !important;
+    background-color: color-mix(in srgb, var(--background) 96%, var(--card)) !important;
+    border-bottom: 1px solid var(--border) !important;
+    color: var(--foreground) !important;
   }
 
   [data-ui-style="UI/UX 4"] .text-gray-900,
@@ -765,14 +794,14 @@
   [data-ui-style="UI/UX 4"] .text-gray-800,
   [data-ui-style="UI/UX 4"] .text-slate-800,
   [data-ui-style="UI/UX 4"] .text-foreground {
-    color: #f8fafc !important;
+    color: var(--foreground) !important;
   }
 
   [data-ui-style="UI/UX 4"] .text-gray-700,
   [data-ui-style="UI/UX 4"] .text-slate-700,
   [data-ui-style="UI/UX 4"] .text-gray-600,
   [data-ui-style="UI/UX 4"] .text-slate-600 {
-    color: #e2e8f0 !important;
+    color: color-mix(in srgb, var(--foreground) 88%, var(--muted-foreground)) !important;
   }
 
   [data-ui-style="UI/UX 4"] .text-gray-500,
@@ -781,13 +810,13 @@
   [data-ui-style="UI/UX 4"] .text-slate-400,
   [data-ui-style="UI/UX 4"] .text-muted-foreground,
   [data-ui-style="UI/UX 4"] .text-foreground\/60 {
-    color: #94a3b8 !important;
+    color: var(--muted-foreground) !important;
   }
 
   [data-ui-style="UI/UX 4"] .border-border,
   [data-ui-style="UI/UX 4"] .border-gray-100,
   [data-ui-style="UI/UX 4"] .border-gray-200 {
-    border-color: rgba(148, 163, 184, 0.16) !important;
+    border-color: var(--border) !important;
   }
 
   [data-ui-style="UI/UX 4"] .bg-slate-100,
@@ -800,19 +829,19 @@
   [data-ui-style="UI/UX 4"] .bg-gray-50\/50,
   [data-ui-style="UI/UX 4"] .bg-muted\/10,
   [data-ui-style="UI/UX 4"] .bg-card\/50 {
-    background-color: rgba(21, 30, 48, 0.72) !important;
-    color: #f1f5f9 !important;
+    background-color: color-mix(in srgb, var(--muted) 72%, transparent) !important;
+    color: var(--foreground) !important;
   }
 
   [data-ui-style="UI/UX 4"] td,
   [data-ui-style="UI/UX 4"] th {
-    border-color: rgba(148, 163, 184, 0.14) !important;
-    color: #f1f5f9 !important;
+    border-color: var(--border) !important;
+    color: var(--foreground) !important;
   }
 
   [data-ui-style="UI/UX 4"] .bg-muted {
-    background-color: #151e30 !important;
-    color: #f1f5f9 !important;
+    background-color: var(--muted) !important;
+    color: var(--foreground) !important;
   }
 
   /* ==========================================================================
@@ -857,9 +886,9 @@
    Modern UI/UX Style Overrides for Sub-Reports (reportsPageUiStyle === 'modern')
    ========================================================================== */
 [data-reports-style="modern"] {
-  /* Elegant Soft Workspace Background for reports */
+  /* Theme-aware Workspace Background for reports */
   & .bg-background {
-    background-color: #f8fafc !important;
+    background-color: var(--background) !important;
   }
 
   /* Sticky/Fixed headers in reports subpages become floating, polished acrylic panels */
@@ -867,17 +896,17 @@
   & div.flex-none {
     &.bg-background, 
     &.bg-card {
-      background-color: rgba(255, 255, 255, 0.96) !important;
-      border-color: #e2e8f0 !important;
+      background-color: color-mix(in srgb, var(--card) 96%, transparent) !important;
+      border-color: var(--border) !important;
       backdrop-filter: blur(12px) !important;
       box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.05) !important;
     }
   }
 
-  /* Polish report utility blocks as sleek white floating bars */
+  /* Polish report utility blocks as sleek theme-aware floating bars */
   & .flex-col.sm\:flex-row.justify-between.items-stretch.sm\:items-center.bg-card {
-    background-color: #ffffff !important;
-    border-color: #e2e8f0 !important;
+    background-color: var(--card) !important;
+    border-color: var(--border) !important;
     border-radius: 0.75rem !important;
     box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05) !important;
     padding: 0.75rem 1.25rem !important;
@@ -887,31 +916,32 @@
   & input, 
   & select {
     border-radius: 0.75rem !important;
-    border-color: #cbd5e1 !important;
-    background-color: #f8fafc !important;
+    border-color: var(--border) !important;
+    background-color: var(--muted) !important;
+    color: var(--foreground) !important;
     font-size: 0.75rem !important;
     transition: all 0.2s ease-in-out !important;
     
     &:focus {
-      background-color: #ffffff !important;
-      border-color: #3b82f6 !important;
-      box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.1) !important;
+      background-color: var(--card) !important;
+      border-color: var(--primary) !important;
+      box-shadow: 0 0 0 3px var(--ring-focus) !important;
     }
   }
 
   /* Modernize simple back buttons styled with rounded-full originally */
   & button.rounded-full {
     border-radius: 0.75rem !important;
-    border: 1px solid #cbd5e1 !important;
-    background-color: #f8fafc !important;
-    color: #475569 !important;
+    border: 1px solid var(--border) !important;
+    background-color: var(--muted) !important;
+    color: var(--muted-foreground) !important;
     padding: 0.55rem !important;
     transition: all 0.2s ease-in-out !important;
     
     &:hover {
-      background-color: #f1f5f9 !important;
-      color: #0f172a !important;
-      border-color: #94a3b8 !important;
+      background-color: color-mix(in srgb, var(--primary) 10%, var(--muted)) !important;
+      color: var(--primary) !important;
+      border-color: color-mix(in srgb, var(--primary) 35%, var(--border)) !important;
       transform: scale(1.02);
     }
   }
@@ -920,10 +950,10 @@
   & table {
     border-collapse: separate !important;
     border-spacing: 0 !important;
-    background-color: #ffffff !important;
+    background-color: var(--card) !important;
     border-radius: 1rem !important;
     overflow: hidden !important;
-    border: 1px solid #e2e8f0 !important;
+    border: 1px solid var(--border) !important;
     box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05), 0 2px 4px -2px rgba(0, 0, 0, 0.05) !important;
     
     & thead {
@@ -933,28 +963,28 @@
     }
 
     & thead th {
-      background-color: #f8fafc !important;
+      background-color: var(--muted) !important;
       font-weight: 700 !important;
       font-size: 0.65rem !important;
       text-transform: uppercase !important;
       letter-spacing: 0.05em !important;
-      color: #64748b !important;
-      border-bottom: 2px solid #e2e8f0 !important;
+      color: var(--muted-foreground) !important;
+      border-bottom: 2px solid var(--border) !important;
       padding: 0.95rem 1.5rem !important;
       vertical-align: middle !important;
     }
 
     & tbody tr {
-      background-color: #ffffff !important;
+      background-color: var(--card) !important;
       transition: background-color 0.15s ease-in-out !important;
       vertical-align: middle !important;
       
       &:hover {
-        background-color: #f8fafc !important;
+        background-color: color-mix(in srgb, var(--primary) 5%, var(--card)) !important;
       }
       
       & td {
-        border-bottom: 1px solid #f1f5f9 !important;
+        border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent) !important;
         padding: 0.95rem 1.5rem !important;
         font-size: 0.75rem !important;
         vertical-align: middle !important;
@@ -962,10 +992,10 @@
     }
   }
 
-  /* Give cards inside report bodies soft round modern outer shadows and double borders */
+  /* Give cards inside report bodies soft round modern outer shadows and theme borders */
   & .bg-card.border.border-border {
-    background-color: #ffffff !important;
-    border-color: #e2e8f0 !important;
+    background-color: var(--card) !important;
+    border-color: var(--border) !important;
     border-radius: 1rem !important;
     overflow: hidden !important;
     box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05), 0 2px 4px -2px rgba(0, 0, 0, 0.05) !important;

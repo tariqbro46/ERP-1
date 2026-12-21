@@ -95,11 +95,11 @@ export function Dashboard() {
   });
   
   const cardConfigs: Record<string, any> = {
-    sales: { title: t('dash.sales') || 'Sales', key: 'sales', icon: Activity, color: 'bg-blue-600' },
+    sales: { title: t('dash.sales') || 'Sales', key: 'sales', icon: Activity, color: 'bg-primary' },
     purchase: { title: t('dash.purchase') || 'Purchase', key: 'purchase', icon: Package, color: 'bg-amber-600' },
     payment: { title: t('dash.payment') || 'Payment', key: 'payment', icon: CreditCard, color: 'bg-rose-600' },
     receipt: { title: t('dash.receipt') || 'Receipt', key: 'receipt', icon: CreditCard, color: 'bg-emerald-600' },
-    revenue: { title: t('dash.revenue') || 'Total Revenue', key: 'revenue', icon: Activity, color: 'bg-blue-600' },
+    revenue: { title: t('dash.revenue') || 'Total Revenue', key: 'revenue', icon: Activity, color: 'bg-primary' },
     profit: { title: t('dash.profit') || 'Net Profit', key: 'profit', icon: TrendingUp, color: 'bg-emerald-600' },
     ledgers: { title: t('dash.activeLedgers') || 'Active Ledgers', key: 'activeLedgers', icon: Users, color: 'bg-indigo-600' },
     stock: { title: t('dash.stockValue') || 'Stock Value', key: 'stockValue', icon: Package, color: 'bg-orange-600' },

@@ -272,7 +272,7 @@ export const LocationStockWorkbench: React.FC<LocationStockWorkbenchProps> = ({
                 <div className="absolute right-0 mt-1.5 w-56 bg-card border border-border rounded-xl shadow-lg py-1.5 z-50">
                   <button type="button" onClick={onToggleStripeView} className="w-full px-3 py-2 text-left text-xs text-foreground hover:bg-muted flex items-center justify-between gap-2 cursor-pointer">
                     <span>{t('wb.stripeView')}</span>
-                    <span className={cn('text-[10px] tracking-wide', stripeView ? 'px-1.5 py-0.5 rounded font-bold bg-emerald-600 text-white' : 'text-muted-foreground')}>
+                    <span className={cn('text-[10px] tracking-wide', stripeView ? 'px-1.5 py-0.5 rounded font-bold bg-highlight text-highlight-foreground' : 'text-muted-foreground')}>
                       {stripeView ? t('wb.on') : t('wb.off')}
                     </span>
                   </button>

@@ -234,7 +234,7 @@ const SidebarItem = ({ to, icon: Icon, label, active, indent }: any) => {
               ? `${customTextOpt.activeClass}`
               : `${customTextOpt.textClass} hover:bg-black/5 hover:dark:bg-white/5`
             : active 
-              ? "bg-foreground/5 text-foreground border-foreground" 
+              ? "bg-primary/10 text-primary border-primary" 
               : "text-gray-500 hover:bg-card hover:text-foreground"
       )}
     >
@@ -245,7 +245,7 @@ const SidebarItem = ({ to, icon: Icon, label, active, indent }: any) => {
             ? colorful.icon 
             : customTextOpt
               ? active ? "text-inherit" : "opacity-75 group-hover:opacity-100"
-              : active ? "text-foreground" : "text-gray-600 group-hover:text-gray-400"
+              : active ? "text-primary" : "text-gray-600 group-hover:text-gray-400"
         )} />
         <span className={cn(
           "text-[10px] font-mono uppercase tracking-widest transition-colors duration-200",
@@ -260,7 +260,7 @@ const SidebarItem = ({ to, icon: Icon, label, active, indent }: any) => {
             ? colorful.dot 
             : customTextOpt
               ? "bg-current"
-              : "bg-foreground"
+              : "bg-primary"
         )} />
       )}
     </Link>
@@ -282,7 +282,7 @@ const SidebarGroup = ({ title, children, isOpen, onToggle, to }: { title: string
       ? isDark ? "bg-white/5" : "bg-black/5" 
       : isDark ? "hover:bg-white/5" : "hover:bg-black/5"
     : isOpen 
-      ? "bg-foreground/5" 
+      ? "bg-primary/5" 
       : "hover:bg-card";
 
   return (
@@ -304,7 +304,7 @@ const SidebarGroup = ({ title, children, isOpen, onToggle, to }: { title: string
                     ? "bg-indigo-500" 
                     : customTextOpt 
                       ? "bg-current" 
-                      : "bg-foreground" 
+                      : "bg-primary" 
                   : "bg-border/40"
               )} />
               <p className={cn(
@@ -314,7 +314,7 @@ const SidebarGroup = ({ title, children, isOpen, onToggle, to }: { title: string
                     ? "text-indigo-400" 
                     : customTextOpt 
                       ? "text-inherit" 
-                      : "text-foreground" 
+                      : "text-primary" 
                   : customTextOpt 
                     ? customTextOpt.mutedClass || "opacity-75"
                     : "text-gray-500 group-hover:text-gray-300"
@@ -337,7 +337,7 @@ const SidebarGroup = ({ title, children, isOpen, onToggle, to }: { title: string
                     ? "bg-indigo-500" 
                     : customTextOpt 
                       ? "bg-current" 
-                      : "bg-foreground" 
+                      : "bg-primary" 
                   : "bg-border/40"
               )} />
               <p className={cn(
@@ -347,7 +347,7 @@ const SidebarGroup = ({ title, children, isOpen, onToggle, to }: { title: string
                     ? "text-indigo-400" 
                     : customTextOpt 
                       ? "text-inherit" 
-                      : "text-foreground" 
+                      : "text-primary" 
                   : customTextOpt 
                     ? customTextOpt.mutedClass || "opacity-75"
                     : "text-gray-500 group-hover:text-gray-300"
@@ -369,7 +369,7 @@ const SidebarGroup = ({ title, children, isOpen, onToggle, to }: { title: string
                 ? "rotate-90 text-indigo-400" 
                 : customTextOpt 
                   ? "rotate-90 text-inherit" 
-                  : "rotate-90 text-foreground" 
+                  : "rotate-90 text-primary" 
               : customTextOpt 
                 ? "opacity-60" 
                 : "text-gray-500 group-hover:text-gray-300"
@@ -436,6 +436,20 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
   const safeCompanyLogo = companyIdentity.companyLogo || '';
   const companyMonogram = (safeCompanyName || 'C').charAt(0).toUpperCase();
   const activePlan = subscriptionPlans.find(p => p.id === company?.planId);
+
+  React.useEffect(() => {
+    const root = document.documentElement;
+    root.setAttribute('data-colour-system', colourSystemMode);
+    root.setAttribute('data-ui-style', uiStyle);
+    root.setAttribute('data-glass-bg', glassBackground);
+    root.setAttribute('data-reports-style', reportsPageUiStyle);
+    return () => {
+      root.removeAttribute('data-colour-system');
+      root.removeAttribute('data-ui-style');
+      root.removeAttribute('data-glass-bg');
+      root.removeAttribute('data-reports-style');
+    };
+  }, [colourSystemMode, uiStyle, glassBackground, reportsPageUiStyle]);
 
   const navigate = useNavigate();
 
@@ -1262,7 +1276,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                 {activePlan && (
                   <span className={cn(
                     "text-[7.5px] font-bold uppercase tracking-tighter px-1 py-0.2 rounded shrink-0",
-                    customBgOpt ? "text-indigo-400 bg-white/10" : isColorful ? "text-indigo-400 bg-indigo-500/10 border border-indigo-500/20" : "text-primary bg-primary/5"
+                    customBgOpt ? "text-highlight bg-white/10" : isColorful ? "text-highlight bg-highlight/10 border border-highlight/20" : "text-primary bg-primary/5"
                   )}>
                     {activePlan.name}
                   </span>
@@ -1417,7 +1431,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
               >
                 <div className="flex items-center justify-between text-[10px] tracking-wider text-slate-300 uppercase p-0 m-0 font-bold group-hover:text-white">
                   <span className="select-none flex items-center gap-1 text-slate-300 whitespace-nowrap">
-                    <Database className="w-3 h-3 text-indigo-400" />
+                    <Database className="w-3 h-3 text-primary" />
                     Usage (Today):
                   </span>
                   <span className={cn(
@@ -1448,7 +1462,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
           })()}
           <div className="flex items-center justify-between w-full">
             <div className="flex items-center gap-2">
-              <div className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              <div className="h-1.5 w-1.5 rounded-full bg-highlight" />
               <span className={cn(
                 "text-[8px] font-mono uppercase tracking-widest", 
                 customBgOpt ? (customBgOpt.isDark ? "text-slate-400" : "text-stone-500") : isColorful ? "text-slate-400" : "text-gray-400"
@@ -1541,7 +1555,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                     <div className="flex items-center gap-1.5">
                       <h1 className={cn(
                         "text-xs sm:text-[13px] font-bold tracking-tight truncate leading-tight transition-colors",
-                        isDarkTheme ? "text-white group-hover/sw:text-indigo-300" : "text-slate-900 group-hover/sw:text-blue-700"
+                        isDarkTheme ? "text-white group-hover/sw:text-primary" : "text-slate-900 group-hover/sw:text-primary"
                       )}>
                         {safeCompanyName || appIdentity?.appName || DEFAULT_APP_BRANDING.appName}
                       </h1>
@@ -1599,12 +1613,12 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
               isDarkTheme ? "border-slate-800 bg-slate-950/70" : "border-slate-100 bg-slate-50"
             )}>
               <div className="flex items-center gap-2">
-                <Building2 className={cn("w-3.5 h-3.5", isDarkTheme ? "text-indigo-400" : "text-blue-600")} />
+                <Building2 className="w-3.5 h-3.5 text-primary" />
                 <span className={cn("text-[10px] font-bold uppercase tracking-wider", isDarkTheme ? "text-slate-200" : "text-slate-700")}>
                   Select Organization / Branch
                 </span>
               </div>
-              {isSwitchingOrg && <Loader2 className={cn("w-3 h-3 animate-spin", isDarkTheme ? "text-indigo-400" : "text-blue-600")} />}
+              {isSwitchingOrg && <Loader2 className="w-3 h-3 animate-spin text-primary" />}
             </div>
 
             <div className="max-h-56 overflow-y-auto p-1.5 space-y-1 custom-scrollbar">
@@ -1621,8 +1635,8 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                         "w-full p-2 rounded-lg flex items-center justify-between text-left transition-all group cursor-pointer",
                         isCurrent
                           ? isDarkTheme
-                            ? "bg-slate-800 text-white font-semibold ring-1 ring-white/10"
-                            : "bg-[#e8f0fe] text-[#1967d2] font-semibold ring-1 ring-blue-500/20"
+                            ? "bg-primary/15 text-primary font-semibold ring-1 ring-primary/30"
+                            : "bg-primary/10 text-primary font-semibold ring-1 ring-primary/20"
                           : isDarkTheme
                             ? "hover:bg-slate-800/60 text-slate-300 hover:text-white"
                             : "hover:bg-slate-100 text-slate-700 hover:text-slate-900"
@@ -1632,7 +1646,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                         <div className={cn(
                           "w-6 h-6 rounded-md flex items-center justify-center text-[10px] font-bold shrink-0",
                           isCurrent
-                            ? isDarkTheme ? "bg-indigo-600 text-white" : "bg-blue-600 text-white"
+                            ? "bg-primary text-primary-foreground"
                             : isDarkTheme ? "bg-slate-800 text-slate-400 group-hover:bg-slate-700" : "bg-slate-200 text-slate-600 group-hover:bg-slate-300"
                         )}>
                           {c.name ? c.name.charAt(0).toUpperCase() : 'C'}
@@ -1644,7 +1658,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                           </p>
                         </div>
                       </div>
-                      {isCurrent && <Check className={cn("w-3.5 h-3.5 shrink-0", isDarkTheme ? "text-indigo-400" : "text-blue-600")} />}
+                      {isCurrent && <Check className="w-3.5 h-3.5 shrink-0 text-primary" />}
                     </button>
                   );
                 })
@@ -1662,12 +1676,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                   setIsOrgDropdownOpen(false);
                   if (window.innerWidth < 1024) setIsSidebarOpen(false);
                 }}
-                className={cn(
-                  "w-full flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg text-xs font-medium border transition-colors",
-                  isDarkTheme
-                    ? "bg-indigo-600/10 hover:bg-indigo-600/20 text-indigo-300 hover:text-indigo-200 border-indigo-500/20"
-                    : "bg-blue-50 hover:bg-blue-100 text-blue-700 hover:text-blue-800 border-blue-200"
-                )}
+                className="w-full flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg text-xs font-medium border transition-colors bg-primary/10 hover:bg-primary/15 text-primary border-primary/20"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Manage Organizations & Branches</span>
@@ -1687,9 +1696,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                   className={cn(
                     "flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium transition-all group",
                     location.pathname === DASHBOARD_ITEM.to
-                      ? isDarkTheme
-                        ? "bg-slate-800 text-white font-semibold shadow-xs ring-1 ring-white/10"
-                        : "bg-[#e8f0fe] text-[#1967d2] font-semibold shadow-xs ring-1 ring-blue-500/20"
+                      ? "bg-primary/10 text-primary font-semibold shadow-xs ring-1 ring-primary/20"
                       : isDarkTheme
                         ? "text-slate-300 hover:text-white hover:bg-slate-800/60"
                         : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"
@@ -1699,7 +1706,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                     <LayoutDashboard className={cn(
                       "w-4 h-4 shrink-0 transition-colors",
                       location.pathname === DASHBOARD_ITEM.to
-                        ? isDarkTheme ? "text-indigo-400" : "text-[#1967d2]"
+                        ? "text-primary"
                         : isDarkTheme ? "text-slate-400 group-hover:text-slate-200" : "text-slate-500 group-hover:text-slate-700"
                     )} />
                     <span className="truncate">
@@ -1707,7 +1714,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                     </span>
                   </div>
                   {location.pathname === DASHBOARD_ITEM.to && (
-                    <div className={cn("w-1.5 h-1.5 rounded-full shrink-0", isDarkTheme ? "bg-indigo-400" : "bg-[#1967d2]")} />
+                    <div className="w-1.5 h-1.5 rounded-full shrink-0 bg-primary" />
                   )}
                 </Link>
 
@@ -1716,9 +1723,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                   className={cn(
                     "flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium transition-all group",
                     location.pathname === '/business-intelligence'
-                      ? isDarkTheme
-                        ? "bg-slate-800 text-white font-semibold shadow-xs ring-1 ring-white/10"
-                        : "bg-[#e8f0fe] text-[#1967d2] font-semibold shadow-xs ring-1 ring-blue-500/20"
+                      ? "bg-primary/10 text-primary font-semibold shadow-xs ring-1 ring-primary/20"
                       : isDarkTheme
                         ? "text-slate-300 hover:text-white hover:bg-slate-800/60"
                         : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"
@@ -1728,13 +1733,13 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                     <BarChart3 className={cn(
                       "w-4 h-4 shrink-0 transition-colors",
                       location.pathname === '/business-intelligence'
-                        ? isDarkTheme ? "text-indigo-400" : "text-[#1967d2]"
+                        ? "text-primary"
                         : isDarkTheme ? "text-slate-400 group-hover:text-slate-200" : "text-slate-500 group-hover:text-slate-700"
                     )} />
                     <span className="truncate">Business Intelligence</span>
                   </div>
                   {location.pathname === '/business-intelligence' && (
-                    <div className={cn("w-1.5 h-1.5 rounded-full shrink-0", isDarkTheme ? "bg-indigo-400" : "bg-[#1967d2]")} />
+                    <div className="w-1.5 h-1.5 rounded-full shrink-0 bg-primary" />
                   )}
                 </Link>
 
@@ -1743,9 +1748,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                   className={cn(
                     "flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium transition-all group",
                     location.pathname === '/search'
-                      ? isDarkTheme
-                        ? "bg-slate-800 text-white font-semibold shadow-xs ring-1 ring-white/10"
-                        : "bg-[#e8f0fe] text-[#1967d2] font-semibold shadow-xs ring-1 ring-blue-500/20"
+                      ? "bg-primary/10 text-primary font-semibold shadow-xs ring-1 ring-primary/20"
                       : isDarkTheme
                         ? "text-slate-300 hover:text-white hover:bg-slate-800/60"
                         : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"
@@ -1755,13 +1758,13 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                     <Search className={cn(
                       "w-4 h-4 shrink-0 transition-colors",
                       location.pathname === '/search'
-                        ? isDarkTheme ? "text-indigo-400" : "text-[#1967d2]"
+                        ? "text-primary"
                         : isDarkTheme ? "text-slate-400 group-hover:text-slate-200" : "text-slate-500 group-hover:text-slate-700"
                     )} />
                     <span className="truncate">{t('common.search') || "Search"}</span>
                   </div>
                   {location.pathname === '/search' && (
-                    <div className={cn("w-1.5 h-1.5 rounded-full shrink-0", isDarkTheme ? "bg-indigo-400" : "bg-[#1967d2]")} />
+                    <div className="w-1.5 h-1.5 rounded-full shrink-0 bg-primary" />
                   )}
                 </Link>
               </>
@@ -1772,7 +1775,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                   className={cn(
                     "w-10 h-10 mx-auto rounded-xl flex items-center justify-center transition-all group relative my-1",
                     location.pathname === DASHBOARD_ITEM.to
-                      ? isDarkTheme ? "bg-slate-800 text-white shadow-xs ring-1 ring-white/10" : "bg-[#e8f0fe] text-[#1967d2] shadow-xs ring-1 ring-blue-500/20"
+                      ? "bg-primary/10 text-primary shadow-xs ring-1 ring-primary/20"
                       : isDarkTheme ? "text-slate-400 hover:text-white hover:bg-slate-800/60" : "text-slate-500 hover:text-slate-900 hover:bg-slate-200/60"
                   )}
                   title="Dashboard"
@@ -1780,7 +1783,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                   <LayoutDashboard className={cn(
                     "w-4 h-4",
                     location.pathname === DASHBOARD_ITEM.to
-                      ? isDarkTheme ? "text-indigo-400" : "text-[#1967d2]"
+                      ? "text-primary"
                       : isDarkTheme ? "text-slate-400 group-hover:text-slate-200" : "text-slate-500 group-hover:text-slate-700"
                   )} />
                   <div className={cn(
@@ -1796,7 +1799,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                   className={cn(
                     "w-10 h-10 mx-auto rounded-xl flex items-center justify-center transition-all group relative my-1",
                     location.pathname === '/business-intelligence'
-                      ? isDarkTheme ? "bg-slate-800 text-white shadow-xs ring-1 ring-white/10" : "bg-[#e8f0fe] text-[#1967d2] shadow-xs ring-1 ring-blue-500/20"
+                      ? "bg-primary/10 text-primary shadow-xs ring-1 ring-primary/20"
                       : isDarkTheme ? "text-slate-400 hover:text-white hover:bg-slate-800/60" : "text-slate-500 hover:text-slate-900 hover:bg-slate-200/60"
                   )}
                   title="Business Intelligence"
@@ -1804,7 +1807,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                   <BarChart3 className={cn(
                     "w-4 h-4",
                     location.pathname === '/business-intelligence'
-                      ? isDarkTheme ? "text-indigo-400" : "text-[#1967d2]"
+                      ? "text-primary"
                       : isDarkTheme ? "text-slate-400 group-hover:text-slate-200" : "text-slate-500 group-hover:text-slate-700"
                   )} />
                   <div className={cn(
@@ -1820,7 +1823,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                   className={cn(
                     "w-10 h-10 mx-auto rounded-xl flex items-center justify-center transition-all group relative my-1",
                     location.pathname === '/search'
-                      ? isDarkTheme ? "bg-slate-800 text-white shadow-xs ring-1 ring-white/10" : "bg-[#e8f0fe] text-[#1967d2] shadow-xs ring-1 ring-blue-500/20"
+                      ? "bg-primary/10 text-primary shadow-xs ring-1 ring-primary/20"
                       : isDarkTheme ? "text-slate-400 hover:text-white hover:bg-slate-800/60" : "text-slate-500 hover:text-slate-900 hover:bg-slate-200/60"
                   )}
                   title="Search"
@@ -1828,7 +1831,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                   <Search className={cn(
                     "w-4 h-4",
                     location.pathname === '/search'
-                      ? isDarkTheme ? "text-indigo-400" : "text-[#1967d2]"
+                      ? "text-primary"
                       : isDarkTheme ? "text-slate-400 group-hover:text-slate-200" : "text-slate-500 group-hover:text-slate-700"
                   )} />
                   <div className={cn(
@@ -1874,7 +1877,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                         className={cn(
                           "w-10 h-10 mx-auto rounded-xl flex items-center justify-center transition-all group relative my-0.5",
                           isActive
-                            ? isDarkTheme ? "bg-slate-800 text-white shadow-xs ring-1 ring-white/10" : "bg-[#e8f0fe] text-[#1967d2] shadow-xs ring-1 ring-blue-500/20"
+                            ? "bg-primary/10 text-primary shadow-xs ring-1 ring-primary/20"
                             : isDarkTheme ? "text-slate-400 hover:text-white hover:bg-slate-800/60" : "text-slate-500 hover:text-slate-900 hover:bg-slate-200/60",
                           !isSubscribed && "opacity-40 grayscale"
                         )}
@@ -1883,14 +1886,14 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                         <ItemIcon className={cn(
                           "w-4 h-4",
                           isActive
-                            ? isDarkTheme ? "text-indigo-400" : "text-[#1967d2]"
+                            ? "text-primary"
                             : isDarkTheme ? "text-slate-400 group-hover:text-slate-200" : "text-slate-500 group-hover:text-slate-700"
                         )} />
                         <div className={cn(
                           "absolute left-full ml-3 px-2.5 py-1 text-[11px] font-medium rounded-md whitespace-nowrap shadow-xl opacity-0 pointer-events-none group-hover:opacity-100 transition-opacity z-50 border",
                           isDarkTheme ? "bg-slate-950 border-slate-700 text-slate-100" : "bg-white border-slate-200 text-slate-800"
                         )}>
-                          <div className={cn("text-[9px] uppercase tracking-wider font-bold", isDarkTheme ? "text-indigo-400" : "text-blue-600")}>
+                          <div className="text-[9px] uppercase tracking-wider font-bold text-primary">
                             {groupTitle}
                           </div>
                           <div>{itemLabel}</div>
@@ -1938,9 +1941,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                           className={cn(
                             "flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium transition-all group",
                             isActive
-                              ? isDarkTheme
-                                ? "bg-slate-800 text-white font-semibold shadow-xs ring-1 ring-white/10"
-                                : "bg-[#e8f0fe] text-[#1967d2] font-semibold shadow-xs ring-1 ring-blue-500/20"
+                              ? "bg-primary/10 text-primary font-semibold shadow-xs ring-1 ring-primary/20"
                               : isDarkTheme
                                 ? "text-slate-300 hover:text-white hover:bg-slate-800/60"
                                 : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"
@@ -1950,13 +1951,13 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                             <ItemIcon className={cn(
                               "w-4 h-4 shrink-0 transition-colors",
                               isActive
-                                ? isDarkTheme ? "text-indigo-400" : "text-[#1967d2]"
+                                ? "text-primary"
                                 : isDarkTheme ? "text-slate-400 group-hover:text-slate-200" : "text-slate-500 group-hover:text-slate-700"
                             )} />
                             <span className="truncate">{itemLabel}</span>
                           </div>
                           {isActive && (
-                            <div className={cn("w-1.5 h-1.5 rounded-full shrink-0", isDarkTheme ? "bg-indigo-400" : "bg-[#1967d2]")} />
+                            <div className="w-1.5 h-1.5 rounded-full shrink-0 bg-primary" />
                           )}
                         </Link>
                       </div>
@@ -2003,7 +2004,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
               >
                 <div className={cn("flex items-center justify-between text-[9px] font-bold uppercase tracking-wider mb-1", isDarkTheme ? "text-slate-300" : "text-slate-700")}>
                   <span className="flex items-center gap-1">
-                    <Database className={cn("w-3 h-3", isDarkTheme ? "text-indigo-400" : "text-blue-600")} />
+                    <Database className="w-3 h-3 text-primary" />
                     Usage (Today):
                   </span>
                   <span className={cn(
@@ -2048,7 +2049,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                 )}
                 title={language === 'bn' ? `বর্তমান সংস্করণ ${appVersion}-এর রিলিজ নোট দেখুন` : `View What's New in Version ${appVersion}`}
               >
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 group-hover:bg-indigo-400" />
+                <span className="w-1.5 h-1.5 rounded-full bg-highlight group-hover:bg-primary" />
                 <span className="font-bold tabular-nums">{appVersion}</span>
               </button>
             </div>
@@ -2269,7 +2270,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                         className={cn(
                           "flex items-center gap-3 px-4 py-2 text-[11px] transition-colors",
                           location.pathname === item.to 
-                            ? "bg-primary text-white" 
+                            ? "bg-primary text-primary-foreground" 
                             : "text-gray-500 hover:text-foreground hover:bg-foreground/5"
                         )}
                       >
@@ -2614,7 +2615,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
         {menuBarStyle !== 'macos' && (
           <header className={cn(
             "app-topbar h-14 flex-none border-b border-border bg-background flex items-center px-4 lg:px-6 z-[500] transition-colors relative",
-            uiStyle === 'UI/UX 2' && "bg-blue-600 border-blue-700 text-white"
+            uiStyle === 'UI/UX 2' && "bg-primary border-primary/80 text-primary-foreground"
           )}>
             <div className="flex-1 flex items-center justify-start gap-3 lg:gap-4 z-10 min-w-0">
               {/* Desktop/Classic Menu Bar Style */}
@@ -2622,27 +2623,27 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                 <div className="flex items-center gap-3 hidden lg:flex">
                   <div className={cn(
                     "w-8 h-8 rounded-sm flex items-center justify-center overflow-hidden",
-                    uiStyle === 'UI/UX 2' ? "bg-white" : "bg-foreground"
+                    uiStyle === 'UI/UX 2' ? "bg-primary-foreground" : "bg-foreground"
                   )}>
                     {safeCompanyLogo ? (
                       <img src={safeCompanyLogo} alt="Logo" className="w-full h-full object-contain" referrerPolicy="no-referrer" />
                     ) : (
                       <span className={cn(
                         "font-bold text-lg",
-                        uiStyle === 'UI/UX 2' ? "text-blue-600" : "text-background"
+                        uiStyle === 'UI/UX 2' ? "text-primary" : "text-background"
                       )}>{companyMonogram}</span>
                     )}
                   </div>
                   <h1 className={cn(
                     "text-sm font-bold tracking-tighter truncate",
-                    uiStyle === 'UI/UX 2' ? "text-white" : "text-foreground"
+                    uiStyle === 'UI/UX 2' ? "text-primary-foreground" : "text-foreground"
                   )}>
                     {safeCompanyName || 'Organization'}
                   </h1>
                   {activePlan && (
                     <div className={cn(
                       "px-2 py-0.5 rounded text-[8px] font-bold uppercase tracking-widest flex items-center gap-1",
-                      uiStyle === 'UI/UX 2' ? "bg-white/20 text-white" : "bg-primary/10 text-primary"
+                      uiStyle === 'UI/UX 2' ? "bg-primary-foreground/20 text-primary-foreground" : "bg-primary/10 text-primary"
                     )}>
                       <Award className="w-2.5 h-2.5" />
                       {activePlan.name}
@@ -2665,7 +2666,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                     className="p-2 hover:bg-foreground/5 rounded-full transition-colors group flex items-center gap-1"
                     title={t('common.back')}
                   >
-                    <LucideIcons.ArrowLeft className={cn("w-5 h-5", uiStyle === 'UI/UX 2' ? "text-white" : "text-foreground")} />
+                    <LucideIcons.ArrowLeft className={cn("w-5 h-5", uiStyle === 'UI/UX 2' ? "text-primary-foreground" : "text-foreground")} />
                   </button>
                 </div>
               ) : (
@@ -2683,11 +2684,11 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                       ) : (
                         <div className={cn(
                           "w-full h-full flex items-center justify-center",
-                          uiStyle === 'UI/UX 2' ? "bg-white" : "bg-foreground"
+                          uiStyle === 'UI/UX 2' ? "bg-primary-foreground" : "bg-foreground"
                         )}>
                           <span className={cn(
                             "font-bold text-xs",
-                            uiStyle === 'UI/UX 2' ? "text-blue-600" : "text-background"
+                            uiStyle === 'UI/UX 2' ? "text-primary" : "text-background"
                           )}>{companyMonogram}</span>
                         </div>
                       )}
@@ -2695,7 +2696,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                     {activePlan && (
                       <div className={cn(
                         "hidden sm:flex px-1.5 py-0.5 rounded text-[7px] font-bold uppercase tracking-tighter items-center gap-0.5",
-                        uiStyle === 'UI/UX 2' ? "bg-white/20 text-white" : "bg-primary/10 text-primary"
+                        uiStyle === 'UI/UX 2' ? "bg-primary-foreground/20 text-primary-foreground" : "bg-primary/10 text-primary"
                       )}>
                         <Award className="w-2 h-2" />
                         {activePlan.name}
@@ -2706,12 +2707,12 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                       className={cn(
                         "px-2 py-0.5 rounded-md text-[9px] font-mono font-semibold tracking-wider flex items-center gap-1.5 transition-colors border shrink-0 whitespace-nowrap",
                         uiStyle === 'UI/UX 2'
-                          ? "bg-emerald-500/25 text-emerald-100 border-emerald-400/30 hover:bg-emerald-500/40"
-                          : "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/25 hover:bg-emerald-500/20"
+                          ? "bg-primary-foreground/15 text-primary-foreground border-primary-foreground/25 hover:bg-primary-foreground/25"
+                          : "bg-highlight/10 text-highlight border-highlight/25 hover:bg-highlight/20"
                       )}
                       title={language === 'bn' ? `বর্তমান সিস্টেম সংস্করণ: ${LATEST_VERSION} (রিলিজ নোট দেখতে ক্লিক করুন)` : `Current App Version: ${LATEST_VERSION} (Click to view release notes)`}
                     >
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                      <span className="w-1.5 h-1.5 rounded-full bg-highlight" />
                       <span className="tabular-nums">{LATEST_VERSION}</span>
                     </Link>
                   </div>
@@ -2723,7 +2724,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
             <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center justify-center pointer-events-none z-0">
               <h2 className={cn(
                 "text-xs sm:text-sm font-bold uppercase tracking-widest text-center truncate max-w-[150px] sm:max-w-md",
-                uiStyle === 'UI/UX 2' ? "text-white" : "text-primary"
+                uiStyle === 'UI/UX 2' ? "text-primary-foreground" : "text-primary"
               )}>
                 {currentPageTitle}
               </h2>
@@ -2735,15 +2736,15 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                   onClick={onOpenSearch}
                   className={cn(
                     "hidden md:flex p-2 rounded-full transition-colors group items-center gap-2",
-                    uiStyle === 'UI/UX 2' ? "hover:bg-white/10" : "hover:bg-foreground/5"
+                    uiStyle === 'UI/UX 2' ? "hover:bg-primary-foreground/10" : "hover:bg-foreground/5"
                   )}
                   title="Search (Cmd+K or /)"
                   style={searchIconColor ? { color: searchIconColor } : {}}
                 >
-                  <Search className={cn("w-5 h-5", uiStyle === 'UI/UX 2' ? "text-white" : "text-gray-500 group-hover:text-foreground")} />
+                  <Search className={cn("w-5 h-5", uiStyle === 'UI/UX 2' ? "text-primary-foreground" : "text-gray-500 group-hover:text-foreground")} />
                   <kbd className={cn(
                     "hidden sm:inline-flex h-5 select-none items-center gap-1 rounded border px-1.5 font-mono text-[10px] font-medium transition-colors",
-                    uiStyle === 'UI/UX 2' ? "bg-white/20 border-white/20 text-white" : "border-border bg-muted text-muted-foreground"
+                    uiStyle === 'UI/UX 2' ? "bg-primary-foreground/20 border-primary-foreground/20 text-primary-foreground" : "border-border bg-muted text-muted-foreground"
                   )}>
                     /
                   </kbd>
@@ -2763,18 +2764,18 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                     onClick={() => window.dispatchEvent(new CustomEvent('open_goto_search'))}
                     className={cn(
                       "flex items-center gap-1.5 h-8 text-[10px] font-mono px-2.5 rounded-lg border transition-colors cursor-pointer whitespace-nowrap shrink-0",
-                      uiStyle === 'UI/UX 2' ? "bg-white/10 hover:bg-white/20 border-white/20 text-white" : "bg-muted/60 hover:bg-muted text-muted-foreground hover:text-foreground border-border"
+                      uiStyle === 'UI/UX 2' ? "bg-primary-foreground/10 hover:bg-primary-foreground/20 border-primary-foreground/20 text-primary-foreground" : "bg-muted/60 hover:bg-muted text-muted-foreground hover:text-foreground border-border"
                     )}
                     title={language === 'bn' ? "যেকোনো মেনু বা পেজে যেতে Alt+G চাপুন" : "Press Alt+G to jump anywhere"}
                   >
                     <kbd className={cn(
                       "px-1 py-0.2 border rounded text-[9px] font-bold",
-                      uiStyle === 'UI/UX 2' ? "bg-white/15 border-white/30 text-white" : "bg-card border-border text-foreground"
+                      uiStyle === 'UI/UX 2' ? "bg-primary-foreground/15 border-primary-foreground/30 text-primary-foreground" : "bg-card border-border text-foreground"
                     )}>Alt</kbd>
                     <span>+</span>
                     <kbd className={cn(
                       "px-1 py-0.2 border rounded text-[9px] font-bold",
-                      uiStyle === 'UI/UX 2' ? "bg-white/15 border-white/30 text-white" : "bg-card border-border text-foreground"
+                      uiStyle === 'UI/UX 2' ? "bg-primary-foreground/15 border-primary-foreground/30 text-primary-foreground" : "bg-card border-border text-foreground"
                     )}>G</kbd>
                     <span className="ml-0.5 uppercase tracking-wider font-semibold">{t('common.goTo')}</span>
                   </button>
@@ -2784,15 +2785,15 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                     onClick={() => window.dispatchEvent(new CustomEvent('open_keyboard_shortcuts'))}
                     className={cn(
                       "flex items-center gap-1.5 h-8 text-[10px] font-mono px-2.5 rounded-lg border transition-colors cursor-pointer whitespace-nowrap shrink-0",
-                      uiStyle === 'UI/UX 2' ? "bg-white/10 hover:bg-white/20 border-white/20 text-white" : "bg-muted/60 hover:bg-muted text-muted-foreground hover:text-foreground border-border"
+                      uiStyle === 'UI/UX 2' ? "bg-primary-foreground/10 hover:bg-primary-foreground/20 border-primary-foreground/20 text-primary-foreground" : "bg-muted/60 hover:bg-muted text-muted-foreground hover:text-foreground border-border"
                     )}
                     title={language === 'bn' ? "সকল কিবোর্ড শর্টকাট গাইড ও বিশ্লেষণ (Alt+H অথবা ?)" : "View All Keyboard Shortcuts (Alt+H or ?)"}
                   >
-                    <Keyboard className="w-3.5 h-3.5 text-primary" />
+                    <Keyboard className={cn("w-3.5 h-3.5", uiStyle === 'UI/UX 2' ? "text-primary-foreground" : "text-primary")} />
                     <span className="font-semibold">{language === 'bn' ? 'শর্টকাট' : 'Shortcuts'}</span>
                     <kbd className={cn(
                       "px-1 py-0.2 border rounded text-[9px] font-bold",
-                      uiStyle === 'UI/UX 2' ? "bg-white/15 border-white/30 text-white" : "bg-card border-border text-foreground"
+                      uiStyle === 'UI/UX 2' ? "bg-primary-foreground/15 border-primary-foreground/30 text-primary-foreground" : "bg-card border-border text-foreground"
                     )}>?</kbd>
                   </button>
                 </div>

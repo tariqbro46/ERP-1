@@ -5,6 +5,7 @@ interface ConfigToggleRowProps {
   label: string;
   value: boolean;
   onChange: (value: boolean) => void;
+  disabled?: boolean;
   statusHighlight?: boolean;
   onText?: string;
   offText?: string;
@@ -15,15 +16,19 @@ export const ConfigToggleRow: React.FC<ConfigToggleRowProps> = ({
   label,
   value,
   onChange,
+  disabled = false,
   statusHighlight = false,
   onText = 'ON',
   offText = 'OFF',
   compact = false,
 }) => (
   <div
-    onClick={() => onChange(!value)}
+    onClick={() => !disabled && onChange(!value)}
     className={cn(
-      'flex items-center justify-between gap-3 px-3 rounded-xl border border-border/70 bg-background/60 hover:bg-muted/50 cursor-pointer transition-colors',
+      'flex items-center justify-between gap-3 px-3 rounded-xl border transition-colors',
+      disabled
+        ? 'opacity-45 cursor-not-allowed bg-muted/20 border-border/50'
+        : 'cursor-pointer border-border/70 bg-background/60 hover:bg-muted/50',
       compact ? 'py-2' : 'py-2.5'
     )}
   >
@@ -34,7 +39,7 @@ export const ConfigToggleRow: React.FC<ConfigToggleRowProps> = ({
           className={cn(
             'text-[10px] tracking-wide shrink-0',
             value
-              ? 'px-1.5 py-0.5 rounded font-bold bg-emerald-600 text-white'
+              ? 'px-1.5 py-0.5 rounded font-bold bg-highlight text-highlight-foreground'
               : 'font-normal text-muted-foreground'
           )}
         >
@@ -46,13 +51,15 @@ export const ConfigToggleRow: React.FC<ConfigToggleRowProps> = ({
       type="button"
       role="switch"
       aria-checked={value}
+      disabled={disabled}
       onClick={(e) => {
         e.stopPropagation();
-        onChange(!value);
+        if (!disabled) onChange(!value);
       }}
       className={cn(
-        'relative inline-flex h-5 w-10 shrink-0 items-center rounded-full transition-colors focus:outline-none cursor-pointer',
-        value ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
+        'relative inline-flex h-5 w-10 shrink-0 items-center rounded-full transition-colors focus:outline-none',
+        disabled ? 'cursor-not-allowed' : 'cursor-pointer',
+        value ? 'bg-highlight' : 'bg-muted-foreground/30'
       )}
     >
       <span

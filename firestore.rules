@@ -203,10 +203,10 @@ service cloud.firestore {
       let dd = nd - oldData.get('quotaDeletes', 0);
       let du = nu - oldData.get('quotaUsed', 0);
       return nr is int && nw is int && nd is int && nu is int &&
-             dr >= 0 && dr <= 250 &&
-             dw >= 0 && dw <= 100 &&
-             dd >= 0 && dd <= 50 &&
-             du >= 0 && du <= 400 &&
+             dr >= 0 && dr <= 2000 &&
+             dw >= 0 && dw <= 500 &&
+             dd >= 0 && dd <= 500 &&
+             du >= 0 && du <= 2750 &&
              du <= (dr + dw + dd);
     }
 
@@ -238,11 +238,12 @@ service cloud.firestore {
              newData.get('quotaDeletes', -1) == 0 &&
              (!('quotaHourly' in newData) || newData.quotaHourly == {}) &&
              newReset is int &&
-             newReset >= oldReset + 82800000 &&
+             newReset > oldReset &&
+             newReset >= oldReset + 3600000 &&
              newReset <= request.time.toMillis() + 300000 &&
              newDateStr is string &&
              newDateStr.size() > 0 &&
-             newDateStr.size() <= 20 &&
+             newDateStr.size() <= 40 &&
              newDateStr != oldDateStr;
     }
 
@@ -487,7 +488,7 @@ service cloud.firestore {
         !('quotaUsed' in affected) ||
         (newD.quotaUsed is number &&
          newD.quotaUsed >= oldD.get('quotaUsed', 0) &&
-         newD.quotaUsed <= oldD.get('quotaUsed', 0) + 250)
+         newD.quotaUsed <= oldD.get('quotaUsed', 0) + 2000)
       );
       let switchOwnedCompany = affected.hasOnly(['companyId']) &&
         newD.companyId is string &&
@@ -887,7 +888,7 @@ service cloud.firestore {
         ]) &&
         d.get('status', 'new') in ['new', 'pending'] &&
         d.get('name', '') is string &&
-        d.get('name', '').size() >= 2 &&
+        d.get('name', '').size() >= 1 &&
         d.get('name', '').size() <= 120 &&
         d.get('message', '') is string &&
         d.get('message', '').size() >= 5 &&

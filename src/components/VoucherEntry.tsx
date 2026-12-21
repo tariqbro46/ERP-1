@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Plus, Trash2, Save, Printer, Loader2, RefreshCw, PlusCircle, Trash, Share2, MessageSquare, Mail, X, Download, Scan, Calendar as CalendarIcon, AlertCircle, AlertTriangle, CheckCircle2, Settings2, TrendingUp } from 'lucide-react';
+import { Plus, Trash2, Save, Printer, Loader2, RefreshCw, PlusCircle, Trash, Share2, MessageSquare, Mail, X, Download, Scan, Calendar as CalendarIcon, AlertCircle, AlertTriangle, CheckCircle2, Settings2, TrendingUp, Info } from 'lucide-react';
 import { cn, formatNumber, formatQuantity, formatToYMD } from '../lib/utils';
 import { erpService, deduplicateByName } from '../services/erpService';
 import { useAuth } from '../contexts/AuthContext';
@@ -22,15 +22,30 @@ import { SkeletonLoader } from './SkeletonLoader';
 import { VoucherWorkbench } from './voucher/VoucherWorkbench';
 import { containVoucherTab, VoucherInventoryLoadIssue } from './voucher/types';
 
-function Toggle({ enabled, onChange, label }: { enabled: boolean, onChange: () => void, label: string }) {
+function Toggle({ enabled, onChange, label, tooltip }: { enabled: boolean, onChange: () => void, label: string, tooltip?: string }) {
   return (
-    <div className="flex items-center justify-between py-2.5 border-b border-border/70 last:border-0">
-      <span className="text-xs font-medium text-foreground">{label}</span>
+    <div className="flex items-center justify-between py-2.5 border-b border-border/70 last:border-0 gap-2">
+      <div className="flex items-center gap-1.5 min-w-0">
+        <span className="text-xs font-medium text-foreground">{label}</span>
+        {tooltip && (
+          <span
+            className="relative group inline-flex items-center shrink-0"
+            tabIndex={0}
+            aria-label={tooltip}
+            title={tooltip}
+          >
+            <Info className="w-3.5 h-3.5 text-muted-foreground hover:text-foreground transition-colors cursor-help" />
+            <span className="pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-full mb-1.5 w-max max-w-[220px] rounded-md bg-foreground text-background px-2 py-1 text-[10px] font-medium leading-snug shadow-md opacity-0 group-hover:opacity-100 group-focus:opacity-100 transition-opacity z-50 text-center">
+              {tooltip}
+            </span>
+          </span>
+        )}
+      </div>
       <button
         type="button"
         onClick={onChange}
         className={cn(
-          "w-10 h-5 rounded-full transition-all relative cursor-pointer",
+          "w-10 h-5 rounded-full transition-all relative cursor-pointer shrink-0",
           enabled ? "bg-primary" : "bg-muted-foreground/25"
         )}
       >
@@ -2948,7 +2963,7 @@ export function VoucherEntry() {
                 <label className={textLabelClass}>{t('common.voucherType')}</label>
                 <button 
                   onClick={() => setIsVoucherSettingsOpen(true)}
-                  className="text-[9px] text-blue-500 hover:underline font-bold uppercase leading-none"
+                  className="text-[9px] text-primary hover:underline font-bold uppercase leading-none"
                 >
                   {t('nav.settings')}
                 </button>
@@ -3446,7 +3461,7 @@ export function VoucherEntry() {
                             setPendingRowIdx(invEntries.length - 1);
                             setIsQuickItemOpen(true);
                           }}
-                          className="text-[10px] text-amber-600 dark:text-amber-400 hover:underline font-semibold uppercase flex items-center gap-1 cursor-pointer"
+                          className="text-[10px] text-primary hover:underline font-semibold uppercase flex items-center gap-1 cursor-pointer"
                         >
                           <PlusCircle className="w-2.5 h-2.5" /> {t('common.quick')}
                         </button>
@@ -4434,7 +4449,7 @@ export function VoucherEntry() {
         {showBankDetails && (
           <div className="bg-foreground/5 p-4 border-b border-border">
             <div className="flex items-center gap-2 mb-4">
-              <div className="w-1 h-3 bg-indigo-500 rounded-full" />
+              <div className="w-1 h-3 bg-highlight rounded-full" />
               <h4 className="text-[10px] font-bold uppercase tracking-widest text-gray-500">{t('common.bankDetails')}</h4>
             </div>
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 lg:gap-6">
@@ -4638,7 +4653,7 @@ export function VoucherEntry() {
                           onClick={() => handleShare('email')}
                           className="w-full flex items-center gap-3 px-4 py-3 text-xs font-medium hover:bg-muted text-left cursor-pointer border-t border-border/60"
                         >
-                          <Mail className="w-4 h-4 text-blue-500" />
+                          <Mail className="w-4 h-4 text-primary" />
                           {t('common.email')}
                         </button>
                       </div>
@@ -4826,12 +4841,8 @@ export function VoucherEntry() {
                 label={t('voucher.provideStockItemDesc')} 
                 enabled={provideStockItemDesc === true} 
                 onChange={() => updateSettings({ provideStockItemDesc: !(provideStockItemDesc === true) })} 
+                tooltip={t('voucher.itemDescMaxChars', { max: stockItemDescMaxLength })}
               />
-              {provideStockItemDesc === true && (
-                <p className="text-[10px] text-muted-foreground pb-2 -mt-1 tabular-nums">
-                  {t('voucher.itemDescMaxChars', { max: stockItemDescMaxLength })}
-                </p>
-              )}
             </div>
           </div>
 

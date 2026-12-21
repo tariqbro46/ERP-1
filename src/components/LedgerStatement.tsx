@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Search, Printer, Download, FileSpreadsheet, Mail, FileText, Settings as SettingsIcon, Calculator, Layout, MoreVertical, RefreshCw } from 'lucide-react';
+import { Search, Printer, Download, FileSpreadsheet, Mail, FileText, Settings as SettingsIcon, Calculator, MoreVertical, RefreshCw } from 'lucide-react';
 import { SkeletonLoader } from './SkeletonLoader';
 import { EnterpriseModal } from './ui/EnterpriseModal';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -16,8 +16,7 @@ import { resolveCompanyLegalIdentity, DEFAULT_APP_BRANDING } from '../constants/
 import { DateInput } from './DateInput';
 import { formatDate as formatReportDate } from '../utils/dateUtils';
 import { EditableHeader } from './EditableHeader';
-import { ReportConfigModal } from './ReportConfigModal';
-import { ReportBuilderModal } from './ReportBuilderModal';
+import { ReportConfigModal, sanitizeReportConfig } from './ReportConfigModal';
 import { QuickAdjustmentModal } from './QuickAdjustmentModal';
 import { ReportConfig } from '../types';
 import { VoucherContextMenu } from './TableContextMenu';
@@ -51,7 +50,6 @@ export function LedgerStatement() {
   const companyIdentity = resolveCompanyLegalIdentity(settings, company);
   const [ledgers, setLedgers] = useState<any[]>([]);
   const [ledgersLoaded, setLedgersLoaded] = useState(false);
-  const [isReportBuilderOpen, setIsReportBuilderOpen] = useState(false);
   const [selectedLedger, setSelectedLedger] = useState<string>(() => {
     return searchParams.get('ledgerId') || sessionStorage.getItem('last_selected_ledger_id') || '';
   });
@@ -173,9 +171,9 @@ export function LedgerStatement() {
       return;
     }
     if (settings.ledgerConfig) {
-      setConfig(settings.ledgerConfig);
+      setConfig(sanitizeReportConfig(settings.ledgerConfig));
     } else {
-      setConfig({ ...DEFAULT_CONFIG, showRunningBalance: settings.showRunningBalance });
+      setConfig(sanitizeReportConfig({ ...DEFAULT_CONFIG, showRunningBalance: settings.showRunningBalance }));
     }
   }, [user?.companyId, settings.ledgerConfig, settings.showRunningBalance, isConfigOpen]);
 
@@ -816,21 +814,6 @@ export function LedgerStatement() {
         />
       )}
 
-      <ReportBuilderModal
-        isOpen={isReportBuilderOpen}
-        onClose={() => setIsReportBuilderOpen(false)}
-        sampleData={{
-          company: {
-            name: companyIdentity.companyName,
-            address: companyIdentity.companyAddress,
-            email: companyIdentity.printEmail || '',
-            phone: companyIdentity.printPhone || ''
-          },
-          ledgerName: currentLedger?.name || t('ledgerWb.ledgerAccount'),
-          period: `${formatReportDate(startDate, settings.dateFormat)} to ${formatReportDate(endDate, settings.dateFormat)}`
-        }}
-      />
-
       <VoucherContextMenu
         isOpen={contextMenu.isOpen}
         position={contextMenu.position}
@@ -903,12 +886,11 @@ export function LedgerStatement() {
           config={config}
           loading={loading}
           dateFormat={settings.dateFormat}
-          isModalOpen={isConfigOpen || showAdjustmentModal || isReportBuilderOpen || Boolean(fullPageHtml) || contextMenu.isOpen}
+          isModalOpen={isConfigOpen || showAdjustmentModal || Boolean(fullPageHtml) || contextMenu.isOpen}
           onRefresh={fetchEntries}
           onOpenConfig={() => setIsConfigOpen(true)}
           onToggleStripeView={toggleStripeView}
           onOpenAdjustment={() => setShowAdjustmentModal(true)}
-          onOpenReportBuilder={() => setIsReportBuilderOpen(true)}
           onFullPageView={handleFullPageView}
           onPrint={handlePrint}
           onDownloadExcel={handleDownloadExcel}
@@ -1026,19 +1008,10 @@ export function LedgerStatement() {
           <button 
             onClick={() => setShowAdjustmentModal(true)}
             disabled={!selectedLedger}
-            className="px-3 py-2 bg-emerald-600/10 border border-emerald-600/20 rounded-lg text-emerald-600 dark:text-emerald-400 hover:bg-emerald-600 hover:text-white transition-all flex items-center justify-center gap-2 disabled:opacity-50 text-[10px] font-bold uppercase tracking-widest cursor-pointer"
+            className="px-3 py-2 bg-primary/10 border border-primary/20 rounded-lg text-primary hover:bg-primary hover:text-primary-foreground transition-all flex items-center justify-center gap-2 disabled:opacity-50 text-[10px] font-bold uppercase tracking-widest cursor-pointer"
             title={t('ledgerWb.adjust')}
           >
             <Calculator className="w-3.5 h-3.5" /> {t('ledgerWb.adjust')}
-          </button>
-
-          {/* Elementor Report Designer Button */}
-          <button 
-            onClick={() => setIsReportBuilderOpen(true)}
-            className="px-3 py-2 bg-blue-600/10 border border-blue-600/30 rounded-lg text-blue-600 dark:text-blue-400 hover:bg-blue-600 hover:text-white transition-all flex items-center gap-2 text-[10px] font-bold uppercase tracking-wider cursor-pointer"
-            title={t('ledgerWb.designReport')}
-          >
-            <Layout className="w-3.5 h-3.5" /> {t('ledgerWb.designReport')}
           </button>
 
           {/* Configure Button */}
@@ -1114,20 +1087,12 @@ export function LedgerStatement() {
           <button 
             onClick={handleFullPageView}
             disabled={!selectedLedger}
-            className="px-4 py-2 bg-foreground text-background rounded-lg text-[10px] font-bold uppercase tracking-widest hover:opacity-90 transition-all flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+            className="px-4 py-2 bg-primary text-primary-foreground rounded-lg text-[10px] font-bold uppercase tracking-widest hover:opacity-90 transition-all flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
           >
             <FileText className="w-3.5 h-3.5" /> {t('wb.fullPageView')}
           </button>
         </div>
       </div>
-
-      <ReportConfigModal 
-        isOpen={isConfigOpen}
-        onClose={() => setIsConfigOpen(false)}
-        config={config}
-        onSave={handleSaveConfig}
-        title={t('ledger.statement')}
-      />
 
       {/* Report Content Section */}
       <div className="flex-1 overflow-y-auto no-scrollbar p-0 scroll-smooth">
@@ -1302,7 +1267,7 @@ export function LedgerStatement() {
                                   </td>
                                 )}
                               </tr>
-                              {config.format === 'Detailed' && e.vouchers?.inventory && e.vouchers.inventory.map((item: any, iIdx: number) => {
+                              {config.format === 'Detailed' && config.showInventoryDetails && e.vouchers?.inventory && e.vouchers.inventory.map((item: any, iIdx: number) => {
                                 const invRowIsStripe = config.enableStripeView && rowCounter % 2 !== 0;
                                 rowCounter++;
                                 const unitLabel = item.unit || 'Pcs';
@@ -1319,7 +1284,7 @@ export function LedgerStatement() {
                                           <span className="text-[11px] font-medium">{items.find(i => i.id === item.item_id)?.name || item.item_name}</span>
                                           <span className="text-[10px] text-muted-foreground tabular-nums whitespace-nowrap">{formatQuantity(item.qty, unitLabel)} {unitLabel}</span>
                                         </div>
-                                        {config.showStockDescriptions && item.description && (
+                                        {config.format === 'Detailed' && config.showInventoryDetails && config.showStockDescriptions && item.description && (
                                           <span className="text-[9px] italic text-muted-foreground">{item.description}</span>
                                         )}
                                       </div>

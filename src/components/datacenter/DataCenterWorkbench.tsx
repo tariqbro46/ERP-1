@@ -515,7 +515,7 @@ export const DataCenterWorkbench: React.FC<DataCenterWorkbenchProps> = ({
               className={cn(
                 'h-8 px-2.5 rounded-lg border transition-colors text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap',
                 uiConfig.enableStripeView
-                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20'
+                  ? 'border-highlight/40 bg-highlight/10 text-highlight hover:bg-highlight/20'
                   : 'border-border bg-card text-foreground hover:bg-muted'
               )}
             >
@@ -523,7 +523,7 @@ export const DataCenterWorkbench: React.FC<DataCenterWorkbenchProps> = ({
                 className={cn(
                   'w-3.5 h-3.5',
                   uiConfig.enableStripeView
-                    ? 'text-emerald-600 dark:text-emerald-400'
+                    ? 'text-highlight'
                     : 'text-muted-foreground'
                 )}
               />
@@ -655,11 +655,11 @@ export const DataCenterWorkbench: React.FC<DataCenterWorkbenchProps> = ({
                 <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground truncate">
                   {t('dcWb.totalCachedRecords')}
                 </p>
-                <p className="text-xs font-bold text-blue-600 dark:text-blue-400 tabular-nums">
+                <p className="text-xs font-bold text-primary tabular-nums">
                   {metrics.totalIndexedRecords.toLocaleString()}
                 </p>
               </div>
-              <TableIcon className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+              <TableIcon className="w-3.5 h-3.5 text-primary shrink-0" />
             </div>
 
             <div className="px-3 py-1.5 rounded-lg bg-background/80 border border-border/70 flex items-center justify-between gap-2">
@@ -778,10 +778,10 @@ export const DataCenterWorkbench: React.FC<DataCenterWorkbenchProps> = ({
                               className={cn(
                                 'inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider',
                                 ds.category === 'transactions'
-                                  ? 'bg-blue-500/10 text-blue-600 dark:text-blue-400'
+                                  ? 'bg-primary/10 text-primary'
                                   : ds.category === 'masters'
                                   ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                                  : 'bg-purple-500/10 text-purple-600 dark:text-purple-400'
+                                  : 'bg-secondary/10 text-secondary'
                               )}
                             >
                               {t(`dcWb.category.${ds.category}`)}
@@ -795,7 +795,7 @@ export const DataCenterWorkbench: React.FC<DataCenterWorkbenchProps> = ({
                               className={cn(
                                 'inline-block px-2 py-0.5 rounded text-[10px] font-semibold',
                                 ds.periodSensitive
-                                  ? 'bg-blue-500/10 text-blue-600 dark:text-blue-400'
+                                  ? 'bg-primary/10 text-primary'
                                   : ds.cachedCount !== null
                                   ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
                                   : 'bg-muted text-muted-foreground'
@@ -833,7 +833,7 @@ export const DataCenterWorkbench: React.FC<DataCenterWorkbenchProps> = ({
                               type="button"
                               onClick={() => onExportDataset('json', ds.id)}
                               disabled={Boolean(exportingKey)}
-                              className="h-7 px-2.5 rounded-md bg-blue-600 text-white hover:bg-blue-700 transition-colors text-[10px] font-semibold inline-flex items-center gap-1 disabled:opacity-50 cursor-pointer whitespace-nowrap shadow-2xs"
+                              className="h-7 px-2.5 rounded-md bg-primary text-primary-foreground hover:bg-primary/90 transition-colors text-[10px] font-semibold inline-flex items-center gap-1 disabled:opacity-50 cursor-pointer whitespace-nowrap shadow-2xs"
                             >
                               {isBusyJson ? (
                                 <Loader2 className="w-3 h-3 animate-spin" />
@@ -943,10 +943,10 @@ export const DataCenterWorkbench: React.FC<DataCenterWorkbenchProps> = ({
                           act.format === 'XLSX'
                             ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
                             : act.format === 'BUNDLE'
-                            ? 'bg-purple-500/10 text-purple-600 dark:text-purple-400'
+                            ? 'bg-secondary/10 text-secondary'
                             : act.format === 'PDF'
                             ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
-                            : 'bg-blue-500/10 text-blue-600 dark:text-blue-400'
+                            : 'bg-primary/10 text-primary'
                         )}
                       >
                         {act.format}

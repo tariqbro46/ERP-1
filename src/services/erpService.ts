@@ -6129,16 +6129,199 @@ export const erpService: any = {
         return demoList.some((item: any) => (item[field] || '').toString().trim().toLowerCase() === valLower);
       }
 
+      if (!this.canQueryNetwork() || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+        return false;
+      }
+
       const q = query(
         collection(db, colName),
         where('companyId', '==', companyId),
-        where(field, '==', value)
+        limit(500)
       );
       const snap = await getDocs(q);
-      return !snap.empty;
+      this.trackQuota(companyId, Math.max(1, snap.size), 0, 0);
+      return snap.docs.some(d => (d.data()?.[field] || '').toString().trim().toLowerCase() === valLower);
     } catch (error) {
       console.error(`Error checking duplicate in ${colName}:`, error);
       return false;
+    }
+  },
+
+  async findAndCleanExactDuplicateMasters(
+    companyId: string,
+    colName: string,
+    options?: { dryRun?: boolean }
+  ): Promise<{
+    scanned: number;
+    duplicateGroups: number;
+    removed: number;
+    skippedInUse: number;
+    dryRun: boolean;
+    details: Array<{ normalizedName: string; keptId: string; duplicateIds: string[]; removedIds: string[]; skippedIds: string[] }>;
+  }> {
+    const dryRun = options?.dryRun ?? true;
+    const empty = { scanned: 0, duplicateGroups: 0, removed: 0, skippedInUse: 0, dryRun, details: [] as Array<{ normalizedName: string; keptId: string; duplicateIds: string[]; removedIds: string[]; skippedIds: string[] }> };
+    const allowed = new Set([
+      'units',
+      'godowns',
+      'stock_groups',
+      'stock_categories',
+      'employee_groups',
+      'employee_categories',
+      'ledger_groups',
+      'voucher_types',
+      'attendance_types',
+      'pay_heads',
+    ]);
+    if (!companyId || !allowed.has(colName)) return empty;
+    const isDemo = localStorage.getItem('erp_is_demo_mode') === 'true';
+    if (!isDemo && (!this.canQueryNetwork() || (typeof navigator !== 'undefined' && navigator.onLine === false))) {
+      return empty;
+    }
+
+    try {
+      let records: any[] = [];
+      if (isDemo) {
+        records = this._getDemoData(colName).filter((r: any) => !r.companyId || r.companyId === companyId);
+      } else {
+        const snap = await getDocs(query(collection(db, colName), where('companyId', '==', companyId), limit(500)));
+        this.trackQuota(companyId, Math.max(1, snap.size), 0, 0);
+        records = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      }
+
+      const groups = new Map<string, any[]>();
+      for (const rec of records) {
+        const norm = String(rec?.name || '').trim().toLowerCase();
+        if (!norm || !rec?.id) continue;
+        const arr = groups.get(norm) || [];
+        arr.push(rec);
+        groups.set(norm, arr);
+      }
+
+      const dupEntries = Array.from(groups.entries()).filter(([, list]) => list.length > 1);
+      if (dupEntries.length === 0) {
+        return { ...empty, scanned: records.length };
+      }
+
+      // Collect referenced IDs for safety before any deletion
+      const usedIds = new Set<string>();
+      const collectUsedIds = (rows: any[], fields: string[]) => {
+        for (const r of rows) {
+          for (const f of fields) {
+            const v = r?.[f];
+            if (typeof v === 'string' && v.trim()) usedIds.add(v.trim());
+          }
+          if (Array.isArray(r?.opening_godowns)) {
+            r.opening_godowns.forEach((og: any) => {
+              const gid =
+                typeof og === 'string'
+                  ? og.trim()
+                  : typeof og?.godown_id === 'string'
+                    ? og.godown_id.trim()
+                    : '';
+              if (gid) usedIds.add(gid);
+            });
+          } else if (r?.opening_godowns && typeof r.opening_godowns === 'object') {
+            Object.keys(r.opening_godowns).forEach((k) => k && usedIds.add(k));
+          }
+        }
+      };
+
+      let refCheckOk = true;
+      try {
+        if (colName === 'units' || colName === 'stock_groups' || colName === 'stock_categories' || colName === 'godowns') {
+          const itemsList = await this.getItems(companyId);
+          if (!Array.isArray(itemsList)) refCheckOk = false;
+          else if (colName === 'units') collectUsedIds(itemsList, ['unit_id', 'alt_unit_id', 'alternate_unit_id']);
+          else if (colName === 'stock_groups') collectUsedIds(itemsList, ['stock_group_id', 'group_id']);
+          else if (colName === 'stock_categories') collectUsedIds(itemsList, ['category_id', 'stock_category_id']);
+          else if (colName === 'godowns') collectUsedIds(itemsList, ['godown_id', 'default_godown_id']);
+        } else if (colName === 'ledger_groups') {
+          const ledgersList = await this.getLedgers(companyId);
+          if (!Array.isArray(ledgersList)) refCheckOk = false;
+          else collectUsedIds(ledgersList, ['group_id']);
+        } else {
+          // Reference checks are not yet implemented for employee_groups, employee_categories,
+          // voucher_types, attendance_types, and pay_heads — block deletion for safety.
+          refCheckOk = false;
+        }
+      } catch {
+        refCheckOk = false;
+      }
+
+      const scoreRecord = (r: any) =>
+        Object.values(r || {}).filter((v) => v !== null && v !== undefined && String(v).trim() !== '').length;
+
+      const details: Array<{ normalizedName: string; keptId: string; duplicateIds: string[]; removedIds: string[]; skippedIds: string[] }> = [];
+      let removed = 0;
+      let skippedInUse = 0;
+      const deletedSet = new Set<string>();
+
+      for (const [norm, list] of dupEntries) {
+        const sorted = [...list].sort((a, b) => {
+          const aUsed = usedIds.has(a.id) ? 1 : 0;
+          const bUsed = usedIds.has(b.id) ? 1 : 0;
+          if (aUsed !== bUsed) return bUsed - aUsed;
+          const aTime = String(a.created_at || a.createdAt || '');
+          const bTime = String(b.created_at || b.createdAt || '');
+          if (aTime && bTime && aTime !== bTime) return aTime.localeCompare(bTime);
+          const scoreDiff = scoreRecord(b) - scoreRecord(a);
+          if (scoreDiff !== 0) return scoreDiff;
+          return String(a.id).localeCompare(String(b.id));
+        });
+
+        const canonical = sorted[0];
+        const extras = sorted.slice(1);
+        const removedIds: string[] = [];
+        const skippedIds: string[] = [];
+
+        for (const dup of extras) {
+          const dupNorm = String(dup?.name || '').trim().toLowerCase();
+          if (dupNorm !== norm || dup.id === canonical.id || !refCheckOk || usedIds.has(dup.id)) {
+            skippedIds.push(dup.id);
+            skippedInUse += 1;
+            continue;
+          }
+          if (!dryRun) {
+            if (isDemo) {
+              this._demoDelete(colName, dup.id);
+            } else {
+              await deleteDoc(doc(db, colName, dup.id));
+              this.trackQuota(companyId, 0, 0, 1);
+            }
+            deletedSet.add(dup.id);
+          }
+          removedIds.push(dup.id);
+          removed += 1;
+        }
+
+        details.push({
+          normalizedName: norm,
+          keptId: canonical.id,
+          duplicateIds: extras.map((e) => e.id),
+          removedIds,
+          skippedIds,
+        });
+      }
+
+      if (!dryRun && deletedSet.size > 0) {
+        deletedSet.forEach((deletedId) => {
+          this._updateCachedCollection(colName, companyId, { id: deletedId }, 'delete');
+        });
+        this._adjustCollectionCountCache(colName, companyId, -deletedSet.size);
+      }
+
+      return {
+        scanned: records.length,
+        duplicateGroups: dupEntries.length,
+        removed,
+        skippedInUse,
+        dryRun,
+        details,
+      };
+    } catch (error) {
+      console.error(`Error cleaning duplicate masters in ${colName}:`, error);
+      return empty;
     }
   },
 
@@ -6406,14 +6589,17 @@ export const erpService: any = {
 
   async createUnit(companyId: string, unit: any) {
     try {
-      const isDuplicate = await this.checkDuplicate('units', companyId, 'name', unit.name);
-      if (isDuplicate) throw new Error(`Unit "${unit.name}" already exists.`);
+      const trimmedName = String(unit?.name || '').trim();
+      if (!trimmedName) throw new Error('Unit name is required.');
+      const normalizedUnit = { ...unit, name: trimmedName };
+      const isDuplicate = await this.checkDuplicate('units', companyId, 'name', trimmedName);
+      if (isDuplicate) throw new Error(`Unit "${trimmedName}" already exists.`);
       if (localStorage.getItem('erp_is_demo_mode') === 'true') {
-        return this._demoCreate('units', { ...unit, companyId });
+        return this._demoCreate('units', { ...normalizedUnit, companyId });
       }
 
       const ref = doc(collection(db, 'units'));
-      const data = cleanData({ ...unit, id: ref.id, companyId });
+      const data = cleanData({ ...normalizedUnit, id: ref.id, companyId });
       await setDoc(ref, data);
       this._updateCachedCollection('units', companyId, data, 'add');
       this._adjustCollectionCountCache('units', companyId, 1);
@@ -6692,7 +6878,11 @@ export const erpService: any = {
   async getUnits(companyId: string) {
     const now = Date.now();
     if (this._unitsCache[companyId] && (now - this._unitsCache[companyId].timestamp < this._collectionTTL)) {
-      return this._unitsCache[companyId].data;
+      const uniqueCached = deduplicateByName(this._unitsCache[companyId].data);
+      if (uniqueCached.length !== this._unitsCache[companyId].data.length) {
+        this._unitsCache[companyId] = { data: uniqueCached, timestamp: this._unitsCache[companyId].timestamp };
+      }
+      return uniqueCached;
     }
 
     const units = await this.getCollection('units', companyId);
@@ -15720,6 +15910,7 @@ export const erpService: any = {
     const buffer = this._quotaBuffer[companyId];
     if (!buffer || (buffer.reads === 0 && buffer.writes === 0 && buffer.deletes === 0)) return true;
 
+    // Keep aligned with firestore.rules (isValidQuotaIncrement & isValidUserSelfUpdate)
     const MAX_FLUSH_READS = 1000;
     const MAX_FLUSH_WRITES = 500;
     const MAX_FLUSH_DELETES = 500;
@@ -16182,6 +16373,9 @@ export const erpService: any = {
       'erp_demo_db',
       'erp_demo_db_initialized',
       'cached_auth_profile',
+      'cached_auth_company',
+      'cached_role_permissions',
+      'cached_role_permissions_company_id',
       'erp_quota_cooldown_until',
       'erp_quota_cooldown_started_at',
       'erp_quota_cooldown_reason',

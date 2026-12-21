@@ -468,7 +468,7 @@ export const ItemWorkbench: React.FC<ItemWorkbenchProps> = ({
                       className={cn(
                         'text-[10px] tracking-wide',
                         stripeView
-                          ? 'px-1.5 py-0.5 rounded font-bold bg-emerald-600 text-white'
+                          ? 'px-1.5 py-0.5 rounded font-bold bg-highlight text-highlight-foreground'
                           : 'font-normal text-muted-foreground'
                       )}
                     >
@@ -850,12 +850,12 @@ export const ItemWorkbench: React.FC<ItemWorkbenchProps> = ({
                               <td className="px-3.5 py-2 text-right font-medium text-foreground tabular-nums align-middle">
                                 {curr} {formatNumber(item.standard_price)}
                               </td>
-                              <td className="px-3.5 py-2 text-right text-blue-600 dark:text-blue-400 tabular-nums align-middle">
+                              <td className="px-3.5 py-2 text-right text-primary tabular-nums align-middle">
                                 {getOptionalPrice(item.wholesale_price ?? item.wholesalePrice) !== null
                                   ? `${curr} ${formatNumber(getOptionalPrice(item.wholesale_price ?? item.wholesalePrice))}`
                                   : '—'}
                               </td>
-                              <td className="px-3.5 py-2 text-right text-emerald-600 dark:text-emerald-400 tabular-nums align-middle">
+                              <td className="px-3.5 py-2 text-right text-secondary tabular-nums align-middle">
                                 {getOptionalPrice(item.retail_price ?? item.retailPrice) !== null
                                   ? `${curr} ${formatNumber(getOptionalPrice(item.retail_price ?? item.retailPrice))}`
                                   : '—'}

@@ -268,11 +268,13 @@ class SecurityAuditService {
           newState: params.newState || null,
           changedFields
         },
-        threatDetails: params.reason ? {
-          reason: params.reason,
-          attackVector: params.attackVector || 'Client Request Validation',
-          mitigationTaken: params.mitigationTaken || 'Monitored & Logged'
-        } : undefined
+        ...(params.reason ? {
+          threatDetails: {
+            reason: params.reason,
+            attackVector: params.attackVector || 'Client Request Validation',
+            mitigationTaken: params.mitigationTaken || 'Monitored & Logged'
+          }
+        } : {})
       };
 
       // Invalidate memory cache so next read gets newest event

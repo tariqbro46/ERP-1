@@ -818,7 +818,7 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
               type="button"
               disabled={isSavingGlobal || !isGlobalDirty}
               onClick={handleSaveGlobalConfig}
-              className="px-4 py-2 bg-primary text-white rounded-xl text-[10px] font-bold uppercase tracking-widest shadow-md hover:opacity-90 flex items-center gap-1.5 disabled:opacity-50"
+              className="px-4 py-2 bg-primary text-primary-foreground rounded-xl text-[10px] font-bold uppercase tracking-widest shadow-md hover:opacity-90 flex items-center gap-1.5 disabled:opacity-50"
             >
               <Save className="w-3.5 h-3.5" />
               {isSavingGlobal ? 'Saving...' : 'Save Global Configuration'}
@@ -877,7 +877,7 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                   placeholder="Search or filter option configurations..."
                   value={settingsFilterQuery}
                   onChange={(e) => setSettingsFilterQuery(e.target.value)}
-                  className="w-full bg-background border border-border rounded-lg pl-9 pr-14 py-1.5 text-xs focus:ring-2 focus:ring-blue-500 outline-none"
+                  className="w-full bg-background border border-border rounded-lg pl-9 pr-14 py-1.5 text-xs focus:ring-2 focus:ring-primary outline-none"
                 />
                 {settingsFilterQuery && (
                   <button
@@ -907,7 +907,7 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                       <button
                         type="button"
                         onClick={() => window.dispatchEvent(new CustomEvent('open_whats_new'))}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-lg text-xs font-bold shadow-xs"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-primary hover:bg-primary/90 text-primary-foreground rounded-lg text-xs font-bold shadow-xs"
                       >
                         <Sparkles className="w-3.5 h-3.5 text-amber-300" />
                         <span>{language === 'bn' ? 'বর্তমান সংস্করণ ও রিলিজ নোটস' : "View What's New"}</span>
@@ -950,7 +950,7 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                 {currentUser?.companyId && (
                   <div className="bg-card border border-border rounded-xl p-5 space-y-3 shadow-xs">
                     <div className="flex items-center gap-2 border-b border-border pb-3">
-                      <RefreshCw className="w-4 h-4 text-blue-500" />
+                      <RefreshCw className="w-4 h-4 text-primary" />
                       <h4 className="text-xs font-bold uppercase tracking-wider text-foreground">
                         Remote App Force-Refresh (Active Company)
                       </h4>
@@ -968,7 +968,7 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                           showNotification('Failed to broadcast refresh command.', 'error');
                         }
                       }}
-                      className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-bold uppercase tracking-widest rounded-lg inline-flex items-center gap-1.5"
+                      className="px-4 py-2 bg-primary hover:bg-primary/90 text-primary-foreground text-[10px] font-bold uppercase tracking-widest rounded-lg inline-flex items-center gap-1.5"
                     >
                       <RefreshCw className="w-3.5 h-3.5" />
                       Broadcast Live Refresh
@@ -1085,7 +1085,7 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                           <button
                             type="button"
                             onClick={() => setDraft((p) => ({ ...p, [t.key]: !p[t.key] }))}
-                            className={cn('w-10 h-5.5 rounded-full transition-colors relative shrink-0', draft[t.key] ? 'bg-blue-600' : 'bg-gray-300')}
+                            className={cn('w-10 h-5.5 rounded-full transition-colors relative shrink-0', draft[t.key] ? 'bg-highlight' : 'bg-muted-foreground/30')}
                           >
                             <span className={cn('absolute top-0.5 w-4.5 h-4.5 rounded-full bg-white transition-all', draft[t.key] ? 'right-0.5' : 'left-0.5')} />
                           </button>
@@ -1813,7 +1813,7 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                   <button
                     type="button"
                     onClick={() => setDraft((p) => ({ ...p, showSearchShortcut: !p.showSearchShortcut }))}
-                    className={cn('w-10 h-5.5 rounded-full relative transition-colors', draft.showSearchShortcut ? 'bg-emerald-500' : 'bg-border')}
+                    className={cn('w-10 h-5.5 rounded-full relative transition-colors', draft.showSearchShortcut ? 'bg-highlight' : 'bg-border')}
                   >
                     <span className={cn('absolute top-0.5 w-4.5 h-4.5 rounded-full bg-white transition-all', draft.showSearchShortcut ? 'right-0.5' : 'left-0.5')} />
                   </button>
@@ -1849,7 +1849,7 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                   <button
                     type="button"
                     onClick={() => setDraft((p) => ({ ...p, adaptiveLoaderEnabled: !p.adaptiveLoaderEnabled }))}
-                    className={cn('w-10 h-5.5 rounded-full relative transition-colors', draft.adaptiveLoaderEnabled ? 'bg-emerald-500' : 'bg-border')}
+                    className={cn('w-10 h-5.5 rounded-full relative transition-colors', draft.adaptiveLoaderEnabled ? 'bg-highlight' : 'bg-border')}
                   >
                     <span className={cn('absolute top-0.5 w-4.5 h-4.5 rounded-full bg-white transition-all', draft.adaptiveLoaderEnabled ? 'right-0.5' : 'left-0.5')} />
                   </button>
@@ -1905,7 +1905,7 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                     <button
                       type="button"
                       onClick={() => setDraft((p) => ({ ...p, skeletonEnabled: !p.skeletonEnabled }))}
-                      className={cn('w-10 h-5.5 rounded-full relative transition-colors', draft.skeletonEnabled ? 'bg-emerald-500' : 'bg-border')}
+                      className={cn('w-10 h-5.5 rounded-full relative transition-colors', draft.skeletonEnabled ? 'bg-highlight' : 'bg-border')}
                     >
                       <span className={cn('absolute top-0.5 w-4.5 h-4.5 rounded-full bg-white transition-all', draft.skeletonEnabled ? 'right-0.5' : 'left-0.5')} />
                     </button>
@@ -1915,7 +1915,7 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                     <button
                       type="button"
                       onClick={() => setDraft((p) => ({ ...p, skeletonDashboardOnly: !p.skeletonDashboardOnly }))}
-                      className={cn('w-10 h-5.5 rounded-full relative transition-colors', draft.skeletonDashboardOnly ? 'bg-emerald-500' : 'bg-border')}
+                      className={cn('w-10 h-5.5 rounded-full relative transition-colors', draft.skeletonDashboardOnly ? 'bg-highlight' : 'bg-border')}
                     >
                       <span className={cn('absolute top-0.5 w-4.5 h-4.5 rounded-full bg-white transition-all', draft.skeletonDashboardOnly ? 'right-0.5' : 'left-0.5')} />
                     </button>
@@ -2155,7 +2155,7 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                 type="button"
                 disabled={menuBusy}
                 onClick={syncMenuWithDefaults}
-                className="px-4 py-2 bg-blue-600 text-white rounded-lg text-xs font-bold uppercase tracking-widest hover:bg-blue-700 flex items-center gap-2"
+                className="px-4 py-2 bg-secondary text-secondary-foreground rounded-lg text-xs font-bold uppercase tracking-widest hover:bg-secondary/90 flex items-center gap-2"
               >
                 <RefreshCw className="w-4 h-4" />
                 Sync Items
@@ -2180,7 +2180,7 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                     hidden: false,
                   })
                 }
-                className="px-4 py-2 bg-primary text-white rounded-lg text-xs font-bold uppercase tracking-widest hover:opacity-90 flex items-center gap-2"
+                className="px-4 py-2 bg-primary text-primary-foreground rounded-lg text-xs font-bold uppercase tracking-widest hover:opacity-90 flex items-center gap-2"
               >
                 <Plus className="w-4 h-4" />
                 Add Group
@@ -2244,7 +2244,7 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
               <button
                 type="button"
                 onClick={seedInitialMenu}
-                className="px-6 py-2 bg-primary text-white rounded-lg text-xs font-bold uppercase tracking-widest"
+                className="px-6 py-2 bg-primary text-primary-foreground rounded-lg text-xs font-bold uppercase tracking-widest"
               >
                 Seed Initial Menu
               </button>

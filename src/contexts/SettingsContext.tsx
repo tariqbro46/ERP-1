@@ -1225,6 +1225,15 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     return masterUserPrefs;
   });
 
+  // Clean legacy Visual Designer template key from localStorage on startup
+  useEffect(() => {
+    try {
+      localStorage.removeItem('tallyflow_custom_report_template');
+    } catch {
+      // Ignore storage access errors
+    }
+  }, []);
+
   // Synchronize soundService state dynamically with audio preferences
   useEffect(() => {
     const soundEnabled = userSettings.soundEnabled !== undefined ? userSettings.soundEnabled : (settings.soundEnabled ?? true);

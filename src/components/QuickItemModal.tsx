@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Save, Loader2, Package } from 'lucide-react';
-import { erpService } from '../services/erpService';
+import { deduplicateByName, erpService } from '../services/erpService';
 import { useAuth } from '../contexts/AuthContext';
 import { useNotification } from '../contexts/NotificationContext';
 import { useCacheSync } from '../hooks/useCacheSync';
@@ -71,11 +71,12 @@ export function QuickItemModal({ isOpen, onClose, onSuccess }: QuickItemModalPro
     const iSnap = erpService.getCachedCollectionSnapshot('items', user.companyId);
 
     if (uSnap && uSnap.length > 0) {
-      setUnits(uSnap);
+      const uniqueUnits = deduplicateByName(uSnap);
+      setUnits(uniqueUnits);
       setFormData(prev => {
-        if (prev.unit_id && uSnap.some((u: any) => u.id === prev.unit_id)) return prev;
-        const pcs = uSnap.find((u: any) => (u.name || '').toLowerCase() === 'pcs');
-        return { ...prev, unit_id: pcs?.id || uSnap[0]?.id || '' };
+        if (prev.unit_id && uniqueUnits.some((u: any) => u.id === prev.unit_id)) return prev;
+        const pcs = uniqueUnits.find((u: any) => String(u.name || '').trim().toLowerCase() === 'pcs');
+        return { ...prev, unit_id: pcs?.id || uniqueUnits[0]?.id || '' };
       });
     }
     if (scSnap || iSnap) {
@@ -94,11 +95,12 @@ export function QuickItemModal({ isOpen, onClose, onSuccess }: QuickItemModalPro
         erpService.getItems(user.companyId)
       ]);
       if (uData && uData.length > 0) {
-        setUnits(uData);
-        const pcs = uData.find((u: any) => (u.name || '').toLowerCase() === 'pcs');
+        const uniqueUnits = deduplicateByName(uData);
+        setUnits(uniqueUnits);
+        const pcs = uniqueUnits.find((u: any) => String(u.name || '').trim().toLowerCase() === 'pcs');
         setFormData(prev => ({
           ...prev,
-          unit_id: prev.unit_id && uData.some((u: any) => u.id === prev.unit_id) ? prev.unit_id : (pcs?.id || uData[0]?.id || '')
+          unit_id: prev.unit_id && uniqueUnits.some((u: any) => u.id === prev.unit_id) ? prev.unit_id : (pcs?.id || uniqueUnits[0]?.id || '')
         }));
       }
 

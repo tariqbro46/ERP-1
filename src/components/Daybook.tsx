@@ -21,7 +21,7 @@ import {
 import { DateInput } from './DateInput';
 import { formatDate as formatReportDate } from '../utils/dateUtils';
 import { EditableHeader } from './EditableHeader';
-import { ReportConfigModal } from './ReportConfigModal';
+import { ReportConfigModal, sanitizeReportConfig } from './ReportConfigModal';
 import { ReportConfig } from '../types';
 import { VoucherContextMenu } from './TableContextMenu';
 import { DaybookWorkbench } from './reports/DaybookWorkbench';
@@ -120,15 +120,15 @@ export function Daybook() {
     }
 
     if (settings.daybookConfig) {
-      setConfig({
+      setConfig(sanitizeReportConfig({
         ...settings.daybookConfig,
         ...(savedStripe !== null ? { enableStripeView: savedStripe === 'true' } : {}),
-      });
+      }));
     } else if (companyChanged) {
-      setConfig({
+      setConfig(sanitizeReportConfig({
         ...DEFAULT_CONFIG,
         ...(savedStripe !== null ? { enableStripeView: savedStripe === 'true' } : {}),
-      });
+      }));
     } else if (savedStripe !== null) {
       setConfig((prev) => ({ ...prev, enableStripeView: savedStripe === 'true' }));
     }
@@ -811,7 +811,7 @@ export function Daybook() {
                 <div className="flex justify-between items-start">
                   <span className="text-[10px] text-gray-500 uppercase">{v.v_date}</span>
                   <div className="flex items-center gap-1.5">
-                    <span className="text-[10px] font-bold text-emerald-500 uppercase bg-emerald-500/10 px-2 py-0.5 rounded">{v.v_type}</span>
+                    <span className="text-[10px] font-bold text-primary uppercase bg-primary/10 px-2 py-0.5 rounded">{v.v_type}</span>
                     <button
                       type="button"
                       onClick={(e) => {
@@ -860,7 +860,7 @@ export function Daybook() {
                   </button>
                   <button 
                     onClick={(e) => { e.stopPropagation(); handleShareEmail(v); }}
-                    className="flex-1 py-1.5 bg-blue-500/10 text-blue-500 text-[9px] font-bold uppercase rounded-lg flex items-center justify-center gap-1"
+                    className="flex-1 py-1.5 bg-primary/10 text-primary text-[9px] font-bold uppercase rounded-lg flex items-center justify-center gap-1"
                   >
                     <Mail className="w-3 h-3" /> {t('common.email')}
                   </button>
@@ -931,7 +931,7 @@ export function Daybook() {
                       </td>
                       <td className="px-4 lg:px-6 py-4 uppercase text-[10px] text-muted-foreground align-middle">{v.v_type}</td>
                       <td className="px-4 lg:px-6 py-4 tabular-nums align-middle">{formatVoucherNo(v.v_no || v.reference_no)}</td>
-                      <td className="px-4 lg:px-6 py-4 tabular-nums text-[10px] text-emerald-600 align-middle">
+                      <td className="px-4 lg:px-6 py-4 tabular-nums text-[10px] text-secondary align-middle">
                         {v.serial_no || v.auto_serial_no || '-'}
                       </td>
                       <td className="px-4 lg:px-6 py-4 text-right text-foreground font-bold tabular-nums align-middle">৳ {formatNumber(v.total_amount)}</td>
@@ -946,7 +946,7 @@ export function Daybook() {
                           </button>
                           <button 
                             onClick={(e) => { e.stopPropagation(); handleShareEmail(v); }}
-                            className="p-1.5 text-blue-500 hover:bg-blue-500/10 rounded transition-colors"
+                            className="p-1.5 text-primary hover:bg-primary/10 rounded transition-colors"
                             title={t('wb.emailShare')}
                           >
                             <Mail className="w-3.5 h-3.5" />
@@ -972,7 +972,7 @@ export function Daybook() {
                         </div>
                       </td>
                     </tr>
-                    {config.format === 'Detailed' && v.inventory && v.inventory.length > 0 && (
+                    {config.format === 'Detailed' && config.showInventoryDetails && v.inventory && v.inventory.length > 0 && (
                       <tr className="bg-foreground/[0.02] border-b border-border/30">
                         <td colSpan={7} className="px-4 lg:px-12 py-2 align-middle">
                           <table className="w-full text-[10px] text-gray-500">
@@ -995,7 +995,7 @@ export function Daybook() {
                                   <td className="py-1 align-middle">
                                     <div className="flex flex-col">
                                       <span>{items.find(i => i.id === item.item_id)?.name || t('daybook.unknownItem')}</span>
-                                      {config.showStockDescriptions && item.description && (
+                                      {config.format === 'Detailed' && config.showInventoryDetails && config.showStockDescriptions && item.description && (
                                         <span className="text-[9px] italic text-gray-400">{item.description}</span>
                                       )}
                                     </div>
@@ -1085,7 +1085,7 @@ export function Daybook() {
                           className={cn(
                             "w-7 h-7 text-xs font-bold rounded flex items-center justify-center transition-colors cursor-pointer",
                             currentPage === p
-                              ? "bg-foreground text-background shadow-xs"
+                              ? "bg-primary text-primary-foreground shadow-xs"
                               : "hover:bg-muted text-muted-foreground hover:text-foreground"
                           )}
                         >

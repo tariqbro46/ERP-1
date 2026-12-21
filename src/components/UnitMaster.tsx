@@ -117,7 +117,7 @@ export function UnitMaster() {
     setLoading(true);
     try {
       const data = await erpService.getUnits(user.companyId);
-      setUnits(data);
+      setUnits(deduplicateByName(data || []));
     } catch (err: any) {
       console.error('Error fetching units:', err);
       showNotification(err.message || t('unitsWb.loadError'), 'error');

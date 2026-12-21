@@ -48,7 +48,7 @@ export function PageHelp() {
         className={cn(
           "p-1.5 rounded-full transition-colors group flex items-center justify-center border",
           uiStyle === 'UI/UX 2' 
-            ? "hover:bg-white/10 border-white/20 hover:border-white/40" 
+            ? "hover:bg-primary-foreground/10 border-primary-foreground/20 hover:border-primary-foreground/40" 
             : "hover:bg-foreground/5 border-border/50 hover:border-primary/50"
         )}
         title="Page Instructions"
@@ -56,7 +56,7 @@ export function PageHelp() {
         <Info className={cn(
           "w-4 h-4 transition-colors",
           uiStyle === 'UI/UX 2'
-            ? "text-white/70 group-hover:text-white"
+            ? "text-primary-foreground/75 group-hover:text-primary-foreground"
             : "text-gray-400 group-hover:text-primary"
         )} />
       </button>

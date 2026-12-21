@@ -238,8 +238,8 @@ export const Navbar = () => {
                                   className={cn(
                                     'w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 mt-0.5 transition-colors',
                                     active
-                                      ? 'bg-slate-950 dark:bg-blue-600 border-slate-950 dark:border-blue-600 text-white'
-                                      : 'bg-slate-50/90 dark:bg-slate-900 border-slate-200/85 dark:border-slate-800 text-slate-600 dark:text-slate-300 group-hover/item:text-blue-700 dark:group-hover/item:text-blue-400 group-hover/item:border-blue-200 dark:group-hover/item:border-blue-800'
+                                      ? 'bg-primary border-primary text-primary-foreground'
+                                      : 'bg-slate-50/90 dark:bg-slate-900 border-slate-200/85 dark:border-slate-800 text-slate-600 dark:text-slate-300 group-hover/item:text-primary group-hover/item:border-primary/30'
                                   )}
                                 >
                                   <Icon className="w-4 h-4" />
@@ -250,7 +250,7 @@ export const Navbar = () => {
                                       'text-[13px] font-semibold leading-tight truncate',
                                       active
                                         ? 'text-slate-950 dark:text-white'
-                                        : 'text-slate-900 dark:text-slate-100 group-hover/item:text-blue-700 dark:group-hover/item:text-blue-400'
+                                        : 'text-slate-900 dark:text-slate-100 group-hover/item:text-primary'
                                     )}
                                   >
                                     {label}
@@ -303,7 +303,7 @@ export const Navbar = () => {
             {user ? (
               <Link
                 to="/dashboard"
-                className="px-4 py-2 bg-[#1e293b] dark:bg-blue-600 hover:bg-[#0f172a] dark:hover:bg-blue-500 text-white rounded-lg text-xs font-semibold shadow-sm transition-all flex items-center gap-1.5 active:scale-[0.99] whitespace-nowrap shrink-0"
+                className="px-4 py-2 bg-primary hover:bg-primary/90 text-primary-foreground rounded-lg text-xs font-semibold shadow-sm transition-all flex items-center gap-1.5 active:scale-[0.99] whitespace-nowrap shrink-0"
               >
                 <LayoutDashboard className="w-3.5 h-3.5" />
                 <span>{isBn ? 'ড্যাশবোর্ড' : 'Dashboard'}</span>
@@ -319,7 +319,7 @@ export const Navbar = () => {
                 {globalSettings.registrationEnabled && (
                   <Link
                     to="/register"
-                    className="px-4 py-2 bg-[#1e293b] dark:bg-blue-600 hover:bg-[#0f172a] dark:hover:bg-blue-500 text-white rounded-lg text-xs font-semibold shadow-sm transition-all active:scale-[0.99] whitespace-nowrap shrink-0"
+                    className="px-4 py-2 bg-primary hover:bg-primary/90 text-primary-foreground rounded-lg text-xs font-semibold shadow-sm transition-all active:scale-[0.99] whitespace-nowrap shrink-0"
                   >
                     {isBn ? 'গেট স্টার্টেড' : 'Get Started'}
                   </Link>
@@ -488,7 +488,7 @@ export const Navbar = () => {
               <Link
                 to="/dashboard"
                 onClick={() => setIsOpen(false)}
-                className="w-full py-2.5 bg-[#1e293b] dark:bg-blue-600 hover:bg-[#0f172a] text-white rounded-lg text-center text-xs font-semibold flex items-center justify-center gap-2 shadow-sm"
+                className="w-full py-2.5 bg-primary hover:bg-primary/90 text-primary-foreground rounded-lg text-center text-xs font-semibold flex items-center justify-center gap-2 shadow-sm"
               >
                 <LayoutDashboard className="w-4 h-4" />
                 <span>{isBn ? 'ড্যাশবোর্ড' : 'Dashboard'}</span>
@@ -506,7 +506,7 @@ export const Navbar = () => {
                   <Link
                     to="/register"
                     onClick={() => setIsOpen(false)}
-                    className="w-full py-2.5 bg-[#1e293b] dark:bg-blue-600 hover:bg-[#0f172a] text-white rounded-lg text-center text-xs font-semibold shadow-sm"
+                    className="w-full py-2.5 bg-primary hover:bg-primary/90 text-primary-foreground rounded-lg text-center text-xs font-semibold shadow-sm"
                   >
                     {isBn ? 'গেট স্টার্টেড' : 'Get Started'}
                   </Link>

@@ -510,12 +510,12 @@ export const PrecisionEnterpriseHero: React.FC<PrecisionEnterpriseHeroProps> = (
             {isBn ? (
               <>
                 বৃহৎ ব্যবসার হিসাব ও ইনভেন্টরির জন্য{' '}
-                <span className="text-blue-700">একক, নির্ভুল প্ল্যাটফর্ম।</span>
+                <span className="text-primary">একক, নির্ভুল প্ল্যাটফর্ম।</span>
               </>
             ) : (
               <>
                 Financial clarity built for{' '}
-                <span className="text-blue-700">serious enterprise scale.</span>
+                <span className="text-primary">serious enterprise scale.</span>
               </>
             )}
           </h1>
@@ -622,7 +622,7 @@ export const PrecisionEnterpriseHero: React.FC<PrecisionEnterpriseHeroProps> = (
                 <button
                   type="button"
                   onClick={() => setQuickComposerOpen((prev) => !prev)}
-                  className="lg:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-blue-700 hover:bg-blue-800 text-white text-[11.5px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="lg:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-primary hover:bg-primary/90 text-primary-foreground text-[11.5px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>{isBn ? 'নতুন এন্ট্রি' : 'Quick Entry'}</span>
@@ -640,7 +640,7 @@ export const PrecisionEnterpriseHero: React.FC<PrecisionEnterpriseHeroProps> = (
                       isBn ? 'ভাউচার, লেজার বা SKU খুঁজুন...' : 'Filter vouchers, ledgers, SKUs...'
                     }
                     aria-label="Filter ERP preview records"
-                    className="w-full pl-8 pr-7 py-1.5 text-[12px] bg-white border border-zinc-200 rounded-md text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600/20 transition-colors"
+                    className="w-full pl-8 pr-7 py-1.5 text-[12px] bg-white border border-zinc-200 rounded-md text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/20 transition-colors"
                   />
                   {searchQuery && (
                     <button
@@ -679,7 +679,7 @@ export const PrecisionEnterpriseHero: React.FC<PrecisionEnterpriseHeroProps> = (
                 <button
                   type="button"
                   onClick={() => setQuickComposerOpen((prev) => !prev)}
-                  className="hidden lg:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-blue-700 hover:bg-blue-800 text-white text-[12px] font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  className="hidden lg:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-primary hover:bg-primary/90 text-primary-foreground text-[12px] font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>{isBn ? 'দ্রুত ভাউচার' : 'New Entry'}</span>
@@ -690,7 +690,7 @@ export const PrecisionEnterpriseHero: React.FC<PrecisionEnterpriseHeroProps> = (
             {quickComposerOpen && (
               <form
                 onSubmit={handleQuickPost}
-                className="px-4 sm:px-5 py-3 bg-blue-50/50 border-b border-blue-200/70 flex flex-col sm:flex-row sm:items-end gap-3"
+                className="px-4 sm:px-5 py-3 bg-primary/5 border-b border-primary/20 flex flex-col sm:flex-row sm:items-end gap-3"
               >
                 <div className="flex-1 min-w-0">
                   <label className="block text-[10.5px] font-semibold uppercase tracking-wider text-zinc-600 mb-1">
@@ -700,7 +700,7 @@ export const PrecisionEnterpriseHero: React.FC<PrecisionEnterpriseHeroProps> = (
                     type="text"
                     value={quickParty}
                     onChange={(e) => setQuickParty(e.target.value)}
-                    className="w-full px-2.5 py-1.5 bg-white border border-zinc-200 rounded-md text-[12.5px] text-zinc-900 focus:outline-none focus:border-blue-600"
+                    className="w-full px-2.5 py-1.5 bg-white border border-zinc-200 rounded-md text-[12.5px] text-zinc-900 focus:outline-none focus:border-primary"
                     required
                   />
                 </div>
@@ -711,7 +711,7 @@ export const PrecisionEnterpriseHero: React.FC<PrecisionEnterpriseHeroProps> = (
                   <select
                     value={quickType}
                     onChange={(e) => setQuickType(e.target.value as 'Sales' | 'Receipt' | 'Journal')}
-                    className="w-full px-2.5 py-1.5 bg-white border border-zinc-200 rounded-md text-[12.5px] text-zinc-900 focus:outline-none focus:border-blue-600"
+                    className="w-full px-2.5 py-1.5 bg-white border border-zinc-200 rounded-md text-[12.5px] text-zinc-900 focus:outline-none focus:border-primary"
                   >
                     <option value="Sales">Sales</option>
                     <option value="Receipt">Receipt</option>
@@ -728,7 +728,7 @@ export const PrecisionEnterpriseHero: React.FC<PrecisionEnterpriseHeroProps> = (
                     step="0.01"
                     value={quickAmount}
                     onChange={(e) => setQuickAmount(e.target.value)}
-                    className="w-full px-2.5 py-1.5 bg-white border border-zinc-200 rounded-md text-[12.5px] font-mono tabular-nums text-zinc-900 focus:outline-none focus:border-blue-600"
+                    className="w-full px-2.5 py-1.5 bg-white border border-zinc-200 rounded-md text-[12.5px] font-mono tabular-nums text-zinc-900 focus:outline-none focus:border-primary"
                     required
                   />
                 </div>
@@ -802,7 +802,7 @@ export const PrecisionEnterpriseHero: React.FC<PrecisionEnterpriseHeroProps> = (
                           <Icon
                             className={cn(
                               'w-3.5 h-3.5 shrink-0',
-                              isActive ? 'text-blue-700' : 'text-zinc-400'
+                              isActive ? 'text-primary' : 'text-zinc-400'
                             )}
                           />
                           <span>{item.label}</span>
@@ -874,7 +874,7 @@ export const PrecisionEnterpriseHero: React.FC<PrecisionEnterpriseHeroProps> = (
                         <div className="mt-1.5 text-[19px] sm:text-[22px] font-bold tracking-tight text-zinc-950 font-mono tabular-nums">
                           {periodStats.operatingMargin}
                         </div>
-                        <div className="mt-1 text-[11px] font-medium text-blue-700 tabular-nums">
+                        <div className="mt-1 text-[11px] font-medium text-primary tabular-nums">
                           {periodStats.marginDelta}
                         </div>
                       </div>
@@ -895,7 +895,7 @@ export const PrecisionEnterpriseHero: React.FC<PrecisionEnterpriseHeroProps> = (
                           </div>
                           <div className="flex items-center gap-4 text-[11px] font-medium text-zinc-600">
                             <span className="inline-flex items-center gap-1.5">
-                              <span className="w-2.5 h-[2px] bg-blue-700 inline-block" />
+                              <span className="w-2.5 h-[2px] bg-primary inline-block" />
                               {isBn ? 'আয় (Inflow)' : 'Inflow'}
                             </span>
                             <span className="inline-flex items-center gap-1.5">
@@ -1051,7 +1051,7 @@ export const PrecisionEnterpriseHero: React.FC<PrecisionEnterpriseHeroProps> = (
                                 </div>
                                 <div className="h-1.5 w-full bg-zinc-100 rounded-full overflow-hidden">
                                   <div
-                                    className="h-full bg-blue-700 rounded-full transition-all duration-300"
+                                    className="h-full bg-primary rounded-full transition-all duration-300"
                                     style={{ width: `${Math.min(100, item.share)}%` }}
                                   />
                                 </div>
@@ -1063,7 +1063,7 @@ export const PrecisionEnterpriseHero: React.FC<PrecisionEnterpriseHeroProps> = (
                         <button
                           type="button"
                           onClick={() => setActiveModule('ledger')}
-                          className="mt-4 pt-3 border-t border-zinc-100 w-full flex items-center justify-between text-[12px] font-semibold text-blue-700 hover:text-blue-800 cursor-pointer"
+                          className="mt-4 pt-3 border-t border-zinc-100 w-full flex items-center justify-between text-[12px] font-semibold text-primary hover:text-primary/80 cursor-pointer"
                         >
                           <span>
                             {isBn ? 'সম্পূর্ণ জেনারেল লেজার দেখুন' : 'Inspect full General Ledger'}
@@ -1118,7 +1118,7 @@ export const PrecisionEnterpriseHero: React.FC<PrecisionEnterpriseHeroProps> = (
                                     }
                                     className={cn(
                                       'transition-colors cursor-pointer h-10',
-                                      isSelected ? 'bg-blue-50/50' : 'hover:bg-zinc-50/90'
+                                      isSelected ? 'bg-primary/5' : 'hover:bg-zinc-50/90'
                                     )}
                                   >
                                     <td className="py-2 px-4 align-middle font-mono text-[12px] font-semibold text-zinc-900 whitespace-nowrap">
@@ -1138,7 +1138,7 @@ export const PrecisionEnterpriseHero: React.FC<PrecisionEnterpriseHeroProps> = (
                                         className={cn(
                                           'text-[11.5px] font-semibold',
                                           row.status === 'Posted'
-                                            ? 'text-blue-700'
+                                            ? 'text-primary'
                                             : row.status === 'Reconciled'
                                               ? 'text-emerald-700'
                                               : 'text-amber-700'
@@ -1371,7 +1371,7 @@ export const PrecisionEnterpriseHero: React.FC<PrecisionEnterpriseHeroProps> = (
                             : 'Immutable statutory VAT reconciliation and role approval trail'}
                         </p>
                       </div>
-                      <FileSpreadsheet className="w-4 h-4 text-blue-700 shrink-0" />
+                      <FileSpreadsheet className="w-4 h-4 text-primary shrink-0" />
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-3 border border-zinc-200/80 rounded-lg divide-y sm:divide-y-0 sm:divide-x divide-zinc-200/80 bg-[#FAFAFA]/60">
@@ -1395,7 +1395,7 @@ export const PrecisionEnterpriseHero: React.FC<PrecisionEnterpriseHeroProps> = (
                         <div className="text-[11px] font-medium text-zinc-500">
                           {isBn ? 'নিট প্রদেয় ভ্যাট' : 'Net Payable to Treasury'}
                         </div>
-                        <div className="mt-1 text-[18px] font-bold font-mono tabular-nums text-blue-700">
+                        <div className="mt-1 text-[18px] font-bold font-mono tabular-nums text-primary">
                           {formatMoney(207700)}
                         </div>
                       </div>

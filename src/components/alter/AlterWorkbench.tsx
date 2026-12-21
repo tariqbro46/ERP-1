@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
-  Check,
   ChevronDown,
   ChevronRight,
   Database,
@@ -22,6 +21,7 @@ import {
 import { cn, formatNumber } from '../../lib/utils';
 import { useLanguage } from '../../contexts/LanguageContext';
 import { advanceToolbarFocus, containVoucherTab } from '../voucher/types';
+import { SimpleReportConfigModal } from '../reports/SimpleReportConfigModal';
 
 export interface AlterWorkbenchCategory {
   id: string;
@@ -56,6 +56,8 @@ interface AlterWorkbenchProps {
   sortBy: string;
   onSortChange: (val: string) => void;
   getCategoryGroup: (id: string) => 'accounting' | 'inventory' | 'payroll';
+  onScanDuplicateUnits?: () => void;
+  scanDuplicateUnitsLabel?: string;
 }
 
 export const AlterWorkbench: React.FC<AlterWorkbenchProps> = ({
@@ -81,6 +83,8 @@ export const AlterWorkbench: React.FC<AlterWorkbenchProps> = ({
   sortBy,
   onSortChange,
   getCategoryGroup,
+  onScanDuplicateUnits,
+  scanDuplicateUnitsLabel,
 }) => {
   const { t } = useLanguage();
   const workbenchRef = useRef<HTMLDivElement>(null);
@@ -91,7 +95,8 @@ export const AlterWorkbench: React.FC<AlterWorkbenchProps> = ({
   const mobileRowRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [hasNavigated, setHasNavigated] = useState(false);
-  const [openMenu, setOpenMenu] = useState<'export' | 'configure' | 'actions' | null>(null);
+  const [openMenu, setOpenMenu] = useState<'export' | 'actions' | null>(null);
+  const [isConfigOpen, setIsConfigOpen] = useState(false);
   const [stripeView, setStripeView] = useState<boolean>(() => {
     try {
       return localStorage.getItem('wb_stripe_alter') === 'true';
@@ -122,6 +127,7 @@ export const AlterWorkbench: React.FC<AlterWorkbenchProps> = ({
       if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
       if (
         isEditModalOpen ||
+        isConfigOpen ||
         (typeof document !== 'undefined' && document.body.classList.contains('erp-modal-open'))
       ) {
         return;
@@ -133,7 +139,7 @@ export const AlterWorkbench: React.FC<AlterWorkbenchProps> = ({
       e.stopPropagation();
       advanceToolbarFocus(toolbarRef.current || workbenchRef.current, e.currentTarget as HTMLElement);
     },
-    [activeListLength, hasNavigated, isEditModalOpen]
+    [activeListLength, hasNavigated, isConfigOpen, isEditModalOpen]
   );
 
   useEffect(() => {
@@ -171,6 +177,7 @@ export const AlterWorkbench: React.FC<AlterWorkbenchProps> = ({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (
         isEditModalOpen ||
+        isConfigOpen ||
         (typeof document !== 'undefined' && document.body.classList.contains('erp-modal-open'))
       ) {
         return;
@@ -270,6 +277,7 @@ export const AlterWorkbench: React.FC<AlterWorkbenchProps> = ({
     filteredCategories,
     filteredItems,
     hasNavigated,
+    isConfigOpen,
     isEditModalOpen,
     onItemClick,
     onSearchChange,
@@ -287,16 +295,16 @@ export const AlterWorkbench: React.FC<AlterWorkbenchProps> = ({
   };
 
   const getGroupAccent = (group: 'accounting' | 'inventory' | 'payroll') => {
-    if (group === 'accounting') return 'text-blue-600 dark:text-blue-400';
-    if (group === 'inventory') return 'text-emerald-600 dark:text-emerald-400';
-    return 'text-violet-600 dark:text-violet-400';
+    if (group === 'accounting') return 'text-primary';
+    if (group === 'inventory') return 'text-secondary';
+    return 'text-highlight';
   };
 
   return (
     <div
       ref={workbenchRef}
       onKeyDown={(e) => {
-        if (!isEditModalOpen) {
+        if (!isEditModalOpen && !isConfigOpen) {
           containVoucherTab(e, workbenchRef.current);
         }
       }}
@@ -461,70 +469,18 @@ export const AlterWorkbench: React.FC<AlterWorkbenchProps> = ({
               )}
             </div>
 
-            {/* Configure Dropdown */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setOpenMenu((prev) => (prev === 'configure' ? null : 'configure'))}
-                className="h-8 px-2.5 rounded-lg border border-border bg-card text-foreground hover:bg-muted transition-colors text-[11px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                aria-expanded={openMenu === 'configure'}
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5 text-muted-foreground" />
-                <span>{t('wb.configureMenu')}</span>
-                <ChevronDown className="w-3 h-3 text-muted-foreground" />
-              </button>
-
-              {openMenu === 'configure' && (
-                <div className="absolute right-0 mt-1.5 w-56 bg-card border border-border rounded-xl shadow-lg py-1.5 z-50">
-                  <button
-                    type="button"
-                    onClick={toggleStripeView}
-                    className="w-full px-3 py-2 text-left text-xs text-foreground hover:bg-muted flex items-center justify-between gap-2 cursor-pointer transition-colors"
-                  >
-                    <span>{t('wb.stripeView')}</span>
-                    <span
-                      className={cn(
-                        'text-[10px] tracking-wide',
-                        stripeView
-                          ? 'px-1.5 py-0.5 rounded font-bold bg-emerald-600 text-white'
-                          : 'font-normal text-muted-foreground'
-                      )}
-                    >
-                      {stripeView ? t('wb.on') : t('wb.off')}
-                    </span>
-                  </button>
-
-                  {enableUserSortViewPref && (
-                    <>
-                      <div className="my-1 border-t border-border/70" />
-                      <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                        {t('alterWb.sortBy')}
-                      </div>
-                      {(
-                        [
-                          { id: 'default', labelKey: 'alterWb.sort.default' },
-                          { id: 'az', labelKey: 'alterWb.sort.az' },
-                          { id: 'za', labelKey: 'alterWb.sort.za' },
-                        ] as const
-                      ).map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => {
-                            onSortChange(opt.id);
-                            setOpenMenu(null);
-                          }}
-                          className="w-full px-3 py-1.5 text-left text-xs text-foreground hover:bg-muted flex items-center justify-between gap-2 cursor-pointer transition-colors"
-                        >
-                          <span>{t(opt.labelKey)}</span>
-                          {sortBy === opt.id && <Check className="w-3.5 h-3.5 text-primary" />}
-                        </button>
-                      ))}
-                    </>
-                  )}
-                </div>
-              )}
-            </div>
+            {/* Configure Button (opens modal directly) */}
+            <button
+              type="button"
+              onClick={() => {
+                setOpenMenu(null);
+                setIsConfigOpen(true);
+              }}
+              className="h-8 px-2.5 rounded-lg border border-border bg-card text-foreground hover:bg-muted transition-colors text-[11px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 text-muted-foreground" />
+              <span>{t('wb.configureMenu')}</span>
+            </button>
 
             {/* Actions Dropdown */}
             <div className="relative">
@@ -540,7 +496,7 @@ export const AlterWorkbench: React.FC<AlterWorkbenchProps> = ({
               </button>
 
               {openMenu === 'actions' && (
-                <div className="absolute right-0 mt-1.5 w-52 bg-card border border-border rounded-xl shadow-lg py-1.5 z-50">
+                <div className="absolute right-0 mt-1.5 w-56 bg-card border border-border rounded-xl shadow-lg py-1.5 z-50">
                   {selectedCategory ? (
                     <>
                       <button
@@ -554,6 +510,19 @@ export const AlterWorkbench: React.FC<AlterWorkbenchProps> = ({
                         <RefreshCw className="w-3.5 h-3.5 text-muted-foreground" />
                         <span>{t('wb.refresh')}</span>
                       </button>
+                      {selectedCategory.id === 'units' && onScanDuplicateUnits && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpenMenu(null);
+                            onScanDuplicateUnits();
+                          }}
+                          className="w-full px-3 py-2 text-left text-xs text-foreground hover:bg-muted flex items-center gap-2.5 cursor-pointer transition-colors"
+                        >
+                          <Database className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                          <span className="truncate">{scanDuplicateUnitsLabel || 'Scan Duplicate Units'}</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => {
@@ -1008,6 +977,39 @@ export const AlterWorkbench: React.FC<AlterWorkbenchProps> = ({
           </div>
         )}
       </div>
+      <SimpleReportConfigModal
+        isOpen={isConfigOpen}
+        onClose={() => setIsConfigOpen(false)}
+        title={t('wb.configureMenu')}
+        stripeView={stripeView}
+        selects={
+          enableUserSortViewPref
+            ? [
+                {
+                  key: 'sortBy',
+                  label: t('alterWb.sortBy'),
+                  value: sortBy || 'default',
+                  options: [
+                    { value: 'default', label: t('alterWb.sort.default') },
+                    { value: 'az', label: t('alterWb.sort.az') },
+                    { value: 'za', label: t('alterWb.sort.za') },
+                  ],
+                },
+              ]
+            : []
+        }
+        onSave={(next) => {
+          if (next.stripeView !== stripeView) {
+            toggleStripeView();
+          }
+          if (enableUserSortViewPref) {
+            const nextSort = next.selects.sortBy || 'default';
+            if (nextSort !== sortBy) {
+              onSortChange(nextSort);
+            }
+          }
+        }}
+      />
     </div>
   );
 };

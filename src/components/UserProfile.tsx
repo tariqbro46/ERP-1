@@ -450,7 +450,7 @@ export default function UserProfile() {
           <form onSubmit={handleSaveProfile} className="space-y-6">
             {/* Banner Header Card with Profile Picture upload */}
             <div className="bg-card border border-border rounded-2xl overflow-hidden shadow-sm relative">
-              <div className="h-28 bg-linear-to-r from-primary/30 to-blue-500/10 relative" />
+              <div className="h-28 bg-linear-to-r from-primary/25 to-highlight/10 relative" />
 
               <div className="p-5 pt-0 flex flex-col sm:flex-row sm:items-end gap-5 relative -mt-10">
                 <div
@@ -499,7 +499,7 @@ export default function UserProfile() {
                 <div className="flex-1 min-w-0 pb-1">
                   <h3 className="text-md font-bold text-foreground flex items-center gap-2">
                     <span>{displayName || user?.displayName || t('profileWb.title')}</span>
-                    <span className="text-[10px] uppercase tracking-wider font-extrabold px-2 py-0.5 rounded bg-blue-500 text-white font-mono">
+                    <span className="text-[10px] uppercase tracking-wider font-extrabold px-2 py-0.5 rounded bg-primary text-primary-foreground font-mono">
                       {user?.role || 'Staff'}
                     </span>
                   </h3>
@@ -839,7 +839,7 @@ export default function UserProfile() {
               <button
                 type="submit"
                 disabled={saving}
-                className="w-full sm:w-auto h-10 px-5 bg-primary text-white hover:opacity-90 disabled:opacity-50 rounded-lg text-xs font-black uppercase tracking-widest transition-all flex items-center justify-center gap-2 shadow-sm font-mono"
+                className="w-full sm:w-auto h-10 px-5 bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-50 rounded-lg text-xs font-black uppercase tracking-widest transition-all flex items-center justify-center gap-2 shadow-sm font-mono"
               >
                 {saving ? (
                   <>

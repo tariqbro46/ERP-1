@@ -507,7 +507,7 @@ export const TaxManagementWorkbench: React.FC<TaxManagementWorkbenchProps> = ({
               className={cn(
                 'h-8 px-2.5 rounded-lg border transition-colors text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap',
                 uiConfig.enableStripeView
-                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20'
+                  ? 'border-highlight/40 bg-highlight/10 text-highlight hover:bg-highlight/20'
                   : 'border-border bg-card text-foreground hover:bg-muted'
               )}
             >
@@ -515,7 +515,7 @@ export const TaxManagementWorkbench: React.FC<TaxManagementWorkbenchProps> = ({
                 className={cn(
                   'w-3.5 h-3.5',
                   uiConfig.enableStripeView
-                    ? 'text-emerald-600 dark:text-emerald-400'
+                    ? 'text-highlight'
                     : 'text-muted-foreground'
                 )}
               />
@@ -621,7 +621,7 @@ export const TaxManagementWorkbench: React.FC<TaxManagementWorkbenchProps> = ({
                 <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground truncate">
                   {t('taxWb.purchaseInputTax')} ({periodSummary.purchaseVoucherCount})
                 </p>
-                <p className="text-xs font-bold text-blue-600 dark:text-blue-400 tabular-nums">
+                <p className="text-xs font-bold text-primary tabular-nums">
                   ৳ {formatNumber(periodSummary.purchaseTaxAmount)}
                 </p>
               </div>
@@ -788,8 +788,8 @@ export const TaxManagementWorkbench: React.FC<TaxManagementWorkbenchProps> = ({
 
                           <td className="px-4 py-2 border-l border-border/20 align-middle">
                             <div className="flex items-center gap-2.5 min-w-0">
-                              <div className="w-7 h-7 rounded-md bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center shrink-0">
-                                <Percent className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                              <div className="w-7 h-7 rounded-md bg-primary/10 border border-primary/20 flex items-center justify-center shrink-0">
+                                <Percent className="w-3.5 h-3.5 text-primary" />
                               </div>
                               <span className="font-semibold text-foreground uppercase tracking-tight truncate">
                                 {tax.name}
@@ -859,7 +859,7 @@ export const TaxManagementWorkbench: React.FC<TaxManagementWorkbenchProps> = ({
                                 type="button"
                                 onClick={() => onEditTaxRate(tax)}
                                 title={t('common.edit')}
-                                className="h-7 px-2.5 text-[11px] font-semibold rounded-md bg-emerald-600 text-white hover:bg-emerald-700 transition-colors cursor-pointer inline-flex items-center gap-1 shadow-2xs whitespace-nowrap"
+                                className="h-7 px-2.5 text-[11px] font-semibold rounded-md bg-primary text-primary-foreground hover:bg-primary/90 transition-colors cursor-pointer inline-flex items-center gap-1 shadow-2xs whitespace-nowrap"
                               >
                                 <Edit2 className="w-3 h-3 shrink-0" />
                                 <span>{t('common.edit')}</span>

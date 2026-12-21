@@ -80,9 +80,23 @@ const getCategoryGroup = (id: string): 'accounting' | 'inventory' | 'payroll' =>
   return 'payroll';
 };
 
+const DEDUPED_MASTER_COLLECTIONS = new Set([
+  'ledger_groups',
+  'voucher_types',
+  'stock_groups',
+  'stock_categories',
+  'employee_groups',
+  'employee_categories',
+  'attendance_types',
+  'pay_heads',
+  'units',
+  'godowns',
+]);
+
 export const AlterMaster: React.FC = () => {
-  const { t } = useLanguage();
-  const { company } = useAuth();
+  const { t, language } = useLanguage();
+  const { company, isAdmin, isSuperAdmin, isFounder } = useAuth();
+  const canCleanDuplicates = Boolean(isAdmin || isSuperAdmin || isFounder);
   const { showNotification } = useNotification();
   const settings = useSettings();
   const { 
@@ -111,6 +125,25 @@ export const AlterMaster: React.FC = () => {
   const [pendingDeleteItem, setPendingDeleteItem] = useState<any>(null);
   const [deleting, setDeleting] = useState(false);
   const deleteConfirmBtnRef = useRef<HTMLButtonElement>(null);
+
+  // Explicit admin-only duplicate unit scan/cleanup state (never auto-runs)
+  const [isCleanupModalOpen, setIsCleanupModalOpen] = useState(false);
+  const [cleanupLoading, setCleanupLoading] = useState(false);
+  const [cleanupResult, setCleanupResult] = useState<{
+    scanned: number;
+    duplicateGroups: number;
+    removed: number;
+    skippedInUse: number;
+    dryRun: boolean;
+    details: Array<{
+      normalizedName: string;
+      keptId: string;
+      duplicateIds: string[];
+      removedIds: string[];
+      skippedIds: string[];
+    }>;
+  } | null>(null);
+  const [cleanupError, setCleanupError] = useState<string | null>(null);
 
   const isInlineEditableCategory = React.useMemo(
     () => isInlineMasterCategory(selectedCategory?.id),
@@ -169,19 +202,7 @@ export const AlterMaster: React.FC = () => {
     if (!selectedCategory || !company?.id || selectedCategory.collection !== colName) return;
     const snap = erpService.getCachedCollectionSnapshot(colName, company.id);
     if (!snap) return;
-    const needsDedupe = [
-      'ledger_groups',
-      'voucher_types',
-      'stock_groups',
-      'stock_categories',
-      'employee_groups',
-      'employee_categories',
-      'attendance_types',
-      'pay_heads',
-      'units',
-      'godowns',
-    ].includes(colName);
-    const prepared = needsDedupe ? deduplicateByName(snap) : snap;
+    const prepared = DEDUPED_MASTER_COLLECTIONS.has(colName) ? deduplicateByName(snap) : snap;
     setItems(filterItemsForCategory(selectedCategory.id, prepared));
   }, [selectedCategory, company?.id, filterItemsForCategory]);
 
@@ -269,7 +290,10 @@ export const AlterMaster: React.FC = () => {
           data = await erpService.getCollection(selectedCategory.collection, company.id, 5000, forceRefresh);
       }
       
-      setItems(data);
+      const prepared = DEDUPED_MASTER_COLLECTIONS.has(selectedCategory.collection)
+        ? deduplicateByName(data)
+        : data;
+      setItems(prepared);
     } catch (error) {
       console.error('Error fetching items:', error);
     } finally {
@@ -350,6 +374,65 @@ export const AlterMaster: React.FC = () => {
     }
   }, [pendingDeleteItem, selectedCategory, company?.id, editingItem?.id, showNotification, t, syncSelectedCategoryFromCache]);
 
+  const handleScanDuplicateUnits = useCallback(async () => {
+    if (!company?.id || !canCleanDuplicates) return;
+    setIsCleanupModalOpen(true);
+    setCleanupLoading(true);
+    setCleanupError(null);
+    setCleanupResult(null);
+    try {
+      const result = await erpService.findAndCleanExactDuplicateMasters(company.id, 'units', {
+        dryRun: true,
+      });
+      console.info('[UNIT_DEDUPE_DRY_RUN]', result);
+      setCleanupResult(result);
+    } catch (err: any) {
+      console.error('Error scanning duplicate units:', err);
+      setCleanupError(
+        err?.message ||
+          (language === 'bn'
+            ? 'ডুপ্লিকেট ইউনিট স্ক্যান করতে সমস্যা হয়েছে।'
+            : 'Failed to scan duplicate units.')
+      );
+    } finally {
+      setCleanupLoading(false);
+    }
+  }, [company?.id, canCleanDuplicates, language]);
+
+  const handleConfirmCleanDuplicateUnits = useCallback(async () => {
+    if (!company?.id || !canCleanDuplicates || !cleanupResult?.dryRun || cleanupResult.removed === 0) {
+      return;
+    }
+    setCleanupLoading(true);
+    setCleanupError(null);
+    try {
+      const result = await erpService.findAndCleanExactDuplicateMasters(company.id, 'units', {
+        dryRun: false,
+      });
+      console.info('[UNIT_DEDUPE_CLEANED]', result);
+      setCleanupResult(result);
+      showNotification(
+        language === 'bn'
+          ? `ক্লিনআপ সম্পন্ন: ${result.removed}টি অব্যবহৃত ডুপ্লিকেট ইউনিট মুছে ফেলা হয়েছে (${result.skippedInUse}টি ব্যবহৃত রেকর্ড সুরক্ষিত)।`
+          : `Cleanup complete: removed ${result.removed} unreferenced duplicate unit(s) (${result.skippedInUse} in-use record(s) kept safe).`
+      );
+      if (selectedCategory?.id === 'units') {
+        await fetchItems(true);
+      }
+    } catch (err: any) {
+      console.error('Error cleaning duplicate units:', err);
+      setCleanupError(
+        err?.message ||
+          (language === 'bn'
+            ? 'ডুপ্লিকেট ইউনিট ক্লিনআপ করতে সমস্যা হয়েছে।'
+            : 'Failed to clean duplicate units.')
+      );
+    } finally {
+      setCleanupLoading(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [company?.id, canCleanDuplicates, cleanupResult, language, selectedCategory?.id, showNotification]);
+
   useEffect(() => {
     if (!pendingDeleteItem) return;
     const raf = requestAnimationFrame(() => {
@@ -393,7 +476,11 @@ export const AlterMaster: React.FC = () => {
     : Number(alterColumnsPerRow);
 
   const filteredItems = React.useMemo(() => {
-    const rawFiltered = items.filter(item => 
+    const baseItems =
+      selectedCategory && DEDUPED_MASTER_COLLECTIONS.has(selectedCategory.collection)
+        ? deduplicateByName(items)
+        : items;
+    const rawFiltered = baseItems.filter(item => 
       (item.name || item.label || '').toLowerCase().includes(searchQuery.toLowerCase())
     );
 
@@ -414,7 +501,7 @@ export const AlterMaster: React.FC = () => {
       }
       return 0;
     });
-  }, [items, searchQuery, enableUserSortViewPref, userSettings.alterSortBy]);
+  }, [items, selectedCategory, searchQuery, enableUserSortViewPref, userSettings.alterSortBy]);
 
   const filteredCategories = React.useMemo(() => {
     const rawFiltered = MASTER_CATEGORIES.filter(cat => {
@@ -1096,11 +1183,15 @@ export const AlterMaster: React.FC = () => {
           onPrint={handlePrint}
           onDownloadPDF={handleDownloadPDF}
           onEmailReport={handleEmailReport}
-          isEditModalOpen={isEditModalOpen || Boolean(pendingDeleteItem)}
+          isEditModalOpen={isEditModalOpen || Boolean(pendingDeleteItem) || isCleanupModalOpen}
           enableUserSortViewPref={enableUserSortViewPref}
           sortBy={userSettings.alterSortBy || 'default'}
           onSortChange={(val) => updateUserSettings({ alterSortBy: val })}
           getCategoryGroup={getCategoryGroup}
+          onScanDuplicateUnits={canCleanDuplicates ? handleScanDuplicateUnits : undefined}
+          scanDuplicateUnitsLabel={
+            language === 'bn' ? 'ডুপ্লিকেট ইউনিট স্ক্যান' : 'Scan Duplicate Units'
+          }
         />
       )}
 
@@ -1164,6 +1255,126 @@ export const AlterMaster: React.FC = () => {
               <span className="font-bold uppercase">{t('common.warning')}:</span> {t('alterWb.deleteWarningInUse')}
             </p>
           </div>
+        </div>
+      </EnterpriseModal>
+
+      {/* Explicit Admin-Triggered Duplicate Unit Scan & Safe Cleanup Modal */}
+      <EnterpriseModal
+        isOpen={isCleanupModalOpen}
+        onClose={() => !cleanupLoading && setIsCleanupModalOpen(false)}
+        title={language === 'bn' ? 'ডুপ্লিকেট ইউনিট স্ক্যান ও নিরাপদ ক্লিনআপ' : 'Duplicate Units Scan & Safe Cleanup'}
+        subtitle={
+          language === 'bn'
+            ? 'প্রথমে ড্রাই-রান করে অব্যবহৃত ডুপ্লিকেট ইউনিটগুলো যাচাই করা হয়'
+            : 'Dry-run inspects exact duplicate units before any unreferenced cleanup'
+        }
+        icon={<Database className="w-4 h-4 text-amber-500" />}
+        size="lg"
+        footer={
+          <div className="flex justify-end gap-3 w-full">
+            <button
+              type="button"
+              disabled={cleanupLoading}
+              onClick={() => setIsCleanupModalOpen(false)}
+              className="px-4 py-2 rounded-lg border border-border text-xs font-semibold text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer disabled:opacity-50"
+            >
+              {t('common.cancel')}
+            </button>
+            {cleanupResult?.dryRun && cleanupResult.removed > 0 && (
+              <button
+                type="button"
+                disabled={cleanupLoading}
+                onClick={handleConfirmCleanDuplicateUnits}
+                className="flex items-center gap-2 px-5 py-2 rounded-lg bg-amber-600 text-white text-xs font-bold uppercase tracking-wider hover:bg-amber-500 transition-all disabled:opacity-50 cursor-pointer"
+              >
+                {cleanupLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                {language === 'bn'
+                  ? `অব্যবহৃত ডুপ্লিকেট মুছুন (${cleanupResult.removed})`
+                  : `Clean Unreferenced (${cleanupResult.removed})`}
+              </button>
+            )}
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          {cleanupLoading && !cleanupResult ? (
+            <div className="py-8 flex flex-col items-center justify-center gap-2 text-muted-foreground">
+              <Loader2 className="w-5 h-5 animate-spin text-primary" />
+              <span className="text-xs font-medium">
+                {language === 'bn' ? 'ডুপ্লিকেট ইউনিট যাচাই করা হচ্ছে...' : 'Scanning stored units...'}
+              </span>
+            </div>
+          ) : cleanupError ? (
+            <div className="p-3 bg-rose-500/10 border border-rose-500/20 rounded-xl text-xs text-rose-600 dark:text-rose-400">
+              {cleanupError}
+            </div>
+          ) : cleanupResult ? (
+            <>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div className="p-3 rounded-xl border border-border bg-muted/30">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    {language === 'bn' ? 'স্ক্যান' : 'Scanned'}
+                  </div>
+                  <div className="text-lg font-bold text-foreground tabular-nums">{cleanupResult.scanned}</div>
+                </div>
+                <div className="p-3 rounded-xl border border-border bg-muted/30">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    {language === 'bn' ? 'ডুপ্লিকেট গ্রুপ' : 'Dup Groups'}
+                  </div>
+                  <div className="text-lg font-bold text-foreground tabular-nums">{cleanupResult.duplicateGroups}</div>
+                </div>
+                <div className="p-3 rounded-xl border border-amber-500/30 bg-amber-500/10">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+                    {cleanupResult.dryRun
+                      ? language === 'bn'
+                        ? 'মোছা যাবে'
+                        : 'Cleanable'
+                      : language === 'bn'
+                        ? 'মুছে ফেলা'
+                        : 'Removed'}
+                  </div>
+                  <div className="text-lg font-bold text-amber-700 dark:text-amber-300 tabular-nums">
+                    {cleanupResult.removed}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                    {language === 'bn' ? 'সুরক্ষিত (ব্যবহৃত)' : 'Kept (In Use)'}
+                  </div>
+                  <div className="text-lg font-bold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                    {cleanupResult.skippedInUse}
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-3 rounded-xl border border-border bg-muted/20 text-xs text-muted-foreground leading-relaxed">
+                {language === 'bn'
+                  ? 'নিরাপত্তা নীতি: ইউনিক বা কোনো আইটেমে ব্যবহৃত ইউনিট কখনোই মুছে ফেলা হবে না। শুধুমাত্র হুবহু একই নামের অব্যবহৃত অতিরিক্ত রেকর্ডগুলো ক্লিন করা হবে।'
+                  : 'Safety guarantee: Unique or referenced units are never deleted. Only unreferenced exact-duplicate records can be removed.'}
+              </div>
+
+              {cleanupResult.details.length > 0 ? (
+                <div className="max-h-56 overflow-y-auto border border-border rounded-xl divide-y divide-border/70">
+                  {cleanupResult.details.map((group) => (
+                    <div key={group.normalizedName} className="px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
+                      <div className="font-semibold text-foreground uppercase">{group.normalizedName}</div>
+                      <div className="text-[11px] text-muted-foreground tabular-nums">
+                        {language === 'bn'
+                          ? `রাখা: ${group.keptId.slice(0, 8)} · অতিরিক্ত: ${group.removedIds.length} · ব্যবহৃত: ${group.skippedIds.length}`
+                          : `Keep: ${group.keptId.slice(0, 8)} · Extra: ${group.removedIds.length} · In use: ${group.skippedIds.length}`}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="py-6 text-center text-xs font-medium text-emerald-600 dark:text-emerald-400">
+                  {language === 'bn'
+                    ? 'কোনো ডুপ্লিকেট ইউনিট পাওয়া যায়নি।'
+                    : 'No exact duplicate units found.'}
+                </div>
+              )}
+            </>
+          ) : null}
         </div>
       </EnterpriseModal>
     </div>

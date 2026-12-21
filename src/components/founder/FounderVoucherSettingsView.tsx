@@ -533,8 +533,8 @@ export const FounderVoucherSettingsView: React.FC<
                 </p>
                 <p className="text-[11px] text-muted-foreground mt-0.5">
                   {language === 'bn'
-                    ? 'ভাউচার এন্ট্রি, সেভ ও প্রিন্ট/PDF-এ প্রতি আইটেমের অতিরিক্ত বিবরণের অক্ষর সীমা নির্ধারণ করুন (১০–১২০, ডিফল্ট ৪৫)। কোম্পানিগুলো এটি পরিবর্তন করতে পারবে না।'
-                    : 'Global locked character limit per stock item description across entry, save, and print/PDF (10–120, default 45). Tenant-immutable.'}
+                    ? 'ভাউচার এন্ট্রি, সেভ ও প্রিন্ট/PDF-এ প্রতি আইটেমের অতিরিক্ত বিবরণের সর্বোচ্চ অক্ষর সংখ্যা নির্ধারণ করুন (১০–১২০, ডিফল্ট ৪৫)।'
+                    : 'Set the maximum character length per stock item description across entry, save, and print/PDF (10–120, default 45).'}
                 </p>
               </div>
             </div>

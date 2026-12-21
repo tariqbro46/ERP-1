@@ -571,7 +571,7 @@ export const UserManagement: React.FC = () => {
                 <div
                   className={cn(
                     'relative w-full lg:w-64',
-                    uiStyle === 'UI/UX 2' ? 'bg-white shadow-sm border-blue-100' : ''
+                    uiStyle === 'UI/UX 2' ? 'bg-card shadow-sm border-primary/20' : ''
                   )}
                 >
                   <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
@@ -582,18 +582,13 @@ export const UserManagement: React.FC = () => {
                     onChange={(e) => setSearchTerm(e.target.value)}
                     className={cn(
                       'w-full bg-card border border-border rounded-lg py-2 pl-10 pr-4 text-foreground text-xs focus:outline-none transition-colors',
-                      uiStyle === 'UI/UX 2' ? 'focus:border-blue-600' : 'focus:border-foreground/20'
+                      uiStyle === 'UI/UX 2' ? 'focus:border-primary' : 'focus:border-primary'
                     )}
                   />
                 </div>
                 <button
                   onClick={() => setShowAddModal(true)}
-                  className={cn(
-                    'flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-all shadow-md whitespace-nowrap',
-                    uiStyle === 'UI/UX 2'
-                      ? 'bg-blue-600 text-white hover:bg-blue-700'
-                      : 'bg-indigo-600 hover:bg-indigo-700 text-white'
-                  )}
+                  className="flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-all shadow-md whitespace-nowrap bg-primary text-primary-foreground hover:bg-primary/90"
                 >
                   <UserPlus className="w-4 h-4" />
                   <span className="hidden sm:inline">{t('usersWb.addNewUser')}</span>
@@ -607,7 +602,7 @@ export const UserManagement: React.FC = () => {
             <div
               className={cn(
                 'bg-card border border-border rounded-xl overflow-hidden shadow-sm',
-                uiStyle === 'UI/UX 2' && 'border-blue-100 shadow-md'
+                uiStyle === 'UI/UX 2' && 'border-primary/20 shadow-md'
               )}
             >
               {activeTab === 'users' ? (
@@ -617,13 +612,13 @@ export const UserManagement: React.FC = () => {
                       <tr
                         className={cn(
                           'border-b border-border sticky top-0 z-20',
-                          uiStyle === 'UI/UX 2' ? 'bg-blue-600 text-white' : 'bg-card shadow-sm'
+                          uiStyle === 'UI/UX 2' ? 'bg-primary text-primary-foreground' : 'bg-card shadow-sm'
                         )}
                       >
                         <th
                           className={cn(
                             'px-6 py-4 text-[10px] uppercase tracking-widest font-mono',
-                            uiStyle === 'UI/UX 2' ? 'text-white' : 'text-gray-500'
+                            uiStyle === 'UI/UX 2' ? 'text-primary-foreground' : 'text-gray-500'
                           )}
                           style={{ verticalAlign: 'middle' }}
                         >
@@ -632,7 +627,7 @@ export const UserManagement: React.FC = () => {
                         <th
                           className={cn(
                             'px-6 py-4 text-[10px] uppercase tracking-widest font-mono',
-                            uiStyle === 'UI/UX 2' ? 'text-white' : 'text-gray-500'
+                            uiStyle === 'UI/UX 2' ? 'text-primary-foreground' : 'text-gray-500'
                           )}
                           style={{ verticalAlign: 'middle' }}
                         >
@@ -641,7 +636,7 @@ export const UserManagement: React.FC = () => {
                         <th
                           className={cn(
                             'px-6 py-4 text-[10px] uppercase tracking-widest font-mono text-right',
-                            uiStyle === 'UI/UX 2' ? 'text-white' : 'text-gray-500'
+                            uiStyle === 'UI/UX 2' ? 'text-primary-foreground' : 'text-gray-500'
                           )}
                           style={{ verticalAlign: 'middle' }}
                         >
@@ -650,7 +645,7 @@ export const UserManagement: React.FC = () => {
                         <th
                           className={cn(
                             'px-6 py-4 text-[10px] uppercase tracking-widest font-mono text-center',
-                            uiStyle === 'UI/UX 2' ? 'text-white' : 'text-gray-500'
+                            uiStyle === 'UI/UX 2' ? 'text-primary-foreground' : 'text-gray-500'
                           )}
                           style={{ verticalAlign: 'middle' }}
                         >
@@ -659,7 +654,7 @@ export const UserManagement: React.FC = () => {
                         <th
                           className={cn(
                             'px-6 py-4 text-[10px] uppercase tracking-widest font-mono text-right',
-                            uiStyle === 'UI/UX 2' ? 'text-white' : 'text-gray-500'
+                            uiStyle === 'UI/UX 2' ? 'text-primary-foreground' : 'text-gray-500'
                           )}
                           style={{ verticalAlign: 'middle' }}
                         >
@@ -706,7 +701,7 @@ export const UserManagement: React.FC = () => {
                                       : profile.role === 'Manager'
                                         ? 'bg-emerald-500/10 text-emerald-500'
                                         : profile.role === 'Marketing Manager'
-                                          ? 'bg-indigo-500/10 text-indigo-500'
+                                          ? 'bg-primary/10 text-primary'
                                           : 'bg-gray-500/10 text-gray-500'
                                   )}
                                 >
@@ -739,7 +734,7 @@ export const UserManagement: React.FC = () => {
                                       });
                                     }
                                   }}
-                                  className="w-24 bg-background border border-border rounded px-2 py-1 text-xs text-foreground focus:outline-none focus:border-indigo-500 text-right"
+                                  className="w-24 bg-background border border-border rounded px-2 py-1 text-xs text-foreground focus:outline-none focus:border-primary text-right"
                                 />
                               </td>
                               <td className="px-6 py-4 text-center" style={{ verticalAlign: 'middle' }}>
@@ -765,7 +760,7 @@ export const UserManagement: React.FC = () => {
                                       }
                                     }}
                                     className={cn(
-                                      'w-24 bg-background border border-border rounded px-2 py-1 text-xs text-foreground focus:outline-none focus:border-indigo-500 text-center font-mono',
+                                      'w-24 bg-background border border-border rounded px-2 py-1 text-xs text-foreground focus:outline-none focus:border-primary text-center font-mono',
                                       profile.quotaLimit === -1 && 'text-emerald-500 font-bold border-emerald-500/30'
                                     )}
                                   />
@@ -799,7 +794,7 @@ export const UserManagement: React.FC = () => {
                                         onClick={() => requestResetPassword(profile)}
                                         disabled={resettingId === profile.uid}
                                         title={t('usersWb.sendResetEmail')}
-                                        className="p-1.5 text-gray-400 hover:text-indigo-500 transition-colors disabled:opacity-30"
+                                        className="p-1.5 text-gray-400 hover:text-primary transition-colors disabled:opacity-30"
                                       >
                                         {resettingId === profile.uid ? (
                                           <Loader2 className="w-4 h-4 animate-spin" />
@@ -839,7 +834,7 @@ export const UserManagement: React.FC = () => {
                     <button
                       onClick={handleSavePermissions}
                       disabled={savingPermissions}
-                      className="px-6 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[10px] font-bold uppercase tracking-widest shadow-lg shadow-indigo-600/20 disabled:opacity-50 flex items-center transition-all"
+                      className="px-6 py-2 bg-primary hover:bg-primary/90 text-primary-foreground rounded-lg text-[10px] font-bold uppercase tracking-widest shadow-lg shadow-primary/20 disabled:opacity-50 flex items-center transition-all"
                     >
                       {savingPermissions ? <Loader2 className="w-3 h-3 animate-spin mr-2" /> : t('usersWb.savePermissions')}
                     </button>
@@ -865,7 +860,7 @@ export const UserManagement: React.FC = () => {
                             <React.Fragment key={category.id}>
                               <tr className="bg-background">
                                 <td colSpan={5} className="px-6 py-3" style={{ verticalAlign: 'middle' }}>
-                                  <h4 className="text-[9px] font-bold uppercase tracking-[0.2em] text-indigo-500">{category.label}</h4>
+                                  <h4 className="text-[9px] font-bold uppercase tracking-[0.2em] text-primary">{category.label}</h4>
                                 </td>
                               </tr>
                               {category.features.map((feature) => {
@@ -898,7 +893,7 @@ export const UserManagement: React.FC = () => {
                                           checked={localRolePermissions[role]?.includes(feature.id) || role === 'Admin'}
                                           onChange={() => isSubscribed && togglePermission(role, feature.id)}
                                           disabled={!isSubscribed || role === 'Admin'}
-                                          className="w-4 h-4 rounded border-border text-indigo-600 focus:ring-indigo-500 disabled:opacity-30 cursor-pointer"
+                                          className="w-4 h-4 rounded border-border text-primary accent-primary focus:ring-primary disabled:opacity-30 cursor-pointer"
                                         />
                                       </td>
                                     ))}

@@ -149,11 +149,11 @@ export const ReportsWorkbench: React.FC<ReportsWorkbenchProps> = ({
   const getCategoryAccent = (catId: ReportCategoryId) => {
     switch (catId) {
       case 'accounting':
-        return 'text-blue-600 dark:text-blue-400';
+        return 'text-primary';
       case 'inventory':
-        return 'text-emerald-600 dark:text-emerald-400';
+        return 'text-secondary';
       case 'payroll':
-        return 'text-violet-600 dark:text-violet-400';
+        return 'text-highlight';
       case 'exception':
         return 'text-amber-600 dark:text-amber-400';
     }
@@ -515,7 +515,7 @@ export const ReportsWorkbench: React.FC<ReportsWorkbenchProps> = ({
                       className={cn(
                         'text-[10px] tracking-wide',
                         stripeView
-                          ? 'px-1.5 py-0.5 rounded font-bold bg-emerald-600 text-white'
+                          ? 'px-1.5 py-0.5 rounded font-bold bg-highlight text-highlight-foreground'
                           : 'font-normal text-muted-foreground'
                       )}
                     >

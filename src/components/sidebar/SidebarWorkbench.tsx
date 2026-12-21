@@ -942,7 +942,7 @@ export const SidebarWorkbench: React.FC<SidebarWorkbenchProps> = ({
               title={t('sidebarWb.whatsNewTooltip', { version: appVersion })}
               className="inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded text-[10px] font-mono text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
             >
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+              <span className="w-1.5 h-1.5 rounded-full bg-highlight" />
               <span className="tabular-nums">{appVersion}</span>
             </button>
           </div>

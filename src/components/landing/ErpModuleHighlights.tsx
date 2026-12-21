@@ -311,7 +311,7 @@ export const ErpModuleHighlights: React.FC<ErpModuleHighlightsProps> = ({
                         'w-9 h-9 rounded-lg flex items-center justify-center border shrink-0',
                         isMonochrome
                           ? 'bg-[#14151a] border-white/[0.1] text-white'
-                          : 'bg-white border-zinc-200/90 text-blue-700'
+                          : 'bg-white border-zinc-200/90 text-primary'
                       )}
                     >
                       <ModuleIcon className="w-4.5 h-4.5" />
@@ -361,7 +361,7 @@ export const ErpModuleHighlights: React.FC<ErpModuleHighlightsProps> = ({
                         'inline-flex items-center gap-1.5 text-[13px] font-semibold transition-colors whitespace-nowrap shrink-0',
                         isMonochrome
                           ? 'text-neutral-200 hover:text-white'
-                          : 'text-blue-700 hover:text-blue-800'
+                          : 'text-primary hover:text-primary/80'
                       )}
                     >
                       <span>

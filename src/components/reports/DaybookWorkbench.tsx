@@ -104,7 +104,7 @@ export const DaybookWorkbench: React.FC<DaybookWorkbenchProps> = ({
   const [currentPage, setCurrentPage] = useState(1);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [hasNavigated, setHasNavigated] = useState(false);
-  const [openMenu, setOpenMenu] = useState<'export' | 'configure' | 'actions' | null>(null);
+  const [openMenu, setOpenMenu] = useState<'export' | 'actions' | null>(null);
 
   // Client-side filter over already-loaded vouchers (zero Firestore reads)
   const filteredVouchers = useMemo(() => {
@@ -643,7 +643,7 @@ export const DaybookWorkbench: React.FC<DaybookWorkbenchProps> = ({
                             e.stopPropagation();
                             onShareEmail(v);
                           }}
-                          className="flex-1 py-1 bg-blue-500/10 text-blue-600 dark:text-blue-400 text-[10px] font-semibold rounded-md flex items-center justify-center gap-1 cursor-pointer"
+                          className="flex-1 py-1 bg-primary/10 text-primary text-[10px] font-semibold rounded-md flex items-center justify-center gap-1 cursor-pointer"
                         >
                           <Mail className="w-3 h-3" /> {t('common.email')}
                         </button>
@@ -810,7 +810,7 @@ export const DaybookWorkbench: React.FC<DaybookWorkbenchProps> = ({
                                       e.stopPropagation();
                                       onShareEmail(v);
                                     }}
-                                    className="p-1.5 text-blue-600 dark:text-blue-400 hover:bg-blue-500/10 rounded transition-colors cursor-pointer"
+                                    className="p-1.5 text-primary hover:bg-primary/10 rounded transition-colors cursor-pointer"
                                     title={t('wb.emailShare')}
                                   >
                                     <Mail className="w-3.5 h-3.5" />
@@ -838,6 +838,7 @@ export const DaybookWorkbench: React.FC<DaybookWorkbenchProps> = ({
                             </tr>
 
                             {config.format === 'Detailed' &&
+                              config.showInventoryDetails &&
                               v.inventory &&
                               v.inventory.length > 0 && (
                                 <tr className="bg-muted/20">
@@ -887,7 +888,9 @@ export const DaybookWorkbench: React.FC<DaybookWorkbenchProps> = ({
                                                     item.item_name ||
                                                     '—'}
                                                 </span>
-                                                {config.showStockDescriptions &&
+                                                {config.format === 'Detailed' &&
+                                                  config.showInventoryDetails &&
+                                                  config.showStockDescriptions &&
                                                   item.description && (
                                                     <span className="text-[9px] italic text-muted-foreground">
                                                       {item.description}

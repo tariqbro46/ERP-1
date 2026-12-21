@@ -44,7 +44,7 @@ export const InfoPageLayout: React.FC<InfoPageLayoutProps> = ({
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-white dark:bg-[#090d16] text-slate-900 dark:text-slate-100 selection:bg-blue-100 selection:text-blue-900">
+    <div className="min-h-screen flex flex-col bg-white dark:bg-[#090d16] text-slate-900 dark:text-slate-100 selection:bg-primary/15 selection:text-primary">
       <Navbar />
 
       <main className="flex-1 pt-24 sm:pt-28 pb-20">

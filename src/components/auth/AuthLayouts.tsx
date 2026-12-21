@@ -393,7 +393,7 @@ export function SoftrAuthLayout({
   const defaultAvatar = "https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&w=160&q=80";
 
   return (
-    <div className="min-h-screen w-full flex bg-white text-slate-900 font-sans selection:bg-blue-100 selection:text-blue-900 overflow-x-hidden">
+    <div className="min-h-screen w-full flex bg-white text-slate-900 font-sans selection:bg-primary/15 selection:text-primary overflow-x-hidden">
       {/* LEFT COLUMN: AUTH FORM */}
       <div className="w-full lg:w-[48%] xl:w-[46%] min-h-screen flex flex-col justify-between p-6 sm:p-10 md:p-14 lg:p-16 xl:p-20 bg-white z-10">
         <div className="w-full max-w-[360px] mx-auto my-auto py-6">
@@ -459,7 +459,7 @@ export function SoftrAuthLayout({
                 <button
                   type="button"
                   onClick={onToggle}
-                  className="font-medium text-blue-600 hover:text-blue-700 hover:underline transition-colors cursor-pointer"
+                  className="font-medium text-primary hover:text-primary/80 hover:underline transition-colors cursor-pointer"
                 >
                   {switchLinkText || "Sign in"}
                 </button>
@@ -470,7 +470,7 @@ export function SoftrAuthLayout({
                 <button
                   type="button"
                   onClick={onToggle}
-                  className="font-medium text-blue-600 hover:text-blue-700 hover:underline transition-colors cursor-pointer"
+                  className="font-medium text-primary hover:text-primary/80 hover:underline transition-colors cursor-pointer"
                 >
                   {switchLinkText || "Sign up"}
                 </button>
@@ -607,14 +607,14 @@ export function SoftrSplitAuthLayout({
           {isRegister ? (
             <>
               Already have an account?{' '}
-              <button type="button" onClick={onToggle} className="font-semibold text-blue-600 hover:underline cursor-pointer">
+              <button type="button" onClick={onToggle} className="font-semibold text-primary hover:underline cursor-pointer">
                 Sign in
               </button>
             </>
           ) : (
             <>
               Don't have an account?{' '}
-              <button type="button" onClick={onToggle} className="font-semibold text-blue-600 hover:underline cursor-pointer">
+              <button type="button" onClick={onToggle} className="font-semibold text-primary hover:underline cursor-pointer">
                 Sign up
               </button>
             </>
@@ -735,8 +735,8 @@ export function GlassAuthLayout({
       <div className="absolute top-6 left-6 z-20">
         <HomeButton onClick={onBackToHome} tone="dark" />
       </div>
-      <div className="absolute top-1/4 -left-20 w-96 h-96 bg-blue-600/20 rounded-full blur-3xl" />
-      <div className="absolute bottom-1/4 -right-20 w-96 h-96 bg-indigo-600/20 rounded-full blur-3xl" />
+      <div className="absolute top-1/4 -left-20 w-96 h-96 bg-primary/20 rounded-full blur-3xl" />
+      <div className="absolute bottom-1/4 -right-20 w-96 h-96 bg-highlight/20 rounded-full blur-3xl" />
       
       <div className="w-full max-w-md p-8 rounded-3xl bg-white/[0.04] border border-white/10 backdrop-blur-2xl shadow-2xl relative z-10 mt-8">
         <div className="mb-6">
@@ -747,7 +747,7 @@ export function GlassAuthLayout({
         {children}
 
         <div className="mt-6 text-center text-xs text-slate-400">
-          <button type="button" onClick={onToggle} className="text-blue-400 hover:underline cursor-pointer">
+          <button type="button" onClick={onToggle} className="text-primary hover:underline cursor-pointer">
             {isRegister ? "Already have an account? Sign in" : "Need an account? Sign up"}
           </button>
         </div>

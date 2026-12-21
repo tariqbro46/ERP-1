@@ -750,13 +750,31 @@ async function startServer() {
     const safeTitle = sanitizeGitText(title, "", 160);
     const safeCommitMsg = sanitizeGitText(commitMessage, "", 200);
 
-    // 1. Synchronize package.json version
+    const writeFileAtomic = (targetPath: string, content: string) => {
+      const tmpPath = `${targetPath}.tmp.${process.pid}.${Date.now()}`;
+      let renamed = false;
+      try {
+        fs.writeFileSync(tmpPath, content, "utf8");
+        fs.renameSync(tmpPath, targetPath);
+        renamed = true;
+      } finally {
+        if (!renamed && fs.existsSync(tmpPath)) {
+          try {
+            fs.unlinkSync(tmpPath);
+          } catch (cleanupErr) {
+            console.error("[release] Failed to clean up temp file:", cleanupErr);
+          }
+        }
+      }
+    };
+
+    // 1. Synchronize package.json version atomically
     logs.push(`Synchronizing package.json version to ${semVer}...`);
     const pkgPath = path.resolve(process.cwd(), "package.json");
     if (fs.existsSync(pkgPath)) {
       const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
       pkg.version = semVer;
-      fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n", "utf8");
+      writeFileAtomic(pkgPath, JSON.stringify(pkg, null, 2) + "\n");
     }
 
     // 2. Synchronize release notes in src/data/releaseNotes.ts
@@ -840,18 +858,30 @@ async function startServer() {
       // Replace existing entry or prepend safely using brace-balanced scanner
       rnContent = replaceOrPrependReleaseEntry(rnContent, normalizedTag, serializedEntry);
 
-      // Atomic write via temp file to prevent partial/corrupted releaseNotes.ts
-      const tmpRnPath = `${rnPath}.tmp.${Date.now()}`;
-      fs.writeFileSync(tmpRnPath, rnContent, "utf8");
-      fs.renameSync(tmpRnPath, rnPath);
+      // Atomic write via temp file with cleanup to prevent partial/corrupted releaseNotes.ts
+      writeFileAtomic(rnPath, rnContent);
     }
 
     // 3. Git Stage & Commit locally
     logs.push(`Staging local changes and creating release commit for ${normalizedTag}...`);
-    runGitArgs(["add", "-A"]);
+    const addRes = runGitArgs(["add", "-A"]);
+    if (!addRes.success) {
+      console.error("[release] git add failed:", addRes.output);
+      throw new HttpError(500, "Failed to stage release changes");
+    }
+
     const finalCommitMsg = `Release ${normalizedTag}: ${safeCommitMsg || safeTitle || 'System updates and release notes'}`;
-    runGitArgs(["commit", "-m", finalCommitMsg, "--allow-empty"]);
-    runGitArgs(["tag", "-fa", normalizedTag, "-m", `Release ${normalizedTag}`]);
+    const commitRes = runGitArgs(["commit", "-m", finalCommitMsg, "--allow-empty"]);
+    if (!commitRes.success) {
+      console.error("[release] git commit failed:", commitRes.output);
+      throw new HttpError(500, "Failed to commit release changes");
+    }
+
+    const tagRes = runGitArgs(["tag", "-fa", normalizedTag, "-m", `Release ${normalizedTag}`]);
+    if (!tagRes.success) {
+      console.error("[release] git tag failed:", tagRes.output);
+      throw new HttpError(500, "Failed to create release tag");
+    }
 
     const hashRes = runGitArgs(["log", "-1", "--format=%h"]);
 

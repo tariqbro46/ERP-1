@@ -291,7 +291,7 @@ export const FinancialInsightsWorkbench: React.FC<FinancialInsightsWorkbenchProp
                     className="w-full px-3 py-2 text-left text-xs text-foreground hover:bg-muted flex items-center justify-between gap-2 cursor-pointer"
                   >
                     <span>{t('wb.stripeView')}</span>
-                    <span className={cn('text-[10px] tracking-wide', stripeView ? 'px-1.5 py-0.5 rounded font-bold bg-emerald-600 text-white' : 'text-muted-foreground')}>
+                    <span className={cn('text-[10px] tracking-wide', stripeView ? 'px-1.5 py-0.5 rounded font-bold bg-highlight text-highlight-foreground' : 'text-muted-foreground')}>
                       {stripeView ? t('wb.on') : t('wb.off')}
                     </span>
                   </button>
@@ -464,7 +464,7 @@ export const FinancialInsightsWorkbench: React.FC<FinancialInsightsWorkbenchProp
                     {reconSummary.booksBalance < 0 ? '-' : ''}৳ {formatNumber(Math.abs(reconSummary.booksBalance))}
                   </p>
                 </div>
-                <Calendar className="w-5 h-5 text-blue-500" />
+                <Calendar className="w-5 h-5 text-primary" />
               </div>
               <div className="bg-card border border-border rounded-xl p-4 flex items-center justify-between shadow-2xs">
                 <div>

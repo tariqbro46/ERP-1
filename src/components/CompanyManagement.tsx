@@ -316,7 +316,7 @@ export function CompanyManagement() {
                       required
                       value={newCompany.name}
                       onChange={(e) => setNewCompany({ ...newCompany, name: e.target.value })}
-                      className="w-full bg-background border border-border text-foreground p-2 text-sm outline-none focus:border-foreground"
+                      className="w-full bg-background border border-border text-foreground p-2 text-sm outline-none focus:border-primary"
                       placeholder="e.g. Acme Corp"
                     />
                   </div>
@@ -327,7 +327,7 @@ export function CompanyManagement() {
                     <textarea
                       value={newCompany.address}
                       onChange={(e) => setNewCompany({ ...newCompany, address: e.target.value })}
-                      className="w-full bg-background border border-border text-foreground p-2 text-sm outline-none focus:border-foreground min-h-[80px]"
+                      className="w-full bg-background border border-border text-foreground p-2 text-sm outline-none focus:border-primary min-h-[80px]"
                       placeholder={t('common.address')}
                     />
                   </div>
@@ -340,7 +340,7 @@ export function CompanyManagement() {
                         type="text"
                         value={newCompany.phone}
                         onChange={(e) => setNewCompany({ ...newCompany, phone: e.target.value })}
-                        className="w-full bg-background border border-border text-foreground p-2 text-sm outline-none focus:border-foreground"
+                        className="w-full bg-background border border-border text-foreground p-2 text-sm outline-none focus:border-primary"
                       />
                     </div>
                     <div className="space-y-1">
@@ -351,7 +351,7 @@ export function CompanyManagement() {
                         type="email"
                         value={newCompany.email}
                         onChange={(e) => setNewCompany({ ...newCompany, email: e.target.value })}
-                        className="w-full bg-background border border-border text-foreground p-2 text-sm outline-none focus:border-foreground"
+                        className="w-full bg-background border border-border text-foreground p-2 text-sm outline-none focus:border-primary"
                       />
                     </div>
                   </div>
@@ -382,14 +382,14 @@ export function CompanyManagement() {
                         value={newCompany.logo_url.startsWith('data:') ? '' : newCompany.logo_url}
                         onChange={(e) => setNewCompany((prev) => ({ ...prev, logo_url: e.target.value }))}
                         placeholder={t('companyWb.logoUrlLabel')}
-                        className="w-full bg-background border border-border text-foreground p-2 text-[10px] outline-none focus:border-foreground"
+                        className="w-full bg-background border border-border text-foreground p-2 text-[10px] outline-none focus:border-primary"
                       />
                     </div>
                   </div>
                   <button
                     type="submit"
                     disabled={creating}
-                    className="w-full bg-foreground text-background py-3 text-[10px] uppercase font-bold tracking-widest hover:bg-foreground/90 transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                    className="w-full bg-primary text-primary-foreground py-3 text-[10px] uppercase font-bold tracking-widest hover:bg-primary/90 transition-colors flex items-center justify-center gap-2 cursor-pointer"
                   >
                     {creating ? <Loader2 className="w-3 h-3 animate-spin" /> : <Plus className="w-3 h-3" />}
                     {t('companyWb.createAndSwitch')}
@@ -414,14 +414,14 @@ export function CompanyManagement() {
                         key={comp.id}
                         className={cn(
                           'bg-card border p-4 flex items-center justify-between gap-3 group transition-all',
-                          user?.companyId === comp.id ? 'border-foreground' : 'border-border hover:border-gray-500'
+                          user?.companyId === comp.id ? 'border-primary' : 'border-border hover:border-primary/40'
                         )}
                       >
                         <div className="flex items-center gap-4 min-w-0">
                           <div
                             className={cn(
                               'w-10 h-10 flex items-center justify-center rounded-full border overflow-hidden shrink-0',
-                              user?.companyId === comp.id ? 'border-foreground' : 'border-border'
+                              user?.companyId === comp.id ? 'border-primary' : 'border-border'
                             )}
                           >
                             {comp.logo_url ? (
@@ -436,7 +436,7 @@ export function CompanyManagement() {
                               <div
                                 className={cn(
                                   'w-full h-full flex items-center justify-center',
-                                  user?.companyId === comp.id ? 'bg-foreground text-background' : 'bg-background text-gray-500'
+                                  user?.companyId === comp.id ? 'bg-primary text-primary-foreground' : 'bg-background text-gray-500'
                                 )}
                               >
                                 <Building2 className="w-5 h-5" />
@@ -495,7 +495,7 @@ export function CompanyManagement() {
                                     type="button"
                                     onClick={() => handleSwitch(comp.id)}
                                     disabled={Boolean(switching)}
-                                    className="px-2.5 py-1 border border-border rounded text-[9px] uppercase font-bold tracking-widest text-foreground hover:bg-foreground hover:text-background flex items-center gap-1 transition-colors cursor-pointer"
+                                    className="px-2.5 py-1 border border-border rounded text-[9px] uppercase font-bold tracking-widest text-foreground hover:bg-primary hover:text-primary-foreground hover:border-primary flex items-center gap-1 transition-colors cursor-pointer"
                                   >
                                     {switching === comp.id ? (
                                       <Loader2 className="w-3 h-3 animate-spin" />

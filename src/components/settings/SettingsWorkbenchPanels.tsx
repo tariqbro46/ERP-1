@@ -10,17 +10,18 @@ import {
   FileSpreadsheet,
   Globe,
   Keyboard,
-  Layout,
   LayoutDashboard,
+  Lock,
   Mail,
   MessageSquare,
   Play,
+  Plus,
   Printer,
-  Save,
   Shield,
   Trash2,
   Upload,
   Volume2,
+  X,
   Zap,
 } from 'lucide-react';
 import { useLanguage } from '../../contexts/LanguageContext';
@@ -50,10 +51,28 @@ export interface SettingsMenuGroup {
   }>;
 }
 
+export const SETTINGS_SHORTCUTS: Array<{ key: string; labelKey: string }> = [
+  { key: 'Alt + G', labelKey: 'settingsWb.sc.goTo' },
+  { key: 'Alt + C', labelKey: 'settingsWb.sc.createMaster' },
+  { key: 'Alt + A', labelKey: 'settingsWb.sc.alterMaster' },
+  { key: 'F1', labelKey: 'settingsWb.sc.help' },
+  { key: 'F2', labelKey: 'settingsWb.sc.changeDate' },
+  { key: 'F3', labelKey: 'settingsWb.sc.selectCompany' },
+  { key: 'F4', labelKey: 'settingsWb.sc.contra' },
+  { key: 'F5', labelKey: 'settingsWb.sc.payment' },
+  { key: 'F6', labelKey: 'settingsWb.sc.receipt' },
+  { key: 'F7', labelKey: 'settingsWb.sc.journal' },
+  { key: 'F8', labelKey: 'settingsWb.sc.sales' },
+  { key: 'F9', labelKey: 'settingsWb.sc.purchase' },
+  { key: 'Ctrl + P', labelKey: 'settingsWb.sc.print' },
+  { key: 'Ctrl + E', labelKey: 'settingsWb.sc.export' },
+];
+
 export interface SettingsWorkbenchPanelsProps {
   activeTab: string;
   setActiveTab: (tab: string) => void;
   uiConfig: SettingsUiConfig;
+  onRequestLanguageChange: (lang: 'en' | 'bn') => void;
   // Company & Regional
   localCompanyName: string;
   setLocalCompanyName: (v: string) => void;
@@ -208,7 +227,7 @@ export interface SettingsWorkbenchPanelsProps {
   // Reports
   localReportLayout: string;
   setLocalReportLayout: (v: string) => void;
-  onOpenReportBuilder: () => void;
+  handleSaveReports: () => void;
   // Features
   enableTax: boolean;
   enableCRM: boolean;
@@ -278,7 +297,7 @@ const SwitchToggle: React.FC<{
     onClick={onToggle}
     className={cn(
       'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed',
-      checked ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
+      checked ? 'bg-highlight' : 'bg-muted-foreground/30'
     )}
   >
     <span
@@ -294,26 +313,14 @@ const SectionHeader: React.FC<{
   title: string;
   subtitle?: string;
   action?: React.ReactNode;
-}> = ({ title, subtitle, action }) => (
-  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-border">
-    <div className="min-w-0">
-      <h2 className="text-base font-bold text-foreground tracking-tight">{title}</h2>
-      {subtitle && <p className="text-xs text-muted-foreground mt-0.5">{subtitle}</p>}
+}> = ({ action }) => {
+  if (!action) return null;
+  return (
+    <div className="flex items-center justify-end pb-2">
+      <div className="shrink-0">{action}</div>
     </div>
-    {action && <div className="shrink-0">{action}</div>}
-  </div>
-);
-
-const SavePrimaryButton: React.FC<{ onClick: () => void; label: string }> = ({ onClick, label }) => (
-  <button
-    type="button"
-    onClick={onClick}
-    className="h-8 px-3.5 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
-  >
-    <Save className="w-3.5 h-3.5" />
-    <span>{label}</span>
-  </button>
-);
+  );
+};
 
 const inputClass =
   'w-full h-9 px-3 rounded-lg border border-border bg-background text-xs sm:text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/15 transition-colors disabled:opacity-50 disabled:cursor-not-allowed';
@@ -326,8 +333,249 @@ const textareaClass =
 
 const labelClass = 'block text-xs font-medium text-foreground mb-1.5';
 
+export const MobileBottomNavPreview: React.FC<{
+  menuGroups: SettingsMenuGroup[];
+  selectedItems: string[];
+  onChange: (nextItems: string[]) => void;
+  variant?: 'workbench' | 'classic';
+}> = ({ menuGroups, selectedItems, onChange, variant = 'workbench' }) => {
+  const { language, t } = useLanguage();
+  const [editingSlot, setEditingSlot] = React.useState<number | null>(null);
+
+  const availableItems = React.useMemo(() => {
+    const seen = new Set<string>();
+    const list: Array<{ id: string; label: string; icon: React.ComponentType<{ className?: string }> }> = [];
+    menuGroups.forEach((group) => {
+      group.items.forEach((item) => {
+        if (item.label === 'Dashboard' || seen.has(item.label)) return;
+        seen.add(item.label);
+        list.push({ id: item.id, label: item.label, icon: item.icon });
+      });
+    });
+    return list;
+  }, [menuGroups]);
+
+  const itemByLabel = React.useMemo(() => {
+    const map = new Map<string, { id: string; label: string; icon: React.ComponentType<{ className?: string }> }>();
+    availableItems.forEach((item) => map.set(item.label, item));
+    return map;
+  }, [availableItems]);
+
+  const customSlots = React.useMemo(() => {
+    const filtered = (selectedItems || []).filter((label) => label && label !== 'Dashboard').slice(0, 4);
+    return [0, 1, 2, 3].map((idx) => filtered[idx] || '');
+  }, [selectedItems]);
+
+  const commitSlots = (nextCustomSlots: string[]) => {
+    const compact = nextCustomSlots.filter((label) => label && label !== 'Dashboard').slice(0, 4);
+    onChange(['Dashboard', ...compact]);
+  };
+
+  const handleAssignPage = (slotIndex: number, pageLabel: string) => {
+    const next = [...customSlots];
+    const existingIdx = next.findIndex((label) => label === pageLabel);
+    if (existingIdx !== -1 && existingIdx !== slotIndex) {
+      // Swap existing slot so pages never duplicate inside the 5-slot bar
+      const prevAtTarget = next[slotIndex];
+      next[existingIdx] = prevAtTarget || '';
+    }
+    next[slotIndex] = pageLabel;
+    commitSlots(next);
+    setEditingSlot(null);
+  };
+
+  const handleClearSlot = (slotIndex: number) => {
+    const next = [...customSlots];
+    next[slotIndex] = '';
+    commitSlots(next);
+    setEditingSlot(null);
+  };
+
+  const isClassic = variant === 'classic';
+
+  return (
+    <div className={cn('space-y-3', isClassic ? 'p-4 bg-foreground/5 border-x border-b border-border' : 'p-4 bg-muted/20')}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <div className={cn(isClassic ? 'text-[10px] font-bold text-foreground uppercase tracking-widest' : 'text-xs font-semibold text-foreground')}>
+            {t('settingsWb.mobileNavItemsTitle')}
+          </div>
+          <div className={cn(isClassic ? 'text-[9px] text-gray-500 uppercase mt-0.5' : 'text-[11px] text-muted-foreground')}>
+            {language === 'bn'
+              ? 'প্রিভিউ বারের যেকোনো স্লটে ক্লিক করে পেজ নির্বাচন বা পরিবর্তন করুন (স্লট ১ ড্যাশবোর্ডের জন্য ফিক্সড)।'
+              : 'Click any slot in the live bar below to assign or change its page (Slot 1 is fixed to Dashboard).'}
+          </div>
+        </div>
+        <span className="text-[10px] font-semibold text-muted-foreground tabular-nums">
+          {customSlots.filter(Boolean).length + 1}/5 {language === 'bn' ? 'সক্রিয়' : 'Active'}
+        </span>
+      </div>
+
+      {/* Live Interactive 5-Slot Mobile Bottom Navigation Bar Preview */}
+      <div className={cn(
+        'w-full border bg-card shadow-sm overflow-hidden',
+        isClassic ? 'border-border' : 'rounded-2xl border-border'
+      )}>
+        <div className="px-3 py-1.5 border-b border-border/60 bg-muted/30 flex items-center justify-between">
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+            {language === 'bn' ? 'লাইভ মোবাইল প্রিভিউ' : 'Live Mobile Bar Preview'}
+          </span>
+          <span className="text-[10px] text-muted-foreground">
+            {language === 'bn' ? '৫টি স্লট' : '5 Slots'}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-5 divide-x divide-border/50 bg-background">
+          {/* Slot 1: Fixed Dashboard */}
+          <div
+            title={language === 'bn' ? 'ড্যাশবোর্ড স্থায়ীভাবে লক করা' : 'Dashboard is fixed to Slot 1'}
+            className="relative flex flex-col items-center justify-center gap-1 py-3 px-1.5 bg-emerald-500/5 text-emerald-700 dark:text-emerald-300 select-none cursor-not-allowed"
+          >
+            <span className="absolute top-1.5 right-1.5 inline-flex items-center text-emerald-600/80 dark:text-emerald-400/80">
+              <Lock className="w-2.5 h-2.5" />
+            </span>
+            <LayoutDashboard className="w-4 h-4 shrink-0" />
+            <span className="text-[10px] font-semibold truncate w-full text-center">
+              {t('nav.dashboard')}
+            </span>
+            <span className="text-[8px] font-bold uppercase tracking-wider opacity-75">
+              {t('settingsWb.defaultBadge')}
+            </span>
+          </div>
+
+          {/* Slots 2-5: Configurable */}
+          {customSlots.map((label, slotIdx) => {
+            const matched = label ? itemByLabel.get(label) : undefined;
+            const SlotIcon = matched?.icon;
+            const isSelected = editingSlot === slotIdx;
+            return (
+              <button
+                key={slotIdx}
+                type="button"
+                onClick={() => setEditingSlot(isSelected ? null : slotIdx)}
+                className={cn(
+                  'relative flex flex-col items-center justify-center gap-1 py-3 px-1.5 transition-all cursor-pointer min-w-0 focus:outline-none',
+                  isSelected
+                    ? 'bg-primary/10 text-primary ring-2 ring-inset ring-primary'
+                    : matched
+                      ? 'hover:bg-muted/60 text-foreground'
+                      : 'hover:bg-muted/50 text-muted-foreground'
+                )}
+              >
+                <span className="absolute top-1 left-1.5 text-[8px] font-bold tabular-nums opacity-50">
+                  {slotIdx + 2}
+                </span>
+                {SlotIcon ? (
+                  <SlotIcon className="w-4 h-4 shrink-0" />
+                ) : (
+                  <span className={cn(
+                    'w-5 h-5 flex items-center justify-center border border-dashed border-muted-foreground/50',
+                    isClassic ? '' : 'rounded-full'
+                  )}>
+                    <Plus className="w-3 h-3" />
+                  </span>
+                )}
+                <span className="text-[10px] font-medium truncate w-full text-center">
+                  {label || (language === 'bn' ? 'ফাঁকা' : 'Empty')}
+                </span>
+                <span className="text-[8px] font-semibold uppercase tracking-wider opacity-60">
+                  {isSelected
+                    ? (language === 'bn' ? 'নির্বাচন...' : 'Picking...')
+                    : matched
+                      ? (language === 'bn' ? 'পরিবর্তন' : 'Change')
+                      : (language === 'bn' ? 'যোগ করুন' : 'Assign')}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Phone home indicator bar */}
+        <div className="py-1.5 bg-background border-t border-border/40 flex justify-center">
+          <div className="w-24 h-1 rounded-full bg-muted-foreground/30" />
+        </div>
+      </div>
+
+      {/* Inline Page Picker for Active Slot */}
+      {editingSlot !== null && (
+        <div className={cn(
+          'border border-primary/30 bg-card p-3.5 space-y-3 animate-in fade-in duration-150',
+          isClassic ? '' : 'rounded-xl'
+        )}>
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-border">
+            <div className="text-xs font-semibold text-foreground">
+              {language === 'bn'
+                ? `স্লট ${editingSlot + 2}-এর জন্য পেজ নির্বাচন করুন`
+                : `Select page for Slot ${editingSlot + 2}`}
+            </div>
+            <div className="flex items-center gap-1.5">
+              {customSlots[editingSlot] && (
+                <button
+                  type="button"
+                  onClick={() => handleClearSlot(editingSlot)}
+                  className={cn(
+                    'h-7 px-2.5 border border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400 text-[11px] font-semibold hover:bg-rose-500/20 transition-colors cursor-pointer',
+                    isClassic ? '' : 'rounded-lg'
+                  )}
+                >
+                  {language === 'bn' ? 'ফাঁকা করুন' : 'Clear Slot'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setEditingSlot(null)}
+                aria-label={t('common.close') || 'Close'}
+                className={cn(
+                  'h-7 w-7 border border-border bg-background hover:bg-muted text-muted-foreground hover:text-foreground inline-flex items-center justify-center transition-colors cursor-pointer',
+                  isClassic ? '' : 'rounded-lg'
+                )}
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2">
+            {availableItems.map((item) => {
+              const Icon = item.icon;
+              const isCurrent = customSlots[editingSlot] === item.label;
+              const assignedElsewhereIdx = customSlots.findIndex(
+                (lbl, idx) => lbl === item.label && idx !== editingSlot
+              );
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleAssignPage(editingSlot, item.label)}
+                  className={cn(
+                    'flex items-center gap-2 px-2.5 py-2 border text-xs transition-colors cursor-pointer text-left min-w-0',
+                    isClassic ? '' : 'rounded-lg',
+                    isCurrent
+                      ? 'bg-primary text-primary-foreground border-primary font-semibold'
+                      : assignedElsewhereIdx !== -1
+                        ? 'bg-amber-500/10 border-amber-500/30 text-foreground hover:bg-amber-500/20'
+                        : 'bg-background border-border text-muted-foreground hover:text-foreground hover:border-primary/40'
+                  )}
+                >
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate flex-1">{item.label}</span>
+                  {assignedElsewhereIdx !== -1 && (
+                    <span className="text-[9px] font-bold opacity-75 shrink-0 tabular-nums">
+                      #{assignedElsewhereIdx + 2}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
 export const SettingsWorkbenchPanels: React.FC<SettingsWorkbenchPanelsProps> = (props) => {
-  const { language, setLanguage, t } = useLanguage();
+  const { language, t } = useLanguage();
   const { activeTab, uiConfig } = props;
   const stripeRowClass = uiConfig.enableStripeView ? 'odd:bg-muted/30 even:bg-card' : 'bg-card';
 
@@ -339,146 +587,153 @@ export const SettingsWorkbenchPanels: React.FC<SettingsWorkbenchPanelsProps> = (
         <SectionHeader
           title={t('settings.companyInfo')}
           subtitle={t('settingsWb.companySubtitle')}
-          action={<SavePrimaryButton onClick={props.handleSaveGeneral} label={t('settings.save')} />}
         />
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Logo Column */}
-          <div className="lg:col-span-5 space-y-4">
-            <div className="p-4 rounded-xl border border-border bg-muted/20 space-y-4">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-foreground">{t('settings.companyLogo')}</span>
-                {props.localCompanyLogo && (
-                  <button
-                    type="button"
-                    onClick={() => props.setLocalCompanyLogo('')}
-                    className="text-xs font-medium text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
-                  >
-                    {t('settings.removeLogo')}
-                  </button>
-                )}
-              </div>
-
-              <div className="flex items-start gap-4">
-                <div className="relative group shrink-0">
-                  <div className="w-20 h-20 rounded-xl border border-dashed border-border bg-background flex items-center justify-center overflow-hidden">
-                    <ResilientImage
-                      src={props.localCompanyLogo}
-                      alt={props.localCompanyName || 'Logo'}
-                      className="w-full h-full object-contain p-1.5"
-                      fallbackClassName="w-full h-full border-0 rounded-none"
-                      compact
-                    />
-                  </div>
-                  <label className="absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer rounded-xl">
-                    <Upload className="w-5 h-5 text-white" />
-                    <input type="file" accept="image/*" onChange={props.handleLogoUpload} className="hidden" />
-                  </label>
+        {/* Company Profile */}
+        <div className="space-y-3">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            {language === 'bn' ? 'কোম্পানি প্রোফাইল' : 'Company Profile'}
+          </h3>
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+            {/* Logo Column */}
+            <div className="lg:col-span-5">
+              <div className="h-full p-4 rounded-xl border border-border bg-card space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-foreground">{t('settings.companyLogo')}</span>
+                  {props.localCompanyLogo && (
+                    <button
+                      type="button"
+                      onClick={() => props.setLocalCompanyLogo('')}
+                      className="text-xs font-medium text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                    >
+                      {t('settings.removeLogo')}
+                    </button>
+                  )}
                 </div>
 
-                <div className="flex-1 min-w-0 space-y-2">
-                  <div className="text-xs font-semibold text-foreground">{t('settingsWb.brandLogoTitle')}</div>
-                  <p className="text-[11px] text-muted-foreground leading-relaxed">{t('settingsWb.brandLogoHint')}</p>
-                  <button
-                    type="button"
-                    onClick={() => document.getElementById('wb-logo-upload')?.click()}
-                    className="h-8 px-3 rounded-lg border border-border bg-background hover:bg-muted text-xs font-medium text-foreground inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Upload className="w-3.5 h-3.5 text-muted-foreground" />
-                    <span>{t('settingsWb.selectImage')}</span>
-                  </button>
+                <div className="flex items-start gap-4">
+                  <div className="relative group shrink-0">
+                    <div className="w-20 h-20 rounded-xl border border-dashed border-border bg-muted/20 flex items-center justify-center overflow-hidden">
+                      <ResilientImage
+                        src={props.localCompanyLogo}
+                        alt={props.localCompanyName || 'Logo'}
+                        className="w-full h-full object-contain p-1.5"
+                        fallbackClassName="w-full h-full border-0 rounded-none"
+                        compact
+                      />
+                    </div>
+                    <label className="absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer rounded-xl">
+                      <Upload className="w-5 h-5 text-white" />
+                      <input type="file" accept="image/*" onChange={props.handleLogoUpload} className="hidden" />
+                    </label>
+                  </div>
+
+                  <div className="flex-1 min-w-0 space-y-2">
+                    <div className="text-xs font-semibold text-foreground">{t('settingsWb.brandLogoTitle')}</div>
+                    <p className="text-[11px] text-muted-foreground leading-relaxed">{t('settingsWb.brandLogoHint')}</p>
+                    <button
+                      type="button"
+                      onClick={() => document.getElementById('wb-logo-upload')?.click()}
+                      className="h-8 px-3 rounded-lg border border-border bg-background hover:bg-muted text-xs font-medium text-foreground inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Upload className="w-3.5 h-3.5 text-muted-foreground" />
+                      <span>{t('settingsWb.selectImage')}</span>
+                    </button>
+                    <input
+                      id="wb-logo-upload"
+                      type="file"
+                      accept="image/*"
+                      onChange={props.handleLogoUpload}
+                      className="hidden"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium text-muted-foreground mb-1">
+                    {t('settingsWb.orLogoUrl')}
+                  </label>
                   <input
-                    id="wb-logo-upload"
-                    type="file"
-                    accept="image/*"
-                    onChange={props.handleLogoUpload}
-                    className="hidden"
+                    type="text"
+                    value={props.localCompanyLogo.startsWith('data:') ? '' : props.localCompanyLogo}
+                    onChange={(e) => props.setLocalCompanyLogo(e.target.value)}
+                    placeholder="https://example.com/logo.png"
+                    className={inputClass}
                   />
                 </div>
               </div>
+            </div>
 
-              <div>
-                <label className="block text-[11px] font-medium text-muted-foreground mb-1">
-                  {t('settingsWb.orLogoUrl')}
-                </label>
-                <input
-                  type="text"
-                  value={props.localCompanyLogo.startsWith('data:') ? '' : props.localCompanyLogo}
-                  onChange={(e) => props.setLocalCompanyLogo(e.target.value)}
-                  placeholder="https://example.com/logo.png"
-                  className={inputClass}
-                />
+            {/* Fields Column */}
+            <div className="lg:col-span-7">
+              <div className="h-full p-4 rounded-xl border border-border bg-card grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="min-w-0">
+                  <label className={labelClass}>{t('settings.companyName')}</label>
+                  <input
+                    type="text"
+                    value={props.localCompanyName}
+                    onChange={(e) => props.setLocalCompanyName(e.target.value)}
+                    className={inputClass}
+                  />
+                </div>
+
+                <div className="min-w-0">
+                  <label className={labelClass}>{t('settings.companySlogan')}</label>
+                  <input
+                    type="text"
+                    value={props.localSlogan}
+                    onChange={(e) => props.setLocalSlogan(e.target.value)}
+                    placeholder={t('settingsWb.sloganPlaceholder')}
+                    className={inputClass}
+                  />
+                </div>
+
+                <div className="sm:col-span-2 min-w-0">
+                  <label className={labelClass}>{t('settings.companyAddress')}</label>
+                  <textarea
+                    value={props.localCompanyAddress}
+                    onChange={(e) => props.setLocalCompanyAddress(e.target.value)}
+                    rows={2}
+                    className={textareaClass}
+                  />
+                </div>
+
+                <div className="min-w-0">
+                  <label className={labelClass}>{t('common.phone')}</label>
+                  <input
+                    type="text"
+                    value={props.localPrintPhone}
+                    onChange={(e) => props.setLocalPrintPhone(e.target.value)}
+                    className={inputClass}
+                  />
+                </div>
+
+                <div className="min-w-0">
+                  <label className={labelClass}>{t('common.email')}</label>
+                  <input
+                    type="email"
+                    value={props.localPrintEmail}
+                    onChange={(e) => props.setLocalPrintEmail(e.target.value)}
+                    className={inputClass}
+                  />
+                </div>
+
+                <div className="sm:col-span-2 min-w-0">
+                  <label className={labelClass}>{t('common.website')}</label>
+                  <input
+                    type="text"
+                    value={props.localPrintWebsite}
+                    onChange={(e) => props.setLocalPrintWebsite(e.target.value)}
+                    className={inputClass}
+                  />
+                </div>
               </div>
-            </div>
-          </div>
-
-          {/* Fields Column */}
-          <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className={labelClass}>{t('settings.companyName')}</label>
-              <input
-                type="text"
-                value={props.localCompanyName}
-                onChange={(e) => props.setLocalCompanyName(e.target.value)}
-                className={inputClass}
-              />
-            </div>
-
-            <div>
-              <label className={labelClass}>{t('settings.companySlogan')}</label>
-              <input
-                type="text"
-                value={props.localSlogan}
-                onChange={(e) => props.setLocalSlogan(e.target.value)}
-                placeholder={t('settingsWb.sloganPlaceholder')}
-                className={inputClass}
-              />
-            </div>
-
-            <div className="sm:col-span-2">
-              <label className={labelClass}>{t('settings.companyAddress')}</label>
-              <textarea
-                value={props.localCompanyAddress}
-                onChange={(e) => props.setLocalCompanyAddress(e.target.value)}
-                rows={2}
-                className={textareaClass}
-              />
-            </div>
-
-            <div>
-              <label className={labelClass}>{t('common.phone')}</label>
-              <input
-                type="text"
-                value={props.localPrintPhone}
-                onChange={(e) => props.setLocalPrintPhone(e.target.value)}
-                className={inputClass}
-              />
-            </div>
-
-            <div>
-              <label className={labelClass}>{t('common.email')}</label>
-              <input
-                type="email"
-                value={props.localPrintEmail}
-                onChange={(e) => props.setLocalPrintEmail(e.target.value)}
-                className={inputClass}
-              />
-            </div>
-
-            <div className="sm:col-span-2">
-              <label className={labelClass}>{t('common.website')}</label>
-              <input
-                type="text"
-                value={props.localPrintWebsite}
-                onChange={(e) => props.setLocalPrintWebsite(e.target.value)}
-                className={inputClass}
-              />
             </div>
           </div>
         </div>
 
         {/* Regional & Accounting Period */}
-        <div className="pt-5 border-t border-border space-y-4">
+        <div className="pt-5 border-t border-border space-y-3">
           <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
             {t('settingsWb.regionalSection')}
           </h3>
@@ -586,99 +841,109 @@ export const SettingsWorkbenchPanels: React.FC<SettingsWorkbenchPanelsProps> = (
       { id: 'classic', label: t('settingsWb.themeClassic'), swatch: 'bg-zinc-800' },
     ];
 
-    const quickActionDefs = [
-      { id: 'voucher', label: t('dash.voucher') },
-      { id: 'item', label: t('dash.item') },
-      { id: 'ledger', label: t('dash.ledger') },
-      { id: 'godown', label: t('dash.godown') },
-      { id: 'users', label: t('dash.users') },
-    ];
-
-    const metricCardDefs = [
-      { id: 'sales', label: t('dash.sales') },
-      { id: 'purchase', label: t('dash.purchase') },
-      { id: 'payment', label: t('dash.payment') },
-      { id: 'receipt', label: t('dash.receipt') },
-      { id: 'revenue', label: t('dash.revenue') },
-      { id: 'profit', label: t('dash.profit') },
-      { id: 'ledgers', label: t('dash.activeLedgers') },
-      { id: 'stock', label: t('dash.stockValue') },
-    ];
+    const hasExtraLayoutOptions = Boolean(
+      !props.systemMenuBarStyle ||
+      !props.systemUiStyle ||
+      !props.globalDashboardDesign
+    );
 
     return (
       <div className={cardShellClass}>
         <SectionHeader
           title={t('settings.uiCustomization')}
           subtitle={t('settingsWb.uiSubtitle')}
-          action={<SavePrimaryButton onClick={props.handleSaveUI} label={t('settings.save')} />}
         />
 
-        {/* Language & Typography */}
-        <div className="space-y-4">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-            {t('settingsWb.languageFontsSection')}
-          </h3>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div>
-              <label className={labelClass}>{t('settings.language')}</label>
-              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-muted/60 border border-border">
-                <button
-                  type="button"
-                  onClick={() => setLanguage('en')}
-                  className={cn(
-                    'h-7 rounded-md text-xs font-semibold transition-colors cursor-pointer',
-                    language === 'en' ? 'bg-card text-foreground shadow-2xs' : 'text-muted-foreground hover:text-foreground'
-                  )}
-                >
-                  English
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setLanguage('bn')}
-                  className={cn(
-                    'h-7 rounded-md text-xs font-semibold transition-colors cursor-pointer',
-                    language === 'bn' ? 'bg-card text-foreground shadow-2xs' : 'text-muted-foreground hover:text-foreground'
-                  )}
-                >
-                  বাংলা
-                </button>
+        {/* Language & Typography + Color Theme */}
+        <div
+          className={cn(
+            'grid grid-cols-1 gap-4 items-stretch',
+            props.localUIStyle !== 'UI/UX 4' && 'lg:grid-cols-2'
+          )}
+        >
+          <div className="flex flex-col space-y-3 min-w-0">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              {t('settingsWb.languageFontsSection')}
+            </h3>
+            <div className="p-4 rounded-xl border border-border bg-card flex-1 flex items-center">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 w-full">
+                <div className="w-full min-w-0">
+                  <label className={labelClass}>{t('settings.language')}</label>
+                  <select
+                    value={language}
+                    onChange={(e) => props.onRequestLanguageChange(e.target.value as 'en' | 'bn')}
+                    className={selectClass}
+                  >
+                    <option value="en">English</option>
+                    <option value="bn">বাংলা</option>
+                  </select>
+                </div>
+
+                {language === 'en' ? (
+                  <div className="w-full min-w-0">
+                    <label className={labelClass}>{t('settingsWb.englishFont')}</label>
+                    <select
+                      value={props.localEnglishFont}
+                      onChange={(e) => props.setLocalEnglishFont(e.target.value)}
+                      className={selectClass}
+                    >
+                      <option value="Inter">Inter</option>
+                      <option value="DM Sans">DM Sans</option>
+                      <option value="Plus Jakarta Sans">Plus Jakarta Sans</option>
+                      <option value="Roboto">Roboto</option>
+                      <option value="Open Sans">Open Sans</option>
+                      <option value="Montserrat">Montserrat</option>
+                      <option value="Lato">Lato</option>
+                      <option value="system-ui">System Default</option>
+                    </select>
+                  </div>
+                ) : (
+                  <div className="w-full min-w-0">
+                    <label className={labelClass}>{t('settingsWb.banglaFont')}</label>
+                    <select
+                      value={props.localBanglaFont}
+                      onChange={(e) => props.setLocalBanglaFont(e.target.value)}
+                      className={selectClass}
+                    >
+                      <option value="Hind Siliguri">Hind Siliguri</option>
+                      <option value="Noto Sans Bengali">Noto Sans Bengali</option>
+                      <option value="Tiro Bangla">Tiro Bangla</option>
+                      <option value="Mina">Mina</option>
+                      <option value="Anek Bangla">Anek Bangla</option>
+                    </select>
+                  </div>
+                )}
               </div>
-              <p className="text-[11px] text-muted-foreground mt-1">{t('settings.selectLanguage')}</p>
-            </div>
-
-            <div>
-              <label className={labelClass}>{t('settingsWb.englishFont')}</label>
-              <select
-                value={props.localEnglishFont}
-                onChange={(e) => props.setLocalEnglishFont(e.target.value)}
-                className={selectClass}
-              >
-                <option value="Inter">Inter</option>
-                <option value="DM Sans">DM Sans</option>
-                <option value="Plus Jakarta Sans">Plus Jakarta Sans</option>
-                <option value="Roboto">Roboto</option>
-                <option value="Open Sans">Open Sans</option>
-                <option value="Montserrat">Montserrat</option>
-                <option value="Lato">Lato</option>
-                <option value="system-ui">System Default</option>
-              </select>
-            </div>
-
-            <div>
-              <label className={labelClass}>{t('settingsWb.banglaFont')}</label>
-              <select
-                value={props.localBanglaFont}
-                onChange={(e) => props.setLocalBanglaFont(e.target.value)}
-                className={selectClass}
-              >
-                <option value="Hind Siliguri">Hind Siliguri</option>
-                <option value="Noto Sans Bengali">Noto Sans Bengali</option>
-                <option value="Tiro Bangla">Tiro Bangla</option>
-                <option value="Mina">Mina</option>
-                <option value="Anek Bangla">Anek Bangla</option>
-              </select>
             </div>
           </div>
+
+          {props.localUIStyle !== 'UI/UX 4' && (
+            <div className="flex flex-col space-y-3 min-w-0">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                {t('settingsWb.colorTheme')}
+              </h3>
+              <div className="p-4 rounded-xl border border-border bg-card flex-1 flex items-center">
+                <div className="grid grid-cols-4 sm:grid-cols-7 gap-2 w-full">
+                  {themeOptions.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => props.setTheme(opt.id)}
+                      className={cn(
+                        'flex flex-col items-center gap-1.5 p-2 rounded-lg border transition-colors cursor-pointer min-w-0',
+                        props.theme === opt.id
+                          ? 'border-primary bg-primary/10 text-primary'
+                          : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                      )}
+                    >
+                      <span className={cn('w-5 h-5 rounded-md', opt.swatch)} />
+                      <span className="text-[11px] font-medium truncate w-full text-center">{opt.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Theme & Navigation Layout */}
@@ -687,211 +952,166 @@ export const SettingsWorkbenchPanels: React.FC<SettingsWorkbenchPanelsProps> = (
             {t('settingsWb.themeLayoutSection')}
           </h3>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {!props.systemMenuBarStyle && (
-              <div>
-                <label className={labelClass}>{t('settings.menuBarStyle')}</label>
+          <div className="p-4 rounded-xl border border-border bg-card">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
+              <div className="min-w-0">
+                <label className={labelClass}>{t('settings.layoutWidth')}</label>
                 <select
-                  value={props.localMenuBarStyle}
-                  onChange={(e) => props.setLocalMenuBarStyle(e.target.value)}
+                  value={props.localLayoutWidth}
+                  onChange={(e) => props.setLocalLayoutWidth(e.target.value)}
                   className={selectClass}
                 >
-                  <option value="classic">{t('settings.classicSidebar')}</option>
-                  <option value="workbench">{t('settings.workbenchSidebarStyle')}</option>
-                  <option value="firebase_console">{t('settings.firebaseConsoleStyle')}</option>
-                  <option value="ribbon">{t('settings.ribbonStyle')}</option>
-                  <option value="macos">{t('settings.macosStyle')}</option>
-                  <option value="windows11">{t('settings.windows11Style')}</option>
-                  <option value="colorful">{t('settings.colorfulStyle')}</option>
+                  <option value="responsive">{t('settings.fullResponsive')}</option>
+                  <option value="constrained">{t('settings.constrainedWidth')}</option>
                 </select>
-                <p className="text-[11px] text-muted-foreground mt-1">{t('settings.menuBarStyleDesc')}</p>
+                <p className="text-[11px] text-muted-foreground mt-1.5 leading-snug">{t('settings.layoutWidthDesc')}</p>
               </div>
-            )}
 
-            <div>
-              <label className={labelClass}>{t('settings.layoutWidth')}</label>
-              <select
-                value={props.localLayoutWidth}
-                onChange={(e) => props.setLocalLayoutWidth(e.target.value)}
-                className={selectClass}
-              >
-                <option value="responsive">{t('settings.fullResponsive')}</option>
-                <option value="constrained">{t('settings.constrainedWidth')}</option>
-              </select>
-              <p className="text-[11px] text-muted-foreground mt-1">{t('settings.layoutWidthDesc')}</p>
-            </div>
-
-            <div>
-              <label className={labelClass}>{t('settingsWb.sidebarBgStyle')}</label>
-              <select
-                value={props.localSidebarBgColor}
-                onChange={(e) => props.setLocalSidebarBgColor(e.target.value)}
-                className={selectClass}
-              >
-                {SIDEBAR_BG_OPTIONS.map((opt) => (
-                  <option key={opt.id} value={opt.id}>
-                    {language === 'bn' ? opt.labelBn : opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className={labelClass}>{t('settingsWb.sidebarTextStyle')}</label>
-              <select
-                value={props.localSidebarTextColor}
-                onChange={(e) => props.setLocalSidebarTextColor(e.target.value)}
-                className={selectClass}
-              >
-                {SIDEBAR_TEXT_OPTIONS.map((opt) => (
-                  <option key={opt.id} value={opt.id}>
-                    {language === 'bn' ? opt.labelBn : opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {!props.systemUiStyle && (
-              <div>
-                <label className={labelClass}>{t('settings.uiStyle')}</label>
+              <div className="min-w-0">
+                <label className={labelClass}>{t('settingsWb.sidebarBgStyle')}</label>
                 <select
-                  value={props.localUIStyle}
-                  onChange={(e) => props.setLocalUIStyle(e.target.value)}
+                  value={props.localSidebarBgColor}
+                  onChange={(e) => props.setLocalSidebarBgColor(e.target.value)}
                   className={selectClass}
                 >
-                  <option value="UI/UX 1">{t('settings.uiStyleClassic')}</option>
-                  <option value="UI/UX 2">{t('settings.uiStyleModern')}</option>
-                  <option value="UI/UX 3">{t('settings.uiStyleGlass')}</option>
-                  <option value="UI/UX 4">{t('settings.uiStyleFuturistic')}</option>
-                </select>
-                <p className="text-[11px] text-muted-foreground mt-1">{t('settings.uiStyleDesc')}</p>
-              </div>
-            )}
-
-            {!props.systemUiStyle && (props.localUIStyle === 'UI/UX 3' || props.localUIStyle === 'UI/UX 4') && (
-              <div>
-                <label className={labelClass}>{t('settingsWb.glassBackgroundLabel')}</label>
-                <select
-                  value={props.localGlassBackground}
-                  onChange={(e) => props.setLocalGlassBackground(e.target.value)}
-                  className={selectClass}
-                >
-                  <option value="default">Cyber Carbon</option>
-                  <option value="sunset">Sunset Glow</option>
-                  <option value="ocean">Deep Ocean</option>
-                  <option value="aurora">Aurora Borealis</option>
-                  <option value="minimal">Minimal Obsidian</option>
-                </select>
-              </div>
-            )}
-
-            {!props.globalDashboardDesign && (
-              <div>
-                <label className={labelClass}>{t('settings.dashboardDesign')}</label>
-                <select
-                  value={props.localDashboardDesign}
-                  onChange={(e) => props.setLocalDashboardDesign(e.target.value)}
-                  className={selectClass}
-                >
-                  <option value="workbench">{t('settings.dashboardDesignWorkbench')}</option>
-                  <option value="Design 1">{t('settings.dashboardDesignClassic')}</option>
-                  <option value="Design 2">{t('settings.dashboardDesignModern')}</option>
-                  <option value="Design 3">{t('settings.dashboardDesign3')}</option>
-                  <option value="Design 4">{t('settings.dashboardDesign4')}</option>
-                  <option value="Design 5">{t('settings.dashboardDesign5')}</option>
-                  <option value="Design 6">{t('settings.dashboardDesign6')}</option>
-                </select>
-                <p className="text-[11px] text-muted-foreground mt-1">{t('settings.dashboardDesignDesc')}</p>
-              </div>
-            )}
-
-            {!props.globalDashboardDesign && props.localDashboardDesign === 'Design 5' && (
-              <div>
-                <label className={labelClass}>{t('settingsWb.commandCenterTheme')}</label>
-                <div className="grid grid-cols-4 gap-2">
-                  {(['emerald', 'indigo', 'slate', 'cyber'] as const).map((preset) => (
-                    <button
-                      key={preset}
-                      type="button"
-                      onClick={() => props.setLocalCustomControlCenterTheme(preset)}
-                      className={cn(
-                        'h-9 rounded-lg border text-xs font-semibold capitalize cursor-pointer transition-colors',
-                        props.localCustomControlCenterTheme === preset
-                          ? 'border-primary bg-primary/10 text-primary'
-                          : 'border-border bg-background text-muted-foreground hover:text-foreground'
-                      )}
-                    >
-                      {preset}
-                    </button>
+                  {SIDEBAR_BG_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {language === 'bn' ? opt.labelBn : opt.label}
+                    </option>
                   ))}
-                </div>
-              </div>
-            )}
-
-            {!props.globalDashboardDesign && props.localDashboardDesign === 'Design 6' && (
-              <div>
-                <label className={labelClass}>{t('settingsWb.hubSubDesign')}</label>
-                <select
-                  value={props.localSplashSubDesign}
-                  onChange={(e) => props.setLocalSplashSubDesign(e.target.value as any)}
-                  className={selectClass}
-                >
-                  <option value="grid">Grid Bento</option>
-                  <option value="neon">Cyber Neon</option>
-                  <option value="editorial">Editorial Atelier</option>
                 </select>
               </div>
-            )}
+
+              <div className="min-w-0">
+                <label className={labelClass}>{t('settingsWb.sidebarTextStyle')}</label>
+                <select
+                  value={props.localSidebarTextColor}
+                  onChange={(e) => props.setLocalSidebarTextColor(e.target.value)}
+                  className={selectClass}
+                >
+                  {SIDEBAR_TEXT_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {language === 'bn' ? opt.labelBn : opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
           </div>
 
-          {props.localUIStyle !== 'UI/UX 4' && (
-            <div className="space-y-2 pt-1">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-medium text-foreground">{t('settingsWb.colorTheme')}</label>
-                <span className="text-[11px] text-muted-foreground">{t('settingsWb.colorThemeHint')}</span>
-              </div>
-              <div className="grid grid-cols-4 sm:grid-cols-7 gap-2">
-                {themeOptions.map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => props.setTheme(opt.id)}
-                    className={cn(
-                      'flex flex-col items-center gap-1.5 p-2 rounded-lg border transition-colors cursor-pointer',
-                      props.theme === opt.id
-                        ? 'border-primary bg-primary/10 text-primary'
-                        : 'border-border bg-background text-muted-foreground hover:text-foreground'
-                    )}
+          {hasExtraLayoutOptions && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
+              {!props.systemMenuBarStyle && (
+                <div className="p-4 rounded-xl border border-border bg-card min-w-0">
+                  <label className={labelClass}>{t('settings.menuBarStyle')}</label>
+                  <select
+                    value={props.localMenuBarStyle}
+                    onChange={(e) => props.setLocalMenuBarStyle(e.target.value)}
+                    className={selectClass}
                   >
-                    <span className={cn('w-5 h-5 rounded-md', opt.swatch)} />
-                    <span className="text-[11px] font-medium truncate w-full text-center">{opt.label}</span>
-                  </button>
-                ))}
-              </div>
-              <div className="pt-2 border-t border-border/70 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                <span>
-                  {t('settings.colourSystemActive')}:{' '}
-                  <strong className="font-semibold text-foreground">
-                    {props.colourSystemMode === 'tallyflow_enterprise'
-                      ? t('founderTheme.colourSystemEnterprise')
-                      : t('founderTheme.colourSystemCurrent')}
-                  </strong>
-                </span>
-                <div className="flex items-center gap-3 text-[10px] font-semibold uppercase tracking-wider">
-                  <span className="inline-flex items-center gap-1">
-                    <span className="w-2.5 h-2.5 rounded-xs bg-primary border border-black/10" />
-                    {t('founderTheme.tokenPrimary')}
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <span className="w-2.5 h-2.5 rounded-xs bg-secondary border border-black/10" />
-                    {t('founderTheme.tokenSecondary')}
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <span className="w-2.5 h-2.5 rounded-xs bg-highlight border border-black/10" />
-                    {t('founderTheme.tokenHighlight')}
-                  </span>
+                    <option value="classic">{t('settings.classicSidebar')}</option>
+                    <option value="workbench">{t('settings.workbenchSidebarStyle')}</option>
+                    <option value="firebase_console">{t('settings.firebaseConsoleStyle')}</option>
+                    <option value="ribbon">{t('settings.ribbonStyle')}</option>
+                    <option value="macos">{t('settings.macosStyle')}</option>
+                    <option value="windows11">{t('settings.windows11Style')}</option>
+                    <option value="colorful">{t('settings.colorfulStyle')}</option>
+                  </select>
+                  <p className="text-[11px] text-muted-foreground mt-1.5 leading-snug">{t('settings.menuBarStyleDesc')}</p>
                 </div>
-              </div>
+              )}
+
+              {!props.systemUiStyle && (
+                <div className="p-4 rounded-xl border border-border bg-card min-w-0">
+                  <label className={labelClass}>{t('settings.uiStyle')}</label>
+                  <select
+                    value={props.localUIStyle}
+                    onChange={(e) => props.setLocalUIStyle(e.target.value)}
+                    className={selectClass}
+                  >
+                    <option value="UI/UX 1">{t('settings.uiStyleClassic')}</option>
+                    <option value="UI/UX 2">{t('settings.uiStyleModern')}</option>
+                    <option value="UI/UX 3">{t('settings.uiStyleGlass')}</option>
+                    <option value="UI/UX 4">{t('settings.uiStyleFuturistic')}</option>
+                  </select>
+                  <p className="text-[11px] text-muted-foreground mt-1.5 leading-snug">{t('settings.uiStyleDesc')}</p>
+                </div>
+              )}
+
+              {!props.systemUiStyle && (props.localUIStyle === 'UI/UX 3' || props.localUIStyle === 'UI/UX 4') && (
+                <div className="p-4 rounded-xl border border-border bg-card min-w-0">
+                  <label className={labelClass}>{t('settingsWb.glassBackgroundLabel')}</label>
+                  <select
+                    value={props.localGlassBackground}
+                    onChange={(e) => props.setLocalGlassBackground(e.target.value)}
+                    className={selectClass}
+                  >
+                    <option value="default">Cyber Carbon</option>
+                    <option value="sunset">Sunset Glow</option>
+                    <option value="ocean">Deep Ocean</option>
+                    <option value="aurora">Aurora Borealis</option>
+                    <option value="minimal">Minimal Obsidian</option>
+                  </select>
+                </div>
+              )}
+
+              {!props.globalDashboardDesign && (
+                <div className="p-4 rounded-xl border border-border bg-card min-w-0">
+                  <label className={labelClass}>{t('settings.dashboardDesign')}</label>
+                  <select
+                    value={props.localDashboardDesign}
+                    onChange={(e) => props.setLocalDashboardDesign(e.target.value)}
+                    className={selectClass}
+                  >
+                    <option value="workbench">{t('settings.dashboardDesignWorkbench')}</option>
+                    <option value="Design 1">{t('settings.dashboardDesignClassic')}</option>
+                    <option value="Design 2">{t('settings.dashboardDesignModern')}</option>
+                    <option value="Design 3">{t('settings.dashboardDesign3')}</option>
+                    <option value="Design 4">{t('settings.dashboardDesign4')}</option>
+                    <option value="Design 5">{t('settings.dashboardDesign5')}</option>
+                    <option value="Design 6">{t('settings.dashboardDesign6')}</option>
+                  </select>
+                  <p className="text-[11px] text-muted-foreground mt-1.5 leading-snug">{t('settings.dashboardDesignDesc')}</p>
+                </div>
+              )}
+
+              {!props.globalDashboardDesign && props.localDashboardDesign === 'Design 5' && (
+                <div className="p-4 rounded-xl border border-border bg-card min-w-0">
+                  <label className={labelClass}>{t('settingsWb.commandCenterTheme')}</label>
+                  <div className="grid grid-cols-4 gap-2 max-w-sm">
+                    {(['emerald', 'indigo', 'slate', 'cyber'] as const).map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => props.setLocalCustomControlCenterTheme(preset)}
+                        className={cn(
+                          'h-9 rounded-lg border text-xs font-semibold capitalize cursor-pointer transition-colors',
+                          props.localCustomControlCenterTheme === preset
+                            ? 'border-primary bg-primary/10 text-primary'
+                            : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                        )}
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {!props.globalDashboardDesign && props.localDashboardDesign === 'Design 6' && (
+                <div className="p-4 rounded-xl border border-border bg-card min-w-0">
+                  <label className={labelClass}>{t('settingsWb.hubSubDesign')}</label>
+                  <select
+                    value={props.localSplashSubDesign}
+                    onChange={(e) => props.setLocalSplashSubDesign(e.target.value as any)}
+                    className={selectClass}
+                  >
+                    <option value="grid">Grid Bento</option>
+                    <option value="neon">Cyber Neon</option>
+                    <option value="editorial">Editorial Atelier</option>
+                  </select>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -902,11 +1122,11 @@ export const SettingsWorkbenchPanels: React.FC<SettingsWorkbenchPanelsProps> = (
             {t('settingsWb.dashboardSection')}
           </h3>
 
-          <div className="divide-y divide-border border border-border rounded-xl overflow-hidden">
-            <div className={cn('flex items-center justify-between gap-4 px-4 py-3', stripeRowClass)}>
-              <div>
-                <div className="text-xs sm:text-sm font-medium text-foreground">{t('settings.showRunningBalance')}</div>
-                <div className="text-[11px] text-muted-foreground">{t('settings.showRunningBalanceDesc')}</div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="flex items-center justify-between gap-4 px-4 py-3 rounded-xl border border-border bg-card min-w-0 h-full">
+              <div className="min-w-0">
+                <div className="text-xs sm:text-sm font-medium text-foreground leading-snug">{t('settings.showRunningBalance')}</div>
+                <div className="text-[11px] text-muted-foreground mt-0.5 leading-snug">{t('settings.showRunningBalanceDesc')}</div>
               </div>
               <SwitchToggle
                 checked={props.localShowRunningBalance}
@@ -915,10 +1135,34 @@ export const SettingsWorkbenchPanels: React.FC<SettingsWorkbenchPanelsProps> = (
               />
             </div>
 
-            <div className={cn('flex items-center justify-between gap-4 px-4 py-3', stripeRowClass)}>
-              <div>
-                <div className="text-xs sm:text-sm font-medium text-foreground">{t('settings.showQuickActionsBar')}</div>
-                <div className="text-[11px] text-muted-foreground">{t('settings.showQuickActionsBarDesc')}</div>
+            <div className="flex items-center justify-between gap-4 px-4 py-3 rounded-xl border border-border bg-card min-w-0 h-full">
+              <div className="min-w-0">
+                <div className="text-xs sm:text-sm font-medium text-foreground leading-snug">{t('settingsWb.showScrollbarTitle')}</div>
+                <div className="text-[11px] text-muted-foreground mt-0.5 leading-snug">{t('settingsWb.showScrollbarDesc')}</div>
+              </div>
+              <SwitchToggle
+                checked={props.localShowScrollingBar}
+                onToggle={() => props.setLocalShowScrollingBar(!props.localShowScrollingBar)}
+                ariaLabel={t('settingsWb.showScrollbarTitle')}
+              />
+            </div>
+
+            <div className="flex items-center justify-between gap-4 px-4 py-3 rounded-xl border border-border bg-card min-w-0 h-full">
+              <div className="min-w-0">
+                <div className="text-xs sm:text-sm font-medium text-foreground leading-snug">{t('settingsWb.sidebarExpandedTitle')}</div>
+                <div className="text-[11px] text-muted-foreground mt-0.5 leading-snug">{t('settingsWb.sidebarExpandedDesc')}</div>
+              </div>
+              <SwitchToggle
+                checked={props.localSidebarDefaultExpanded}
+                onToggle={() => props.setLocalSidebarDefaultExpanded(!props.localSidebarDefaultExpanded)}
+                ariaLabel={t('settingsWb.sidebarExpandedTitle')}
+              />
+            </div>
+
+            <div className="flex items-center justify-between gap-4 px-4 py-3 rounded-xl border border-border bg-card min-w-0 h-full">
+              <div className="min-w-0">
+                <div className="text-xs sm:text-sm font-medium text-foreground leading-snug">{t('settings.showQuickActionsBar')}</div>
+                <div className="text-[11px] text-muted-foreground mt-0.5 leading-snug">{t('settings.showQuickActionsBarDesc')}</div>
               </div>
               <SwitchToggle
                 checked={props.localShowQuickActions}
@@ -926,89 +1170,13 @@ export const SettingsWorkbenchPanels: React.FC<SettingsWorkbenchPanelsProps> = (
                 ariaLabel={t('settings.showQuickActionsBar')}
               />
             </div>
+          </div>
 
-            {props.localShowQuickActions && (
-              <div className="p-4 bg-muted/20 space-y-2.5">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                  <Zap className="w-3.5 h-3.5 text-amber-500" />
-                  <span>{t('settings.selectQuickActions')}</span>
-                </div>
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                  {quickActionDefs.map((action) => {
-                    const active = props.localDashboardQuickActions.includes(action.id);
-                    return (
-                      <button
-                        key={action.id}
-                        type="button"
-                        onClick={() =>
-                          props.setLocalDashboardQuickActions((prev) =>
-                            prev.includes(action.id) ? prev.filter((a) => a !== action.id) : [...prev, action.id]
-                          )
-                        }
-                        className={cn(
-                          'h-8 px-2.5 rounded-lg border text-xs font-medium flex items-center justify-between gap-1.5 cursor-pointer transition-colors',
-                          active
-                            ? 'bg-primary text-primary-foreground border-primary'
-                            : 'bg-background text-muted-foreground border-border hover:text-foreground'
-                        )}
-                      >
-                        <span className="truncate">{action.label}</span>
-                        {active && <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            <div className="p-4 space-y-2.5 bg-card">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 text-xs sm:text-sm font-medium text-foreground">
-                  <LayoutDashboard className="w-3.5 h-3.5 text-primary" />
-                  <span>{t('settingsWb.dashboardCardsTitle')}</span>
-                </div>
-                <span className="text-xs font-semibold tabular-nums text-muted-foreground">
-                  {t('settingsWb.selectedCount', { count: props.localDashboardCards.length, max: 5 })}
-                </span>
-              </div>
-              <p className="text-[11px] text-muted-foreground">{t('settingsWb.dashboardCardsHint')}</p>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {metricCardDefs.map((card) => {
-                  const active = props.localDashboardCards.includes(card.id);
-                  const disabled = !active && props.localDashboardCards.length >= 5;
-                  return (
-                    <button
-                      key={card.id}
-                      type="button"
-                      disabled={disabled}
-                      onClick={() =>
-                        props.setLocalDashboardCards((prev) =>
-                          prev.includes(card.id)
-                            ? prev.filter((c) => c !== card.id)
-                            : prev.length < 5
-                              ? [...prev, card.id]
-                              : prev
-                        )
-                      }
-                      className={cn(
-                        'h-8 px-2.5 rounded-lg border text-xs font-medium flex items-center justify-between gap-1.5 cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed',
-                        active
-                          ? 'bg-primary text-primary-foreground border-primary'
-                          : 'bg-background text-muted-foreground border-border hover:text-foreground'
-                      )}
-                    >
-                      <span className="truncate">{card.label}</span>
-                      {active && <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className={cn('flex items-center justify-between gap-4 px-4 py-3', stripeRowClass)}>
-              <div>
-                <div className="text-xs sm:text-sm font-medium text-foreground">{t('settings.showMobileNav')}</div>
-                <div className="text-[11px] text-muted-foreground">{t('settings.showMobileNavDesc')}</div>
+          <div className="rounded-xl border border-border bg-card overflow-hidden">
+            <div className="flex items-center justify-between gap-4 px-4 py-3">
+              <div className="min-w-0">
+                <div className="text-xs sm:text-sm font-medium text-foreground leading-snug">{t('settings.showMobileNav')}</div>
+                <div className="text-[11px] text-muted-foreground mt-0.5 leading-snug">{t('settings.showMobileNavDesc')}</div>
               </div>
               <SwitchToggle
                 checked={props.localShowMobileNav}
@@ -1018,82 +1186,15 @@ export const SettingsWorkbenchPanels: React.FC<SettingsWorkbenchPanelsProps> = (
             </div>
 
             {props.localShowMobileNav && (
-              <div className="p-4 bg-muted/20 space-y-2.5">
-                <div>
-                  <div className="text-xs font-semibold text-foreground">{t('settingsWb.mobileNavItemsTitle')}</div>
-                  <div className="text-[11px] text-muted-foreground">{t('settingsWb.mobileNavItemsHint')}</div>
-                </div>
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
-                  <div className="flex items-center gap-2 px-2.5 py-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-xs">
-                    <LayoutDashboard className="w-3.5 h-3.5 shrink-0" />
-                    <span className="font-medium truncate">{t('nav.dashboard')}</span>
-                    <span className="text-[10px] font-semibold ml-auto">{t('settingsWb.defaultBadge')}</span>
-                  </div>
-                  {(() => {
-                    const seenLabels = new Set<string>();
-                    return props.menuGroups.flatMap((group) =>
-                      group.items.map((item) => {
-                        if (item.label === 'Dashboard' || seenLabels.has(item.label)) return null;
-                        seenLabels.add(item.label);
-                        const checked = props.localMobileBottomNavItems.includes(item.label);
-                        const Icon = item.icon;
-                        return (
-                          <button
-                            key={item.id}
-                            type="button"
-                            onClick={() => {
-                              if (checked) {
-                                props.setLocalMobileBottomNavItems((prev) => prev.filter((i) => i !== item.label));
-                              } else {
-                                const customCount = props.localMobileBottomNavItems.filter((i) => i !== 'Dashboard').length;
-                                if (customCount < 4) {
-                                  props.setLocalMobileBottomNavItems((prev) => [...prev, item.label]);
-                                } else {
-                                  props.onNotifyMaxFour();
-                                }
-                              }
-                            }}
-                            className={cn(
-                              'flex items-center gap-2 px-2.5 py-2 rounded-lg border text-xs transition-colors cursor-pointer text-left',
-                              checked
-                                ? 'bg-primary/10 border-primary/40 text-primary font-semibold'
-                                : 'bg-background border-border text-muted-foreground hover:text-foreground'
-                            )}
-                          >
-                            <Icon className="w-3.5 h-3.5 shrink-0" />
-                            <span className="truncate">{item.label}</span>
-                          </button>
-                        );
-                      })
-                    );
-                  })()}
-                </div>
+              <div className="border-t border-border">
+                <MobileBottomNavPreview
+                  menuGroups={props.menuGroups}
+                  selectedItems={props.localMobileBottomNavItems}
+                  onChange={(nextItems) => props.setLocalMobileBottomNavItems(nextItems)}
+                  variant="workbench"
+                />
               </div>
             )}
-
-            <div className={cn('flex items-center justify-between gap-4 px-4 py-3', stripeRowClass)}>
-              <div>
-                <div className="text-xs sm:text-sm font-medium text-foreground">{t('settingsWb.showScrollbarTitle')}</div>
-                <div className="text-[11px] text-muted-foreground">{t('settingsWb.showScrollbarDesc')}</div>
-              </div>
-              <SwitchToggle
-                checked={props.localShowScrollingBar}
-                onToggle={() => props.setLocalShowScrollingBar(!props.localShowScrollingBar)}
-                ariaLabel={t('settingsWb.showScrollbarTitle')}
-              />
-            </div>
-
-            <div className={cn('flex items-center justify-between gap-4 px-4 py-3', stripeRowClass)}>
-              <div>
-                <div className="text-xs sm:text-sm font-medium text-foreground">{t('settingsWb.sidebarExpandedTitle')}</div>
-                <div className="text-[11px] text-muted-foreground">{t('settingsWb.sidebarExpandedDesc')}</div>
-              </div>
-              <SwitchToggle
-                checked={props.localSidebarDefaultExpanded}
-                onToggle={() => props.setLocalSidebarDefaultExpanded(!props.localSidebarDefaultExpanded)}
-                ariaLabel={t('settingsWb.sidebarExpandedTitle')}
-              />
-            </div>
           </div>
         </div>
       </div>
@@ -1120,90 +1221,94 @@ export const SettingsWorkbenchPanels: React.FC<SettingsWorkbenchPanelsProps> = (
         <SectionHeader
           title={t('settingsWb.soundsTitle')}
           subtitle={t('settingsWb.soundsSubtitle')}
-          action={<SavePrimaryButton onClick={props.handleSaveSounds} label={t('settingsWb.saveAudio')} />}
         />
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="flex items-center justify-between gap-4 p-4 rounded-xl border border-border bg-muted/20">
-            <div>
-              <div className="text-xs sm:text-sm font-medium text-foreground">{t('settingsWb.enableSoundsTitle')}</div>
-              <div className="text-[11px] text-muted-foreground">{t('settingsWb.enableSoundsDesc')}</div>
+        <div className="space-y-3">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            {language === 'bn' ? 'অডিও ও সাউন্ড কন্ট্রোল' : 'Audio Controls'}
+          </h3>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="flex items-center justify-between gap-4 p-4 rounded-xl border border-border bg-card min-w-0 h-full">
+              <div className="min-w-0">
+                <div className="text-xs sm:text-sm font-medium text-foreground">{t('settingsWb.enableSoundsTitle')}</div>
+                <div className="text-[11px] text-muted-foreground mt-0.5 leading-snug">{t('settingsWb.enableSoundsDesc')}</div>
+              </div>
+              <SwitchToggle
+                checked={props.localSoundEnabled}
+                onToggle={() => props.setLocalSoundEnabled(!props.localSoundEnabled)}
+                ariaLabel={t('settingsWb.enableSoundsTitle')}
+              />
             </div>
-            <SwitchToggle
-              checked={props.localSoundEnabled}
-              onToggle={() => props.setLocalSoundEnabled(!props.localSoundEnabled)}
-              ariaLabel={t('settingsWb.enableSoundsTitle')}
-            />
-          </div>
 
-          <div className="p-4 rounded-xl border border-border bg-muted/20 space-y-2">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-medium text-foreground inline-flex items-center gap-1.5">
-                <Volume2 className="w-3.5 h-3.5 text-primary" />
-                {t('settingsWb.mainVolume')}
-              </span>
-              <span className="font-bold tabular-nums text-primary">{Math.round(props.localSoundVolume * 100)}%</span>
-            </div>
-            <input
-              type="range"
-              min="0"
-              max="1"
-              step="0.05"
-              value={props.localSoundVolume}
-              onChange={(e) => {
-                const val = parseFloat(e.target.value);
-                props.setLocalSoundVolume(val);
-                props.onSyncSoundsPreview(props.localSoundEnabled, val, props.localSoundScheme);
-              }}
-              className="w-full accent-primary cursor-pointer"
-            />
-          </div>
-        </div>
-
-        <div className="space-y-2">
-          <label className={labelClass}>{t('settingsWb.activeAudioScheme')}</label>
-          <div className="grid grid-cols-3 gap-2">
-            {([
-              { id: 'system', label: t('settingsWb.schemeProcedural') },
-              { id: 'custom', label: t('settingsWb.schemeCustom') },
-              { id: 'off', label: t('settingsWb.schemeMute') },
-            ] as const).map((mode) => (
-              <button
-                key={mode.id}
-                type="button"
-                onClick={() => {
-                  props.setLocalSoundScheme(mode.id);
-                  props.onSyncSoundsPreview(props.localSoundEnabled, props.localSoundVolume, mode.id);
+            <div className="p-4 rounded-xl border border-border bg-card space-y-2 min-w-0 h-full">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-foreground inline-flex items-center gap-1.5">
+                  <Volume2 className="w-3.5 h-3.5 text-primary" />
+                  {t('settingsWb.mainVolume')}
+                </span>
+                <span className="font-bold tabular-nums text-primary">{Math.round(props.localSoundVolume * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                min="0"
+                max="1"
+                step="0.05"
+                value={props.localSoundVolume}
+                onChange={(e) => {
+                  const val = parseFloat(e.target.value);
+                  props.setLocalSoundVolume(val);
+                  props.onSyncSoundsPreview(props.localSoundEnabled, val, props.localSoundScheme);
                 }}
-                className={cn(
-                  'h-9 rounded-lg border text-xs font-semibold transition-colors cursor-pointer',
-                  props.localSoundScheme === mode.id
-                    ? 'bg-primary text-primary-foreground border-primary'
-                    : 'bg-background text-muted-foreground border-border hover:text-foreground'
-                )}
-              >
-                {mode.label}
-              </button>
-            ))}
+                className="w-full accent-primary cursor-pointer"
+              />
+            </div>
           </div>
-          <p className="text-[11px] text-muted-foreground">
-            {props.localSoundScheme === 'system'
-              ? t('settingsWb.schemeProceduralDesc')
-              : props.localSoundScheme === 'custom'
-                ? t('settingsWb.schemeCustomDesc')
-                : t('settingsWb.schemeMuteDesc')}
-          </p>
+
+          <div className="p-4 rounded-xl border border-border bg-card space-y-2.5">
+            <label className={labelClass}>{t('settingsWb.activeAudioScheme')}</label>
+            <div className="grid grid-cols-3 gap-2 max-w-xl">
+              {([
+                { id: 'system', label: t('settingsWb.schemeProcedural') },
+                { id: 'custom', label: t('settingsWb.schemeCustom') },
+                { id: 'off', label: t('settingsWb.schemeMute') },
+              ] as const).map((mode) => (
+                <button
+                  key={mode.id}
+                  type="button"
+                  onClick={() => {
+                    props.setLocalSoundScheme(mode.id);
+                    props.onSyncSoundsPreview(props.localSoundEnabled, props.localSoundVolume, mode.id);
+                  }}
+                  className={cn(
+                    'h-9 rounded-lg border text-xs font-semibold transition-colors cursor-pointer',
+                    props.localSoundScheme === mode.id
+                      ? 'bg-primary text-primary-foreground border-primary'
+                      : 'bg-background text-muted-foreground border-border hover:text-foreground'
+                  )}
+                >
+                  {mode.label}
+                </button>
+              ))}
+            </div>
+            <p className="text-[11px] text-muted-foreground">
+              {props.localSoundScheme === 'system'
+                ? t('settingsWb.schemeProceduralDesc')
+                : props.localSoundScheme === 'custom'
+                  ? t('settingsWb.schemeCustomDesc')
+                  : t('settingsWb.schemeMuteDesc')}
+            </p>
+          </div>
         </div>
 
-        <div className="pt-4 border-t border-border space-y-3">
+        <div className="pt-5 border-t border-border space-y-3">
           <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
             {t('settingsWb.soundMappingTitle')}
           </h3>
-          <div className="divide-y divide-border border border-border rounded-xl overflow-hidden">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {soundEvents.map((item) => (
-              <div key={item.key} className={cn('p-3.5 flex flex-col sm:flex-row sm:items-center gap-3', stripeRowClass)}>
-                <div className="sm:w-44 shrink-0 text-xs font-medium text-foreground">{item.label}</div>
-                <div className="flex-1 flex items-center gap-2">
+              <div key={item.key} className="p-3.5 rounded-xl border border-border bg-card space-y-2 min-w-0 h-full">
+                <div className="text-xs font-medium text-foreground">{item.label}</div>
+                <div className="flex items-center gap-2 min-w-0">
                   <input
                     type="text"
                     disabled={props.localSoundScheme !== 'custom'}
@@ -1220,7 +1325,7 @@ export const SettingsWorkbenchPanels: React.FC<SettingsWorkbenchPanelsProps> = (
                         ? t('settingsWb.soundUrlPlaceholder')
                         : t('settingsWb.soundDefaultPlaceholder')
                     }
-                    className={inputClass}
+                    className={cn(inputClass, 'min-w-0 flex-1')}
                   />
                   <button
                     type="button"
@@ -1292,31 +1397,37 @@ export const SettingsWorkbenchPanels: React.FC<SettingsWorkbenchPanelsProps> = (
         <SectionHeader
           title={t('settings.voucherConfiguration')}
           subtitle={t('settingsWb.voucherSubtitle')}
-          action={<SavePrimaryButton onClick={props.handleSaveVoucher} label={t('settings.save')} />}
         />
 
-        <div className="max-w-md space-y-1.5">
-          <label className={labelClass}>{t('settings.referenceNoFormat')}</label>
-          <input
-            type="text"
-            value={props.localRefNoFormat}
-            onChange={(e) => props.setLocalRefNoFormat(e.target.value)}
-            placeholder="SAL/{YEAR}/{NO}"
-            className={cn(inputClass, 'font-mono')}
-          />
-          <p className="text-[11px] text-muted-foreground">{t('settingsWb.refNoFormatHint')}</p>
+        <div className="space-y-3">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            {language === 'bn' ? 'ভাউচার নম্বর ফরম্যাট' : 'Voucher Numbering'}
+          </h3>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="p-4 rounded-xl border border-border bg-card space-y-1.5 min-w-0">
+              <label className={labelClass}>{t('settings.referenceNoFormat')}</label>
+              <input
+                type="text"
+                value={props.localRefNoFormat}
+                onChange={(e) => props.setLocalRefNoFormat(e.target.value)}
+                placeholder="SAL/{YEAR}/{NO}"
+                className={cn(inputClass, 'font-mono max-w-sm')}
+              />
+              <p className="text-[11px] text-muted-foreground">{t('settingsWb.refNoFormatHint')}</p>
+            </div>
+          </div>
         </div>
 
-        <div className="pt-4 border-t border-border space-y-3">
+        <div className="pt-5 border-t border-border space-y-3">
           <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
             {t('settings.fieldVisibility')}
           </h3>
-          <div className="divide-y divide-border border border-border rounded-xl overflow-hidden">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {voucherToggles.map((item) => (
-              <div key={item.label} className={cn('flex items-center justify-between gap-4 px-4 py-3', stripeRowClass)}>
-                <div>
-                  <div className="text-xs sm:text-sm font-medium text-foreground">{item.label}</div>
-                  <div className="text-[11px] text-muted-foreground">{item.desc}</div>
+              <div key={item.label} className="flex items-center justify-between gap-4 px-4 py-3 rounded-xl border border-border bg-card min-w-0 h-full">
+                <div className="min-w-0">
+                  <div className="text-xs sm:text-sm font-medium text-foreground leading-snug">{item.label}</div>
+                  <div className="text-[11px] text-muted-foreground mt-0.5 leading-snug">{item.desc}</div>
                 </div>
                 <SwitchToggle checked={item.checked} onToggle={item.onToggle} ariaLabel={item.label} />
               </div>
@@ -1333,161 +1444,173 @@ export const SettingsWorkbenchPanels: React.FC<SettingsWorkbenchPanelsProps> = (
         <SectionHeader
           title={t('settings.printSettings')}
           subtitle={t('settingsWb.printSubtitle')}
-          action={<SavePrimaryButton onClick={props.handleSavePrint} label={t('settings.save')} />}
         />
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <label className="text-xs font-medium text-foreground">{t('settingsWb.printHeaderLabel')}</label>
-              <SwitchToggle
-                checked={props.localShowPrintHeader}
-                onToggle={() => props.setLocalShowPrintHeader(!props.localShowPrintHeader)}
-                ariaLabel={t('settingsWb.printHeaderLabel')}
+        <div className="space-y-3">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            {language === 'bn' ? 'প্রিন্ট হেডার ও যোগাযোগ' : 'Header & Contact Details'}
+          </h3>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="p-4 rounded-xl border border-border bg-card space-y-2 min-w-0 h-full">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-medium text-foreground">{t('settingsWb.printHeaderLabel')}</label>
+                <SwitchToggle
+                  checked={props.localShowPrintHeader}
+                  onToggle={() => props.setLocalShowPrintHeader(!props.localShowPrintHeader)}
+                  ariaLabel={t('settingsWb.printHeaderLabel')}
+                />
+              </div>
+              <input
+                type="text"
+                disabled={!props.localShowPrintHeader}
+                value={props.localPrintHeader}
+                onChange={(e) => props.setLocalPrintHeader(e.target.value)}
+                className={inputClass}
               />
             </div>
-            <input
-              type="text"
-              disabled={!props.localShowPrintHeader}
-              value={props.localPrintHeader}
-              onChange={(e) => props.setLocalPrintHeader(e.target.value)}
-              className={inputClass}
-            />
-          </div>
 
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <label className="text-xs font-medium text-foreground">{t('common.phone')}</label>
-              <SwitchToggle
-                checked={props.localShowPrintPhone}
-                onToggle={() => props.setLocalShowPrintPhone(!props.localShowPrintPhone)}
-                ariaLabel={t('common.phone')}
+            <div className="p-4 rounded-xl border border-border bg-card space-y-2 min-w-0 h-full">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-medium text-foreground">{t('common.phone')}</label>
+                <SwitchToggle
+                  checked={props.localShowPrintPhone}
+                  onToggle={() => props.setLocalShowPrintPhone(!props.localShowPrintPhone)}
+                  ariaLabel={t('common.phone')}
+                />
+              </div>
+              <input
+                type="text"
+                disabled={!props.localShowPrintPhone}
+                value={props.localPrintPhone}
+                onChange={(e) => props.setLocalPrintPhone(e.target.value)}
+                className={inputClass}
               />
             </div>
-            <input
-              type="text"
-              disabled={!props.localShowPrintPhone}
-              value={props.localPrintPhone}
-              onChange={(e) => props.setLocalPrintPhone(e.target.value)}
-              className={inputClass}
-            />
-          </div>
 
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <label className="text-xs font-medium text-foreground">{t('common.email')}</label>
-              <SwitchToggle
-                checked={props.localShowPrintEmail}
-                onToggle={() => props.setLocalShowPrintEmail(!props.localShowPrintEmail)}
-                ariaLabel={t('common.email')}
+            <div className="p-4 rounded-xl border border-border bg-card space-y-2 min-w-0 h-full">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-medium text-foreground">{t('common.email')}</label>
+                <SwitchToggle
+                  checked={props.localShowPrintEmail}
+                  onToggle={() => props.setLocalShowPrintEmail(!props.localShowPrintEmail)}
+                  ariaLabel={t('common.email')}
+                />
+              </div>
+              <input
+                type="text"
+                disabled={!props.localShowPrintEmail}
+                value={props.localPrintEmail}
+                onChange={(e) => props.setLocalPrintEmail(e.target.value)}
+                className={inputClass}
               />
             </div>
-            <input
-              type="text"
-              disabled={!props.localShowPrintEmail}
-              value={props.localPrintEmail}
-              onChange={(e) => props.setLocalPrintEmail(e.target.value)}
-              className={inputClass}
-            />
-          </div>
 
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <label className="text-xs font-medium text-foreground">{t('common.website')}</label>
-              <SwitchToggle
-                checked={props.localShowPrintWebsite}
-                onToggle={() => props.setLocalShowPrintWebsite(!props.localShowPrintWebsite)}
-                ariaLabel={t('common.website')}
+            <div className="p-4 rounded-xl border border-border bg-card space-y-2 min-w-0 h-full">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-medium text-foreground">{t('common.website')}</label>
+                <SwitchToggle
+                  checked={props.localShowPrintWebsite}
+                  onToggle={() => props.setLocalShowPrintWebsite(!props.localShowPrintWebsite)}
+                  ariaLabel={t('common.website')}
+                />
+              </div>
+              <input
+                type="text"
+                disabled={!props.localShowPrintWebsite}
+                value={props.localPrintWebsite}
+                onChange={(e) => props.setLocalPrintWebsite(e.target.value)}
+                className={inputClass}
               />
             </div>
-            <input
-              type="text"
-              disabled={!props.localShowPrintWebsite}
-              value={props.localPrintWebsite}
-              onChange={(e) => props.setLocalPrintWebsite(e.target.value)}
-              className={inputClass}
-            />
-          </div>
 
-          <div className="md:col-span-2 space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <label className="text-xs font-medium text-foreground">{t('settingsWb.printFooterLabel')}</label>
-              <SwitchToggle
-                checked={props.localShowPrintFooter}
-                onToggle={() => props.setLocalShowPrintFooter(!props.localShowPrintFooter)}
-                ariaLabel={t('settingsWb.printFooterLabel')}
+            <div className="md:col-span-2 p-4 rounded-xl border border-border bg-card space-y-2 min-w-0 max-w-2xl">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-medium text-foreground">{t('settingsWb.printFooterLabel')}</label>
+                <SwitchToggle
+                  checked={props.localShowPrintFooter}
+                  onToggle={() => props.setLocalShowPrintFooter(!props.localShowPrintFooter)}
+                  ariaLabel={t('settingsWb.printFooterLabel')}
+                />
+              </div>
+              <textarea
+                disabled={!props.localShowPrintFooter}
+                value={props.localPrintFooter}
+                onChange={(e) => props.setLocalPrintFooter(e.target.value)}
+                rows={2}
+                className={textareaClass}
               />
             </div>
-            <textarea
-              disabled={!props.localShowPrintFooter}
-              value={props.localPrintFooter}
-              onChange={(e) => props.setLocalPrintFooter(e.target.value)}
-              rows={2}
-              className={textareaClass}
-            />
           </div>
+        </div>
 
-          {props.voucherPrintLocationEnabled === true && (
-            <div className="md:col-span-2 flex items-center justify-between gap-4 p-3 rounded-lg border border-border bg-muted/20">
+        {/* Print Content Options */}
+        <div className="pt-5 border-t border-border space-y-3">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            {language === 'bn' ? 'প্রিন্ট কনটেন্ট অপশন' : 'Print Content Options'}
+          </h3>
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+            {props.voucherPrintLocationEnabled === true && (
+              <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl border border-border bg-card min-w-0 h-full">
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-foreground leading-snug">
+                    {language === 'bn'
+                      ? 'আইটেমের নিচে "Location:" লাইন দেখান'
+                      : 'Show "Location:" Line Under Item Name'}
+                  </p>
+                  <p className="text-[11px] text-muted-foreground mt-0.5 leading-snug">
+                    {language === 'bn'
+                      ? 'বন্ধ থাকলে ভাউচার প্রিন্ট ও PDF-এ আইটেমের নিচে গোডাউন/লোকেশন লাইন ছাপা হবে না।'
+                      : 'When disabled, hides the godown/location subline beneath item names on voucher prints and PDFs.'}
+                  </p>
+                </div>
+                <SwitchToggle
+                  checked={props.localShowPrintItemLocation}
+                  onToggle={() => props.setLocalShowPrintItemLocation(!props.localShowPrintItemLocation)}
+                  ariaLabel={
+                    language === 'bn'
+                      ? 'আইটেমের নিচে Location দেখান'
+                      : 'Show Location line under item name'
+                  }
+                />
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl border border-border bg-card min-w-0 h-full">
               <div className="min-w-0">
-                <p className="text-xs font-medium text-foreground">
-                  {language === 'bn'
-                    ? 'আইটেমের নিচে "Location:" লাইন দেখান'
-                    : 'Show "Location:" Line Under Item Name'}
+                <p className="text-xs font-medium text-foreground leading-snug">
+                  {t('settingsWb.showPrintItemDesc')}
                 </p>
-                <p className="text-[11px] text-muted-foreground mt-0.5">
-                  {language === 'bn'
-                    ? 'বন্ধ থাকলে ভাউচার প্রিন্ট ও PDF-এ আইটেমের নিচে গোডাউন/লোকেশন লাইন ছাপা হবে না।'
-                    : 'When disabled, hides the godown/location subline beneath item names on voucher prints and PDFs.'}
+                <p className="text-[11px] text-muted-foreground mt-0.5 leading-snug">
+                  {t('settingsWb.showPrintItemDescDesc')}
                 </p>
               </div>
               <SwitchToggle
-                checked={props.localShowPrintItemLocation}
-                onToggle={() => props.setLocalShowPrintItemLocation(!props.localShowPrintItemLocation)}
-                ariaLabel={
-                  language === 'bn'
-                    ? 'আইটেমের নিচে Location দেখান'
-                    : 'Show Location line under item name'
-                }
+                checked={props.localShowPrintItemDescription}
+                onToggle={() => props.setLocalShowPrintItemDescription(!props.localShowPrintItemDescription)}
+                ariaLabel={t('settingsWb.showPrintItemDesc')}
               />
             </div>
-          )}
 
-          <div className="md:col-span-2 flex items-center justify-between gap-4 p-3 rounded-lg border border-border bg-muted/20">
-            <div className="min-w-0">
-              <p className="text-xs font-medium text-foreground">
-                {t('settingsWb.showPrintItemDesc')}
-              </p>
-              <p className="text-[11px] text-muted-foreground mt-0.5">
-                {t('settingsWb.showPrintItemDescDesc')}
-              </p>
+            <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl border border-border bg-card min-w-0 h-full">
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-foreground leading-snug">
+                  {t('settingsWb.showPrintNarration')}
+                </p>
+                <p className="text-[11px] text-muted-foreground mt-0.5 leading-snug">
+                  {t('settingsWb.showPrintNarrationDesc')}
+                </p>
+              </div>
+              <SwitchToggle
+                checked={props.localShowPrintNarration}
+                onToggle={() => props.setLocalShowPrintNarration(!props.localShowPrintNarration)}
+                ariaLabel={t('settingsWb.showPrintNarration')}
+              />
             </div>
-            <SwitchToggle
-              checked={props.localShowPrintItemDescription}
-              onToggle={() => props.setLocalShowPrintItemDescription(!props.localShowPrintItemDescription)}
-              ariaLabel={t('settingsWb.showPrintItemDesc')}
-            />
-          </div>
-
-          <div className="md:col-span-2 flex items-center justify-between gap-4 p-3 rounded-lg border border-border bg-muted/20">
-            <div className="min-w-0">
-              <p className="text-xs font-medium text-foreground">
-                {t('settingsWb.showPrintNarration')}
-              </p>
-              <p className="text-[11px] text-muted-foreground mt-0.5">
-                {t('settingsWb.showPrintNarrationDesc')}
-              </p>
-            </div>
-            <SwitchToggle
-              checked={props.localShowPrintNarration}
-              onToggle={() => props.setLocalShowPrintNarration(!props.localShowPrintNarration)}
-              ariaLabel={t('settingsWb.showPrintNarration')}
-            />
           </div>
         </div>
 
         {/* Signatures */}
-        <div className="pt-5 border-t border-border space-y-4">
+        <div className="pt-5 border-t border-border space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               {t('settingsWb.signatureSection')}
@@ -1531,8 +1654,8 @@ export const SettingsWorkbenchPanels: React.FC<SettingsWorkbenchPanelsProps> = (
                 toggle: () => props.setLocalShowSignature3(!props.localShowSignature3),
               },
             ].map((sig) => (
-              <div key={sig.label} className="space-y-1.5">
-                <div className="flex items-center justify-between">
+              <div key={sig.label} className="p-4 rounded-xl border border-border bg-card space-y-2 min-w-0 h-full">
+                <div className="flex items-center justify-between gap-2">
                   <label className="text-xs font-medium text-foreground">{sig.label}</label>
                   <SwitchToggle checked={sig.show} onToggle={sig.toggle} ariaLabel={sig.label} />
                 </div>
@@ -1620,34 +1743,25 @@ export const SettingsWorkbenchPanels: React.FC<SettingsWorkbenchPanelsProps> = (
         <SectionHeader
           title={t('settings.reportSettings')}
           subtitle={t('settingsWb.reportsSubtitle')}
-          action={<SavePrimaryButton onClick={props.handleSaveGeneral} label={t('settings.save')} />}
         />
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
-          <div>
-            <label className={labelClass}>{t('settings.reportLayoutStyle')}</label>
-            <select
-              value={props.localReportLayout}
-              onChange={(e) => props.setLocalReportLayout(e.target.value)}
-              className={selectClass}
-            >
-              <option value="Layout 1">{t('settingsWb.layoutStandard')}</option>
-              <option value="Layout 2">{t('settingsWb.layoutTally')}</option>
-            </select>
-            <p className="text-[11px] text-muted-foreground mt-1.5">{t('common.reportLayoutDesc')}</p>
-          </div>
-
-          <div className="p-4 rounded-xl border border-border bg-muted/20 space-y-3">
-            <div className="text-xs font-semibold text-foreground">{t('settingsWb.launchVisualDesigner')}</div>
-            <p className="text-[11px] text-muted-foreground leading-relaxed">{t('settingsWb.visualDesignerHint')}</p>
-            <button
-              type="button"
-              onClick={props.onOpenReportBuilder}
-              className="h-9 px-4 rounded-lg bg-primary/10 hover:bg-primary text-primary hover:text-primary-foreground border border-primary/25 text-xs font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer"
-            >
-              <Layout className="w-4 h-4" />
-              <span>{t('settingsWb.launchVisualDesigner')}</span>
-            </button>
+        <div className="space-y-3">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            {language === 'bn' ? 'রিপোর্ট লেআউট' : 'Report Layout'}
+          </h3>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+            <div className="p-4 rounded-xl border border-border bg-card space-y-1.5 min-w-0">
+              <label className={labelClass}>{t('settings.reportLayoutStyle')}</label>
+              <select
+                value={props.localReportLayout}
+                onChange={(e) => props.setLocalReportLayout(e.target.value)}
+                className={cn(selectClass, 'max-w-sm')}
+              >
+                <option value="Layout 1">{t('settingsWb.layoutStandard')}</option>
+                <option value="Layout 2">{t('settingsWb.layoutTally')}</option>
+              </select>
+              <p className="text-[11px] text-muted-foreground mt-1.5">{t('common.reportLayoutDesc')}</p>
+            </div>
           </div>
         </div>
       </div>
@@ -1663,6 +1777,11 @@ export const SettingsWorkbenchPanels: React.FC<SettingsWorkbenchPanelsProps> = (
       { id: 'enableDataExport', label: t('settingsWb.feat.data'), desc: t('settingsWb.moduleDataDesc'), enabled: props.enableDataExport },
       { id: 'enableAI', label: t('settingsWb.feat.ai'), desc: t('settingsWb.moduleAiDesc'), enabled: props.enableAI },
     ];
+    const cleanCompanyFeatures = (props.companyFeatures || []).filter((f) => {
+      const id = String(f?.id || '').trim().toLowerCase();
+      const label = String(f?.label || '').trim().toLowerCase();
+      return Boolean(id || label) && id !== 'curr' && label !== 'curr';
+    });
 
     return (
       <div className={cardShellClass}>
@@ -1671,31 +1790,36 @@ export const SettingsWorkbenchPanels: React.FC<SettingsWorkbenchPanelsProps> = (
           subtitle={t('settingsWb.featuresSubtitle')}
         />
 
-        <div className="divide-y divide-border border border-border rounded-xl overflow-hidden">
-          {modules.map((mod) => (
-            <div key={mod.id} className={cn('flex items-center justify-between gap-4 px-4 py-3.5', stripeRowClass)}>
-              <div>
-                <div className="text-xs sm:text-sm font-semibold text-foreground">{mod.label}</div>
-                <div className="text-[11px] text-muted-foreground mt-0.5">{mod.desc}</div>
+        <div className="space-y-3">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            {language === 'bn' ? 'কোর মডিউলসমূহ' : 'Core Modules'}
+          </h3>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {modules.map((mod) => (
+              <div key={mod.id} className="flex items-center justify-between gap-4 p-4 rounded-xl border border-border bg-card min-w-0 h-full">
+                <div className="min-w-0">
+                  <div className="text-xs sm:text-sm font-semibold text-foreground leading-snug">{mod.label}</div>
+                  <div className="text-[11px] text-muted-foreground mt-0.5 leading-snug">{mod.desc}</div>
+                </div>
+                <SwitchToggle
+                  checked={mod.enabled}
+                  onToggle={() => props.onToggleSettingModule(mod.id, !mod.enabled)}
+                  ariaLabel={mod.label}
+                />
               </div>
-              <SwitchToggle
-                checked={mod.enabled}
-                onToggle={() => props.onToggleSettingModule(mod.id, !mod.enabled)}
-                ariaLabel={mod.label}
-              />
-            </div>
-          ))}
+            ))}
+          </div>
         </div>
 
-        {props.companyFeatures.length > 0 && (
-          <div className="pt-4 border-t border-border space-y-3">
+        {cleanCompanyFeatures.length > 0 && (
+          <div className="pt-5 border-t border-border space-y-3">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               {t('settingsWb.additionalCompanyFeatures')}
             </h3>
-            <div className="divide-y divide-border border border-border rounded-xl overflow-hidden">
-              {props.companyFeatures.map((f) => (
-                <div key={f.id} className={cn('flex items-center justify-between gap-4 px-4 py-3', stripeRowClass)}>
-                  <span className="text-xs sm:text-sm font-medium text-foreground">{f.label}</span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
+              {cleanCompanyFeatures.map((f) => (
+                <div key={f.id} className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl border border-border bg-card min-w-0 h-full">
+                  <span className="text-xs sm:text-sm font-medium text-foreground min-w-0 leading-snug">{f.label}</span>
                   <SwitchToggle
                     checked={f.enabled}
                     onToggle={() => props.onToggleCompanyFeature(f.id)}
@@ -1723,55 +1847,62 @@ export const SettingsWorkbenchPanels: React.FC<SettingsWorkbenchPanelsProps> = (
           <p className="text-xs text-amber-800 dark:text-amber-300 leading-relaxed">{t('settingsWb.securityAdvisory')}</p>
         </div>
 
-        <div className="divide-y divide-border border border-border rounded-xl overflow-hidden">
-          <div className={cn('flex items-center justify-between gap-4 px-4 py-3.5', stripeRowClass)}>
-            <div>
-              <div className="text-xs sm:text-sm font-semibold text-foreground">{t('settingsWb.tallyVaultTitle')}</div>
-              <div className="text-[11px] text-muted-foreground mt-0.5">{t('settingsWb.tallyVaultDesc')}</div>
+        <div className="space-y-3">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            {language === 'bn' ? 'নিরাপত্তা নিয়ন্ত্রণ' : 'Security Controls'}
+          </h3>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="flex items-center justify-between gap-4 p-4 rounded-xl border border-border bg-card min-w-0 h-full">
+              <div className="min-w-0">
+                <div className="text-xs sm:text-sm font-semibold text-foreground leading-snug">{t('settingsWb.tallyVaultTitle')}</div>
+                <div className="text-[11px] text-muted-foreground mt-0.5 leading-snug">{t('settingsWb.tallyVaultDesc')}</div>
+              </div>
+              <SwitchToggle
+                checked={props.localTallyVaultEnabled}
+                onToggle={props.handleToggleTallyVault}
+                ariaLabel={t('settingsWb.tallyVaultTitle')}
+              />
             </div>
-            <SwitchToggle
-              checked={props.localTallyVaultEnabled}
-              onToggle={props.handleToggleTallyVault}
-              ariaLabel={t('settingsWb.tallyVaultTitle')}
-            />
-          </div>
 
-          <div className={cn('flex items-center justify-between gap-4 px-4 py-3.5', stripeRowClass)}>
-            <div>
-              <div className="text-xs sm:text-sm font-semibold text-foreground">{t('settingsWb.securityControlTitle')}</div>
-              <div className="text-[11px] text-muted-foreground mt-0.5">{t('settingsWb.securityControlDesc')}</div>
+            <div className="flex items-center justify-between gap-4 p-4 rounded-xl border border-border bg-card min-w-0 h-full">
+              <div className="min-w-0">
+                <div className="text-xs sm:text-sm font-semibold text-foreground leading-snug">{t('settingsWb.securityControlTitle')}</div>
+                <div className="text-[11px] text-muted-foreground mt-0.5 leading-snug">{t('settingsWb.securityControlDesc')}</div>
+              </div>
+              <SwitchToggle
+                checked={props.localSecurityControlEnabled}
+                onToggle={props.handleToggleSecurityControl}
+                ariaLabel={t('settingsWb.securityControlTitle')}
+              />
             </div>
-            <SwitchToggle
-              checked={props.localSecurityControlEnabled}
-              onToggle={props.handleToggleSecurityControl}
-              ariaLabel={t('settingsWb.securityControlTitle')}
-            />
           </div>
         </div>
 
-        <div className="pt-4 border-t border-border space-y-3">
-          <div>
-            <h3 className="text-xs sm:text-sm font-semibold text-foreground">{t('settingsWb.accountActionsTitle')}</h3>
-            <p className="text-[11px] text-muted-foreground mt-0.5">{t('settingsWb.accountActionsDesc')}</p>
-          </div>
-          <div className="flex flex-wrap gap-3">
-            <button
-              type="button"
-              onClick={props.handleChangePassword}
-              className="h-9 px-4 rounded-lg border border-border bg-background hover:bg-muted text-xs font-semibold text-foreground inline-flex items-center gap-2 cursor-pointer transition-colors"
-            >
-              <Shield className="w-3.5 h-3.5 text-primary" />
-              <span>{t('settingsWb.changePasswordBtn')}</span>
-            </button>
-            <button
-              type="button"
-              onClick={props.onOpenDeleteAccountModal}
-              disabled={!props.canDeleteAccount}
-              className="h-9 px-4 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>{t('settingsWb.deleteAccountBtn')}</span>
-            </button>
+        <div className="pt-5 border-t border-border space-y-3">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            {t('settingsWb.accountActionsTitle')}
+          </h3>
+          <div className="p-4 rounded-xl border border-border bg-card space-y-3">
+            <p className="text-[11px] text-muted-foreground">{t('settingsWb.accountActionsDesc')}</p>
+            <div className="flex flex-wrap gap-3">
+              <button
+                type="button"
+                onClick={props.handleChangePassword}
+                className="h-9 px-4 rounded-lg border border-border bg-background hover:bg-muted text-xs font-semibold text-foreground inline-flex items-center gap-2 cursor-pointer transition-colors"
+              >
+                <Shield className="w-3.5 h-3.5 text-primary" />
+                <span>{t('settingsWb.changePasswordBtn')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={props.onOpenDeleteAccountModal}
+                disabled={!props.canDeleteAccount}
+                className="h-9 px-4 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{t('settingsWb.deleteAccountBtn')}</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -2046,7 +2177,6 @@ export const SettingsWorkbenchPanels: React.FC<SettingsWorkbenchPanelsProps> = (
         <SectionHeader
           title={t('settings.notifications')}
           subtitle={t('settingsWb.notificationsSubtitle')}
-          action={<SavePrimaryButton onClick={props.handleSaveNotifications} label={t('settings.save')} />}
         />
 
         <div className="space-y-3">
@@ -2054,65 +2184,55 @@ export const SettingsWorkbenchPanels: React.FC<SettingsWorkbenchPanelsProps> = (
             {t('settingsWb.toastMessagesTitle')}
           </h3>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
+            <div className="min-w-0">
               <label className={labelClass}>{t('settingsWb.voucherSavedMsg')}</label>
               <input
                 type="text"
                 value={props.localNotifications.voucherSaved || ''}
                 onChange={(e) => props.setLocalNotifications({ ...props.localNotifications, voucherSaved: e.target.value })}
-                className={inputClass}
+                className={cn(inputClass, 'max-w-md')}
               />
             </div>
-            <div>
+            <div className="min-w-0">
               <label className={labelClass}>{t('settingsWb.ledgerCreatedMsg')}</label>
               <input
                 type="text"
                 value={props.localNotifications.ledgerCreated || ''}
                 onChange={(e) => props.setLocalNotifications({ ...props.localNotifications, ledgerCreated: e.target.value })}
-                className={inputClass}
+                className={cn(inputClass, 'max-w-md')}
               />
             </div>
-            <div>
+            <div className="min-w-0">
               <label className={labelClass}>{t('settingsWb.itemCreatedMsg')}</label>
               <input
                 type="text"
                 value={props.localNotifications.itemCreated || ''}
                 onChange={(e) => props.setLocalNotifications({ ...props.localNotifications, itemCreated: e.target.value })}
-                className={inputClass}
+                className={cn(inputClass, 'max-w-md')}
               />
             </div>
-            <div>
+            <div className="min-w-0">
               <label className={labelClass}>{t('settingsWb.settingsUpdatedMsg')}</label>
               <input
                 type="text"
                 value={props.localNotifications.settingsUpdated || ''}
                 onChange={(e) => props.setLocalNotifications({ ...props.localNotifications, settingsUpdated: e.target.value })}
-                className={inputClass}
+                className={cn(inputClass, 'max-w-md')}
               />
             </div>
           </div>
         </div>
 
         <div className="pt-5 border-t border-border space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              {t('settingsWb.systemAlertsTitle')}
-            </h3>
-            <button
-              type="button"
-              onClick={props.handleSaveNotifications}
-              className="h-8 px-3 rounded-lg border border-border bg-background hover:bg-muted text-xs font-semibold text-foreground inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Save className="w-3.5 h-3.5 text-primary" />
-              <span>{t('settingsWb.saveSystemAlerts')}</span>
-            </button>
-          </div>
-          <div className="divide-y divide-border border border-border rounded-xl overflow-hidden">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            {t('settingsWb.systemAlertsTitle')}
+          </h3>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {alertItems.map((item) => {
               const isOn = props.localNotifications?.[item.key] ?? item.defaultVal;
               return (
-                <div key={item.key} className={cn('flex items-center justify-between gap-4 px-4 py-3', stripeRowClass)}>
-                  <span className="text-xs sm:text-sm font-medium text-foreground">{item.label}</span>
+                <div key={item.key} className="flex items-center justify-between gap-4 px-4 py-3 rounded-xl border border-border bg-card min-w-0 h-full">
+                  <span className="text-xs sm:text-sm font-medium text-foreground min-w-0 leading-snug">{item.label}</span>
                   <SwitchToggle
                     checked={Boolean(isOn)}
                     onToggle={() =>
@@ -2138,7 +2258,6 @@ export const SettingsWorkbenchPanels: React.FC<SettingsWorkbenchPanelsProps> = (
         <SectionHeader
           title={t('settings.whatsappTemplates')}
           subtitle={t('settingsWb.whatsappSubtitle')}
-          action={<SavePrimaryButton onClick={props.handleSaveWhatsApp} label={t('settingsWb.saveTemplates')} />}
         />
 
         <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-start gap-3">
@@ -2151,10 +2270,14 @@ export const SettingsWorkbenchPanels: React.FC<SettingsWorkbenchPanelsProps> = (
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {Object.entries(props.localWhatsappTemplates).map(([key, value]) => (
-            <div key={key} className="space-y-1.5">
-              <label className={labelClass}>{t('settingsWb.voucherTemplateLabel', { type: key })}</label>
+        <div className="space-y-3">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            {language === 'bn' ? 'ভাউচার মেসেজ টেমপ্লেট' : 'Voucher Message Templates'}
+          </h3>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {Object.entries(props.localWhatsappTemplates).map(([key, value]) => (
+              <div key={key} className="p-4 rounded-xl border border-border bg-card space-y-1.5 min-w-0 h-full">
+                <label className={labelClass}>{t('settingsWb.voucherTemplateLabel', { type: key })}</label>
                 <textarea
                   value={String(value ?? '')}
                   onChange={(e) =>
@@ -2163,33 +2286,22 @@ export const SettingsWorkbenchPanels: React.FC<SettingsWorkbenchPanelsProps> = (
                       [key]: e.target.value,
                     })
                   }
-                rows={4}
-                className={textareaClass}
-              />
-            </div>
-          ))}
+                  rows={4}
+                  className={textareaClass}
+                />
+              </div>
+            ))}
+          </div>
         </div>
       </div>
     );
   }
 
   if (activeTab === 'shortcuts') {
-    const shortcutsList = [
-      { key: 'Alt + G', action: t('settingsWb.sc.goTo') },
-      { key: 'Alt + C', action: t('settingsWb.sc.createMaster') },
-      { key: 'Alt + A', action: t('settingsWb.sc.alterMaster') },
-      { key: 'F1', action: t('settingsWb.sc.help') },
-      { key: 'F2', action: t('settingsWb.sc.changeDate') },
-      { key: 'F3', action: t('settingsWb.sc.selectCompany') },
-      { key: 'F4', action: t('settingsWb.sc.contra') },
-      { key: 'F5', action: t('settingsWb.sc.payment') },
-      { key: 'F6', action: t('settingsWb.sc.receipt') },
-      { key: 'F7', action: t('settingsWb.sc.journal') },
-      { key: 'F8', action: t('settingsWb.sc.sales') },
-      { key: 'F9', action: t('settingsWb.sc.purchase') },
-      { key: 'Ctrl + P', action: t('settingsWb.sc.print') },
-      { key: 'Ctrl + E', action: t('settingsWb.sc.export') },
-    ];
+    const shortcutsList = SETTINGS_SHORTCUTS.map((s) => ({
+      key: s.key,
+      action: t(s.labelKey),
+    }));
 
     return (
       <div className={cardShellClass}>
@@ -2251,36 +2363,41 @@ export const SettingsWorkbenchPanels: React.FC<SettingsWorkbenchPanelsProps> = (
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <button
-            type="button"
-            onClick={props.handleDownloadJsonBackup}
-            className="p-4 rounded-xl border border-border bg-muted/20 hover:bg-muted/40 text-left space-y-2 transition-colors cursor-pointer"
-          >
-            <Download className="w-5 h-5 text-primary" />
-            <div className="text-xs sm:text-sm font-semibold text-foreground">{t('settingsWb.manualBackupJson')}</div>
-            <p className="text-[11px] text-muted-foreground leading-relaxed">{t('settingsWb.manualBackupJsonDesc')}</p>
-          </button>
+        <div className="space-y-3">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            {language === 'bn' ? 'ব্যাকআপ ও রিস্টোর' : 'Backup & Restore'}
+          </h3>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <button
+              type="button"
+              onClick={props.handleDownloadJsonBackup}
+              className="p-4 rounded-xl border border-border bg-card hover:bg-muted/30 text-left space-y-2 transition-colors cursor-pointer h-full"
+            >
+              <Download className="w-5 h-5 text-primary" />
+              <div className="text-xs sm:text-sm font-semibold text-foreground">{t('settingsWb.manualBackupJson')}</div>
+              <p className="text-[11px] text-muted-foreground leading-relaxed">{t('settingsWb.manualBackupJsonDesc')}</p>
+            </button>
 
-          <button
-            type="button"
-            onClick={props.handleDownloadExcelBackup}
-            className="p-4 rounded-xl border border-border bg-muted/20 hover:bg-muted/40 text-left space-y-2 transition-colors cursor-pointer"
-          >
-            <FileSpreadsheet className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
-            <div className="text-xs sm:text-sm font-semibold text-foreground">{t('settingsWb.manualBackupExcel')}</div>
-            <p className="text-[11px] text-muted-foreground leading-relaxed">{t('settingsWb.manualBackupExcelDesc')}</p>
-          </button>
+            <button
+              type="button"
+              onClick={props.handleDownloadExcelBackup}
+              className="p-4 rounded-xl border border-border bg-card hover:bg-muted/30 text-left space-y-2 transition-colors cursor-pointer h-full"
+            >
+              <FileSpreadsheet className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+              <div className="text-xs sm:text-sm font-semibold text-foreground">{t('settingsWb.manualBackupExcel')}</div>
+              <p className="text-[11px] text-muted-foreground leading-relaxed">{t('settingsWb.manualBackupExcelDesc')}</p>
+            </button>
 
-          <button
-            type="button"
-            onClick={props.onTriggerRestoreUpload}
-            className="p-4 rounded-xl border border-border bg-muted/20 hover:bg-muted/40 text-left space-y-2 transition-colors cursor-pointer"
-          >
-            <Upload className="w-5 h-5 text-amber-500" />
-            <div className="text-xs sm:text-sm font-semibold text-foreground">{t('settingsWb.restoreBackup')}</div>
-            <p className="text-[11px] text-muted-foreground leading-relaxed">{t('settingsWb.restoreBackupDesc')}</p>
-          </button>
+            <button
+              type="button"
+              onClick={props.onTriggerRestoreUpload}
+              className="p-4 rounded-xl border border-border bg-card hover:bg-muted/30 text-left space-y-2 transition-colors cursor-pointer h-full"
+            >
+              <Upload className="w-5 h-5 text-amber-500" />
+              <div className="text-xs sm:text-sm font-semibold text-foreground">{t('settingsWb.restoreBackup')}</div>
+              <p className="text-[11px] text-muted-foreground leading-relaxed">{t('settingsWb.restoreBackupDesc')}</p>
+            </button>
+          </div>
         </div>
 
         <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-start gap-2.5">
@@ -2365,14 +2482,14 @@ export const SettingsWorkbenchPanels: React.FC<SettingsWorkbenchPanelsProps> = (
         <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
           {t('settingsWb.commChannels')}
         </h3>
-        <div className="divide-y divide-border border border-border rounded-xl overflow-hidden">
-          <div className={cn('p-4 flex items-center justify-between gap-4', stripeRowClass)}>
-            <div className="flex items-center gap-3.5 min-w-0">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="p-4 rounded-xl border border-border bg-card flex flex-col justify-between gap-3 min-w-0 h-full">
+            <div className="flex items-start gap-3 min-w-0">
               <div className="w-9 h-9 rounded-lg bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
                 <MessageSquare className="w-4 h-4" />
               </div>
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="text-xs sm:text-sm font-semibold text-foreground truncate">
                     {t('settingsWb.whatsappCardTitle')}
                   </span>
@@ -2380,25 +2497,27 @@ export const SettingsWorkbenchPanels: React.FC<SettingsWorkbenchPanelsProps> = (
                     · {whatsappConfigured ? t('settingsWb.configured') : t('settingsWb.notConfigured')}
                   </span>
                 </div>
-                <p className="text-[11px] text-muted-foreground truncate">{t('settingsWb.whatsappCardDesc')}</p>
+                <p className="text-[11px] text-muted-foreground mt-0.5 leading-snug">{t('settingsWb.whatsappCardDesc')}</p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => props.setActiveTab('whatsapp')}
-              className="h-8 px-3 rounded-lg border border-border bg-background hover:bg-muted text-xs font-semibold text-foreground shrink-0 cursor-pointer transition-colors"
-            >
-              {t('settingsWb.configureBtn')}
-            </button>
+            <div>
+              <button
+                type="button"
+                onClick={() => props.setActiveTab('whatsapp')}
+                className="h-8 px-3 rounded-lg border border-border bg-background hover:bg-muted text-xs font-semibold text-foreground shrink-0 cursor-pointer transition-colors"
+              >
+                {t('settingsWb.configureBtn')}
+              </button>
+            </div>
           </div>
 
-          <div className={cn('p-4 flex items-center justify-between gap-4', stripeRowClass)}>
-            <div className="flex items-center gap-3.5 min-w-0">
+          <div className="p-4 rounded-xl border border-border bg-card flex flex-col justify-between gap-3 min-w-0 h-full">
+            <div className="flex items-start gap-3 min-w-0">
               <div className="w-9 h-9 rounded-lg bg-blue-500/15 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
                 <Mail className="w-4 h-4" />
               </div>
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="text-xs sm:text-sm font-semibold text-foreground truncate">
                     {t('settingsWb.smtpCardTitle')}
                   </span>
@@ -2410,86 +2529,105 @@ export const SettingsWorkbenchPanels: React.FC<SettingsWorkbenchPanelsProps> = (
                   >
                     · {smtpConfigured ? t('settingsWb.configured') : t('settingsWb.notConfigured')}
                   </span>
+                  <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-muted text-muted-foreground border border-border">
+                    {language === 'bn' ? 'শুধু কনফিগারেশন' : 'Config only'}
+                  </span>
                 </div>
-                <p className="text-[11px] text-muted-foreground truncate">
+                <p className="text-[11px] text-muted-foreground mt-0.5 leading-snug truncate">
                   {smtpConfigured
                     ? `${props.localSmtp.host}:${props.localSmtp.port}${props.localSmtp.user ? ` (${props.localSmtp.user})` : ''}`
                     : t('settingsWb.smtpCardDesc')}
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={props.setOpenSmtpModal}
-              className="h-8 px-3 rounded-lg border border-border bg-background hover:bg-muted text-xs font-semibold text-foreground shrink-0 cursor-pointer transition-colors"
-            >
-              {t('settingsWb.configureBtn')}
-            </button>
+            <div>
+              <button
+                type="button"
+                onClick={props.setOpenSmtpModal}
+                className="h-8 px-3 rounded-lg border border-border bg-background hover:bg-muted text-xs font-semibold text-foreground shrink-0 cursor-pointer transition-colors"
+              >
+                {t('settingsWb.configureBtn')}
+              </button>
+            </div>
           </div>
         </div>
       </div>
 
-      <div className="pt-4 border-t border-border space-y-3">
+      <div className="pt-5 border-t border-border space-y-3">
         <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
           {t('settingsWb.thirdPartyServices')}
         </h3>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="p-4 rounded-xl border border-border bg-muted/15 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs sm:text-sm font-semibold text-foreground inline-flex items-center gap-2">
-                <Cloud className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                {t('settingsWb.driveCardTitle')}
-              </span>
-              <span
-                className={cn(
-                  'text-[11px] font-semibold',
-                  props.localDrive.enabled ? 'text-emerald-600 dark:text-emerald-400' : 'text-muted-foreground'
-                )}
-              >
-                {props.localDrive.enabled ? t('settingsWb.connected') : t('settingsWb.disconnected')}
-              </span>
+          <div className="p-4 rounded-xl border border-border bg-card flex flex-col justify-between gap-3 min-w-0 h-full">
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs sm:text-sm font-semibold text-foreground inline-flex items-center gap-2">
+                  <Cloud className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                  {t('settingsWb.driveCardTitle')}
+                  <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-muted text-muted-foreground border border-border">
+                    {language === 'bn' ? 'শুধু কনফিগারেশন' : 'Config only'}
+                  </span>
+                </span>
+                <span
+                  className={cn(
+                    'text-[11px] font-semibold',
+                    props.localDrive.enabled ? 'text-emerald-600 dark:text-emerald-400' : 'text-muted-foreground'
+                  )}
+                >
+                  {props.localDrive.enabled ? t('settingsWb.connected') : t('settingsWb.disconnected')}
+                </span>
+              </div>
+              <p className="text-[11px] text-muted-foreground leading-snug">
+                {props.localDrive.enabled
+                  ? t('settingsWb.driveTargetFolder', { folder: props.localDrive.folder })
+                  : t('settingsWb.driveCardDesc')}
+              </p>
             </div>
-            <p className="text-[11px] text-muted-foreground">
-              {props.localDrive.enabled
-                ? t('settingsWb.driveTargetFolder', { folder: props.localDrive.folder })
-                : t('settingsWb.driveCardDesc')}
-            </p>
-            <button
-              type="button"
-              onClick={props.setOpenDriveModal}
-              className="h-8 px-3 rounded-lg border border-border bg-background hover:bg-muted text-xs font-semibold text-foreground cursor-pointer transition-colors"
-            >
-              {t('settingsWb.configureBtn')}
-            </button>
+            <div>
+              <button
+                type="button"
+                onClick={props.setOpenDriveModal}
+                className="h-8 px-3 rounded-lg border border-border bg-background hover:bg-muted text-xs font-semibold text-foreground cursor-pointer transition-colors"
+              >
+                {t('settingsWb.configureBtn')}
+              </button>
+            </div>
           </div>
 
-          <div className="p-4 rounded-xl border border-border bg-muted/15 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs sm:text-sm font-semibold text-foreground inline-flex items-center gap-2">
-                <Globe className="w-4 h-4 text-primary" />
-                {t('settingsWb.smsCardTitle')}
-              </span>
-              <span
-                className={cn(
-                  'text-[11px] font-semibold',
-                  props.localSms.enabled ? 'text-emerald-600 dark:text-emerald-400' : 'text-muted-foreground'
-                )}
-              >
-                {props.localSms.enabled ? t('settingsWb.connected') : t('settingsWb.disconnected')}
-              </span>
+          <div className="p-4 rounded-xl border border-border bg-card flex flex-col justify-between gap-3 min-w-0 h-full">
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs sm:text-sm font-semibold text-foreground inline-flex items-center gap-2">
+                  <Globe className="w-4 h-4 text-primary" />
+                  {t('settingsWb.smsCardTitle')}
+                  <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-muted text-muted-foreground border border-border">
+                    {language === 'bn' ? 'শুধু কনফিগারেশন' : 'Config only'}
+                  </span>
+                </span>
+                <span
+                  className={cn(
+                    'text-[11px] font-semibold',
+                    props.localSms.enabled ? 'text-emerald-600 dark:text-emerald-400' : 'text-muted-foreground'
+                  )}
+                >
+                  {props.localSms.enabled ? t('settingsWb.connected') : t('settingsWb.disconnected')}
+                </span>
+              </div>
+              <p className="text-[11px] text-muted-foreground leading-snug">
+                {props.localSms.enabled
+                  ? `${props.localSms.provider}${props.localSms.senderId ? ` · ${props.localSms.senderId}` : ''}`
+                  : t('settingsWb.smsCardDesc')}
+              </p>
             </div>
-            <p className="text-[11px] text-muted-foreground">
-              {props.localSms.enabled
-                ? `${props.localSms.provider}${props.localSms.senderId ? ` · ${props.localSms.senderId}` : ''}`
-                : t('settingsWb.smsCardDesc')}
-            </p>
-            <button
-              type="button"
-              onClick={props.setOpenSmsModal}
-              className="h-8 px-3 rounded-lg border border-border bg-background hover:bg-muted text-xs font-semibold text-foreground cursor-pointer transition-colors"
-            >
-              {t('settingsWb.configureBtn')}
-            </button>
+            <div>
+              <button
+                type="button"
+                onClick={props.setOpenSmsModal}
+                className="h-8 px-3 rounded-lg border border-border bg-background hover:bg-muted text-xs font-semibold text-foreground cursor-pointer transition-colors"
+              >
+                {t('settingsWb.configureBtn')}
+              </button>
+            </div>
           </div>
         </div>
       </div>

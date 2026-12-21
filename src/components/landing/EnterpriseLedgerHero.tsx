@@ -220,7 +220,7 @@ export const EnterpriseLedgerHero: React.FC<EnterpriseLedgerHeroProps> = ({
           >
             {focusLens === 'overview' ? (
               <div>
-                <p className="text-[11.5px] font-mono uppercase tracking-[0.14em] text-blue-700 font-semibold">
+                <p className="text-[11.5px] font-mono uppercase tracking-[0.14em] text-primary font-semibold">
                   {t('heroLedger.overviewEyebrow')}
                 </p>
 
@@ -235,12 +235,12 @@ export const EnterpriseLedgerHero: React.FC<EnterpriseLedgerHeroProps> = ({
                   {isBn ? (
                     <>
                       নির্ভুল ডাবল-এন্ট্রি লেজার, গোডাউন স্টক ও{' '}
-                      <span className="text-blue-700">অডিট-রেডি রিপোর্ট</span>—একই কর্মক্ষেত্রে।
+                      <span className="text-primary">অডিট-রেডি রিপোর্ট</span>—একই কর্মক্ষেত্রে।
                     </>
                   ) : (
                     <>
                       Balanced ledgers, godown stock, and{' '}
-                      <span className="text-blue-700">audit-ready reports</span> in one workspace.
+                      <span className="text-primary">audit-ready reports</span> in one workspace.
                     </>
                   )}
                 </h1>
@@ -282,7 +282,7 @@ export const EnterpriseLedgerHero: React.FC<EnterpriseLedgerHeroProps> = ({
               </div>
             ) : (
               <div>
-                <p className="text-[11.5px] font-mono uppercase tracking-[0.14em] text-blue-700 font-semibold">
+                <p className="text-[11.5px] font-mono uppercase tracking-[0.14em] text-primary font-semibold">
                   {user ? activeTenantName : t('heroLedger.workspaceEyebrow')}
                 </p>
 
@@ -298,23 +298,23 @@ export const EnterpriseLedgerHero: React.FC<EnterpriseLedgerHeroProps> = ({
                     isBn ? (
                       <>
                         আপনার সক্রিয় ইআরপি কর্মক্ষেত্র —{' '}
-                        <span className="text-blue-700">দ্রুত এন্ট্রি ও রিপোর্ট তৈরি করুন।</span>
+                        <span className="text-primary">দ্রুত এন্ট্রি ও রিপোর্ট তৈরি করুন।</span>
                       </>
                     ) : (
                       <>
                         Your active workspace —{' '}
-                        <span className="text-blue-700">post vouchers and inspect books.</span>
+                        <span className="text-primary">post vouchers and inspect books.</span>
                       </>
                     )
                   ) : isBn ? (
                     <>
                       অপারেটর ওয়ার্কস্পেস পরিচিতি —{' '}
-                      <span className="text-blue-700">দৈনন্দিন কাজের ধাপ।</span>
+                      <span className="text-primary">দৈনন্দিন কাজের ধাপ।</span>
                     </>
                   ) : (
                     <>
                       Operator workspace intro —{' '}
-                      <span className="text-blue-700">built for daily speed.</span>
+                      <span className="text-primary">built for daily speed.</span>
                     </>
                   )}
                 </h1>
@@ -449,7 +449,7 @@ export const EnterpriseLedgerHero: React.FC<EnterpriseLedgerHeroProps> = ({
                           className="group flex items-center justify-between gap-3 p-3 rounded-lg border border-slate-200/85 bg-slate-50/50 hover:bg-white hover:border-slate-300 transition-colors"
                         >
                           <div className="flex items-center gap-3 min-w-0">
-                            <div className="w-8 h-8 rounded-md bg-white border border-slate-200 flex items-center justify-center text-slate-700 group-hover:text-blue-700 shrink-0">
+                            <div className="w-8 h-8 rounded-md bg-white border border-slate-200 flex items-center justify-center text-slate-700 group-hover:text-primary shrink-0">
                               <Icon className="w-4 h-4" />
                             </div>
                             <div className="min-w-0">
@@ -484,7 +484,7 @@ export const EnterpriseLedgerHero: React.FC<EnterpriseLedgerHeroProps> = ({
                     {isFounder && (
                       <Link
                         to={`/founder-desk?target=${encodeURIComponent(activeMeta.slotKey)}`}
-                        className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-blue-700 hover:underline whitespace-nowrap"
+                        className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-primary hover:underline whitespace-nowrap"
                       >
                         <ImageIcon className="w-3.5 h-3.5" />
                         <span>{t('heroLedger.manageScreenshot')}</span>

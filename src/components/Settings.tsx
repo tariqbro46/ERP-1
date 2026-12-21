@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { Settings as SettingsIcon, Shield, ShieldAlert, Bell, Database, Keyboard, Globe, AlertCircle, Save, Printer, Cloud, MessageSquare, Mail, Download, Upload, Loader2, Trash2, Building2, ClipboardList, LayoutDashboard, CreditCard, Zap, CheckCircle2, Volume2, Layout, FileSpreadsheet, AlertTriangle } from 'lucide-react';
+import { Settings as SettingsIcon, Shield, ShieldAlert, Bell, Database, Keyboard, Globe, AlertCircle, Save, Printer, Cloud, MessageSquare, Mail, Download, Upload, Loader2, Trash2, Building2, ClipboardList, LayoutDashboard, CreditCard, Zap, CheckCircle2, Volume2, FileSpreadsheet, AlertTriangle } from 'lucide-react';
 import * as LucideIcons from 'lucide-react';
 import { format } from 'date-fns';
 import { useSettings, SIDEBAR_BG_OPTIONS, SIDEBAR_TEXT_OPTIONS } from '../contexts/SettingsContext';
@@ -15,13 +15,12 @@ import { MenuConfig, SubscriptionPlan } from '../types';
 import { useTheme, Theme } from '../contexts/ThemeContext';
 import { useLanguage } from '../contexts/LanguageContext';
 import { soundService } from '../services/soundService';
-import { ReportBuilderModal } from './ReportBuilderModal';
 import { ResilientImage } from './ImageNotFoundFrame';
 import { DateInput } from './DateInput';
 import { EnterpriseModal } from './ui/EnterpriseModal';
 import { exportStructuredExcel } from '../utils/exportUtils';
 import { SettingsWorkbench } from './settings/SettingsWorkbench';
-import { SettingsWorkbenchPanels } from './settings/SettingsWorkbenchPanels';
+import { SettingsWorkbenchPanels, SETTINGS_SHORTCUTS, MobileBottomNavPreview } from './settings/SettingsWorkbenchPanels';
 import {
   SettingsConfigModal,
   SettingsUiConfig,
@@ -149,6 +148,24 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
     isFounder || isSuperAdmin || isAdmin || user?.role === 'Admin' || user?.role === 'Manager'
   );
   const [activeTab, setActiveTab] = useState(initialTab || 'company');
+  const [pendingLanguage, setPendingLanguage] = useState<'en' | 'bn' | null>(null);
+  const [isSavingActive, setIsSavingActive] = useState(false);
+
+  const handleRequestLanguageChange = (nextLang: 'en' | 'bn') => {
+    if (nextLang === language) return;
+    setPendingLanguage(nextLang);
+  };
+
+  const handleConfirmLanguageChange = () => {
+    if (!pendingLanguage) return;
+    const nextLang = pendingLanguage;
+    setLanguage(nextLang);
+    setPendingLanguage(null);
+    showNotification(
+      nextLang === 'bn' ? 'ভাষা বাংলায় পরিবর্তন করা হয়েছে।' : 'Language switched to English.',
+      'success'
+    );
+  };
 
   // Update activeTab if initialTab changes (from route)
   React.useEffect(() => {
@@ -203,7 +220,6 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
   const [localShowMobileNav, setLocalShowMobileNav] = useState(showMobileNav ?? false);
   const [localMobileBottomNavItems, setLocalMobileBottomNavItems] = useState<string[]>(mobileBottomNavItems || []);
   const [localReportLayout, setLocalReportLayout] = useState(reportLayout || 'Layout 2');
-  const [isReportBuilderOpen, setIsReportBuilderOpen] = useState(false);
   const [localDashboardDesign, setLocalDashboardDesign] = useState(globalDashboardDesign || dashboardDesign || 'workbench');
   const [localUIStyle, setLocalUIStyle] = useState(uiStyle || 'UI/UX 1');
   const [localGlassBackground, setLocalGlassBackground] = useState(glassBackground || 'default');
@@ -226,15 +242,6 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
   const [localSoundDelete, setLocalSoundDelete] = useState(soundDelete || '');
   const [localSoundClick, setLocalSoundClick] = useState(soundClick || '');
   const [localSoundNavigation, setLocalSoundNavigation] = useState(soundNavigation || '');
-
-  // Apply fonts immediately for preview
-  React.useEffect(() => {
-    const font = language === 'en' ? localEnglishFont : localBanglaFont;
-    document.documentElement.style.setProperty(
-      '--app-font',
-      font === 'system-ui' ? 'system-ui, sans-serif' : `"${font}", sans-serif`
-    );
-  }, [language, localEnglishFont, localBanglaFont]);
 
   const [localNotifications, setLocalNotifications] = useState(notifications);
   const [localWhatsappTemplates, setLocalWhatsappTemplates] = useState(whatsappTemplates);
@@ -491,14 +498,17 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
       printPhone: localPrintPhone,
       printEmail: localPrintEmail,
       printWebsite: localPrintWebsite,
-      showRunningBalance: localShowRunningBalance,
-      showMobileNav: localShowMobileNav,
-      mobileBottomNavItems: localMobileBottomNavItems,
-      reportLayout: localReportLayout,
       financialYearStart: localFinancialYearStart,
       dateFormat: localDateFormat,
       baseCurrencySymbol: localBaseCurrencySymbol,
       timezone: localTimezone
+    });
+    showNotification(notifications.settingsUpdated);
+  };
+
+  const handleSaveReports = () => {
+    updateSettings({
+      reportLayout: localReportLayout,
     });
     showNotification(notifications.settingsUpdated);
   };
@@ -523,8 +533,6 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
       showScrollingBar: localShowScrollingBar,
       sidebarDefaultExpanded: localSidebarDefaultExpanded,
       layoutWidth: localLayoutWidth,
-      baseCurrencySymbol: localBaseCurrencySymbol,
-      timezone: localTimezone,
     };
 
     if (!systemMenuBarStyle) {
@@ -1158,6 +1166,19 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
     return map;
   }, [appFeatures, t]);
 
+  const visibleCompanyFeatures = React.useMemo(
+    () =>
+      (features || []).filter((f) => {
+        if (!f) return false;
+        const id = String(f.id || '').trim().toLowerCase();
+        const label = String(f.label || '').trim().toLowerCase();
+        if (!id && !label) return false;
+        if (id === 'curr' || label === 'curr') return false;
+        return true;
+      }),
+    [features]
+  );
+
   const subscriptionFeaturesList = React.useMemo(() => {
     if (!resolvedPlan) return [];
     const mergedIds = Array.from(
@@ -1242,37 +1263,75 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
 
   const tabs = [
     { id: 'company', label: t('settings.companyInfo'), icon: Building2 },
+    { id: 'features', label: t('settings.f11Features'), icon: Database },
     { id: 'ui', label: t('settings.uiCustomization'), icon: SettingsIcon },
-    { id: 'reports', label: t('settings.reportSettings'), icon: ClipboardList },
+    { id: 'sounds', label: t('settingsWb.soundsTitle'), icon: Volume2 },
     { id: 'voucher', label: t('settings.voucherSettings'), icon: Database },
     { id: 'print', label: t('settings.printSettings'), icon: Printer },
-    { id: 'features', label: t('settings.f11Features'), icon: Database },
+    { id: 'reports', label: t('settings.reportSettings'), icon: ClipboardList },
     { id: 'security', label: t('settings.security'), icon: Shield },
-    { id: 'sounds', label: t('settingsWb.soundsTitle'), icon: Volume2 },
+    { id: 'subscription', label: t('nav.subscription'), icon: CreditCard },
     { id: 'notifications', label: t('settings.notifications'), icon: Bell },
     { id: 'whatsapp', label: t('settings.whatsappTemplates'), icon: MessageSquare },
-    { id: 'subscription', label: t('nav.subscription'), icon: CreditCard },
-    { id: 'shortcuts', label: t('settings.shortcuts'), icon: Keyboard },
-    { id: 'backup', label: t('settings.backupExport'), icon: Download },
     { id: 'integrations', label: t('settings.integrations'), icon: Globe },
+    { id: 'backup', label: t('settings.backupExport'), icon: Download },
+    { id: 'shortcuts', label: t('settings.shortcuts'), icon: Keyboard },
   ];
 
-  const shortcuts = [
-    { key: 'Alt + G', action: 'Go To Search' },
-    { key: 'Alt + C', action: 'Create Master' },
-    { key: 'Alt + A', action: 'Alter Master' },
-    { key: 'F1', action: 'Help' },
-    { key: 'F2', action: 'Change Date' },
-    { key: 'F3', action: 'Select Company' },
-    { key: 'F4', action: 'Contra Voucher' },
-    { key: 'F5', action: 'Payment Voucher' },
-    { key: 'F6', action: 'Receipt Voucher' },
-    { key: 'F7', action: 'Journal Voucher' },
-    { key: 'F8', action: 'Sales Voucher' },
-    { key: 'F9', action: 'Purchase Voucher' },
-    { key: 'Ctrl + P', action: 'Print' },
-    { key: 'Ctrl + E', action: 'Export' },
-  ];
+  const activeTabSaveConfig = React.useMemo<{ fn: () => void | Promise<void>; label: string } | null>(() => {
+    switch (activeTab) {
+      case 'company':
+        return { fn: handleSaveGeneral, label: t('settings.save') };
+      case 'ui':
+        return { fn: handleSaveUI, label: t('settings.save') };
+      case 'sounds':
+        return { fn: handleSaveSounds, label: t('settingsWb.saveAudio') };
+      case 'voucher':
+        return { fn: handleSaveVoucher, label: t('settings.save') };
+      case 'print':
+        return { fn: handleSavePrint, label: t('settings.save') };
+      case 'reports':
+        return { fn: handleSaveReports, label: t('settings.save') };
+      case 'notifications':
+        return { fn: handleSaveNotifications, label: t('settings.save') };
+      case 'whatsapp':
+        return { fn: handleSaveWhatsApp, label: t('settingsWb.saveTemplates') };
+      default:
+        return null;
+    }
+  }, [
+    activeTab,
+    t,
+    localCompanyName, localCompanyLogo, localCompanyAddress, localSlogan,
+    localPrintPhone, localPrintEmail, localPrintWebsite, localFinancialYearStart,
+    localDateFormat, localBaseCurrencySymbol, localTimezone,
+    localShowQuickActions, localDashboardQuickActions, localDashboardCards,
+    localSidebarBgColor, localSidebarTextColor, localEnglishFont, localBanglaFont,
+    localLayoutWidth, localSidebarDefaultExpanded, localShowScrollingBar,
+    localShowRunningBalance, localShowMobileNav, localMobileBottomNavItems,
+    localMenuBarStyle, localUIStyle, localGlassBackground, localDashboardDesign,
+    localCustomControlCenterTheme, localSplashSubDesign,
+    localSoundEnabled, localSoundVolume, localSoundScheme, localSoundSuccess,
+    localSoundError, localSoundWarning, localSoundDelete, localSoundClick, localSoundNavigation,
+    localRefNoFormat, localShowFreeQty, localShowDiscPercent, localShowTaxPercent,
+    localShowCurrency, localShowExRate,
+    localPrintHeader, localPrintFooter, localShowPrintHeader, localShowPrintPhone,
+    localShowPrintEmail, localShowPrintWebsite, localShowPrintFooter,
+    localShowPrintItemLocation, localShowPrintItemDescription, localShowPrintNarration,
+    localPrintSignature1, localPrintSignature2, localPrintSignature3,
+    localShowSignature1, localShowSignature2, localShowSignature3, localSignatureAlignment,
+    localReportLayout, localNotifications, localWhatsappTemplates,
+  ]);
+
+  const handleSaveActiveTab = async () => {
+    if (!activeTabSaveConfig || isSavingActive) return;
+    setIsSavingActive(true);
+    try {
+      await Promise.resolve(activeTabSaveConfig.fn());
+    } finally {
+      setIsSavingActive(false);
+    }
+  };
 
   if (!canAccessSettings) {
     return (
@@ -1302,27 +1361,21 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                 <div className="space-y-4">
                    <div className="flex justify-between items-center border-b border-border pb-2">
                     <h3 className="text-foreground text-sm font-bold uppercase tracking-widest">{t('settings.voucherConfiguration')}</h3>
-                    <button 
-                      onClick={handleSaveVoucher}
-                      className="flex items-center gap-2 px-4 py-1.5 bg-foreground text-background text-[10px] font-bold uppercase tracking-widest hover:bg-foreground/90 transition-all"
-                    >
-                      <Save className="w-3 h-3" /> {t('settings.save')}
-                    </button>
                   </div>
-                  <div className="grid grid-cols-1 gap-6">
-                    <div className="space-y-4">
-                      <h4 className="text-[10px] text-gray-500 uppercase tracking-widest font-bold">{t('settings.fieldVisibility')}</h4>
-                      
-                      <div className="flex items-center justify-between p-4 bg-foreground/5 border border-border">
-                        <div>
-                          <h4 className="text-xs font-bold text-foreground uppercase">{t('settings.showFreeQty')}</h4>
-                          <p className="text-[10px] text-gray-500">{t('settings.showFreeQtyDesc')}</p>
+                  <div className="space-y-3">
+                    <h4 className="text-[10px] text-gray-500 uppercase tracking-widest font-bold">{t('settings.fieldVisibility')}</h4>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div className="flex items-center justify-between gap-4 p-4 bg-foreground/5 border border-border rounded-lg min-w-0 h-full">
+                        <div className="min-w-0">
+                          <h4 className="text-xs font-bold text-foreground uppercase leading-snug">{t('settings.showFreeQty')}</h4>
+                          <p className="text-[10px] text-gray-500 mt-0.5 leading-snug">{t('settings.showFreeQtyDesc')}</p>
                         </div>
-                        <button 
+                        <button
+                          type="button"
                           onClick={() => setLocalShowFreeQty(!localShowFreeQty)}
                           className={cn(
-                            "w-10 h-5 rounded-full transition-colors relative",
-                            localShowFreeQty ? "bg-emerald-500" : "bg-gray-600"
+                            "w-10 h-5 rounded-full transition-colors relative shrink-0 cursor-pointer",
+                            localShowFreeQty ? "bg-highlight" : "bg-muted-foreground/30"
                           )}
                         >
                           <div className={cn(
@@ -1332,16 +1385,17 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                         </button>
                       </div>
 
-                      <div className="flex items-center justify-between p-4 bg-foreground/5 border border-border">
-                        <div>
-                          <h4 className="text-xs font-bold text-foreground uppercase">{t('settings.showDiscPercent')}</h4>
-                          <p className="text-[10px] text-gray-500">{t('settings.showDiscPercentDesc')}</p>
+                      <div className="flex items-center justify-between gap-4 p-4 bg-foreground/5 border border-border rounded-lg min-w-0 h-full">
+                        <div className="min-w-0">
+                          <h4 className="text-xs font-bold text-foreground uppercase leading-snug">{t('settings.showDiscPercent')}</h4>
+                          <p className="text-[10px] text-gray-500 mt-0.5 leading-snug">{t('settings.showDiscPercentDesc')}</p>
                         </div>
-                        <button 
+                        <button
+                          type="button"
                           onClick={() => setLocalShowDiscPercent(!localShowDiscPercent)}
                           className={cn(
-                            "w-10 h-5 rounded-full transition-colors relative",
-                            localShowDiscPercent ? "bg-emerald-500" : "bg-gray-600"
+                            "w-10 h-5 rounded-full transition-colors relative shrink-0 cursor-pointer",
+                            localShowDiscPercent ? "bg-highlight" : "bg-muted-foreground/30"
                           )}
                         >
                           <div className={cn(
@@ -1351,16 +1405,17 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                         </button>
                       </div>
 
-                      <div className="flex items-center justify-between p-4 bg-foreground/5 border border-border">
-                        <div>
-                          <h4 className="text-xs font-bold text-foreground uppercase">{t('settings.showTaxPercent')}</h4>
-                          <p className="text-[10px] text-gray-500">{t('settings.showTaxPercentDesc')}</p>
+                      <div className="flex items-center justify-between gap-4 p-4 bg-foreground/5 border border-border rounded-lg min-w-0 h-full">
+                        <div className="min-w-0">
+                          <h4 className="text-xs font-bold text-foreground uppercase leading-snug">{t('settings.showTaxPercent')}</h4>
+                          <p className="text-[10px] text-gray-500 mt-0.5 leading-snug">{t('settings.showTaxPercentDesc')}</p>
                         </div>
-                        <button 
+                        <button
+                          type="button"
                           onClick={() => setLocalShowTaxPercent(!localShowTaxPercent)}
                           className={cn(
-                            "w-10 h-5 rounded-full transition-colors relative",
-                            localShowTaxPercent ? "bg-emerald-500" : "bg-gray-600"
+                            "w-10 h-5 rounded-full transition-colors relative shrink-0 cursor-pointer",
+                            localShowTaxPercent ? "bg-highlight" : "bg-muted-foreground/30"
                           )}
                         >
                           <div className={cn(
@@ -1370,16 +1425,17 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                         </button>
                       </div>
 
-                      <div className="flex items-center justify-between p-4 bg-foreground/5 border border-border">
-                        <div>
-                          <h4 className="text-xs font-bold text-foreground uppercase">{t('settings.showCurrency')}</h4>
-                          <p className="text-[10px] text-gray-500">{t('settings.showCurrencyDesc')}</p>
+                      <div className="flex items-center justify-between gap-4 p-4 bg-foreground/5 border border-border rounded-lg min-w-0 h-full">
+                        <div className="min-w-0">
+                          <h4 className="text-xs font-bold text-foreground uppercase leading-snug">{t('settings.showCurrency')}</h4>
+                          <p className="text-[10px] text-gray-500 mt-0.5 leading-snug">{t('settings.showCurrencyDesc')}</p>
                         </div>
-                        <button 
+                        <button
+                          type="button"
                           onClick={() => setLocalShowCurrency(!localShowCurrency)}
                           className={cn(
-                            "w-10 h-5 rounded-full transition-colors relative",
-                            localShowCurrency ? "bg-emerald-500" : "bg-gray-600"
+                            "w-10 h-5 rounded-full transition-colors relative shrink-0 cursor-pointer",
+                            localShowCurrency ? "bg-highlight" : "bg-muted-foreground/30"
                           )}
                         >
                           <div className={cn(
@@ -1389,16 +1445,17 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                         </button>
                       </div>
 
-                      <div className="flex items-center justify-between p-4 bg-foreground/5 border border-border">
-                        <div>
-                          <h4 className="text-xs font-bold text-foreground uppercase">{t('settings.showExRate')}</h4>
-                          <p className="text-[10px] text-gray-500">{t('settings.showExRateDesc')}</p>
+                      <div className="flex items-center justify-between gap-4 p-4 bg-foreground/5 border border-border rounded-lg min-w-0 h-full">
+                        <div className="min-w-0">
+                          <h4 className="text-xs font-bold text-foreground uppercase leading-snug">{t('settings.showExRate')}</h4>
+                          <p className="text-[10px] text-gray-500 mt-0.5 leading-snug">{t('settings.showExRateDesc')}</p>
                         </div>
-                        <button 
+                        <button
+                          type="button"
                           onClick={() => setLocalShowExRate(!localShowExRate)}
                           className={cn(
-                            "w-10 h-5 rounded-full transition-colors relative",
-                            localShowExRate ? "bg-emerald-500" : "bg-gray-600"
+                            "w-10 h-5 rounded-full transition-colors relative shrink-0 cursor-pointer",
+                            localShowExRate ? "bg-highlight" : "bg-muted-foreground/30"
                           )}
                         >
                           <div className={cn(
@@ -1418,12 +1475,6 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                 <div className="space-y-4">
                   <div className="flex justify-between items-center border-b border-border pb-2">
                     <h3 className="text-foreground text-sm font-bold uppercase tracking-widest">{t('settings.companyInfo')}</h3>
-                    <button 
-                      onClick={handleSaveGeneral}
-                      className="flex items-center gap-2 px-4 py-1.5 bg-foreground text-background text-[10px] font-bold uppercase tracking-widest hover:bg-foreground/90 transition-all"
-                    >
-                      <Save className="w-3 h-3" /> {t('settings.save')}
-                    </button>
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                     <div className="space-y-4">
@@ -1565,6 +1616,31 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                       </select>
                       <p className="text-[9px] text-gray-500 uppercase italic">{t('settings.systemDateFormatDesc')}</p>
                     </div>
+                    <div className="space-y-2">
+                      <label className="text-[10px] text-gray-500 uppercase">{t('settings.baseCurrencySymbol') || 'Base Currency Symbol'}</label>
+                      <select
+                        value={localBaseCurrencySymbol}
+                        onChange={(e) => setLocalBaseCurrencySymbol(e.target.value)}
+                        className="w-full bg-background border border-border text-foreground p-3 text-sm outline-none focus:border-foreground"
+                      >
+                        <option value="৳">BDT (৳)</option>
+                        <option value="$">Dollar ($)</option>
+                        <option value="₹">Indian Rupee (₹)</option>
+                        <option value="€">Euro (€)</option>
+                        <option value="£">Pound (£)</option>
+                      </select>
+                    </div>
+                    <div className="space-y-2">
+                      <label className="text-[10px] text-gray-500 uppercase">{t('settings.timezone') || 'Timezone'}</label>
+                      <select
+                        value={localTimezone}
+                        onChange={(e) => setLocalTimezone(e.target.value)}
+                        className="w-full bg-background border border-border text-foreground p-3 text-sm outline-none focus:border-foreground"
+                      >
+                        <option value="UTC+06:00 (Dhaka)">UTC+06:00 (Dhaka)</option>
+                        <option value="UTC+05:30 (Kolkata)">UTC+05:30 (Kolkata)</option>
+                      </select>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -1607,12 +1683,6 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                 <div className="space-y-4">
                   <div className="flex justify-between items-center border-b border-border pb-2">
                     <h3 className="text-foreground text-sm font-bold uppercase tracking-widest">{t('settings.reportSettings')}</h3>
-                    <button 
-                      onClick={handleSaveGeneral}
-                      className="flex items-center gap-2 px-4 py-1.5 bg-foreground text-background text-[10px] font-bold uppercase tracking-widest hover:bg-foreground/90 transition-all"
-                    >
-                      <Save className="w-3 h-3" /> {t('settings.save')}
-                    </button>
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                     <div className="space-y-2">
@@ -1626,342 +1696,317 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                         <option value="Layout 2">Layout 2 (Tally Style - Default)</option>
                       </select>
                       <p className="text-[9px] text-gray-500 uppercase">{t('common.reportLayoutDesc')}</p>
-
-                      <div className="pt-2">
-                        <button
-                          type="button"
-                          onClick={() => setIsReportBuilderOpen(true)}
-                          className="px-4 py-2.5 bg-blue-600/10 hover:bg-blue-600 hover:text-white border border-blue-600/30 text-blue-600 font-bold text-xs uppercase tracking-wider rounded-lg transition-all flex items-center gap-2"
-                        >
-                          <Layout className="w-4 h-4" /> Launch Elementor Visual Report Designer
-                        </button>
-                      </div>
                     </div>
                   </div>
                 </div>
               </div>
             )}
 
-            <ReportBuilderModal
-              isOpen={isReportBuilderOpen}
-              onClose={() => setIsReportBuilderOpen(false)}
-            />
             {activeTab === 'ui' && (
               <div className="space-y-8">
                 <div className="space-y-4">
                   <div className="flex justify-between items-center border-b border-border pb-2">
                     <h3 className="text-foreground text-sm font-bold uppercase tracking-widest">{t('settings.uiCustomization')}</h3>
-                    <button 
-                      onClick={handleSaveUI}
-                      className="flex items-center gap-2 px-4 py-1.5 bg-foreground text-background text-[10px] font-bold uppercase tracking-widest hover:bg-foreground/90 transition-all"
-                    >
-                      <Save className="w-3 h-3" /> {t('settings.save')}
-                    </button>
                   </div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    <div className="space-y-2">
-                      <label className="text-[10px] text-gray-500 uppercase font-bold tracking-widest">
-                        {t('settings.language')}
-                      </label>
-                      <div className="flex gap-2">
-                        <button
-                          onClick={() => setLanguage('en')}
-                          className={cn(
-                            "flex-1 py-3 text-sm font-bold uppercase tracking-widest rounded border transition-all",
-                            language === 'en' ? "bg-foreground text-background border-foreground" : "bg-background text-gray-500 border-border hover:border-gray-400"
-                          )}
-                        >
-                          English
-                        </button>
-                        <button
-                          onClick={() => setLanguage('bn')}
-                          className={cn(
-                            "flex-1 py-3 text-sm font-bold uppercase tracking-widest rounded border transition-all",
-                            language === 'bn' ? "bg-foreground text-background border-foreground" : "bg-background text-gray-500 border-border hover:border-gray-400"
-                          )}
-                        >
-                          বাংলা
-                        </button>
-                      </div>
-                      <p className="text-[9px] text-gray-500 uppercase">{t('settings.selectLanguage')}</p>
-                    </div>
 
-                    <div className="space-y-2">
-                      <label className="text-[10px] text-gray-500 uppercase font-bold tracking-widest">{t('common.englishFont')}</label>
-                      <select 
-                        value={localEnglishFont}
-                        onChange={(e) => setLocalEnglishFont(e.target.value)}
-                        className="w-full bg-background border border-border text-foreground p-3 text-sm outline-none focus:border-foreground"
-                      >
-                        <option value="Inter">Inter (Modern)</option>
-                        <option value="DM Sans">DM Sans (Editorial)</option>
-                        <option value="Plus Jakarta Sans">Plus Jakarta Sans (Geometric)</option>
-                        <option value="Roboto">Roboto (Clean)</option>
-                        <option value="Open Sans">Open Sans (Friendly)</option>
-                        <option value="Montserrat">Montserrat (Geometric)</option>
-                        <option value="Lato">Lato (Professional)</option>
-                        <option value="system-ui">System Default</option>
-                      </select>
-                      <p className="text-[9px] text-gray-500 uppercase">{t('common.selectFont')} (English)</p>
-                    </div>
-
-                    <div className="space-y-2">
-                      <label className="text-[10px] text-gray-500 uppercase font-bold tracking-widest">{t('common.banglaFont')}</label>
-                      <select 
-                        value={localBanglaFont}
-                        onChange={(e) => setLocalBanglaFont(e.target.value)}
-                        className="w-full bg-background border border-border text-foreground p-3 text-sm outline-none focus:border-foreground"
-                      >
-                        <option value="Hind Siliguri">Hind Siliguri (Standard)</option>
-                        <option value="Noto Sans Bengali">Noto Sans Bengali (Universal)</option>
-                        <option value="Tiro Bangla">Tiro Bangla (Elegant)</option>
-                        <option value="Mina">Mina (Modern)</option>
-                        <option value="Anek Bangla">Anek Bangla (Stylish)</option>
-                      </select>
-                      <p className="text-[9px] text-gray-500 uppercase">{t('common.selectFont')} (Bangla)</p>
-                    </div>
-
-                    {!systemMenuBarStyle && (
-                      <div className="space-y-2">
-                        <label className="text-[10px] text-gray-500 uppercase font-bold tracking-widest">{t('settings.menuBarStyle')}</label>
-                        <select 
-                          value={localMenuBarStyle}
-                          onChange={(e) => setLocalMenuBarStyle(e.target.value as any)}
-                          className="w-full bg-background border border-border text-foreground p-3 text-sm outline-none focus:border-foreground"
-                        >
-                          <option value="classic">{t('settings.classicSidebar')}</option>
-                          <option value="workbench">{t('settings.workbenchSidebarStyle')}</option>
-                          <option value="firebase_console">{t('settings.firebaseConsoleStyle')}</option>
-                          <option value="ribbon">{t('settings.ribbonStyle')}</option>
-                          <option value="macos">{t('settings.macosStyle')}</option>
-                          <option value="windows11">{t('settings.windows11Style')}</option>
-                          <option value="colorful">{t('settings.colorfulStyle')}</option>
-                        </select>
-                        <p className="text-[9px] text-gray-500 uppercase">{t('settings.menuBarStyleDesc')}</p>
-                      </div>
+                  {/* Language & Typography + Color Theme */}
+                  <div
+                    className={cn(
+                      "grid grid-cols-1 gap-4 items-stretch",
+                      localUIStyle !== 'UI/UX 4' && "lg:grid-cols-2"
                     )}
+                  >
+                    <div className="flex flex-col space-y-2 min-w-0">
+                      <h4 className="text-[10px] text-gray-500 uppercase font-bold tracking-widest">
+                        {t('settingsWb.languageFontsSection')}
+                      </h4>
+                      <div className="p-4 bg-foreground/5 border border-border rounded-lg flex-1 flex items-center">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 w-full">
+                          <div className="space-y-2 w-full min-w-0">
+                            <label className="text-[10px] text-gray-500 uppercase font-bold tracking-widest">
+                              {t('settings.language')}
+                            </label>
+                            <select
+                              value={language}
+                              onChange={(e) => handleRequestLanguageChange(e.target.value as 'en' | 'bn')}
+                              className="w-full bg-background border border-border text-foreground p-3 text-sm outline-none focus:border-foreground"
+                            >
+                              <option value="en">English</option>
+                              <option value="bn">বাংলা</option>
+                            </select>
+                          </div>
 
-                    <div className="space-y-2">
-                      <label className="text-[10px] text-gray-500 uppercase font-bold tracking-widest">
-                        {language === 'bn' ? 'সাইডবার ব্যাকগ্রাউন্ড কালার' : 'Sidebar Background Style'}
-                      </label>
-                      <select 
-                        value={localSidebarBgColor}
-                        onChange={(e) => setLocalSidebarBgColor(e.target.value)}
-                        className="w-full bg-background border border-border text-foreground p-3 text-sm outline-none focus:border-foreground"
-                      >
-                        {SIDEBAR_BG_OPTIONS.map(opt => (
-                          <option key={opt.id} value={opt.id}>
-                            {language === 'bn' ? opt.labelBn : opt.label}
-                          </option>
-                        ))}
-                      </select>
-                      <p className="text-[9px] text-gray-500 uppercase">
-                        {language === 'bn' ? 'সাইডবারের ব্যাকগ্রাউন্ড থিম এবং ডিজাইন স্টাইল বেছে নিন' : 'Modify the primary theme and colors applied onto the main sidebar'}
-                      </p>
-                    </div>
-
-                    <div className="space-y-2">
-                      <label className="text-[10px] text-gray-500 uppercase font-bold tracking-widest">
-                        {language === 'bn' ? 'সাইডবার টেক্সট কালার' : 'Sidebar Text & Icon Accent'}
-                      </label>
-                      <select 
-                        value={localSidebarTextColor}
-                        onChange={(e) => setLocalSidebarTextColor(e.target.value)}
-                        className="w-full bg-background border border-border text-foreground p-3 text-sm outline-none focus:border-foreground"
-                      >
-                        {SIDEBAR_TEXT_OPTIONS.map(opt => (
-                          <option key={opt.id} value={opt.id}>
-                            {language === 'bn' ? opt.labelBn : opt.label}
-                          </option>
-                        ))}
-                      </select>
-                      <p className="text-[9px] text-gray-500 uppercase">
-                        {language === 'bn' ? 'সাইডবারের টেক্সট এবং সক্রিয় আইটেমের কালার ট্রিগার বেছে নিন' : 'Modify active text and navigation highlights for clear readability'}
-                      </p>
-                    </div>
-
-                    <div className="space-y-2">
-                       <label className="text-[10px] text-gray-500 uppercase font-bold tracking-widest">{t('settings.layoutWidth')}</label>
-                      <select 
-                        value={localLayoutWidth}
-                        onChange={(e) => setLocalLayoutWidth(e.target.value as any)}
-                        className="w-full bg-background border border-border text-foreground p-3 text-sm outline-none focus:border-foreground"
-                      >
-                        <option value="responsive">{t('settings.fullResponsive')}</option>
-                        <option value="constrained">{t('settings.constrainedWidth')}</option>
-                      </select>
-                      <p className="text-[9px] text-gray-500 uppercase">{t('settings.layoutWidthDesc')}</p>
-                    </div>
-
-                    {!systemUiStyle && (
-                      <div className="space-y-2">
-                        <label className="text-[10px] text-gray-500 uppercase font-bold tracking-widest">{t('settings.uiStyle')}</label>
-                        <select 
-                          value={localUIStyle}
-                          onChange={(e) => setLocalUIStyle(e.target.value as any)}
-                          className="w-full bg-background border border-border text-foreground p-3 text-sm outline-none focus:border-foreground"
-                        >
-                          <option value="UI/UX 1">{t('settings.uiStyleClassic')}</option>
-                          <option value="UI/UX 2">{t('settings.uiStyleModern')}</option>
-                          <option value="UI/UX 3">{t('settings.uiStyleGlass')}</option>
-                          <option value="UI/UX 4">{t('settings.uiStyleFuturistic')}</option>
-                        </select>
-                        <p className="text-[9px] text-gray-500 uppercase">{t('settings.uiStyleDesc')}</p>
+                          {language === 'en' ? (
+                            <div className="space-y-2 w-full min-w-0">
+                              <label className="text-[10px] text-gray-500 uppercase font-bold tracking-widest">{t('common.englishFont')}</label>
+                              <select
+                                value={localEnglishFont}
+                                onChange={(e) => setLocalEnglishFont(e.target.value)}
+                                className="w-full bg-background border border-border text-foreground p-3 text-sm outline-none focus:border-foreground"
+                              >
+                                <option value="Inter">Inter (Modern)</option>
+                                <option value="DM Sans">DM Sans (Editorial)</option>
+                                <option value="Plus Jakarta Sans">Plus Jakarta Sans (Geometric)</option>
+                                <option value="Roboto">Roboto (Clean)</option>
+                                <option value="Open Sans">Open Sans (Friendly)</option>
+                                <option value="Montserrat">Montserrat (Geometric)</option>
+                                <option value="Lato">Lato (Professional)</option>
+                                <option value="system-ui">System Default</option>
+                              </select>
+                            </div>
+                          ) : (
+                            <div className="space-y-2 w-full min-w-0">
+                              <label className="text-[10px] text-gray-500 uppercase font-bold tracking-widest">{t('common.banglaFont')}</label>
+                              <select
+                                value={localBanglaFont}
+                                onChange={(e) => setLocalBanglaFont(e.target.value)}
+                                className="w-full bg-background border border-border text-foreground p-3 text-sm outline-none focus:border-foreground"
+                              >
+                                <option value="Hind Siliguri">Hind Siliguri (Standard)</option>
+                                <option value="Noto Sans Bengali">Noto Sans Bengali (Universal)</option>
+                                <option value="Tiro Bangla">Tiro Bangla (Elegant)</option>
+                                <option value="Mina">Mina (Modern)</option>
+                                <option value="Anek Bangla">Anek Bangla (Stylish)</option>
+                              </select>
+                            </div>
+                          )}
+                        </div>
                       </div>
-                    )}
+                    </div>
 
                     {localUIStyle !== 'UI/UX 4' && (
-                      <div className="space-y-2 animate-in fade-in slide-in-from-left-2 duration-300">
-                        <label className="text-[10px] text-gray-500 uppercase font-bold tracking-widest">
+                      <div className="flex flex-col space-y-2 min-w-0 animate-in fade-in slide-in-from-left-2 duration-300">
+                        <h4 className="text-[10px] text-gray-500 uppercase font-bold tracking-widest">
                           {language === 'bn' ? 'কালার থিম' : 'Color Theme'}
-                        </label>
-                        <div className="grid grid-cols-4 sm:grid-cols-7 gap-2">
-                          {(['light', 'dark', 'emerald', 'amber', 'rose', 'slate', 'classic'] as Theme[]).map((themeOpt) => (
-                            <button
-                              key={themeOpt}
-                              type="button"
-                              onClick={() => setTheme(themeOpt)}
-                              className={cn(
-                                "flex flex-col items-center gap-1 p-2 border transition-all",
-                                theme === themeOpt ? "border-primary bg-primary/5" : "border-border bg-background hover:border-gray-400"
-                              )}
-                            >
-                              <div className={cn(
-                                "w-6 h-6 rounded-sm",
-                                themeOpt === 'light' ? "bg-white border border-gray-200" : 
-                                themeOpt === 'dark' ? "bg-zinc-900" : 
-                                themeOpt === 'emerald' ? "bg-emerald-500" : 
-                                themeOpt === 'amber' ? "bg-amber-500" : 
-                                themeOpt === 'rose' ? "bg-rose-500" : 
-                                themeOpt === 'slate' ? "bg-slate-500" : 
-                                "bg-zinc-800"
-                              )} />
-                              <span className="text-[8px] font-bold uppercase truncate w-full text-center">{themeOpt}</span>
-                            </button>
-                          ))}
-                        </div>
-                        <p className="text-[9px] text-gray-500 uppercase">
-                          {language === 'bn' ? 'অ্যাপের কালার থিম প্যালেট বেছে নিন।' : 'Choose a color theme palette for UI styles 1–3.'}
-                        </p>
-                        <div className="mt-2 pt-2 border-t border-border/70 flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-[9px] font-bold uppercase tracking-wider text-muted-foreground">
-                            {t('settings.colourSystemActive')}:{' '}
-                            <span className="text-foreground">
-                              {colourSystemMode === 'tallyflow_enterprise'
-                                ? t('founderTheme.colourSystemEnterprise')
-                                : t('founderTheme.colourSystemCurrent')}
-                            </span>
-                          </span>
-                          <div className="flex items-center gap-3 text-[9px] font-bold uppercase tracking-wider text-muted-foreground">
-                            <span className="inline-flex items-center gap-1">
-                              <span className="w-2.5 h-2.5 rounded-xs bg-primary border border-black/10" />
-                              {t('founderTheme.tokenPrimary')}
-                            </span>
-                            <span className="inline-flex items-center gap-1">
-                              <span className="w-2.5 h-2.5 rounded-xs bg-secondary border border-black/10" />
-                              {t('founderTheme.tokenSecondary')}
-                            </span>
-                            <span className="inline-flex items-center gap-1">
-                              <span className="w-2.5 h-2.5 rounded-xs bg-highlight border border-black/10" />
-                              {t('founderTheme.tokenHighlight')}
-                            </span>
+                        </h4>
+                        <div className="p-4 bg-foreground/5 border border-border rounded-lg flex-1 flex items-center">
+                          <div className="grid grid-cols-4 sm:grid-cols-7 gap-2 w-full">
+                            {(['light', 'dark', 'emerald', 'amber', 'rose', 'slate', 'classic'] as Theme[]).map((themeOpt) => (
+                              <button
+                                key={themeOpt}
+                                type="button"
+                                onClick={() => setTheme(themeOpt)}
+                                className={cn(
+                                  "flex flex-col items-center gap-1 p-2 border rounded-md transition-all cursor-pointer min-w-0",
+                                  theme === themeOpt ? "border-primary bg-primary/5" : "border-border bg-background hover:border-gray-400"
+                                )}
+                              >
+                                <div className={cn(
+                                  "w-6 h-6 rounded-sm",
+                                  themeOpt === 'light' ? "bg-white border border-gray-200" :
+                                  themeOpt === 'dark' ? "bg-zinc-900" :
+                                  themeOpt === 'emerald' ? "bg-emerald-500" :
+                                  themeOpt === 'amber' ? "bg-amber-500" :
+                                  themeOpt === 'rose' ? "bg-rose-500" :
+                                  themeOpt === 'slate' ? "bg-slate-500" :
+                                  "bg-zinc-800"
+                                )} />
+                                <span className="text-[8px] font-bold uppercase truncate w-full text-center">{themeOpt}</span>
+                              </button>
+                            ))}
                           </div>
                         </div>
                       </div>
                     )}
+                  </div>
 
-                    {!systemUiStyle && (localUIStyle === 'UI/UX 3' || localUIStyle === 'UI/UX 4') && (
-                      <div className="space-y-2 animate-in fade-in slide-in-from-left-2 duration-300">
-                        <label className="text-[10px] text-gray-500 uppercase font-bold tracking-widest">Background Gradient / Accent Style (UI/UX 3 & 4)</label>
-                        <select 
-                          value={localGlassBackground}
-                          onChange={(e) => setLocalGlassBackground(e.target.value as any)}
-                          className="w-full bg-background border border-border text-foreground p-3 text-sm outline-none focus:border-foreground"
-                        >
-                          <option value="default">Default Cyber Carbon (Dynamic Holographic)</option>
-                          <option value="sunset">Sunset Glow (Warm Cosmic)</option>
-                          <option value="ocean">Deep Ocean (Cool Nordic)</option>
-                          <option value="aurora">Aurora Borealis (Green Matrix Neon)</option>
-                          <option value="minimal">Minimal Soft Dark (Sleek Obsidian)</option>
-                        </select>
-                        <p className="text-[9px] text-gray-500 uppercase">Choose the background gradient accent style for Glassmorphism & Aurora Holographic UI styles.</p>
+                  {/* Theme & Navigation Layout */}
+                  <div className="pt-4 border-t border-border space-y-4">
+                    <h4 className="text-[10px] text-gray-500 uppercase font-bold tracking-widest">
+                      {t('settingsWb.themeLayoutSection')}
+                    </h4>
+
+                    <div className="p-4 bg-foreground/5 border border-border rounded-lg">
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
+                        <div className="space-y-2 min-w-0">
+                          <label className="text-[10px] text-gray-500 uppercase font-bold tracking-widest">{t('settings.layoutWidth')}</label>
+                          <select
+                            value={localLayoutWidth}
+                            onChange={(e) => setLocalLayoutWidth(e.target.value as any)}
+                            className="w-full bg-background border border-border text-foreground p-3 text-sm outline-none focus:border-foreground"
+                          >
+                            <option value="responsive">{t('settings.fullResponsive')}</option>
+                            <option value="constrained">{t('settings.constrainedWidth')}</option>
+                          </select>
+                          <p className="text-[9px] text-gray-500 uppercase leading-snug">{t('settings.layoutWidthDesc')}</p>
+                        </div>
+
+                        <div className="space-y-2 min-w-0">
+                          <label className="text-[10px] text-gray-500 uppercase font-bold tracking-widest">
+                            {language === 'bn' ? 'সাইডবার ব্যাকগ্রাউন্ড কালার' : 'Sidebar Background Style'}
+                          </label>
+                          <select
+                            value={localSidebarBgColor}
+                            onChange={(e) => setLocalSidebarBgColor(e.target.value)}
+                            className="w-full bg-background border border-border text-foreground p-3 text-sm outline-none focus:border-foreground"
+                          >
+                            {SIDEBAR_BG_OPTIONS.map(opt => (
+                              <option key={opt.id} value={opt.id}>
+                                {language === 'bn' ? opt.labelBn : opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="space-y-2 min-w-0">
+                          <label className="text-[10px] text-gray-500 uppercase font-bold tracking-widest">
+                            {language === 'bn' ? 'সাইডবার টেক্সট কালার' : 'Sidebar Text & Icon Accent'}
+                          </label>
+                          <select
+                            value={localSidebarTextColor}
+                            onChange={(e) => setLocalSidebarTextColor(e.target.value)}
+                            className="w-full bg-background border border-border text-foreground p-3 text-sm outline-none focus:border-foreground"
+                          >
+                            {SIDEBAR_TEXT_OPTIONS.map(opt => (
+                              <option key={opt.id} value={opt.id}>
+                                {language === 'bn' ? opt.labelBn : opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
                       </div>
-                    )}
+                    </div>
 
-                    {!globalDashboardDesign && (
-                      <div className="space-y-2">
-                        <label className="text-[10px] text-gray-500 uppercase font-bold tracking-widest">{t('settings.dashboardDesign')}</label>
-                        <select 
-                          value={localDashboardDesign}
-                          onChange={(e) => setLocalDashboardDesign(e.target.value as any)}
-                          className="w-full bg-background border border-border text-foreground p-3 text-sm outline-none focus:border-foreground"
-                        >
-                          <option value="workbench">{t('settings.dashboardDesignWorkbench')}</option>
-                          <option value="Design 1">{t('settings.dashboardDesignClassic')}</option>
-                          <option value="Design 2">{t('settings.dashboardDesignModern')}</option>
-                          <option value="Design 3">{t('settings.dashboardDesign3')}</option>
-                          <option value="Design 4">{t('settings.dashboardDesign4')}</option>
-                          <option value="Design 5">{t('settings.dashboardDesign5')}</option>
-                          <option value="Design 6">{t('settings.dashboardDesign6')}</option>
-                        </select>
-                        <p className="text-[9px] text-gray-500 uppercase">{t('settings.dashboardDesignDesc')}</p>
-                      </div>
-                    )}
-
-                    {!globalDashboardDesign && localDashboardDesign === 'Design 5' && (
-                      <div className="space-y-2 animate-in fade-in duration-200">
-                        <label className="text-[10px] text-gray-500 uppercase font-bold tracking-widest">
-                          {language === 'bn' ? 'কমান্ড সেন্টার থিম (Design 5)' : 'Command Center Theme (Design 5)'}
-                        </label>
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                          {(['emerald', 'indigo', 'slate', 'cyber'] as const).map((preset) => (
-                            <button
-                              key={preset}
-                              type="button"
-                              onClick={() => setLocalCustomControlCenterTheme(preset)}
-                              className={cn(
-                                "py-2 px-3 border text-[10px] font-bold uppercase transition-all",
-                                localCustomControlCenterTheme === preset
-                                  ? "border-primary bg-primary/10 text-foreground"
-                                  : "border-border bg-background text-gray-500 hover:border-gray-400"
-                              )}
+                    {(!systemMenuBarStyle || !systemUiStyle || !globalDashboardDesign) && (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
+                        {!systemMenuBarStyle && (
+                          <div className="space-y-2 p-4 bg-foreground/5 border border-border rounded-lg min-w-0">
+                            <label className="text-[10px] text-gray-500 uppercase font-bold tracking-widest">{t('settings.menuBarStyle')}</label>
+                            <select
+                              value={localMenuBarStyle}
+                              onChange={(e) => setLocalMenuBarStyle(e.target.value as any)}
+                              className="w-full bg-background border border-border text-foreground p-3 text-sm outline-none focus:border-foreground"
                             >
-                              {preset}
-                            </button>
-                          ))}
-                        </div>
+                              <option value="classic">{t('settings.classicSidebar')}</option>
+                              <option value="workbench">{t('settings.workbenchSidebarStyle')}</option>
+                              <option value="firebase_console">{t('settings.firebaseConsoleStyle')}</option>
+                              <option value="ribbon">{t('settings.ribbonStyle')}</option>
+                              <option value="macos">{t('settings.macosStyle')}</option>
+                              <option value="windows11">{t('settings.windows11Style')}</option>
+                              <option value="colorful">{t('settings.colorfulStyle')}</option>
+                            </select>
+                            <p className="text-[9px] text-gray-500 uppercase leading-snug">{t('settings.menuBarStyleDesc')}</p>
+                          </div>
+                        )}
+
+                        {!systemUiStyle && (
+                          <div className="space-y-2 p-4 bg-foreground/5 border border-border rounded-lg min-w-0">
+                            <label className="text-[10px] text-gray-500 uppercase font-bold tracking-widest">{t('settings.uiStyle')}</label>
+                            <select
+                              value={localUIStyle}
+                              onChange={(e) => setLocalUIStyle(e.target.value as any)}
+                              className="w-full bg-background border border-border text-foreground p-3 text-sm outline-none focus:border-foreground"
+                            >
+                              <option value="UI/UX 1">{t('settings.uiStyleClassic')}</option>
+                              <option value="UI/UX 2">{t('settings.uiStyleModern')}</option>
+                              <option value="UI/UX 3">{t('settings.uiStyleGlass')}</option>
+                              <option value="UI/UX 4">{t('settings.uiStyleFuturistic')}</option>
+                            </select>
+                            <p className="text-[9px] text-gray-500 uppercase leading-snug">{t('settings.uiStyleDesc')}</p>
+                          </div>
+                        )}
+
+                        {!systemUiStyle && (localUIStyle === 'UI/UX 3' || localUIStyle === 'UI/UX 4') && (
+                          <div className="space-y-2 p-4 bg-foreground/5 border border-border rounded-lg min-w-0 animate-in fade-in slide-in-from-left-2 duration-300">
+                            <label className="text-[10px] text-gray-500 uppercase font-bold tracking-widest">Background Gradient / Accent Style (UI/UX 3 & 4)</label>
+                            <select
+                              value={localGlassBackground}
+                              onChange={(e) => setLocalGlassBackground(e.target.value as any)}
+                              className="w-full bg-background border border-border text-foreground p-3 text-sm outline-none focus:border-foreground"
+                            >
+                              <option value="default">Default Cyber Carbon (Dynamic Holographic)</option>
+                              <option value="sunset">Sunset Glow (Warm Cosmic)</option>
+                              <option value="ocean">Deep Ocean (Cool Nordic)</option>
+                              <option value="aurora">Aurora Borealis (Green Matrix Neon)</option>
+                              <option value="minimal">Minimal Soft Dark (Sleek Obsidian)</option>
+                            </select>
+                            <p className="text-[9px] text-gray-500 uppercase leading-snug">Choose the background gradient accent style for Glassmorphism & Aurora Holographic UI styles.</p>
+                          </div>
+                        )}
+
+                        {!globalDashboardDesign && (
+                          <div className="space-y-2 p-4 bg-foreground/5 border border-border rounded-lg min-w-0">
+                            <label className="text-[10px] text-gray-500 uppercase font-bold tracking-widest">{t('settings.dashboardDesign')}</label>
+                            <select
+                              value={localDashboardDesign}
+                              onChange={(e) => setLocalDashboardDesign(e.target.value as any)}
+                              className="w-full bg-background border border-border text-foreground p-3 text-sm outline-none focus:border-foreground"
+                            >
+                              <option value="workbench">{t('settings.dashboardDesignWorkbench')}</option>
+                              <option value="Design 1">{t('settings.dashboardDesignClassic')}</option>
+                              <option value="Design 2">{t('settings.dashboardDesignModern')}</option>
+                              <option value="Design 3">{t('settings.dashboardDesign3')}</option>
+                              <option value="Design 4">{t('settings.dashboardDesign4')}</option>
+                              <option value="Design 5">{t('settings.dashboardDesign5')}</option>
+                              <option value="Design 6">{t('settings.dashboardDesign6')}</option>
+                            </select>
+                            <p className="text-[9px] text-gray-500 uppercase leading-snug">{t('settings.dashboardDesignDesc')}</p>
+                          </div>
+                        )}
+
+                        {!globalDashboardDesign && localDashboardDesign === 'Design 5' && (
+                          <div className="space-y-2 p-4 bg-foreground/5 border border-border rounded-lg min-w-0 animate-in fade-in duration-200">
+                            <label className="text-[10px] text-gray-500 uppercase font-bold tracking-widest">
+                              {language === 'bn' ? 'কমান্ড সেন্টার থিম (Design 5)' : 'Command Center Theme (Design 5)'}
+                            </label>
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 max-w-sm">
+                              {(['emerald', 'indigo', 'slate', 'cyber'] as const).map((preset) => (
+                                <button
+                                  key={preset}
+                                  type="button"
+                                  onClick={() => setLocalCustomControlCenterTheme(preset)}
+                                  className={cn(
+                                    "py-2 px-3 border text-[10px] font-bold uppercase transition-all",
+                                    localCustomControlCenterTheme === preset
+                                      ? "border-primary bg-primary/10 text-foreground"
+                                      : "border-border bg-background text-gray-500 hover:border-gray-400"
+                                  )}
+                                >
+                                  {preset}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {!globalDashboardDesign && localDashboardDesign === 'Design 6' && (
+                          <div className="space-y-2 p-4 bg-foreground/5 border border-border rounded-lg min-w-0 animate-in fade-in duration-200">
+                            <label className="text-[10px] text-gray-500 uppercase font-bold tracking-widest">
+                              {language === 'bn' ? 'এন্টারপ্রাইজ হাব লেআউট (Design 6)' : 'Enterprise Hub Layout (Design 6)'}
+                            </label>
+                            <select
+                              value={localSplashSubDesign}
+                              onChange={(e) => setLocalSplashSubDesign(e.target.value as any)}
+                              className="w-full bg-background border border-border text-foreground p-3 text-sm outline-none focus:border-foreground"
+                            >
+                              <option value="grid">Grid Bento (Clean Light)</option>
+                              <option value="neon">Cyber Neon (Dark Glow)</option>
+                              <option value="editorial">Editorial Atelier (Warm Serif)</option>
+                            </select>
+                          </div>
+                        )}
                       </div>
                     )}
+                  </div>
 
-                    {!globalDashboardDesign && localDashboardDesign === 'Design 6' && (
-                      <div className="space-y-2 animate-in fade-in duration-200">
-                        <label className="text-[10px] text-gray-500 uppercase font-bold tracking-widest">
-                          {language === 'bn' ? 'এন্টারপ্রাইজ হাব লেআউট (Design 6)' : 'Enterprise Hub Layout (Design 6)'}
-                        </label>
-                        <select
-                          value={localSplashSubDesign}
-                          onChange={(e) => setLocalSplashSubDesign(e.target.value as any)}
-                          className="w-full bg-background border border-border text-foreground p-3 text-sm outline-none focus:border-foreground"
-                        >
-                          <option value="grid">Grid Bento (Clean Light)</option>
-                          <option value="neon">Cyber Neon (Dark Glow)</option>
-                          <option value="editorial">Editorial Atelier (Warm Serif)</option>
-                        </select>
-                      </div>
-                    )}
+                  {/* Dashboard & Navigation Toggles */}
+                  <div className="pt-4 border-t border-border space-y-4">
+                    <h4 className="text-[10px] text-gray-500 uppercase font-bold tracking-widest">
+                      {t('settingsWb.dashboardSection')}
+                    </h4>
 
-                    <div className="space-y-2 md:col-span-2">
-                      <div className="flex items-center justify-between p-4 bg-foreground/5 border border-border">
-                        <div>
-                          <h4 className="text-xs font-bold text-foreground uppercase">{t('settings.showRunningBalance')}</h4>
-                          <p className="text-[10px] text-gray-500">{t('settings.showRunningBalanceDesc')}</p>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div className="flex items-center justify-between gap-4 p-4 bg-foreground/5 border border-border rounded-lg min-w-0 h-full">
+                        <div className="min-w-0">
+                          <h4 className="text-xs font-bold text-foreground uppercase leading-snug">{t('settings.showRunningBalance')}</h4>
+                          <p className="text-[10px] text-gray-500 mt-0.5 leading-snug">{t('settings.showRunningBalanceDesc')}</p>
                         </div>
-                        <button 
+                        <button
+                          type="button"
                           onClick={() => setLocalShowRunningBalance(!localShowRunningBalance)}
                           className={cn(
-                            "w-10 h-5 rounded-full transition-colors relative",
-                            localShowRunningBalance ? "bg-emerald-500" : "bg-gray-600"
+                            "w-10 h-5 rounded-full transition-colors relative shrink-0 cursor-pointer",
+                            localShowRunningBalance ? "bg-highlight" : "bg-muted-foreground/30"
                           )}
                         >
                           <div className={cn(
@@ -1970,19 +2015,58 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                           )} />
                         </button>
                       </div>
-                    </div>
 
-                    <div className="space-y-2 md:col-span-2">
-                      <div className="flex items-center justify-between p-4 bg-foreground/5 border border-border">
-                        <div>
-                          <h4 className="text-xs font-bold text-foreground uppercase">{t('settings.showQuickActionsBar')}</h4>
-                          <p className="text-[10px] text-gray-500">{t('settings.showQuickActionsBarDesc')}</p>
+                      <div className="flex items-center justify-between gap-4 p-4 bg-foreground/5 border border-border rounded-lg min-w-0 h-full">
+                        <div className="min-w-0">
+                          <h4 className="text-xs font-bold text-foreground uppercase leading-snug">Show Scrolling Bar</h4>
+                          <p className="text-[10px] text-gray-500 mt-0.5 leading-snug">Enable modern scrollbars on all data tables.</p>
                         </div>
-                        <button 
+                        <button
+                          type="button"
+                          onClick={() => setLocalShowScrollingBar(!localShowScrollingBar)}
+                          className={cn(
+                            "w-10 h-5 rounded-full transition-colors relative shrink-0 cursor-pointer",
+                            localShowScrollingBar ? "bg-highlight" : "bg-muted-foreground/30"
+                          )}
+                        >
+                          <div className={cn(
+                            "absolute top-1 w-3 h-3 rounded-full bg-white transition-all",
+                            localShowScrollingBar ? "right-1" : "left-1"
+                          )} />
+                        </button>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-4 p-4 bg-foreground/5 border border-border rounded-lg min-w-0 h-full">
+                        <div className="min-w-0">
+                          <h4 className="text-xs font-bold text-foreground uppercase leading-snug">Sidebar Default Expanded</h4>
+                          <p className="text-[10px] text-gray-500 mt-0.5 leading-snug">Enable to have all sidebar menus expanded by default.</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setLocalSidebarDefaultExpanded(!localSidebarDefaultExpanded)}
+                          className={cn(
+                            "w-10 h-5 rounded-full transition-colors relative shrink-0 cursor-pointer",
+                            localSidebarDefaultExpanded ? "bg-highlight" : "bg-muted-foreground/30"
+                          )}
+                        >
+                          <div className={cn(
+                            "absolute top-1 w-3 h-3 rounded-full bg-white transition-all",
+                            localSidebarDefaultExpanded ? "right-1" : "left-1"
+                          )} />
+                        </button>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-4 p-4 bg-foreground/5 border border-border rounded-lg min-w-0 h-full">
+                        <div className="min-w-0">
+                          <h4 className="text-xs font-bold text-foreground uppercase leading-snug">{t('settings.showQuickActionsBar')}</h4>
+                          <p className="text-[10px] text-gray-500 mt-0.5 leading-snug">{t('settings.showQuickActionsBarDesc')}</p>
+                        </div>
+                        <button
+                          type="button"
                           onClick={() => setLocalShowQuickActions(!localShowQuickActions)}
                           className={cn(
-                            "w-10 h-5 rounded-full transition-colors relative",
-                            localShowQuickActions ? "bg-emerald-500" : "bg-gray-600"
+                            "w-10 h-5 rounded-full transition-colors relative shrink-0 cursor-pointer",
+                            localShowQuickActions ? "bg-highlight" : "bg-muted-foreground/30"
                           )}
                         >
                           <div className={cn(
@@ -1991,107 +2075,20 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                           )} />
                         </button>
                       </div>
-
-                      {localShowQuickActions && (
-                        <div className="p-4 bg-foreground/5 border-x border-b border-border space-y-4 animate-in fade-in slide-in-from-top-2 duration-300">
-                          <h4 className="text-[10px] font-bold text-foreground uppercase tracking-widest flex items-center gap-2">
-                            <Zap className="w-3 h-3 text-amber-500" />
-                            {t('settings.selectQuickActions')}
-                          </h4>
-                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                            {[
-                              { id: 'voucher', label: t('dash.voucher') },
-                              { id: 'item', label: t('dash.item') },
-                              { id: 'ledger', label: t('dash.ledger') },
-                              { id: 'godown', label: t('dash.godown') },
-                              { id: 'users', label: t('dash.users') },
-                            ].map(action => (
-                              <button
-                                key={action.id}
-                                onClick={() => {
-                                  if (localDashboardQuickActions.includes(action.id)) {
-                                    setLocalDashboardQuickActions(prev => prev.filter(a => a !== action.id));
-                                  } else {
-                                    setLocalDashboardQuickActions(prev => [...prev, action.id]);
-                                  }
-                                }}
-                                className={cn(
-                                  "px-3 py-2 text-[9px] font-bold uppercase tracking-widest border transition-all flex items-center justify-between",
-                                  localDashboardQuickActions.includes(action.id)
-                                    ? "bg-foreground text-background border-foreground shadow-sm"
-                                    : "bg-background text-gray-500 border-border hover:border-gray-400"
-                                )}
-                              >
-                                <span>{action.label}</span>
-                                {localDashboardQuickActions.includes(action.id) && <CheckCircle2 className="w-3 h-3" />}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      )}
                     </div>
 
-                    <div className="space-y-2 md:col-span-2">
-                      <div className="p-4 bg-foreground/5 border border-border space-y-4">
-                        <div className="flex justify-between items-center">
-                          <h4 className="text-[10px] font-bold text-foreground uppercase tracking-widest flex items-center gap-2">
-                            <LayoutDashboard className="w-3 h-3 text-blue-500" />
-                            Dashboard Metric Cards (Max 5)
-                          </h4>
-                          <span className="text-[9px] font-bold text-gray-500 uppercase tracking-widest">
-                            {localDashboardCards.length}/5 Selected
-                          </span>
+                    <div className="bg-foreground/5 border border-border rounded-lg overflow-hidden">
+                      <div className="flex items-center justify-between gap-4 p-4">
+                        <div className="min-w-0">
+                          <h4 className="text-xs font-bold text-foreground uppercase leading-snug">{t('settings.showMobileNav')}</h4>
+                          <p className="text-[10px] text-gray-500 mt-0.5 leading-snug">{t('settings.showMobileNavDesc')}</p>
                         </div>
-                        <p className="text-[10px] text-gray-500 italic mb-2">Select up to 5 metrics to display in a single row on your dashboard.</p>
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                          {[
-                            { id: 'sales', label: t('dash.sales') || 'Sales' },
-                            { id: 'purchase', label: t('dash.purchase') || 'Purchase' },
-                            { id: 'payment', label: t('dash.payment') || 'Payment' },
-                            { id: 'receipt', label: t('dash.receipt') || 'Receipt' },
-                            { id: 'revenue', label: t('dash.revenue') || 'Total Revenue' },
-                            { id: 'profit', label: t('dash.profit') || 'Net Profit' },
-                            { id: 'ledgers', label: t('dash.activeLedgers') || 'Active Ledgers' },
-                            { id: 'stock', label: t('dash.stockValue') || 'Stock Value' },
-                          ].map(card => (
-                            <button
-                              key={card.id}
-                              disabled={!localDashboardCards.includes(card.id) && localDashboardCards.length >= 5}
-                              onClick={() => {
-                                if (localDashboardCards.includes(card.id)) {
-                                  setLocalDashboardCards(prev => prev.filter(c => c !== card.id));
-                                } else {
-                                  if (localDashboardCards.length < 5) {
-                                    setLocalDashboardCards(prev => [...prev, card.id]);
-                                  }
-                                }
-                              }}
-                              className={cn(
-                                "px-3 py-2 text-[9px] font-bold uppercase tracking-widest border transition-all flex items-center justify-between",
-                                localDashboardCards.includes(card.id)
-                                  ? "bg-foreground text-background border-foreground shadow-sm"
-                                  : "bg-background text-gray-500 border-border hover:border-gray-400 disabled:opacity-30 disabled:cursor-not-allowed"
-                              )}
-                            >
-                              <span>{card.label}</span>
-                              {localDashboardCards.includes(card.id) && <CheckCircle2 className="w-3 h-3" />}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="space-y-2 md:col-span-2">
-                      <div className="flex items-center justify-between p-4 bg-foreground/5 border border-border">
-                        <div>
-                          <h4 className="text-xs font-bold text-foreground uppercase">{t('settings.showMobileNav')}</h4>
-                          <p className="text-[10px] text-gray-500">{t('settings.showMobileNavDesc')}</p>
-                        </div>
-                        <button 
+                        <button
+                          type="button"
                           onClick={() => setLocalShowMobileNav(!localShowMobileNav)}
                           className={cn(
-                            "w-10 h-5 rounded-full transition-colors relative",
-                            localShowMobileNav ? "bg-emerald-500" : "bg-gray-600"
+                            "w-10 h-5 rounded-full transition-colors relative shrink-0 cursor-pointer",
+                            localShowMobileNav ? "bg-highlight" : "bg-muted-foreground/30"
                           )}
                         >
                           <div className={cn(
@@ -2102,135 +2099,15 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                       </div>
 
                       {localShowMobileNav && (
-                        <div className="p-4 bg-foreground/5 border-x border-b border-border space-y-3">
-                          <h5 className="text-[10px] font-bold text-foreground uppercase">Bottom Navigation Items (Mobile)</h5>
-                          <p className="text-[9px] text-gray-500 uppercase mb-2">Select up to 4 items to show in the bottom bar.</p>
-                          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2">
-                            {/* Permanent Dashboard Item */}
-                            <div className="flex items-center gap-2 p-2 border bg-emerald-500/10 border-emerald-500/50 text-emerald-500 opacity-80 cursor-not-allowed">
-                              <LayoutDashboard className="w-3 h-3" />
-                              <span className="text-[10px] font-bold truncate">Dashboard</span>
-                              <span className="text-[8px] uppercase font-bold ml-auto">(Default)</span>
-                            </div>
-
-                            {(() => {
-                              const seenLabels = new Set<string>();
-                              return menuGroups.map(group => (
-                                <React.Fragment key={group.group}>
-                                  {group.items.map(item => {
-                                    if (item.label === 'Dashboard') return null;
-                                    if (seenLabels.has(item.label)) return null;
-                                    seenLabels.add(item.label);
-                                    return (
-                                      <label 
-                                        key={item.id}
-                                        className={cn(
-                                          "flex items-center gap-2 p-2 border cursor-pointer transition-all",
-                                          localMobileBottomNavItems.includes(item.label)
-                                            ? "bg-emerald-500/10 border-emerald-500/50 text-emerald-500"
-                                            : "bg-background border-border text-gray-500 hover:border-gray-400"
-                                        )}
-                                      >
-                                        <input 
-                                          type="checkbox"
-                                          className="hidden"
-                                          checked={localMobileBottomNavItems.includes(item.label)}
-                                          onChange={() => {
-                                            if (localMobileBottomNavItems.includes(item.label)) {
-                                              setLocalMobileBottomNavItems(localMobileBottomNavItems.filter(i => i !== item.label));
-                                            } else {
-                                              const customItemsCount = localMobileBottomNavItems.filter(i => i !== 'Dashboard').length;
-                                              if (customItemsCount < 4) {
-                                                setLocalMobileBottomNavItems([...localMobileBottomNavItems, item.label]);
-                                              } else {
-                                                showNotification('You can only select up to 4 items.', 'info');
-                                              }
-                                            }
-                                          }}
-                                        />
-                                        <item.icon className="w-3 h-3" />
-                                        <span className="text-[10px] font-medium truncate">{item.label}</span>
-                                      </label>
-                                    );
-                                  })}
-                                </React.Fragment>
-                              ));
-                            })()}
-                          </div>
+                        <div className="border-t border-border p-4">
+                          <MobileBottomNavPreview
+                            menuGroups={menuGroups}
+                            selectedItems={localMobileBottomNavItems}
+                            onChange={(nextItems) => setLocalMobileBottomNavItems(nextItems)}
+                            variant="classic"
+                          />
                         </div>
                       )}
-                    </div>
-
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between p-4 bg-foreground/5 border border-border">
-                        <div>
-                          <h4 className="text-xs font-bold text-foreground uppercase">Show Scrolling Bar</h4>
-                          <p className="text-[10px] text-gray-500">Enable modern scrollbars on all data tables.</p>
-                        </div>
-                        <button 
-                          onClick={() => setLocalShowScrollingBar(!localShowScrollingBar)}
-                          className={cn(
-                            "w-10 h-5 rounded-full transition-colors relative",
-                            localShowScrollingBar ? "bg-emerald-500" : "bg-gray-600"
-                          )}
-                        >
-                          <div className={cn(
-                            "absolute top-1 w-3 h-3 rounded-full bg-white transition-all",
-                            localShowScrollingBar ? "right-1" : "left-1"
-                          )} />
-                        </button>
-                      </div>
-
-                      <div className="flex items-center justify-between p-4 bg-foreground/5 border border-border">
-                        <div>
-                          <h4 className="text-xs font-bold text-foreground uppercase">Sidebar Default Expanded</h4>
-                          <p className="text-[10px] text-gray-500">Enable to have all sidebar menus expanded by default.</p>
-                        </div>
-                        <button 
-                          onClick={() => setLocalSidebarDefaultExpanded(!localSidebarDefaultExpanded)}
-                          className={cn(
-                            "w-10 h-5 rounded-full transition-colors relative",
-                            localSidebarDefaultExpanded ? "bg-emerald-500" : "bg-gray-600"
-                          )}
-                        >
-                          <div className={cn(
-                            "absolute top-1 w-3 h-3 rounded-full bg-white transition-all",
-                            localSidebarDefaultExpanded ? "right-1" : "left-1"
-                          )} />
-                        </button>
-                      </div>
-                    </div>
-
-                  </div>
-                </div>
-
-                <div className="space-y-4">
-                    <h3 className="text-foreground text-sm font-bold uppercase tracking-widest border-b border-border pb-2">Regional Settings</h3>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    <div className="space-y-2">
-                      <label className="text-[10px] text-gray-500 uppercase">Base Currency Symbol</label>
-                      <select 
-                        value={localBaseCurrencySymbol}
-                        onChange={(e) => setLocalBaseCurrencySymbol(e.target.value)}
-                        className="w-full bg-background border border-border text-foreground p-3 text-sm outline-none focus:border-foreground"
-                      >
-                        <option value="৳">BDT (৳)</option>
-                        <option value="$">Dollar ($)</option>
-                        <option value="₹">Indian Rupee (₹)</option>
-                        <option value="€">Euro (€)</option>
-                        <option value="£">Pound (£)</option>
-                      </select>
-                    </div>
-                    <div className="space-y-2">
-                      <label className="text-[10px] text-gray-500 uppercase">Timezone</label>
-                      <select 
-                        value={localTimezone}
-                        onChange={(e) => setLocalTimezone(e.target.value)}
-                        className="w-full bg-background border border-border text-foreground p-3 text-sm outline-none focus:border-foreground"
-                      >
-                        <option value="UTC+06:00 (Dhaka)">UTC+06:00 (Dhaka)</option>
-                        <option value="UTC+05:30 (Kolkata)">UTC+05:30 (Kolkata)</option>
-                      </select>
                     </div>
                   </div>
                 </div>
@@ -2242,22 +2119,17 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                 <div className="space-y-4">
                   <div className="flex justify-between items-center border-b border-border pb-2">
                     <h3 className="text-foreground text-sm font-bold uppercase tracking-widest">Print Customization</h3>
-                    <button 
-                      onClick={handleSavePrint}
-                      className="flex items-center gap-2 px-4 py-1.5 bg-foreground text-background text-[10px] font-bold uppercase tracking-widest hover:bg-foreground/90 transition-all"
-                    >
-                      <Save className="w-3 h-3" /> Save Changes
-                    </button>
                   </div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between">
-                        <label className="text-[10px] text-gray-500 uppercase">Default Print Header</label>
-                        <button 
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="space-y-2 p-4 bg-foreground/5 border border-border rounded-lg min-w-0">
+                      <div className="flex items-center justify-between gap-3">
+                        <label className="text-[10px] text-gray-500 uppercase font-bold tracking-wider">Default Print Header</label>
+                        <button
+                          type="button"
                           onClick={() => setLocalShowPrintHeader(!localShowPrintHeader)}
                           className={cn(
-                            "w-8 h-4 rounded-full transition-colors relative",
-                            localShowPrintHeader ? "bg-emerald-500" : "bg-gray-600"
+                            "w-8 h-4 rounded-full transition-colors relative shrink-0 cursor-pointer",
+                            localShowPrintHeader ? "bg-highlight" : "bg-muted-foreground/30"
                           )}
                         >
                           <div className={cn(
@@ -2277,14 +2149,15 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                         )} 
                       />
                     </div>
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between">
-                        <label className="text-[10px] text-gray-500 uppercase">Contact Phone</label>
-                        <button 
+                    <div className="space-y-2 p-4 bg-foreground/5 border border-border rounded-lg min-w-0">
+                      <div className="flex items-center justify-between gap-3">
+                        <label className="text-[10px] text-gray-500 uppercase font-bold tracking-wider">Contact Phone</label>
+                        <button
+                          type="button"
                           onClick={() => setLocalShowPrintPhone(!localShowPrintPhone)}
                           className={cn(
-                            "w-8 h-4 rounded-full transition-colors relative",
-                            localShowPrintPhone ? "bg-emerald-500" : "bg-gray-600"
+                            "w-8 h-4 rounded-full transition-colors relative shrink-0 cursor-pointer",
+                            localShowPrintPhone ? "bg-highlight" : "bg-muted-foreground/30"
                           )}
                         >
                           <div className={cn(
@@ -2304,14 +2177,15 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                         )} 
                       />
                     </div>
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between">
-                        <label className="text-[10px] text-gray-500 uppercase">Contact Email</label>
-                        <button 
+                    <div className="space-y-2 p-4 bg-foreground/5 border border-border rounded-lg min-w-0">
+                      <div className="flex items-center justify-between gap-3">
+                        <label className="text-[10px] text-gray-500 uppercase font-bold tracking-wider">Contact Email</label>
+                        <button
+                          type="button"
                           onClick={() => setLocalShowPrintEmail(!localShowPrintEmail)}
                           className={cn(
-                            "w-8 h-4 rounded-full transition-colors relative",
-                            localShowPrintEmail ? "bg-emerald-500" : "bg-gray-600"
+                            "w-8 h-4 rounded-full transition-colors relative shrink-0 cursor-pointer",
+                            localShowPrintEmail ? "bg-highlight" : "bg-muted-foreground/30"
                           )}
                         >
                           <div className={cn(
@@ -2331,14 +2205,15 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                         )} 
                       />
                     </div>
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between">
-                        <label className="text-[10px] text-gray-500 uppercase">Website URL</label>
-                        <button 
+                    <div className="space-y-2 p-4 bg-foreground/5 border border-border rounded-lg min-w-0">
+                      <div className="flex items-center justify-between gap-3">
+                        <label className="text-[10px] text-gray-500 uppercase font-bold tracking-wider">Website URL</label>
+                        <button
+                          type="button"
                           onClick={() => setLocalShowPrintWebsite(!localShowPrintWebsite)}
                           className={cn(
-                            "w-8 h-4 rounded-full transition-colors relative",
-                            localShowPrintWebsite ? "bg-emerald-500" : "bg-gray-600"
+                            "w-8 h-4 rounded-full transition-colors relative shrink-0 cursor-pointer",
+                            localShowPrintWebsite ? "bg-highlight" : "bg-muted-foreground/30"
                           )}
                         >
                           <div className={cn(
@@ -2358,14 +2233,15 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                         )} 
                       />
                     </div>
-                    <div className="space-y-2 md:col-span-2">
-                      <div className="flex items-center justify-between">
-                        <label className="text-[10px] text-gray-500 uppercase">Default Print Footer</label>
-                        <button 
+                    <div className="space-y-2 p-4 bg-foreground/5 border border-border rounded-lg md:col-span-2 min-w-0">
+                      <div className="flex items-center justify-between gap-3">
+                        <label className="text-[10px] text-gray-500 uppercase font-bold tracking-wider">Default Print Footer</label>
+                        <button
+                          type="button"
                           onClick={() => setLocalShowPrintFooter(!localShowPrintFooter)}
                           className={cn(
-                            "w-8 h-4 rounded-full transition-colors relative",
-                            localShowPrintFooter ? "bg-emerald-500" : "bg-gray-600"
+                            "w-8 h-4 rounded-full transition-colors relative shrink-0 cursor-pointer",
+                            localShowPrintFooter ? "bg-highlight" : "bg-muted-foreground/30"
                           )}
                         >
                           <div className={cn(
@@ -2380,97 +2256,101 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                         onChange={(e) => setLocalPrintFooter(e.target.value)}
                         rows={2}
                         className={cn(
-                          "w-full bg-background border border-border text-foreground p-3 text-sm outline-none focus:border-foreground resize-none",
+                          "w-full max-w-2xl bg-background border border-border text-foreground p-3 text-sm outline-none focus:border-foreground resize-none",
                           !localShowPrintFooter && "opacity-50 cursor-not-allowed"
                         )} 
                       />
-                    </div>
-                    {canConfigurePrintLocation && (
-                      <div className="space-y-2 md:col-span-2">
-                        <div className="flex items-center justify-between p-4 bg-foreground/5 border border-border gap-4">
-                          <div>
-                            <h4 className="text-xs font-bold text-foreground uppercase">
-                              {language === 'bn'
-                                ? 'ভাউচার প্রিন্টে "Location:" লাইন দেখান'
-                                : 'Show "Location:" Line Under Item Name'}
-                            </h4>
-                            <p className="text-[10px] text-gray-500">
-                              {language === 'bn'
-                                ? 'চালু থাকলে প্রিন্ট ও PDF-এ আইটেমের নিচে গোডাউন/লোকেশন লাইন দেখাবে।'
-                                : 'When enabled, displays the godown/location subline under item names on voucher prints and PDFs.'}
-                            </p>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => setLocalShowPrintItemLocation(!localShowPrintItemLocation)}
-                            className={cn(
-                              "w-8 h-4 rounded-full transition-colors relative shrink-0",
-                              localShowPrintItemLocation ? "bg-emerald-500" : "bg-gray-600"
-                            )}
-                          >
-                            <div className={cn(
-                              "absolute top-0.5 w-3 h-3 rounded-full bg-white transition-all",
-                              localShowPrintItemLocation ? "right-0.5" : "left-0.5"
-                            )} />
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                    <div className="space-y-2 md:col-span-2">
-                      <div className="flex items-center justify-between p-4 bg-foreground/5 border border-border gap-4">
-                        <div>
-                          <h4 className="text-xs font-bold text-foreground uppercase">
-                            {t('settingsWb.showPrintItemDesc')}
-                          </h4>
-                          <p className="text-[10px] text-gray-500">
-                            {t('settingsWb.showPrintItemDescDesc')}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setLocalShowPrintItemDescription(!localShowPrintItemDescription)}
-                          className={cn(
-                            "w-8 h-4 rounded-full transition-colors relative shrink-0",
-                            localShowPrintItemDescription ? "bg-emerald-500" : "bg-gray-600"
-                          )}
-                        >
-                          <div className={cn(
-                            "absolute top-0.5 w-3 h-3 rounded-full bg-white transition-all",
-                            localShowPrintItemDescription ? "right-0.5" : "left-0.5"
-                          )} />
-                        </button>
-                      </div>
-                    </div>
-                    <div className="space-y-2 md:col-span-2">
-                      <div className="flex items-center justify-between p-4 bg-foreground/5 border border-border gap-4">
-                        <div>
-                          <h4 className="text-xs font-bold text-foreground uppercase">
-                            {t('settingsWb.showPrintNarration')}
-                          </h4>
-                          <p className="text-[10px] text-gray-500">
-                            {t('settingsWb.showPrintNarrationDesc')}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setLocalShowPrintNarration(!localShowPrintNarration)}
-                          className={cn(
-                            "w-8 h-4 rounded-full transition-colors relative shrink-0",
-                            localShowPrintNarration ? "bg-emerald-500" : "bg-gray-600"
-                          )}
-                        >
-                          <div className={cn(
-                            "absolute top-0.5 w-3 h-3 rounded-full bg-white transition-all",
-                            localShowPrintNarration ? "right-0.5" : "left-0.5"
-                          )} />
-                        </button>
-                      </div>
                     </div>
                   </div>
                 </div>
 
                 <div className="space-y-4">
                   <div className="flex justify-between items-center border-b border-border pb-2">
+                    <h3 className="text-foreground text-sm font-bold uppercase tracking-widest">
+                      {language === 'bn' ? 'প্রিন্ট কনটেন্ট অপশন' : 'Print Content Options'}
+                    </h3>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+                    {canConfigurePrintLocation && (
+                      <div className="flex items-center justify-between p-4 bg-foreground/5 border border-border rounded-lg gap-4 min-w-0 h-full">
+                        <div className="min-w-0">
+                          <h4 className="text-xs font-bold text-foreground uppercase leading-snug">
+                            {language === 'bn'
+                              ? 'ভাউচার প্রিন্টে "Location:" লাইন দেখান'
+                              : 'Show "Location:" Line Under Item Name'}
+                          </h4>
+                          <p className="text-[10px] text-gray-500 mt-0.5 leading-snug">
+                            {language === 'bn'
+                              ? 'চালু থাকলে প্রিন্ট ও PDF-এ আইটেমের নিচে গোডাউন/লোকেশন লাইন দেখাবে।'
+                              : 'When enabled, displays the godown/location subline under item names on voucher prints and PDFs.'}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setLocalShowPrintItemLocation(!localShowPrintItemLocation)}
+                          className={cn(
+                            "w-8 h-4 rounded-full transition-colors relative shrink-0 cursor-pointer",
+                            localShowPrintItemLocation ? "bg-highlight" : "bg-muted-foreground/30"
+                          )}
+                        >
+                          <div className={cn(
+                            "absolute top-0.5 w-3 h-3 rounded-full bg-white transition-all",
+                            localShowPrintItemLocation ? "right-0.5" : "left-0.5"
+                          )} />
+                        </button>
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between p-4 bg-foreground/5 border border-border rounded-lg gap-4 min-w-0 h-full">
+                      <div className="min-w-0">
+                        <h4 className="text-xs font-bold text-foreground uppercase leading-snug">
+                          {t('settingsWb.showPrintItemDesc')}
+                        </h4>
+                        <p className="text-[10px] text-gray-500 mt-0.5 leading-snug">
+                          {t('settingsWb.showPrintItemDescDesc')}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setLocalShowPrintItemDescription(!localShowPrintItemDescription)}
+                        className={cn(
+                          "w-8 h-4 rounded-full transition-colors relative shrink-0 cursor-pointer",
+                          localShowPrintItemDescription ? "bg-highlight" : "bg-muted-foreground/30"
+                        )}
+                      >
+                        <div className={cn(
+                          "absolute top-0.5 w-3 h-3 rounded-full bg-white transition-all",
+                          localShowPrintItemDescription ? "right-0.5" : "left-0.5"
+                        )} />
+                      </button>
+                    </div>
+                    <div className="flex items-center justify-between p-4 bg-foreground/5 border border-border rounded-lg gap-4 min-w-0 h-full">
+                      <div className="min-w-0">
+                        <h4 className="text-xs font-bold text-foreground uppercase leading-snug">
+                          {t('settingsWb.showPrintNarration')}
+                        </h4>
+                        <p className="text-[10px] text-gray-500 mt-0.5 leading-snug">
+                          {t('settingsWb.showPrintNarrationDesc')}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setLocalShowPrintNarration(!localShowPrintNarration)}
+                        className={cn(
+                          "w-8 h-4 rounded-full transition-colors relative shrink-0 cursor-pointer",
+                          localShowPrintNarration ? "bg-highlight" : "bg-muted-foreground/30"
+                        )}
+                      >
+                        <div className={cn(
+                          "absolute top-0.5 w-3 h-3 rounded-full bg-white transition-all",
+                          localShowPrintNarration ? "right-0.5" : "left-0.5"
+                        )} />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-4">
+                  <div className="flex justify-between items-center border-b border-border pb-2 gap-3 flex-wrap">
                     <h3 className="text-foreground text-sm font-bold uppercase tracking-widest">Signature Labels</h3>
                     <div className="flex items-center gap-4">
                       <label className="text-[10px] text-gray-500 uppercase">Alignment:</label>
@@ -2486,15 +2366,16 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                       </select>
                     </div>
                   </div>
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between">
-                        <label className="text-[10px] text-gray-500 uppercase">Signature 1</label>
-                        <button 
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div className="space-y-3 p-4 bg-foreground/5 border border-border rounded-lg min-w-0 h-full">
+                      <div className="flex items-center justify-between gap-3">
+                        <label className="text-[10px] text-gray-500 uppercase font-bold tracking-wider">Signature 1</label>
+                        <button
+                          type="button"
                           onClick={() => setLocalShowSignature1(!localShowSignature1)}
                           className={cn(
-                            "w-8 h-4 rounded-full transition-colors relative",
-                            localShowSignature1 ? "bg-emerald-500" : "bg-gray-600"
+                            "w-8 h-4 rounded-full transition-colors relative shrink-0 cursor-pointer",
+                            localShowSignature1 ? "bg-highlight" : "bg-muted-foreground/30"
                           )}
                         >
                           <div className={cn(
@@ -2514,14 +2395,15 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                         )} 
                       />
                     </div>
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between">
-                        <label className="text-[10px] text-gray-500 uppercase">Signature 2</label>
-                        <button 
+                    <div className="space-y-3 p-4 bg-foreground/5 border border-border rounded-lg min-w-0 h-full">
+                      <div className="flex items-center justify-between gap-3">
+                        <label className="text-[10px] text-gray-500 uppercase font-bold tracking-wider">Signature 2</label>
+                        <button
+                          type="button"
                           onClick={() => setLocalShowSignature2(!localShowSignature2)}
                           className={cn(
-                            "w-8 h-4 rounded-full transition-colors relative",
-                            localShowSignature2 ? "bg-emerald-500" : "bg-gray-600"
+                            "w-8 h-4 rounded-full transition-colors relative shrink-0 cursor-pointer",
+                            localShowSignature2 ? "bg-highlight" : "bg-muted-foreground/30"
                           )}
                         >
                           <div className={cn(
@@ -2541,14 +2423,15 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                         )} 
                       />
                     </div>
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between">
-                        <label className="text-[10px] text-gray-500 uppercase">Signature 3</label>
-                        <button 
+                    <div className="space-y-3 p-4 bg-foreground/5 border border-border rounded-lg min-w-0 h-full">
+                      <div className="flex items-center justify-between gap-3">
+                        <label className="text-[10px] text-gray-500 uppercase font-bold tracking-wider">Signature 3</label>
+                        <button
+                          type="button"
                           onClick={() => setLocalShowSignature3(!localShowSignature3)}
                           className={cn(
-                            "w-8 h-4 rounded-full transition-colors relative",
-                            localShowSignature3 ? "bg-emerald-500" : "bg-gray-600"
+                            "w-8 h-4 rounded-full transition-colors relative shrink-0 cursor-pointer",
+                            localShowSignature3 ? "bg-highlight" : "bg-muted-foreground/30"
                           )}
                         >
                           <div className={cn(
@@ -2571,7 +2454,7 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                   </div>
                 </div>
 
-                <div className="p-4 bg-foreground/5 border border-border space-y-4">
+                <div className="p-4 bg-foreground/5 border border-border rounded-lg space-y-4">
                   <h4 className="text-[10px] text-gray-500 uppercase tracking-widest font-bold">Print Preview (Mock)</h4>
                   <div className="bg-white p-8 shadow-sm border border-gray-200 text-gray-800 font-serif max-w-md mx-auto">
                     <div className="text-center border-b border-gray-300 pb-4 mb-4">
@@ -2611,49 +2494,60 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
             {activeTab === 'features' && (
               <div className="space-y-6">
                 <h3 className="text-foreground text-sm font-bold uppercase tracking-widest border-b border-border pb-2">System Modules & Features</h3>
-                <div className="space-y-4">
-                  {[
-                    { id: 'enableTax', label: 'Tax & VAT Management', enabled: enableTax },
-                    { id: 'enableCRM', label: 'Advanced CRM', enabled: enableCRM },
-                    { id: 'enableSupplyChain', label: 'Supply Chain & Purchase', enabled: enableSupplyChain },
-                    { id: 'enableInventory', label: 'Advanced Inventory Features', enabled: enableInventory },
-                    { id: 'enableDataExport', label: 'Data Export & Sharing', enabled: enableDataExport },
-                    { id: 'enableAI', label: 'AI Insights (Gemini)', enabled: enableAI },
-                  ].map((f) => (
-                    <div key={f.id} className="flex items-center justify-between py-4 px-4 bg-foreground/5 border border-border">
-                      <div>
-                        <h4 className="text-xs font-bold text-foreground uppercase">{f.label}</h4>
-                        <p className="text-[10px] text-gray-500 uppercase">Enable or disable this module across the system.</p>
-                      </div>
-                      <button 
-                        onClick={() => updateSettings({ [f.id]: !f.enabled })}
-                        className={cn(
-                          "w-10 h-5 rounded-full transition-colors relative",
-                          f.enabled ? "bg-emerald-500" : "bg-gray-600"
-                        )}
-                      >
-                        <div className={cn(
-                          "absolute top-1 w-3 h-3 rounded-full bg-white transition-all",
-                          f.enabled ? "right-1" : "left-1"
-                        )} />
-                      </button>
-                    </div>
-                  ))}
-
-                  {features.length > 0 && (
-                    <div className="pt-6 border-t border-border mt-6">
-                      <h4 className="text-[10px] text-gray-500 uppercase tracking-widest font-bold mb-4">Additional Features</h4>
-                      {features.map((f) => (
-                        <div key={f.id} className="flex items-center justify-between py-2 border-b border-border/50">
-                          <span className="text-xs text-gray-400">{f.label}</span>
-                          <div 
-                            onClick={() => toggleFeature(f.id)}
-                            className={`w-10 h-5 rounded-full relative cursor-pointer transition-colors ${f.enabled ? 'bg-emerald-500' : 'bg-border'}`}
-                          >
-                            <div className={`absolute top-1 w-3 h-3 rounded-full bg-white transition-all ${f.enabled ? 'right-1' : 'left-1'}`} />
+                <div className="space-y-6">
+                  <div className="space-y-3">
+                    <h4 className="text-[10px] text-gray-500 uppercase tracking-widest font-bold">
+                      {language === 'bn' ? 'কোর মডিউলসমূহ' : 'Core Modules'}
+                    </h4>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {[
+                        { id: 'enableTax', label: 'Tax & VAT Management', enabled: enableTax },
+                        { id: 'enableCRM', label: 'Advanced CRM', enabled: enableCRM },
+                        { id: 'enableSupplyChain', label: 'Supply Chain & Purchase', enabled: enableSupplyChain },
+                        { id: 'enableInventory', label: 'Advanced Inventory Features', enabled: enableInventory },
+                        { id: 'enableDataExport', label: 'Data Export & Sharing', enabled: enableDataExport },
+                        { id: 'enableAI', label: 'AI Insights (Gemini)', enabled: enableAI },
+                      ].map((f) => (
+                        <div key={f.id} className="flex items-center justify-between gap-4 p-4 bg-foreground/5 border border-border rounded-lg min-w-0 h-full">
+                          <div className="min-w-0">
+                            <h4 className="text-xs font-bold text-foreground uppercase leading-snug">{f.label}</h4>
+                            <p className="text-[10px] text-gray-500 uppercase mt-0.5 leading-snug">Enable or disable this module across the system.</p>
                           </div>
+                          <button
+                            type="button"
+                            onClick={() => updateSettings({ [f.id]: !f.enabled })}
+                            className={cn(
+                              "w-10 h-5 rounded-full transition-colors relative shrink-0 cursor-pointer",
+                              f.enabled ? "bg-highlight" : "bg-muted-foreground/30"
+                            )}
+                          >
+                            <div className={cn(
+                              "absolute top-1 w-3 h-3 rounded-full bg-white transition-all",
+                              f.enabled ? "right-1" : "left-1"
+                            )} />
+                          </button>
                         </div>
                       ))}
+                    </div>
+                  </div>
+
+                  {visibleCompanyFeatures.length > 0 && (
+                    <div className="pt-6 border-t border-border space-y-3">
+                      <h4 className="text-[10px] text-gray-500 uppercase tracking-widest font-bold">Additional Features</h4>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
+                        {visibleCompanyFeatures.map((f) => (
+                          <div key={f.id} className="flex items-center justify-between gap-3 px-4 py-3 bg-foreground/5 border border-border rounded-lg min-w-0 h-full">
+                            <span className="text-xs text-gray-400 min-w-0 leading-snug">{f.label}</span>
+                            <button
+                              type="button"
+                              onClick={() => toggleFeature(f.id)}
+                              className={`w-10 h-5 rounded-full relative cursor-pointer transition-colors shrink-0 ${f.enabled ? 'bg-highlight' : 'bg-muted-foreground/30'}`}
+                            >
+                              <div className={`absolute top-1 w-3 h-3 rounded-full bg-white transition-all ${f.enabled ? 'right-1' : 'left-1'}`} />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   )}
                 </div>
@@ -2664,18 +2558,18 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
               <div className="space-y-6">
                 <h3 className="text-foreground text-sm font-bold uppercase tracking-widest border-b border-border pb-2">Keyboard Shortcuts</h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {shortcuts.map((s, i) => (
-                    <div key={i} className="flex items-center justify-between p-4 bg-foreground/5 border border-border">
-                      <span className="text-xs text-gray-400 uppercase tracking-widest">{s.action}</span>
+                  {SETTINGS_SHORTCUTS.map((s) => (
+                    <div key={s.key} className="flex items-center justify-between p-4 bg-foreground/5 border border-border">
+                      <span className="text-xs text-gray-400 uppercase tracking-widest">{t(s.labelKey)}</span>
                       <kbd className="px-2 py-1 bg-background border border-border rounded text-[10px] font-bold text-foreground min-w-[60px] text-center">
                         {s.key}
                       </kbd>
                     </div>
                   ))}
                 </div>
-                <div className="p-4 bg-blue-500/10 border border-blue-500/20 flex gap-4">
-                  <Keyboard className="w-5 h-5 text-blue-500 flex-shrink-0" />
-                  <p className="text-[10px] text-blue-500 uppercase tracking-widest leading-relaxed">
+                <div className="p-4 bg-primary/10 border border-primary/20 flex gap-4">
+                  <Keyboard className="w-5 h-5 text-primary flex-shrink-0" />
+                  <p className="text-[10px] text-primary uppercase tracking-widest leading-relaxed">
                     Shortcuts are global and can be used from any screen to quickly navigate or perform actions.
                   </p>
                 </div>
@@ -2693,11 +2587,11 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                 />
                 <div className="space-y-4">
                   <h3 className="text-foreground text-sm font-bold uppercase tracking-widest border-b border-border pb-2">Data Backup & Recovery</h3>
-                  <div className="p-4 bg-emerald-500/10 border border-emerald-500/20 flex gap-4 rounded-xl">
-                    <Cloud className="w-5 h-5 text-emerald-500 flex-shrink-0" />
+                  <div className="p-4 bg-highlight/10 border border-highlight/25 flex gap-4 rounded-xl">
+                    <Cloud className="w-5 h-5 text-highlight flex-shrink-0" />
                     <div>
-                      <h4 className="text-xs font-bold text-emerald-500 uppercase">Local Settings & Cached Snapshot Ready</h4>
-                      <p className="text-[10px] text-emerald-500/80 uppercase tracking-widest mt-1">
+                      <h4 className="text-xs font-bold text-highlight uppercase">Local Settings & Cached Snapshot Ready</h4>
+                      <p className="text-[10px] text-highlight/80 uppercase tracking-widest mt-1">
                         Export company settings & locally cached master snapshot instantaneously without extra database quota. JSON restore updates configuration settings only.
                       </p>
                     </div>
@@ -2717,7 +2611,7 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                       onClick={handleDownloadExcelBackup}
                       className="p-5 border border-border bg-foreground/5 hover:bg-foreground/10 transition-all text-left space-y-2 group rounded-xl cursor-pointer"
                     >
-                      <FileSpreadsheet className="w-5 h-5 text-emerald-600 transition-colors" />
+                      <FileSpreadsheet className="w-5 h-5 text-highlight transition-colors" />
                       <h4 className="text-xs font-bold uppercase tracking-widest">{t('settingsWb.manualBackupExcel')}</h4>
                       <p className="text-[10px] text-muted-foreground">Export readable Excel workbook of all active configuration flags.</p>
                     </button>
@@ -2786,37 +2680,39 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
               <div className="space-y-8">
                 <div className="space-y-4">
                   <h3 className="text-foreground text-sm font-bold uppercase tracking-widest border-b border-border pb-2">Communication Channels</h3>
-                  <div className="space-y-4">
-                    <div className="p-4 border border-border bg-foreground/5 flex items-center justify-between gap-4 rounded-xl">
-                      <div className="flex items-center gap-4 min-w-0">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="p-4 border border-border bg-foreground/5 flex flex-col justify-between gap-3 rounded-xl h-full min-w-0">
+                      <div className="flex items-start gap-3 min-w-0">
                         <div className="w-10 h-10 bg-emerald-500/20 rounded-lg flex items-center justify-center shrink-0">
                           <MessageSquare className="w-5 h-5 text-emerald-500" />
                         </div>
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex items-center gap-2 flex-wrap">
                             <h4 className="text-xs font-bold uppercase">WhatsApp Integration</h4>
                             <span className="text-[10px] px-1.5 py-0.5 rounded font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
                               {Object.keys(localWhatsappTemplates || {}).length > 0 ? t('settingsWb.configured') : t('settingsWb.notConfigured')}
                             </span>
                           </div>
-                          <p className="text-[10px] text-muted-foreground uppercase truncate">Send invoices and reports directly using customized voucher templates.</p>
+                          <p className="text-[10px] text-muted-foreground uppercase leading-relaxed">Send invoices and reports directly using customized voucher templates.</p>
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('whatsapp')}
-                        className="px-4 py-1.5 border border-border text-[10px] font-bold uppercase tracking-widest hover:bg-foreground hover:text-background transition-all rounded-lg cursor-pointer shrink-0"
-                      >
-                        {t('settingsWb.configureBtn')}
-                      </button>
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('whatsapp')}
+                          className="px-4 py-1.5 border border-border text-[10px] font-bold uppercase tracking-widest hover:bg-foreground hover:text-background transition-all rounded-lg cursor-pointer shrink-0"
+                        >
+                          {t('settingsWb.configureBtn')}
+                        </button>
+                      </div>
                     </div>
-                    <div className="p-4 border border-border bg-foreground/5 flex items-center justify-between gap-4 rounded-xl">
-                      <div className="flex items-center gap-4 min-w-0">
+                    <div className="p-4 border border-border bg-foreground/5 flex flex-col justify-between gap-3 rounded-xl h-full min-w-0">
+                      <div className="flex items-start gap-3 min-w-0">
                         <div className="w-10 h-10 bg-blue-500/20 rounded-lg flex items-center justify-center shrink-0">
                           <Mail className="w-5 h-5 text-blue-500" />
                         </div>
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex items-center gap-2 flex-wrap">
                             <h4 className="text-xs font-bold uppercase">Email (SMTP)</h4>
                             <span
                               className={cn(
@@ -2828,21 +2724,26 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                             >
                               {localSmtp.enabled && localSmtp.host ? t('settingsWb.configured') : t('settingsWb.notConfigured')}
                             </span>
+                            <span className="text-[10px] px-1.5 py-0.5 rounded font-semibold bg-muted text-muted-foreground border border-border">
+                              {language === 'bn' ? 'শুধু কনফিগারেশন' : 'Config only'}
+                            </span>
                           </div>
-                          <p className="text-[10px] text-muted-foreground uppercase truncate">
+                          <p className="text-[10px] text-muted-foreground uppercase leading-relaxed">
                             {localSmtp.enabled && localSmtp.host
                               ? `${localSmtp.host}:${localSmtp.port} (${localSmtp.user || 'auth'})`
                               : 'Automated email reports and transaction alerts.'}
                           </p>
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => setIsSmtpModalOpen(true)}
-                        className="px-4 py-1.5 border border-border text-[10px] font-bold uppercase tracking-widest hover:bg-foreground hover:text-background transition-all rounded-lg cursor-pointer shrink-0"
-                      >
-                        {t('settingsWb.configureBtn')}
-                      </button>
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() => setIsSmtpModalOpen(true)}
+                          className="px-4 py-1.5 border border-border text-[10px] font-bold uppercase tracking-widest hover:bg-foreground hover:text-background transition-all rounded-lg cursor-pointer shrink-0"
+                        >
+                          {t('settingsWb.configureBtn')}
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -2850,55 +2751,73 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                 <div className="space-y-4">
                   <h3 className="text-foreground text-sm font-bold uppercase tracking-widest border-b border-border pb-2">Third-Party Services</h3>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="p-4 border border-border bg-foreground/5 space-y-3 rounded-xl">
-                      <div className="flex justify-between items-center gap-2">
-                        <span className="text-[10px] font-bold uppercase">Google Drive</span>
-                        <span
-                          className={cn(
-                            'text-[9px] font-bold px-2 py-0.5 rounded',
-                            localDrive.enabled ? 'bg-emerald-600 text-white' : 'bg-muted text-muted-foreground'
-                          )}
-                        >
-                          {localDrive.enabled ? t('settingsWb.connected') : t('settingsWb.disconnected')}
-                        </span>
+                    <div className="p-4 border border-border bg-foreground/5 flex flex-col justify-between gap-3 rounded-xl h-full min-w-0">
+                      <div className="space-y-2">
+                        <div className="flex justify-between items-center gap-2">
+                          <span className="inline-flex items-center gap-2">
+                            <span className="text-[10px] font-bold uppercase">Google Drive</span>
+                            <span className="text-[9px] px-1.5 py-0.5 rounded font-semibold bg-muted text-muted-foreground border border-border">
+                              {language === 'bn' ? 'শুধু কনফিগারেশন' : 'Config only'}
+                            </span>
+                          </span>
+                          <span
+                            className={cn(
+                              'text-[9px] font-bold px-2 py-0.5 rounded shrink-0',
+                              localDrive.enabled ? 'bg-highlight text-highlight-foreground' : 'bg-muted text-muted-foreground'
+                            )}
+                          >
+                            {localDrive.enabled ? t('settingsWb.connected') : t('settingsWb.disconnected')}
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-muted-foreground">
+                          {localDrive.enabled
+                            ? `Target folder: ${localDrive.folder}`
+                            : 'Cloud storage folder sync for backup exports.'}
+                        </p>
                       </div>
-                      <p className="text-[10px] text-muted-foreground">
-                        {localDrive.enabled
-                          ? `Target folder: ${localDrive.folder}`
-                          : 'Cloud storage folder sync for backup exports.'}
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => setIsDriveModalOpen(true)}
-                        className="px-3 py-1 border border-border text-[10px] font-bold uppercase tracking-wider rounded-lg hover:bg-foreground hover:text-background transition-colors cursor-pointer"
-                      >
-                        {t('settingsWb.configureBtn')}
-                      </button>
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() => setIsDriveModalOpen(true)}
+                          className="px-3 py-1 border border-border text-[10px] font-bold uppercase tracking-wider rounded-lg hover:bg-foreground hover:text-background transition-colors cursor-pointer"
+                        >
+                          {t('settingsWb.configureBtn')}
+                        </button>
+                      </div>
                     </div>
-                    <div className="p-4 border border-border bg-foreground/5 space-y-3 rounded-xl">
-                      <div className="flex justify-between items-center gap-2">
-                        <span className="text-[10px] font-bold uppercase">SMS Gateway</span>
-                        <span
-                          className={cn(
-                            'text-[9px] font-bold px-2 py-0.5 rounded',
-                            localSms.enabled ? 'bg-emerald-600 text-white' : 'bg-muted text-muted-foreground'
-                          )}
-                        >
-                          {localSms.enabled ? t('settingsWb.connected') : t('settingsWb.disconnected')}
-                        </span>
+                    <div className="p-4 border border-border bg-foreground/5 flex flex-col justify-between gap-3 rounded-xl h-full min-w-0">
+                      <div className="space-y-2">
+                        <div className="flex justify-between items-center gap-2">
+                          <span className="inline-flex items-center gap-2">
+                            <span className="text-[10px] font-bold uppercase">SMS Gateway</span>
+                            <span className="text-[9px] px-1.5 py-0.5 rounded font-semibold bg-muted text-muted-foreground border border-border">
+                              {language === 'bn' ? 'শুধু কনফিগারেশন' : 'Config only'}
+                            </span>
+                          </span>
+                          <span
+                            className={cn(
+                              'text-[9px] font-bold px-2 py-0.5 rounded shrink-0',
+                              localSms.enabled ? 'bg-highlight text-highlight-foreground' : 'bg-muted text-muted-foreground'
+                            )}
+                          >
+                            {localSms.enabled ? t('settingsWb.connected') : t('settingsWb.disconnected')}
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-muted-foreground">
+                          {localSms.enabled
+                            ? `${localSms.provider}${localSms.senderId ? ` · ${localSms.senderId}` : ''}`
+                            : 'Send transaction alerts and reminders via SMS.'}
+                        </p>
                       </div>
-                      <p className="text-[10px] text-muted-foreground">
-                        {localSms.enabled
-                          ? `${localSms.provider}${localSms.senderId ? ` · ${localSms.senderId}` : ''}`
-                          : 'Send transaction alerts and reminders via SMS.'}
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => setIsSmsModalOpen(true)}
-                        className="px-3 py-1 border border-border text-[10px] font-bold uppercase tracking-wider rounded-lg hover:bg-foreground hover:text-background transition-colors cursor-pointer"
-                      >
-                        {t('settingsWb.configureBtn')}
-                      </button>
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() => setIsSmsModalOpen(true)}
+                          className="px-3 py-1 border border-border text-[10px] font-bold uppercase tracking-wider rounded-lg hover:bg-foreground hover:text-background transition-colors cursor-pointer"
+                        >
+                          {t('settingsWb.configureBtn')}
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -2914,7 +2833,7 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                 </div>
                 <Link 
                   to="/subscription" 
-                  className="px-4 py-2 bg-primary text-white text-[10px] font-bold uppercase tracking-widest rounded-lg hover:opacity-90 transition-all"
+                  className="px-4 py-2 bg-primary text-primary-foreground text-[10px] font-bold uppercase tracking-widest rounded-lg hover:opacity-90 transition-all"
                 >
                   {t('settingsWb.upgradePlan')}
                 </Link>
@@ -3071,12 +2990,12 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                       </div>
                     </div>
 
-                    <div className="bg-blue-600 rounded-2xl p-6 text-white space-y-4 shadow-lg shadow-blue-600/20">
+                    <div className="bg-primary rounded-2xl p-6 text-primary-foreground space-y-4 shadow-lg shadow-primary/20">
                       <h4 className="text-xs font-bold uppercase tracking-widest opacity-80">{t('settingsWb.upgradeBannerTitle')}</h4>
                       <p className="text-sm leading-relaxed">{t('settingsWb.upgradeBannerDesc')}</p>
                       <Link 
                         to="/subscription" 
-                        className="block w-full py-3 bg-white text-blue-600 text-center rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-blue-50 transition-colors"
+                        className="block w-full py-3 bg-background text-primary text-center rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-background/90 transition-colors"
                       >
                         {t('settingsWb.viewAllPlans')}
                       </Link>
@@ -3092,7 +3011,7 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                   </div>
                   <Link 
                     to="/subscription" 
-                    className="inline-block px-8 py-3 bg-primary text-white rounded-xl font-bold text-xs uppercase tracking-widest hover:opacity-90 transition-all"
+                    className="inline-block px-8 py-3 bg-primary text-primary-foreground rounded-xl font-bold text-xs uppercase tracking-widest hover:opacity-90 transition-all"
                   >
                     {t('settingsWb.choosePlan')}
                   </Link>
@@ -3111,11 +3030,11 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                       Two-factor authentication is highly recommended for administrative accounts.
                     </p>
                   </div>
-                  <div className="space-y-4">
-                    <div className="flex items-center justify-between py-2.5 border-b border-border/50 gap-4">
-                      <div>
-                        <span className="text-xs font-semibold text-foreground block">{t('settingsWb.tallyVaultTitle')}</span>
-                        <span className="text-[11px] text-muted-foreground">{t('settingsWb.tallyVaultDesc')}</span>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="flex items-center justify-between gap-4 p-4 bg-foreground/5 border border-border rounded-lg min-w-0 h-full">
+                      <div className="min-w-0">
+                        <span className="text-xs font-semibold text-foreground block leading-snug">{t('settingsWb.tallyVaultTitle')}</span>
+                        <span className="text-[11px] text-muted-foreground block mt-0.5 leading-snug">{t('settingsWb.tallyVaultDesc')}</span>
                       </div>
                       <button
                         type="button"
@@ -3124,7 +3043,7 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                         onClick={handleToggleTallyVault}
                         className={cn(
                           'w-10 h-5 rounded-full relative cursor-pointer transition-colors shrink-0',
-                          localTallyVaultEnabled ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-700'
+                          localTallyVaultEnabled ? 'bg-highlight' : 'bg-muted-foreground/30'
                         )}
                       >
                         <span
@@ -3135,10 +3054,10 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                         />
                       </button>
                     </div>
-                    <div className="flex items-center justify-between py-2.5 border-b border-border/50 gap-4">
-                      <div>
-                        <span className="text-xs font-semibold text-foreground block">{t('settingsWb.securityControlTitle')}</span>
-                        <span className="text-[11px] text-muted-foreground">{t('settingsWb.securityControlDesc')}</span>
+                    <div className="flex items-center justify-between gap-4 p-4 bg-foreground/5 border border-border rounded-lg min-w-0 h-full">
+                      <div className="min-w-0">
+                        <span className="text-xs font-semibold text-foreground block leading-snug">{t('settingsWb.securityControlTitle')}</span>
+                        <span className="text-[11px] text-muted-foreground block mt-0.5 leading-snug">{t('settingsWb.securityControlDesc')}</span>
                       </div>
                       <button
                         type="button"
@@ -3147,7 +3066,7 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                         onClick={handleToggleSecurityControl}
                         className={cn(
                           'w-10 h-5 rounded-full relative cursor-pointer transition-colors shrink-0',
-                          localSecurityControlEnabled ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-700'
+                          localSecurityControlEnabled ? 'bg-highlight' : 'bg-muted-foreground/30'
                         )}
                       >
                         <span
@@ -3170,7 +3089,7 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                       <button 
                         type="button"
                         onClick={handleChangePassword}
-                        className="px-6 py-2 bg-foreground text-background text-[10px] font-bold uppercase tracking-widest hover:bg-foreground/90 transition-all rounded-lg cursor-pointer"
+                        className="px-6 py-2 bg-secondary text-secondary-foreground text-[10px] font-bold uppercase tracking-widest hover:bg-secondary/90 transition-all rounded-lg cursor-pointer"
                       >
                         Change Admin Password
                       </button>
@@ -3193,12 +3112,6 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
               <div className="space-y-6">
                 <div className="flex justify-between items-center border-b border-border pb-2">
                   <h3 className="text-foreground text-sm font-bold uppercase tracking-widest">WhatsApp Message Templates</h3>
-                  <button 
-                    onClick={handleSaveWhatsApp}
-                    className="flex items-center gap-2 px-4 py-1.5 bg-foreground text-background text-[10px] font-bold uppercase tracking-widest hover:bg-foreground/90 transition-all"
-                  >
-                    <Save className="w-3 h-3" /> Save Templates
-                  </button>
                 </div>
                 
                 <div className="p-4 bg-amber-500/10 border border-amber-500/20 flex gap-4 mb-6">
@@ -3234,48 +3147,42 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
               <div className="space-y-6">
                 <div className="flex justify-between items-center border-b border-border pb-2">
                   <h3 className="text-foreground text-sm font-bold uppercase tracking-widest">Popup Notification Messages</h3>
-                  <button 
-                    onClick={handleSaveNotifications}
-                    className="flex items-center gap-2 px-4 py-1.5 bg-foreground text-background text-[10px] font-bold uppercase tracking-widest hover:bg-foreground/90 transition-all"
-                  >
-                    <Save className="w-3 h-3" /> Save Messages
-                  </button>
                 </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                  <div className="space-y-2">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="space-y-2 min-w-0">
                     <label className="text-[10px] text-gray-500 uppercase">Voucher Saved Message</label>
                     <input 
                       type="text" 
                       value={localNotifications.voucherSaved || ''} 
                       onChange={(e) => setLocalNotifications({...localNotifications, voucherSaved: e.target.value})}
-                      className="w-full bg-background border border-border text-foreground p-3 text-sm outline-none focus:border-foreground" 
+                      className="w-full max-w-md bg-background border border-border text-foreground p-3 text-sm outline-none focus:border-foreground" 
                     />
                   </div>
-                  <div className="space-y-2">
+                  <div className="space-y-2 min-w-0">
                     <label className="text-[10px] text-gray-500 uppercase">Ledger Created Message</label>
                     <input 
                       type="text" 
                       value={localNotifications.ledgerCreated || ''} 
                       onChange={(e) => setLocalNotifications({...localNotifications, ledgerCreated: e.target.value})}
-                      className="w-full bg-background border border-border text-foreground p-3 text-sm outline-none focus:border-foreground" 
+                      className="w-full max-w-md bg-background border border-border text-foreground p-3 text-sm outline-none focus:border-foreground" 
                     />
                   </div>
-                  <div className="space-y-2">
+                  <div className="space-y-2 min-w-0">
                     <label className="text-[10px] text-gray-500 uppercase">Stock Item Created Message</label>
                     <input 
                       type="text" 
                       value={localNotifications.itemCreated || ''} 
                       onChange={(e) => setLocalNotifications({...localNotifications, itemCreated: e.target.value})}
-                      className="w-full bg-background border border-border text-foreground p-3 text-sm outline-none focus:border-foreground" 
+                      className="w-full max-w-md bg-background border border-border text-foreground p-3 text-sm outline-none focus:border-foreground" 
                     />
                   </div>
-                  <div className="space-y-2">
+                  <div className="space-y-2 min-w-0">
                     <label className="text-[10px] text-gray-500 uppercase">Settings Updated Message</label>
                     <input 
                       type="text" 
                       value={localNotifications.settingsUpdated || ''} 
                       onChange={(e) => setLocalNotifications({...localNotifications, settingsUpdated: e.target.value})}
-                      className="w-full bg-background border border-border text-foreground p-3 text-sm outline-none focus:border-foreground" 
+                      className="w-full max-w-md bg-background border border-border text-foreground p-3 text-sm outline-none focus:border-foreground" 
                     />
                   </div>
                 </div>
@@ -3283,16 +3190,8 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                 <div className="mt-8 space-y-4">
                   <div className="flex items-center justify-between border-b border-border pb-2">
                     <h3 className="text-foreground text-sm font-bold uppercase tracking-widest">System Alerts</h3>
-                    <button
-                      type="button"
-                      onClick={handleSaveNotifications}
-                      className="flex items-center gap-1.5 px-3 py-1 bg-foreground text-background text-[10px] font-bold uppercase tracking-widest hover:bg-foreground/90 transition-all rounded cursor-pointer"
-                    >
-                      <Save className="w-3 h-3" />
-                      <span>{t('settingsWb.saveSystemAlerts')}</span>
-                    </button>
                   </div>
-                  <div className="space-y-3">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     {([
                       { key: 'largeTransactionAlert', label: t('settingsWb.alertLargeTx'), defaultVal: true },
                       { key: 'dailySummaryReport', label: t('settingsWb.alertDailySummary'), defaultVal: false },
@@ -3301,8 +3200,8 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                     ] as const).map((item) => {
                       const isOn = (localNotifications as any)?.[item.key] ?? item.defaultVal;
                       return (
-                        <div key={item.key} className="flex items-center justify-between py-2 border-b border-border/50 gap-4">
-                          <span className="text-xs font-medium text-foreground">{item.label}</span>
+                        <div key={item.key} className="flex items-center justify-between px-4 py-3 bg-foreground/5 border border-border gap-4 min-w-0 h-full">
+                          <span className="text-xs font-medium text-foreground min-w-0 leading-snug">{item.label}</span>
                           <button
                             type="button"
                             role="switch"
@@ -3315,7 +3214,7 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                             }
                             className={cn(
                               'w-10 h-5 rounded-full relative cursor-pointer transition-colors shrink-0',
-                              isOn ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-700'
+                              isOn ? 'bg-highlight' : 'bg-muted-foreground/30'
                             )}
                           >
                             <span
@@ -3340,12 +3239,6 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                     <h3 className="text-foreground text-sm font-bold uppercase tracking-widest">Sound Scheme Configuration</h3>
                     <p className="text-[10px] text-gray-400 font-mono">Personalize computer software-style sound effects & audio cues</p>
                   </div>
-                  <button 
-                    onClick={handleSaveSounds}
-                    className="flex items-center gap-2 px-4 py-1.5 bg-foreground text-background text-[10px] font-bold uppercase tracking-widest hover:bg-foreground/90 transition-all font-mono"
-                  >
-                    <Save className="w-3 h-3" /> Save Audio Profile
-                  </button>
                 </div>
 
                 <div className="bg-foreground/5 border border-border p-5 rounded-lg space-y-6 font-mono">
@@ -3361,7 +3254,7 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                         type="button"
                         className={cn(
                           "w-10 h-5 rounded-full transition-colors relative",
-                          localSoundEnabled ? "bg-emerald-500" : "bg-gray-600"
+                          localSoundEnabled ? "bg-highlight" : "bg-muted-foreground/30"
                         )}
                       >
                         <div className={cn(
@@ -3401,9 +3294,9 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                   </div>
 
                   {/* Scheme Switcher */}
-                  <div className="space-y-2 p-4 bg-background border border-border">
+                  <div className="space-y-2 p-4 bg-background border border-border rounded-lg">
                     <label className="text-[10px] text-gray-500 uppercase font-bold tracking-widest">Active Audio Scheme</label>
-                    <div className="grid grid-cols-3 gap-2">
+                    <div className="grid grid-cols-3 gap-2 max-w-xl">
                       {(['system', 'custom', 'off'] as const).map((mode) => (
                         <button
                           key={mode}
@@ -3421,9 +3314,9 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                             });
                           }}
                           className={cn(
-                            "py-2 text-[10px] uppercase font-bold tracking-widest border transition-all text-center",
+                            "py-2 text-[10px] uppercase font-bold tracking-widest border rounded-md transition-all text-center cursor-pointer",
                             localSoundScheme === mode 
-                              ? "bg-foreground text-background border-foreground" 
+                              ? "bg-primary text-primary-foreground border-primary" 
                               : "bg-background text-gray-500 border-border hover:border-gray-400"
                           )}
                         >
@@ -3439,76 +3332,77 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                   </div>
 
                   {/* Sound Links Config */}
-                  <div className="space-y-4">
+                  <div className="space-y-3">
                     <h4 className="text-xs font-bold text-foreground uppercase tracking-wider border-b border-border/50 pb-1">Sound Links Mapping</h4>
-                    
-                    {[
-                      { key: 'success', label: 'Success Operation Chime', val: localSoundSuccess, set: setLocalSoundSuccess, placeholder: 'https://assets.mixkit.co/active_storage/sfx/2013/2013-84.wav' },
-                      { key: 'error', label: 'Critical Error Buzz', val: localSoundError, set: setLocalSoundError, placeholder: 'https://assets.mixkit.co/active_storage/sfx/951/951-84.wav' },
-                      { key: 'warning', label: 'Alert / Verification Warning', val: localSoundWarning, set: setLocalSoundWarning, placeholder: 'https://assets.mixkit.co/active_storage/sfx/2568/2568-84.wav' },
-                      { key: 'delete', label: 'Deletion swoosh', val: localSoundDelete, set: setLocalSoundDelete, placeholder: 'https://assets.mixkit.co/active_storage/sfx/2205/2205-84.wav' },
-                      { key: 'click', label: 'Element click / Tap', val: localSoundClick, set: setLocalSoundClick, placeholder: 'https://assets.mixkit.co/active_storage/sfx/2568/2568-84.wav' },
-                      { key: 'navigation', label: 'Page Sweep / Tab Switch', val: localSoundNavigation, set: setLocalSoundNavigation, placeholder: 'https://assets.mixkit.co/active_storage/sfx/2324/2324-84.wav' }
-                    ].map((item) => (
-                      <div key={item.key} className="space-y-1 p-3 bg-background border border-border/60">
-                        <div className="flex justify-between items-center">
-                          <label className="text-[10px] text-foreground uppercase font-bold">{item.label}</label>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              // Direct test play
-                              soundService.play(item.key as any);
-                            }}
-                            className="px-2 py-0.5 bg-foreground/10 text-foreground border border-border/80 text-[8px] uppercase tracking-wider hover:bg-foreground hover:text-background transition-colors font-bold font-mono"
-                          >
-                            ▶ Play Test
-                          </button>
-                        </div>
-                        <div className="flex gap-2">
-                          <input 
-                            type="text" 
-                            disabled={localSoundScheme !== 'custom'}
-                            value={item.val} 
-                            onChange={(e) => {
-                              item.set(e.target.value);
-                              // Sync temporarily on change
-                              soundService.setSettings(localSoundEnabled, localSoundVolume, localSoundScheme, {
-                                success: item.key === 'success' ? e.target.value : localSoundSuccess,
-                                error: item.key === 'error' ? e.target.value : localSoundError,
-                                warning: item.key === 'warning' ? e.target.value : localSoundWarning,
-                                delete: item.key === 'delete' ? e.target.value : localSoundDelete,
-                                click: item.key === 'click' ? e.target.value : localSoundClick,
-                                navigation: item.key === 'navigation' ? e.target.value : localSoundNavigation
-                              });
-                            }}
-                            placeholder={localSoundScheme === 'custom' ? item.placeholder : `Using default procedural synthesizer tone`}
-                            className="flex-1 bg-background border border-border text-foreground p-2 text-xs outline-none focus:border-foreground disabled:bg-gray-500/10 disabled:text-gray-500 disabled:border-border/30" 
-                          />
-                          {localSoundScheme === 'custom' && item.val && (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {[
+                        { key: 'success', label: 'Success Operation Chime', val: localSoundSuccess, set: setLocalSoundSuccess, placeholder: 'https://assets.mixkit.co/active_storage/sfx/2013/2013-84.wav' },
+                        { key: 'error', label: 'Critical Error Buzz', val: localSoundError, set: setLocalSoundError, placeholder: 'https://assets.mixkit.co/active_storage/sfx/951/951-84.wav' },
+                        { key: 'warning', label: 'Alert / Verification Warning', val: localSoundWarning, set: setLocalSoundWarning, placeholder: 'https://assets.mixkit.co/active_storage/sfx/2568/2568-84.wav' },
+                        { key: 'delete', label: 'Deletion swoosh', val: localSoundDelete, set: setLocalSoundDelete, placeholder: 'https://assets.mixkit.co/active_storage/sfx/2205/2205-84.wav' },
+                        { key: 'click', label: 'Element click / Tap', val: localSoundClick, set: setLocalSoundClick, placeholder: 'https://assets.mixkit.co/active_storage/sfx/2568/2568-84.wav' },
+                        { key: 'navigation', label: 'Page Sweep / Tab Switch', val: localSoundNavigation, set: setLocalSoundNavigation, placeholder: 'https://assets.mixkit.co/active_storage/sfx/2324/2324-84.wav' }
+                      ].map((item) => (
+                        <div key={item.key} className="space-y-2 p-3.5 bg-background border border-border/60 rounded-lg min-w-0 h-full">
+                          <div className="flex justify-between items-center gap-2">
+                            <label className="text-[10px] text-foreground uppercase font-bold truncate">{item.label}</label>
                             <button
                               type="button"
                               onClick={() => {
-                                item.set('');
+                                // Direct test play
+                                soundService.play(item.key as any);
+                              }}
+                              className="px-2 py-0.5 bg-foreground/10 text-foreground border border-border/80 text-[8px] uppercase tracking-wider hover:bg-foreground hover:text-background transition-colors font-bold font-mono rounded-sm shrink-0 cursor-pointer"
+                            >
+                              ▶ Play Test
+                            </button>
+                          </div>
+                          <div className="flex gap-2">
+                            <input 
+                              type="text" 
+                              disabled={localSoundScheme !== 'custom'}
+                              value={item.val} 
+                              onChange={(e) => {
+                                item.set(e.target.value);
+                                // Sync temporarily on change
                                 soundService.setSettings(localSoundEnabled, localSoundVolume, localSoundScheme, {
-                                  success: item.key === 'success' ? '' : localSoundSuccess,
-                                  error: item.key === 'error' ? '' : localSoundError,
-                                  warning: item.key === 'warning' ? '' : localSoundWarning,
-                                  delete: item.key === 'delete' ? '' : localSoundDelete,
-                                  click: item.key === 'click' ? '' : localSoundClick,
-                                  navigation: item.key === 'navigation' ? '' : localSoundNavigation
+                                  success: item.key === 'success' ? e.target.value : localSoundSuccess,
+                                  error: item.key === 'error' ? e.target.value : localSoundError,
+                                  warning: item.key === 'warning' ? e.target.value : localSoundWarning,
+                                  delete: item.key === 'delete' ? e.target.value : localSoundDelete,
+                                  click: item.key === 'click' ? e.target.value : localSoundClick,
+                                  navigation: item.key === 'navigation' ? e.target.value : localSoundNavigation
                                 });
                               }}
-                              className="px-2 border border-rose-500 text-rose-500 text-[10px] font-bold uppercase tracking-widest hover:bg-rose-500 hover:text-white transition-colors"
-                            >
-                              Reset
-                            </button>
+                              placeholder={localSoundScheme === 'custom' ? item.placeholder : `Using default procedural synthesizer tone`}
+                              className="flex-1 min-w-0 bg-background border border-border text-foreground p-2 text-xs outline-none focus:border-foreground disabled:bg-gray-500/10 disabled:text-gray-500 disabled:border-border/30" 
+                            />
+                            {localSoundScheme === 'custom' && item.val && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  item.set('');
+                                  soundService.setSettings(localSoundEnabled, localSoundVolume, localSoundScheme, {
+                                    success: item.key === 'success' ? '' : localSoundSuccess,
+                                    error: item.key === 'error' ? '' : localSoundError,
+                                    warning: item.key === 'warning' ? '' : localSoundWarning,
+                                    delete: item.key === 'delete' ? '' : localSoundDelete,
+                                    click: item.key === 'click' ? '' : localSoundClick,
+                                    navigation: item.key === 'navigation' ? '' : localSoundNavigation
+                                  });
+                                }}
+                                className="px-2 border border-rose-500 text-rose-500 text-[10px] font-bold uppercase tracking-widest hover:bg-rose-500 hover:text-white transition-colors shrink-0 cursor-pointer"
+                              >
+                                Reset
+                              </button>
+                            )}
+                          </div>
+                          {localSoundScheme === 'custom' && (
+                            <p className="text-[8px] text-gray-500 font-sans mt-0.5">Paste any direct audio file URL ending in .mp3, .wav, or .ogg</p>
                           )}
                         </div>
-                        {localSoundScheme === 'custom' && (
-                          <p className="text-[8px] text-gray-500 font-sans mt-0.5">Paste any direct audio file URL ending in .mp3, .wav, or .ogg</p>
-                        )}
-                      </div>
-                    ))}
+                      ))}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -3522,6 +3416,7 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
         activeTab={activeTab}
         setActiveTab={setActiveTab}
         uiConfig={settingsUiConfig}
+        onRequestLanguageChange={handleRequestLanguageChange}
         localCompanyName={localCompanyName}
         setLocalCompanyName={setLocalCompanyName}
         localCompanyLogo={localCompanyLogo}
@@ -3674,14 +3569,14 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
         handleSavePrint={handleSavePrint}
         localReportLayout={localReportLayout}
         setLocalReportLayout={(v) => setLocalReportLayout(v as any)}
-        onOpenReportBuilder={() => setIsReportBuilderOpen(true)}
+        handleSaveReports={handleSaveReports}
         enableTax={enableTax}
         enableCRM={enableCRM}
         enableSupplyChain={enableSupplyChain}
         enableInventory={enableInventory}
         enableDataExport={enableDataExport}
         enableAI={enableAI}
-        companyFeatures={features}
+        companyFeatures={visibleCompanyFeatures}
         onToggleSettingModule={(id, nextVal) => {
           updateSettings({ [id]: nextVal });
           showNotification(notifications.settingsUpdated);
@@ -3724,10 +3619,6 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
         localSms={localSms}
         setOpenSmsModal={() => setIsSmsModalOpen(true)}
       />
-      <ReportBuilderModal
-        isOpen={isReportBuilderOpen}
-        onClose={() => setIsReportBuilderOpen(false)}
-      />
       <input
         ref={restoreFileInputRef}
         type="file"
@@ -3747,29 +3638,43 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
           onTabChange={(tabId) => setActiveTab(tabId)}
           uiConfig={settingsUiConfig}
           onOpenConfig={() => setIsWorkbenchConfigOpen(true)}
+          onSaveActive={activeTabSaveConfig ? handleSaveActiveTab : null}
+          isSaving={isSavingActive}
+          saveLabel={activeTabSaveConfig?.label}
           renderTabContent={renderWorkbenchPanels}
         />
       ) : (
-        <div className="flex flex-col min-h-full bg-background font-mono transition-colors">
-          {/* Sticky Header Section */}
-          <div className="sticky top-0 bg-background border-b border-border shadow-sm px-4 lg:px-6 py-4 z-30">
-            <div className="flex items-baseline gap-4">
-              <h1 className="text-xl lg:text-2xl font-mono text-foreground uppercase tracking-tighter">{t('settings.systemSettings')}</h1>
-              <p className="text-[10px] text-gray-500 uppercase tracking-widest">{t('settings.configureEnvironment')}</p>
+        <div className="flex flex-col h-[calc(100dvh-3.5rem)] overflow-hidden bg-background font-mono transition-colors">
+          {/* Fixed Header Section with Profile-style Pinned Save */}
+          <div className="shrink-0 bg-background border-b border-border shadow-sm px-4 lg:px-6 py-3 z-30 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-baseline gap-4 min-w-0">
+              <h1 className="text-xl lg:text-2xl font-mono text-foreground uppercase tracking-tighter truncate">{t('settings.systemSettings')}</h1>
+              <p className="text-[10px] text-gray-500 uppercase tracking-widest hidden sm:block">{t('settings.configureEnvironment')}</p>
             </div>
+            {activeTabSaveConfig && (
+              <button
+                type="button"
+                onClick={handleSaveActiveTab}
+                disabled={isSavingActive}
+                className="flex items-center gap-2 px-4 py-2 bg-primary text-primary-foreground text-[10px] font-bold uppercase tracking-widest hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed transition-all cursor-pointer shrink-0"
+              >
+                {isSavingActive ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                <span>{isSavingActive ? (language === 'bn' ? 'সংরক্ষণ হচ্ছে...' : 'Saving...') : activeTabSaveConfig.label}</span>
+              </button>
+            )}
           </div>
 
-          <div className="p-4 lg:p-6 space-y-6">
+          <div className="flex-1 min-h-0 overflow-y-auto p-4 lg:p-6">
             <div className="flex flex-col lg:flex-row gap-6 lg:gap-8">
               {/* Tabs */}
-              <div className="w-full lg:w-64 flex lg:flex-col overflow-x-auto no-scrollbar lg:overflow-visible gap-1 pb-2 lg:pb-0">
+              <div className="w-full lg:w-64 flex lg:flex-col overflow-x-auto no-scrollbar lg:overflow-visible gap-1 pb-2 lg:pb-0 lg:shrink-0">
                 {tabs.map(tab => (
                   <button
                     key={tab.id}
                     onClick={() => setActiveTab(tab.id)}
                     className={`flex-shrink-0 lg:w-full flex items-center gap-3 px-4 py-3 text-[11px] uppercase tracking-widest transition-all ${
                       activeTab === tab.id 
-                        ? 'bg-foreground text-background font-bold' 
+                        ? 'bg-primary text-primary-foreground font-bold' 
                         : 'text-gray-500 hover:bg-foreground/10 hover:text-foreground border border-transparent lg:border-none'
                     }`}
                   >
@@ -3780,7 +3685,7 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
               </div>
 
               {/* Content */}
-              <div className="flex-1 bg-card border border-border p-4 lg:p-8">
+              <div className="flex-1 bg-card border border-border p-4 lg:p-8 min-w-0">
                 {renderTabPanels()}
               </div>
             </div>
@@ -3863,7 +3768,7 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
         onClose={() => setIsSmtpModalOpen(false)}
         title={t('settingsWb.smtpTitle')}
         subtitle={t('settingsWb.smtpSubtitle')}
-        icon={<Mail className="w-4 h-4 text-blue-500" />}
+        icon={<Mail className="w-4 h-4 text-primary" />}
         size="md"
         footer={
           <div className="flex justify-end gap-2 w-full">
@@ -3894,7 +3799,7 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
               onClick={() => setLocalSmtp(p => ({ ...p, enabled: !p.enabled }))}
               className={cn(
                 'w-10 h-5 rounded-full relative cursor-pointer transition-colors',
-                localSmtp.enabled ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-700'
+                localSmtp.enabled ? 'bg-highlight' : 'bg-muted-foreground/30'
               )}
             >
               <span className={cn('absolute top-1 w-3 h-3 rounded-full bg-white transition-all', localSmtp.enabled ? 'right-1' : 'left-1')} />
@@ -3982,7 +3887,7 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
               onClick={() => setLocalDrive(p => ({ ...p, enabled: !p.enabled }))}
               className={cn(
                 'w-10 h-5 rounded-full relative cursor-pointer transition-colors',
-                localDrive.enabled ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-700'
+                localDrive.enabled ? 'bg-highlight' : 'bg-muted-foreground/30'
               )}
             >
               <span className={cn('absolute top-1 w-3 h-3 rounded-full bg-white transition-all', localDrive.enabled ? 'right-1' : 'left-1')} />
@@ -4038,7 +3943,7 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
               onClick={() => setLocalSms(p => ({ ...p, enabled: !p.enabled }))}
               className={cn(
                 'w-10 h-5 rounded-full relative cursor-pointer transition-colors',
-                localSms.enabled ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-700'
+                localSms.enabled ? 'bg-highlight' : 'bg-muted-foreground/30'
               )}
             >
               <span className={cn('absolute top-1 w-3 h-3 rounded-full bg-white transition-all', localSms.enabled ? 'right-1' : 'left-1')} />
@@ -4102,6 +4007,48 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
       >
         <p className="text-xs sm:text-sm text-foreground leading-relaxed">
           {t('settingsWb.deleteAccountConfirmDesc')}
+        </p>
+      </EnterpriseModal>
+      {/* Language Switch Confirmation EnterpriseModal */}
+      <EnterpriseModal
+        isOpen={pendingLanguage !== null}
+        onClose={() => setPendingLanguage(null)}
+        title={language === 'bn' ? 'ভাষা পরিবর্তনের নিশ্চিতকরণ' : 'Confirm Language Change'}
+        subtitle={
+          pendingLanguage === 'bn'
+            ? (language === 'bn' ? 'অ্যাপের ভাষা বাংলায় পরিবর্তন করা হবে' : 'Switch application language to বাংলা (Bangla)')
+            : (language === 'bn' ? 'অ্যাপের ভাষা ইংরেজিতে পরিবর্তন করা হবে' : 'Switch application language to English')
+        }
+        icon={<Globe className="w-4 h-4 text-primary" />}
+        size="sm"
+        className="max-w-md"
+        footer={
+          <div className="flex items-center justify-end gap-2 w-full">
+            <button
+              type="button"
+              onClick={() => setPendingLanguage(null)}
+              className="px-4 py-2 rounded-lg border border-border text-xs font-semibold text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer"
+            >
+              {t('common.cancel')}
+            </button>
+            <button
+              type="button"
+              onClick={handleConfirmLanguageChange}
+              className="px-4 py-2 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-bold shadow-xs cursor-pointer"
+            >
+              {language === 'bn' ? 'নিশ্চিত করুন' : 'Confirm Switch'}
+            </button>
+          </div>
+        }
+      >
+        <p className="text-xs sm:text-sm text-foreground leading-relaxed">
+          {pendingLanguage === 'bn'
+            ? (language === 'bn'
+              ? 'আপনি কি নিশ্চিত যে ইন্টারফেসের ভাষা বাংলায় পরিবর্তন করতে চান? বাতিল করলে বর্তমান ভাষা অপরিবর্তিত থাকবে।'
+              : 'Are you sure you want to switch the interface language to বাংলা? Cancelling will keep your current language unchanged.')
+            : (language === 'bn'
+              ? 'আপনি কি নিশ্চিত যে ইন্টারফেসের ভাষা ইংরেজিতে পরিবর্তন করতে চান? বাতিল করলে বর্তমান ভাষা অপরিবর্তিত থাকবে।'
+              : 'Are you sure you want to switch the interface language to English? Cancelling will keep your current language unchanged.')}
         </p>
       </EnterpriseModal>
     </>

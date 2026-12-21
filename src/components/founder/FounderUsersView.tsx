@@ -284,21 +284,21 @@ export const FounderUsersView: React.FC<FounderUsersViewProps> = ({
                 key={user.uid}
                 className={cn(
                   'bg-card border border-border rounded-xl overflow-hidden transition-all',
-                  uiStyle === 'UI/UX 2' && 'border-blue-100 shadow-md'
+                  uiStyle === 'UI/UX 2' && 'border-primary/20 shadow-md'
                 )}
               >
                 <div
                   onClick={() => toggleUserExpansion(user.uid)}
                   className={cn(
                     'p-4 flex items-center justify-between cursor-pointer transition-colors gap-4',
-                    uiStyle === 'UI/UX 2' ? 'hover:bg-blue-50/50' : 'hover:bg-muted/30'
+                    uiStyle === 'UI/UX 2' ? 'hover:bg-primary/5' : 'hover:bg-muted/30'
                   )}
                 >
                   <div className="flex items-center gap-4 min-w-0">
                     <div
                       className={cn(
                         'w-10 h-10 rounded-full flex items-center justify-center shrink-0',
-                        uiStyle === 'UI/UX 2' ? 'bg-blue-600 text-white' : 'bg-primary/10 text-primary'
+                        uiStyle === 'UI/UX 2' ? 'bg-primary text-primary-foreground' : 'bg-primary/10 text-primary'
                       )}
                     >
                       <Users className="w-5 h-5" />
@@ -308,7 +308,7 @@ export const FounderUsersView: React.FC<FounderUsersViewProps> = ({
                         <h3
                           className={cn(
                             'text-sm font-bold truncate',
-                            uiStyle === 'UI/UX 2' ? 'text-blue-600' : 'text-foreground'
+                            uiStyle === 'UI/UX 2' ? 'text-primary' : 'text-foreground'
                           )}
                         >
                           {user.displayName || 'Unnamed User'}
@@ -336,12 +336,7 @@ export const FounderUsersView: React.FC<FounderUsersViewProps> = ({
                         setEditingPermissionsUser(user);
                         setSelectedPermissions(user.permissions || []);
                       }}
-                      className={cn(
-                        'p-2 rounded-lg transition-colors flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest',
-                        uiStyle === 'UI/UX 2'
-                          ? 'text-blue-600 hover:bg-blue-50'
-                          : 'text-primary hover:bg-primary/10'
-                      )}
+                      className="p-2 rounded-lg transition-colors flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-primary hover:bg-primary/10"
                       title="Manage Permissions"
                     >
                       <Shield className="w-4 h-4" />
@@ -391,7 +386,7 @@ export const FounderUsersView: React.FC<FounderUsersViewProps> = ({
                     <span
                       className={cn(
                         'text-[10px] uppercase font-bold px-2 py-1 rounded',
-                        uiStyle === 'UI/UX 2' ? 'bg-blue-600 text-white' : 'text-muted-foreground bg-muted'
+                        uiStyle === 'UI/UX 2' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground bg-muted'
                       )}
                     >
                       {userCompanies.length} Companies
@@ -506,7 +501,7 @@ export const FounderUsersView: React.FC<FounderUsersViewProps> = ({
                                 {currentUser?.companyId !== company.id ? (
                                   <button
                                     onClick={() => onSwitchCompany(company.id)}
-                                    className="px-3 py-1.5 bg-primary text-white text-[10px] font-bold uppercase tracking-widest rounded hover:opacity-90 transition-all flex items-center gap-1"
+                                    className="px-3 py-1.5 bg-primary text-primary-foreground text-[10px] font-bold uppercase tracking-widest rounded hover:opacity-90 transition-all flex items-center gap-1"
                                   >
                                     <ArrowRight className="w-3 h-3" />
                                     Switch
@@ -608,7 +603,7 @@ export const FounderUsersView: React.FC<FounderUsersViewProps> = ({
                         <div
                           className={cn(
                             'w-8 h-8 rounded-full flex items-center justify-center',
-                            isSelected ? 'bg-primary text-white' : 'bg-muted text-muted-foreground'
+                            isSelected ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'
                           )}
                         >
                           <Icon className="w-4 h-4" />
@@ -642,7 +637,7 @@ export const FounderUsersView: React.FC<FounderUsersViewProps> = ({
                         showNotification('Failed to update permissions', 'error');
                       }
                     }}
-                    className="flex-1 py-3 bg-primary text-white text-[10px] font-bold uppercase tracking-widest rounded-lg hover:opacity-90 shadow-sm transition-all"
+                    className="flex-1 py-3 bg-primary text-primary-foreground text-[10px] font-bold uppercase tracking-widest rounded-lg hover:opacity-90 shadow-sm transition-all"
                   >
                     Save Permissions
                   </button>

@@ -114,21 +114,11 @@ export function ItemCreation() {
           erpService.getGodowns(user.companyId),
         ]);
 
-        const uniqueUnits: any[] = [];
-        const names = new Set<string>();
-        if (uData) {
-          for (const u of uData) {
-            const key = String(u.name || '').toLowerCase();
-            if (key && !names.has(key)) {
-              names.add(key);
-              uniqueUnits.push(u);
-            }
-          }
-        }
+        const uniqueUnits = deduplicateByName(uData || []);
         setUnits(uniqueUnits);
         setStockGroups(deduplicateByName(sgData || []));
-        setCategories(catsData || []);
-        setGodowns(gData || []);
+        setCategories(deduplicateByName(catsData || []));
+        setGodowns(deduplicateByName(gData || []));
 
         if (isEdit) {
           const [iData, hasTx] = await Promise.all([

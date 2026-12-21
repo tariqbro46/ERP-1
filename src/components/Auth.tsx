@@ -146,9 +146,9 @@ export const Login: React.FC<{ onToggle: () => void; overrideTemplate?: AuthTemp
     ? 'text-[12px] font-medium text-slate-200'
     : 'text-[12px] font-medium text-foreground';
   const inputCls = isLightShowcase
-    ? 'w-full px-3.5 py-2.5 rounded-lg border border-slate-200 bg-slate-50 text-[13px] text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-blue-600 focus:ring-1 focus:ring-blue-600 outline-none transition-all'
+    ? 'w-full px-3.5 py-2.5 rounded-lg border border-slate-200 bg-slate-50 text-[13px] text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all'
     : isDarkGlass
-    ? 'w-full px-3.5 py-2.5 rounded-lg border border-white/15 bg-white/10 text-[13px] text-white placeholder:text-slate-400 focus:bg-white/15 focus:border-blue-400 focus:ring-1 focus:ring-blue-400 outline-none transition-all'
+    ? 'w-full px-3.5 py-2.5 rounded-lg border border-white/15 bg-white/10 text-[13px] text-white placeholder:text-slate-400 focus:bg-white/15 focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all'
     : 'w-full px-3.5 py-2.5 rounded-lg border border-border bg-background text-[13px] text-foreground placeholder:text-muted-foreground focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-all';
 
   const handleSubmit = async (e: React.FormEvent) => {

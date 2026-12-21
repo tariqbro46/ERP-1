@@ -1,7 +1,6 @@
 import React from 'react';
-import { Check, Layout, SlidersHorizontal, Eye, Palette } from 'lucide-react';
+import { Check, SlidersHorizontal, Eye, Palette } from 'lucide-react';
 import { ReportConfig } from '../types';
-import { ReportBuilderModal } from './ReportBuilderModal';
 import { useLanguage } from '../contexts/LanguageContext';
 import { cn } from '../lib/utils';
 import { EnterpriseModal } from './ui/EnterpriseModal';
@@ -80,6 +79,26 @@ const Toggle = ({
   </div>
 );
 
+export function sanitizeReportConfig(cfg: ReportConfig): ReportConfig {
+  const isDetailed = cfg.format === 'Detailed';
+  const showInventoryDetails = isDetailed ? Boolean(cfg.showInventoryDetails) : false;
+  const showStockDescriptions =
+    isDetailed && showInventoryDetails ? Boolean(cfg.showStockDescriptions) : false;
+  const showPaymentMode = isDetailed ? Boolean(cfg.showPaymentMode) : false;
+  const showBankDetails =
+    isDetailed && showPaymentMode ? Boolean(cfg.showBankDetails) : false;
+  const showCostCentre = isDetailed ? Boolean(cfg.showCostCentre) : false;
+
+  return {
+    ...cfg,
+    showInventoryDetails,
+    showStockDescriptions,
+    showPaymentMode,
+    showBankDetails,
+    showCostCentre,
+  };
+}
+
 export function ReportConfigModal({
   isOpen,
   onClose,
@@ -88,15 +107,16 @@ export function ReportConfigModal({
   title,
 }: ReportConfigModalProps) {
   const { t } = useLanguage();
-  const [localConfig, setLocalConfig] = React.useState<ReportConfig>(config);
-  const [isBuilderOpen, setIsBuilderOpen] = React.useState(false);
+  const [localConfig, setLocalConfig] = React.useState<ReportConfig>(() =>
+    sanitizeReportConfig(config)
+  );
 
   React.useEffect(() => {
-    setLocalConfig(config);
+    setLocalConfig(sanitizeReportConfig(config));
   }, [config, isOpen]);
 
   const handleChange = (key: keyof ReportConfig, value: any) => {
-    setLocalConfig((prev) => ({ ...prev, [key]: value }));
+    setLocalConfig((prev) => sanitizeReportConfig({ ...prev, [key]: value }));
   };
 
   return (
@@ -119,7 +139,10 @@ export function ReportConfigModal({
             </button>
             <button
               type="button"
-              onClick={() => onSave(localConfig)}
+              onClick={() => {
+                onSave(sanitizeReportConfig(localConfig));
+                onClose();
+              }}
               className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs uppercase tracking-wider transition-colors flex items-center justify-center gap-2 shadow-xs cursor-pointer"
             >
               <Check className="h-4 w-4" />
@@ -262,24 +285,9 @@ export function ReportConfigModal({
               </select>
             </div>
 
-            <div className="pt-1">
-              <button
-                type="button"
-                onClick={() => setIsBuilderOpen(true)}
-                className="w-full bg-blue-600/10 hover:bg-blue-600 hover:text-white border border-blue-600/30 text-blue-600 dark:text-blue-400 font-bold py-2.5 rounded-xl transition-all flex items-center justify-center gap-2 text-xs uppercase tracking-wider cursor-pointer"
-              >
-                <Layout className="h-4 w-4" />
-                <span>{t('reportConfig.openVisualDesigner')}</span>
-              </button>
-            </div>
           </div>
         </div>
       </EnterpriseModal>
-
-      <ReportBuilderModal
-        isOpen={isBuilderOpen}
-        onClose={() => setIsBuilderOpen(false)}
-      />
     </>
   );
 }

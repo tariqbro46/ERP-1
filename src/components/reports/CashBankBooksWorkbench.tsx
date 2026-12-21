@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { SimpleReportConfigModal } from './SimpleReportConfigModal';
 import {
   ChevronDown,
   ChevronRight,
@@ -91,7 +92,8 @@ export const CashBankBooksWorkbench: React.FC<CashBankBooksWorkbenchProps> = ({
   const menuContainerRef = useRef<HTMLDivElement>(null);
   const rowRefs = useRef<Record<string, HTMLTableRowElement | null>>({});
 
-  const [openMenu, setOpenMenu] = useState<'export' | 'configure' | 'actions' | null>(null);
+  const [openMenu, setOpenMenu] = useState<'export' | 'actions' | null>(null);
+  const [isConfigOpen, setIsConfigOpen] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [hasNavigated, setHasNavigated] = useState(false);
 
@@ -435,41 +437,19 @@ export const CashBankBooksWorkbench: React.FC<CashBankBooksWorkbenchProps> = ({
               )}
             </div>
 
-            {/* Configure Dropdown */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setOpenMenu((prev) => (prev === 'configure' ? null : 'configure'))}
-                className="h-8 px-2.5 rounded-lg border border-border bg-card text-foreground hover:bg-muted transition-colors text-[11px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                aria-expanded={openMenu === 'configure'}
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5 text-muted-foreground" />
-                <span>{t('wb.configureMenu')}</span>
-                <ChevronDown className="w-3 h-3 text-muted-foreground" />
-              </button>
-
-              {openMenu === 'configure' && (
-                <div className="absolute right-0 mt-1.5 w-52 bg-card border border-border rounded-xl shadow-lg py-1.5 z-50">
-                  <button
-                    type="button"
-                    onClick={onToggleStripeView}
-                    className="w-full px-3 py-2 text-left text-xs text-foreground hover:bg-muted flex items-center justify-between gap-2 cursor-pointer transition-colors"
-                  >
-                    <span>{t('wb.stripeView')}</span>
-                    <span
-                      className={cn(
-                        'text-[10px] tracking-wide',
-                        stripeView
-                          ? 'px-1.5 py-0.5 rounded font-bold bg-emerald-600 text-white'
-                          : 'font-normal text-muted-foreground'
-                      )}
-                    >
-                      {stripeView ? t('wb.on') : t('wb.off')}
-                    </span>
-                  </button>
-                </div>
-              )}
-            </div>
+            {/* Configure Button */}
+            <button
+              type="button"
+              onClick={() => {
+                setOpenMenu(null);
+                setIsConfigOpen(true);
+              }}
+              className="h-8 px-2.5 rounded-lg border border-border bg-card text-foreground hover:bg-muted transition-colors text-[11px] font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap"
+              title={t('wb.configureMenu')}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 text-muted-foreground" />
+              <span>{t('wb.configureMenu')}</span>
+            </button>
 
             {/* Actions Dropdown */}
             <div className="relative">
@@ -713,6 +693,15 @@ export const CashBankBooksWorkbench: React.FC<CashBankBooksWorkbenchProps> = ({
           )}
         </div>
       </div>
+      <SimpleReportConfigModal
+        isOpen={isConfigOpen}
+        onClose={() => setIsConfigOpen(false)}
+        title={t('wb.configureMenu')}
+        stripeView={stripeView}
+        onSave={(next) => {
+          if (next.stripeView !== stripeView) onToggleStripeView();
+        }}
+      />
     </div>
   );
 };

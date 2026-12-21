@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Loader2,
+  Save,
   Search,
-  Settings as SettingsIcon,
   SlidersHorizontal,
   X,
 } from 'lucide-react';
@@ -21,6 +22,9 @@ interface SettingsWorkbenchProps {
   onTabChange: (tabId: string) => void;
   uiConfig: SettingsUiConfig;
   onOpenConfig: () => void;
+  onSaveActive?: (() => void) | null;
+  isSaving?: boolean;
+  saveLabel?: string;
   renderTabContent: () => React.ReactNode;
 }
 
@@ -43,10 +47,17 @@ export const SettingsWorkbench: React.FC<SettingsWorkbenchProps> = ({
   onTabChange,
   uiConfig,
   onOpenConfig,
+  onSaveActive,
+  isSaving = false,
+  saveLabel,
   renderTabContent,
 }) => {
-  const { t } = useLanguage();
+  const { language, t } = useLanguage();
   const [searchQuery, setSearchQuery] = useState('');
+  const activeTabLabel = useMemo(
+    () => tabs.find((tab) => tab.id === activeTab)?.label || t('settingsWb.title'),
+    [tabs, activeTab, t]
+  );
 
   const groupedTabs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -92,12 +103,9 @@ export const SettingsWorkbench: React.FC<SettingsWorkbenchProps> = ({
       {/* Crisp Single-Line Fixed Header Toolbar */}
       <header className="flex-none bg-card/95 backdrop-blur-sm border-b border-border px-3 sm:px-5 py-2.5 z-30">
         <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-primary/10 text-primary border border-primary/20 flex items-center justify-center shrink-0">
-              <SettingsIcon className="w-4 h-4" />
-            </div>
+          <div className="flex items-center min-w-0">
             <h1 className="text-sm sm:text-base font-bold text-foreground tracking-tight truncate">
-              {t('settingsWb.title')}
+              {activeTabLabel}
             </h1>
           </div>
 
@@ -130,13 +138,25 @@ export const SettingsWorkbench: React.FC<SettingsWorkbenchProps> = ({
               className={cn(
                 'h-8 px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap',
                 uiConfig.enableStripeView
-                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600 shadow-xs'
+                  ? 'bg-highlight hover:bg-highlight/90 text-highlight-foreground border-highlight shadow-xs'
                   : 'border-border bg-background hover:bg-muted text-foreground'
               )}
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">{t('settingsWb.configure')}</span>
             </button>
+
+            {onSaveActive && (
+              <button
+                type="button"
+                onClick={onSaveActive}
+                disabled={isSaving}
+                className="h-8 px-3.5 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs whitespace-nowrap"
+              >
+                {isSaving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                <span>{isSaving ? (language === 'bn' ? 'সংরক্ষণ হচ্ছে...' : 'Saving...') : (saveLabel || t('settings.save'))}</span>
+              </button>
+            )}
           </div>
         </div>
       </header>
@@ -206,7 +226,7 @@ export const SettingsWorkbench: React.FC<SettingsWorkbenchProps> = ({
             uiConfig.enableStripeView ? 'bg-muted/20' : 'bg-background'
           )}
         >
-          <div className="max-w-5xl mx-auto">
+          <div className="w-full">
             {renderTabContent()}
           </div>
         </main>

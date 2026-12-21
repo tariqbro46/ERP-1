@@ -774,7 +774,7 @@ export const InventoryAdvancedWorkbench: React.FC<InventoryAdvancedWorkbenchProp
               className={cn(
                 'h-8 px-2.5 rounded-lg border transition-colors text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap',
                 uiConfig.enableStripeView
-                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20'
+                  ? 'border-highlight/40 bg-highlight/10 text-highlight hover:bg-highlight/20'
                   : 'border-border bg-card text-foreground hover:bg-muted'
               )}
             >
@@ -782,7 +782,7 @@ export const InventoryAdvancedWorkbench: React.FC<InventoryAdvancedWorkbenchProp
                 className={cn(
                   'w-3.5 h-3.5',
                   uiConfig.enableStripeView
-                    ? 'text-emerald-600 dark:text-emerald-400'
+                    ? 'text-highlight'
                     : 'text-muted-foreground'
                 )}
               />
@@ -930,7 +930,7 @@ export const InventoryAdvancedWorkbench: React.FC<InventoryAdvancedWorkbenchProp
                 <span
                   className={cn(
                     'text-[10px] px-1.5 py-0.2 rounded tabular-nums font-mono',
-                    active ? 'bg-white/20 text-white' : 'bg-muted text-muted-foreground'
+                    active ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-muted-foreground'
                   )}
                 >
                   {tab.count}
@@ -983,11 +983,11 @@ export const InventoryAdvancedWorkbench: React.FC<InventoryAdvancedWorkbenchProp
                 <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground truncate">
                   {t('invAdvWb.verifiedSerials')}
                 </p>
-                <p className="text-xs font-bold text-blue-600 dark:text-blue-400 tabular-nums">
+                <p className="text-xs font-bold text-primary tabular-nums">
                   {kpiStats.availableSerials} / {kpiStats.totalSerials}
                 </p>
               </div>
-              <Hash className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+              <Hash className="w-3.5 h-3.5 text-primary shrink-0" />
             </div>
 
             <div className="px-3 py-1.5 rounded-lg bg-background/80 border border-border/70 flex items-center justify-between gap-2">
@@ -1133,7 +1133,7 @@ export const InventoryAdvancedWorkbench: React.FC<InventoryAdvancedWorkbenchProp
                                     e.stopPropagation();
                                     onShowCodeModal(iName, batch.batch_no, gName);
                                   }}
-                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-blue-500/25 bg-blue-500/10 text-blue-600 dark:text-blue-400 font-mono text-[11px] font-bold hover:bg-blue-500/20 cursor-pointer"
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-primary/25 bg-primary/10 text-primary font-mono text-[11px] font-bold hover:bg-primary/20 cursor-pointer"
                                 >
                                   <QrCode className="w-3 h-3 shrink-0" />
                                   <span className="truncate">{batch.batch_no}</span>
@@ -1179,7 +1179,7 @@ export const InventoryAdvancedWorkbench: React.FC<InventoryAdvancedWorkbenchProp
                                   <button
                                     type="button"
                                     onClick={() => onEditBatch(batch)}
-                                    className="h-7 px-2 text-[10px] font-semibold rounded-md bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer inline-flex items-center gap-1"
+                                    className="h-7 px-2 text-[10px] font-semibold rounded-md bg-primary text-primary-foreground hover:bg-primary/90 cursor-pointer inline-flex items-center gap-1"
                                   >
                                     <Edit2 className="w-3 h-3" />
                                     <span>{t('common.edit')}</span>
@@ -1312,7 +1312,7 @@ export const InventoryAdvancedWorkbench: React.FC<InventoryAdvancedWorkbenchProp
                                   <button
                                     type="button"
                                     onClick={() => onEditGodown(g.raw)}
-                                    className="h-7 px-2 text-[10px] font-semibold rounded-md bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer inline-flex items-center gap-1"
+                                    className="h-7 px-2 text-[10px] font-semibold rounded-md bg-primary text-primary-foreground hover:bg-primary/90 cursor-pointer inline-flex items-center gap-1"
                                   >
                                     <Edit2 className="w-3 h-3" />
                                     <span>{t('common.edit')}</span>
@@ -1426,7 +1426,7 @@ export const InventoryAdvancedWorkbench: React.FC<InventoryAdvancedWorkbenchProp
                                     e.stopPropagation();
                                     onShowCodeModal(iName, code, gName);
                                   }}
-                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-indigo-500/25 bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 font-mono text-[11px] font-bold hover:bg-indigo-500/20 cursor-pointer"
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-highlight/25 bg-highlight/10 text-highlight font-mono text-[11px] font-bold hover:bg-highlight/20 cursor-pointer"
                                 >
                                   <QrCode className="w-3 h-3 shrink-0" />
                                   <span className="truncate">{code}</span>
@@ -1477,7 +1477,7 @@ export const InventoryAdvancedWorkbench: React.FC<InventoryAdvancedWorkbenchProp
                                   <button
                                     type="button"
                                     onClick={() => onEditSerial(serial)}
-                                    className="h-7 px-2 text-[10px] font-semibold rounded-md bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer inline-flex items-center gap-1"
+                                    className="h-7 px-2 text-[10px] font-semibold rounded-md bg-primary text-primary-foreground hover:bg-primary/90 cursor-pointer inline-flex items-center gap-1"
                                   >
                                     <Edit2 className="w-3 h-3" />
                                     <span>{t('common.edit')}</span>

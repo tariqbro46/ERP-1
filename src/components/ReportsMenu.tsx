@@ -515,7 +515,7 @@ export const ReportsMenu: React.FC = () => {
             {/* Metrics Quick Indicator */}
             <div className="flex items-center gap-3 self-start sm:self-auto">
               <div className="bg-muted/50 rounded-xl px-4 py-2 border border-border hidden md:flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
+                <span className="w-2 h-2 rounded-full bg-highlight animate-ping" />
                 <span className="text-[10px] font-bold text-muted-foreground tracking-wide uppercase">{t('reportsWb.allEnginesActive')}</span>
               </div>
               
@@ -573,12 +573,12 @@ export const ReportsMenu: React.FC = () => {
 
             <button
               onClick={() => setShowStatusModal(true)}
-              className="flex items-center gap-2 px-3.5 py-2.5 bg-foreground hover:bg-foreground/90 text-background rounded-xl text-xs font-bold shadow-sm hover:shadow transition-all whitespace-nowrap cursor-pointer"
+              className="flex items-center gap-2 px-3.5 py-2.5 bg-secondary hover:bg-secondary/90 text-secondary-foreground rounded-xl text-xs font-bold shadow-sm hover:shadow transition-all whitespace-nowrap cursor-pointer"
               title={t('reportsWb.layoutModalSubtitle')}
             >
-              <Printer className="w-3.5 h-3.5 text-emerald-500" />
+              <Printer className="w-3.5 h-3.5 text-highlight" />
               <span>{t('reportsWb.layoutStatusBtn')}</span>
-              <span className="bg-emerald-500/20 text-emerald-500 border border-emerald-500/30 px-2 py-0.5 rounded-full text-[10px] font-mono">{t('reportsWb.layoutReadyCount', { count: 2 })}</span>
+              <span className="bg-highlight/20 text-highlight border border-highlight/30 px-2 py-0.5 rounded-full text-[10px] font-mono">{t('reportsWb.layoutReadyCount', { count: 2 })}</span>
             </button>
           </div>
 
@@ -635,7 +635,7 @@ export const ReportsMenu: React.FC = () => {
               >
                 {filteredCategories.map((cat, idx) => {
                   const groupConfig = {
-                    accounting: { bg: 'bg-blue-500/10', text: 'text-blue-600 dark:text-blue-400', border: 'hover:border-blue-500/50', iconBg: 'bg-gradient-to-tr from-blue-500 to-indigo-500' },
+                    accounting: { bg: 'bg-primary/10', text: 'text-primary', border: 'hover:border-primary/50', iconBg: 'bg-primary' },
                     inventory: { bg: 'bg-emerald-500/10', text: 'text-emerald-600 dark:text-emerald-400', border: 'hover:border-emerald-500/50', iconBg: 'bg-gradient-to-tr from-emerald-500 to-teal-500' },
                     payroll: { bg: 'bg-violet-500/10', text: 'text-violet-600 dark:text-violet-400', border: 'hover:border-violet-500/50', iconBg: 'bg-gradient-to-tr from-violet-500 to-fuchsia-500' },
                     exception: { bg: 'bg-amber-500/10', text: 'text-amber-600 dark:text-amber-400', border: 'hover:border-amber-500/50', iconBg: 'bg-gradient-to-tr from-amber-500 to-orange-500' }

@@ -371,7 +371,7 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
           </button>
           <Link
             to="/founder-desk"
-            className="px-3.5 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest transition-all flex items-center gap-1.5 text-blue-600 dark:text-blue-400 hover:bg-background/80"
+            className="px-3.5 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest transition-all flex items-center gap-1.5 text-primary hover:bg-background/80"
           >
             <ImageIcon className="w-3.5 h-3.5" />
             <span>{isBn ? 'ডকস ও স্ক্রিনশট ডেস্ক' : 'Docs & Screenshot Desk'}</span>
@@ -394,7 +394,7 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
               type="button"
               disabled={isSavingHero || !isHeroDirty}
               onClick={handleSaveHero}
-              className="px-4 py-2 bg-primary text-white rounded-xl text-[10px] font-bold uppercase tracking-widest shadow-md hover:opacity-90 flex items-center gap-1.5 disabled:opacity-50"
+              className="px-4 py-2 bg-primary text-primary-foreground rounded-xl text-[10px] font-bold uppercase tracking-widest shadow-md hover:opacity-90 flex items-center gap-1.5 disabled:opacity-50"
             >
               <Save className="w-3.5 h-3.5" />
               {isSavingHero ? 'Saving...' : 'Save Hero Configuration'}
@@ -409,15 +409,15 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
       {/* Sub-tab 2: Hero Engine */}
       {subTab === 'hero' && (
         <div className="space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 bg-gradient-to-r from-blue-500/10 via-indigo-500/5 to-cyan-500/10 border border-blue-500/20 rounded-2xl">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 bg-gradient-to-r from-primary/10 via-secondary/10 to-highlight/10 border border-primary/20 rounded-2xl">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-lg shadow-blue-500/20 shrink-0">
+              <div className="w-10 h-10 rounded-xl bg-primary text-primary-foreground flex items-center justify-center shadow-lg shadow-primary/20 shrink-0">
                 <Boxes className="w-5 h-5" />
               </div>
               <div>
                 <h3 className="text-sm font-extrabold text-foreground tracking-tight flex items-center gap-2">
                   Landing Page Hero Engine
-                  <span className="text-[9px] uppercase px-2 py-0.5 rounded-full font-mono font-bold bg-blue-500/20 text-blue-500 border border-blue-500/30">
+                  <span className="text-[9px] uppercase px-2 py-0.5 rounded-full font-mono font-bold bg-primary/15 text-primary border border-primary/25">
                     ThreeUI Integrated
                   </span>
                 </h3>
@@ -469,7 +469,7 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
                 }
                 className={cn(
                   'relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors',
-                  heroDraft.landingPageEnabled ? 'bg-emerald-500' : 'bg-neutral-600'
+                  heroDraft.landingPageEnabled ? 'bg-highlight' : 'bg-muted-foreground/30'
                 )}
               >
                 <span
@@ -484,7 +484,7 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl border border-border bg-muted/20">
               <div className="space-y-1">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <Sliders className={cn('w-4 h-4', heroDraft.heroShowFloatingQuickNav ? 'text-blue-500' : 'text-muted-foreground')} />
+                  <Sliders className={cn('w-4 h-4', heroDraft.heroShowFloatingQuickNav ? 'text-primary' : 'text-muted-foreground')} />
                   <h4 className="text-xs font-bold uppercase tracking-wider text-foreground">
                     {isBn ? 'ফ্লোটিং কুইক-ন্যাভ ডক (৩টি বাটন)' : 'Hero Floating Quick-Nav Buttons (3 Icons)'}
                   </h4>
@@ -517,7 +517,7 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
                 }
                 className={cn(
                   'relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors',
-                  heroDraft.heroShowFloatingQuickNav ? 'bg-emerald-500' : 'bg-neutral-600'
+                  heroDraft.heroShowFloatingQuickNav ? 'bg-highlight' : 'bg-muted-foreground/30'
                 )}
               >
                 <span
@@ -653,7 +653,7 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
                   }
                   className={cn(
                     'relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors',
-                    heroDraft.heroShowExperienceHubDemo ? 'bg-emerald-500' : 'bg-neutral-600'
+                    heroDraft.heroShowExperienceHubDemo ? 'bg-highlight' : 'bg-muted-foreground/30'
                   )}
                 >
                   <span
@@ -680,7 +680,7 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
                   }
                   className={cn(
                     'relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors',
-                    heroDraft.heroShowExploreLiveDemo ? 'bg-emerald-500' : 'bg-neutral-600'
+                    heroDraft.heroShowExploreLiveDemo ? 'bg-highlight' : 'bg-muted-foreground/30'
                   )}
                 >
                   <span
@@ -801,7 +801,7 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
           >
             <div className="flex items-center justify-between border-b border-border pb-3 flex-wrap gap-2">
               <div className="flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-cyan-500" />
+                <Sparkles className="w-4 h-4 text-highlight" />
                 <h4 className="text-xs font-bold uppercase tracking-wider text-foreground">
                   ThreeUI 3D Dashboard Engine Customizer
                 </h4>
@@ -827,7 +827,7 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
                   className={cn(
                     'p-3 rounded-xl border text-left transition-all',
                     heroDraft.heroThreeUiTheme === t.id
-                      ? 'border-cyan-500 bg-cyan-500/10 ring-1 ring-cyan-500'
+                      ? 'border-highlight bg-highlight/10 ring-1 ring-highlight'
                       : 'border-border bg-background hover:bg-muted/50'
                   )}
                 >
@@ -886,7 +886,7 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
                       className={cn(
                         'p-2 rounded-lg border text-[10px] font-bold',
                         heroDraft.heroThreeUiPerspective === persp.id
-                          ? 'border-cyan-500 bg-cyan-500/10 ring-1 ring-cyan-500'
+                          ? 'border-highlight bg-highlight/10 ring-1 ring-highlight'
                           : 'border-border bg-background'
                       )}
                     >
@@ -917,7 +917,7 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
                     }
                     className={cn(
                       'w-10 h-5.5 rounded-full transition-colors relative shrink-0',
-                      heroDraft[toggle.key] ? 'bg-cyan-500' : 'bg-neutral-600'
+                      heroDraft[toggle.key] ? 'bg-highlight' : 'bg-muted-foreground/30'
                     )}
                   >
                     <span
@@ -941,7 +941,7 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
             <h2
               className={cn(
                 'text-lg font-bold uppercase tracking-widest',
-                uiStyle === 'UI/UX 2' ? 'text-blue-600' : 'text-foreground'
+                uiStyle === 'UI/UX 2' ? 'text-primary' : 'text-foreground'
               )}
             >
               System Notifications
@@ -949,12 +949,7 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
             <button
               type="button"
               onClick={() => setIsCreatingNotification(true)}
-              className={cn(
-                'flex items-center gap-2 px-4 py-2 text-xs font-bold uppercase tracking-widest rounded-lg transition-all shadow-md',
-                uiStyle === 'UI/UX 2'
-                  ? 'bg-blue-600 text-white hover:bg-blue-700'
-                  : 'bg-primary text-white hover:opacity-90'
-              )}
+              className="flex items-center gap-2 px-4 py-2 text-xs font-bold uppercase tracking-widest rounded-lg transition-all shadow-md bg-primary text-primary-foreground hover:bg-primary/90"
             >
               <Plus className="w-4 h-4" />
               New Notification
@@ -968,7 +963,7 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
                   key={n.id}
                   className={cn(
                     'bg-card border border-border rounded-xl p-4 flex items-start justify-between gap-4 transition-all',
-                    uiStyle === 'UI/UX 2' && 'border-blue-100 shadow-md'
+                    uiStyle === 'UI/UX 2' && 'border-primary/20 shadow-md'
                   )}
                 >
                   <div className="flex items-start gap-4">
@@ -994,7 +989,7 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
                     </div>
                     <div className="space-y-1">
                       <div className="flex items-center gap-2">
-                        <h3 className={cn('font-bold', uiStyle === 'UI/UX 2' ? 'text-blue-600' : 'text-foreground')}>
+                        <h3 className={cn('font-bold', uiStyle === 'UI/UX 2' ? 'text-primary' : 'text-foreground')}>
                           {n.title}
                         </h3>
                         <span
@@ -1050,7 +1045,7 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
             <h2
               className={cn(
                 'text-lg font-bold uppercase tracking-widest',
-                uiStyle === 'UI/UX 2' ? 'text-blue-600' : 'text-foreground'
+                uiStyle === 'UI/UX 2' ? 'text-primary' : 'text-foreground'
               )}
             >
               Visitor Inquiries ({inquiries.length})

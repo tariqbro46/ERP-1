@@ -160,7 +160,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [rolePermissions, setRolePermissions] = useState<Record<string, string[]> | null>(() => {
     try {
       const cached = localStorage.getItem('cached_role_permissions');
-      return cached ? JSON.parse(cached) : null;
+      if (!cached) return null;
+      const permCompId = localStorage.getItem('cached_role_permissions_company_id');
+      const cRaw = localStorage.getItem('cached_auth_company');
+      const cachedCompId = cRaw ? JSON.parse(cRaw)?.id : null;
+      if (permCompId && cachedCompId && permCompId !== cachedCompId) {
+        return null;
+      }
+      return JSON.parse(cached);
     } catch (e) {
       return null;
     }
@@ -306,11 +313,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                   }
                 }
                 const rRaw = localStorage.getItem('cached_role_permissions');
-                if (rRaw) setRolePermissions(prev => prev || JSON.parse(rRaw));
+                const rCompId = localStorage.getItem('cached_role_permissions_company_id');
+                if (rRaw && parsedProfile.companyId && rCompId === parsedProfile.companyId) {
+                  setRolePermissions(prev => prev || JSON.parse(rRaw));
+                }
               } else {
                 localStorage.removeItem('cached_auth_profile');
                 localStorage.removeItem('cached_auth_company');
                 localStorage.removeItem('cached_role_permissions');
+                localStorage.removeItem('cached_role_permissions_company_id');
               }
             }
           } catch {}
@@ -350,6 +361,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 if (isCompanySwitch) {
                   setCompany(null);
                   setRolePermissions(null);
+                  try {
+                    localStorage.removeItem('cached_auth_company');
+                    localStorage.removeItem('cached_role_permissions');
+                    localStorage.removeItem('cached_role_permissions_company_id');
+                  } catch {}
                 }
 
                 if (nextCompanyId) {
@@ -364,7 +380,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                         }
                       }
                       const rRaw = localStorage.getItem('cached_role_permissions');
-                      if (rRaw && !isCompanySwitch) {
+                      const rCompId = localStorage.getItem('cached_role_permissions_company_id');
+                      if (rRaw && !isCompanySwitch && rCompId === nextCompanyId) {
                         setRolePermissions(prev => prev || JSON.parse(rRaw));
                       }
                     } catch {}
@@ -398,6 +415,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                       const mostRecentResetTime = erpService.getQuotaResetWindow(new Date()).mostRecentReset.getTime();
                       const lastReset = compData.quotaLastReset || 0;
                       const isAuthoritativeServerSnap = !compSnap.metadata?.fromCache && !isOfflineOrQuotaCooldown();
+                      const activeEmail = activeUser.email?.toLowerCase() || fUser.email?.toLowerCase() || '';
+                      const canResetCompanyQuota =
+                        activeUser.role === 'Founder' ||
+                        activeUser.role === 'Admin' ||
+                        activeEmail === 'sapientman46@gmail.com';
                       if (lastReset < mostRecentResetTime) {
                         const updatedComp = {
                           ...compData,
@@ -408,7 +430,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                           quotaLastReset: mostRecentResetTime,
                           quotaLastResetDateStr: new Date(mostRecentResetTime).toISOString()
                         };
-                        if (isAuthoritativeServerSnap) {
+                        if (isAuthoritativeServerSnap && canResetCompanyQuota) {
                           setCompany(updatedComp);
                           try {
                             localStorage.setItem('cached_auth_company', JSON.stringify(updatedComp));
@@ -427,7 +449,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                               });
                           }
                         } else {
-                          // Do NOT wipe quota locks or trigger remote resets from cached/offline snapshots
+                          // Do NOT wipe quota locks or trigger remote resets from cached/offline/non-admin snapshots
                           setCompany(compData);
                         }
                       } else {
@@ -484,9 +506,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                       setRolePermissions(perms);
                       try {
                         localStorage.setItem('cached_role_permissions', JSON.stringify(perms));
+                        localStorage.setItem('cached_role_permissions_company_id', nextCompanyId);
                       } catch (e) {}
                     } else if (!permsSnap.metadata?.fromCache && !isOfflineOrQuotaCooldown()) {
                       setRolePermissions(null);
+                      try {
+                        localStorage.removeItem('cached_role_permissions');
+                        localStorage.removeItem('cached_role_permissions_company_id');
+                      } catch (e) {}
                     }
                   }, (error) => {
                     if (isQuotaErrorLike(error)) {
@@ -660,6 +687,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     localStorage.removeItem('cached_auth_profile');
     localStorage.removeItem('cached_auth_company');
     localStorage.removeItem('cached_role_permissions');
+    localStorage.removeItem('cached_role_permissions_company_id');
     if (localStorage.getItem('erp_is_demo_mode') === 'true') {
       localStorage.removeItem('erp_is_demo_mode');
       localStorage.removeItem('erp_demo_visitor');

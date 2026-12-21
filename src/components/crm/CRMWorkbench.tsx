@@ -587,7 +587,7 @@ export const CRMWorkbench: React.FC<CRMWorkbenchProps> = ({
               className={cn(
                 'h-8 px-2.5 rounded-lg border transition-colors text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap',
                 uiConfig.enableStripeView
-                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20'
+                  ? 'border-highlight/40 bg-highlight/10 text-highlight hover:bg-highlight/20'
                   : 'border-border bg-card text-foreground hover:bg-muted'
               )}
             >
@@ -595,7 +595,7 @@ export const CRMWorkbench: React.FC<CRMWorkbenchProps> = ({
                 className={cn(
                   'w-3.5 h-3.5',
                   uiConfig.enableStripeView
-                    ? 'text-emerald-600 dark:text-emerald-400'
+                    ? 'text-highlight'
                     : 'text-muted-foreground'
                 )}
               />
@@ -731,7 +731,7 @@ export const CRMWorkbench: React.FC<CRMWorkbenchProps> = ({
                 <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground truncate">
                   {t('crmWb.interactions')}
                 </p>
-                <p className="text-xs font-bold text-blue-600 dark:text-blue-400 tabular-nums">
+                <p className="text-xs font-bold text-primary tabular-nums">
                   {interactions.length}
                 </p>
               </div>
@@ -932,7 +932,7 @@ export const CRMWorkbench: React.FC<CRMWorkbenchProps> = ({
                                   type="button"
                                   onClick={() => onEditLead(lead)}
                                   title={t('common.edit')}
-                                  className="h-7 px-2.5 text-[11px] font-semibold rounded-md bg-emerald-600 text-white hover:bg-emerald-700 transition-colors cursor-pointer inline-flex items-center gap-1 shadow-2xs whitespace-nowrap"
+                                  className="h-7 px-2.5 text-[11px] font-semibold rounded-md bg-primary text-primary-foreground hover:bg-primary/90 transition-colors cursor-pointer inline-flex items-center gap-1 shadow-2xs whitespace-nowrap"
                                 >
                                   <Edit2 className="w-3 h-3 shrink-0" />
                                   <span>{t('common.edit')}</span>
@@ -1092,7 +1092,7 @@ export const CRMWorkbench: React.FC<CRMWorkbenchProps> = ({
                         type="button"
                         disabled={convertingLeadId === selectedLead.id}
                         onClick={() => onConvertToLedger(selectedLead)}
-                        className="h-8 px-2.5 rounded-lg border border-emerald-500/40 bg-emerald-600 text-white hover:bg-emerald-700 transition-colors text-[11px] font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                        className="h-8 px-2.5 rounded-lg border border-secondary bg-secondary text-secondary-foreground hover:bg-secondary/90 transition-colors text-[11px] font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
                       >
                         <ArrowRightCircle className="w-3.5 h-3.5 shrink-0" />
                         <span>{t('crmWb.convertToLedger')}</span>
@@ -1102,7 +1102,7 @@ export const CRMWorkbench: React.FC<CRMWorkbenchProps> = ({
                     <button
                       type="button"
                       onClick={() => onCreateOrderFromLead(selectedLead)}
-                      className="h-8 px-2.5 rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition-colors text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                      className="h-8 px-2.5 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 transition-colors text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                     >
                       <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
                       <span>{t('crmWb.createOrder')}</span>

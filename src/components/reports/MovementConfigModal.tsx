@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Eye, SlidersHorizontal } from 'lucide-react';
+import { Check, Eye, Palette, SlidersHorizontal } from 'lucide-react';
 import { useLanguage } from '../../contexts/LanguageContext';
 import { EnterpriseModal } from '../ui/EnterpriseModal';
 import { ConfigToggleRow } from '../ui/ConfigToggleRow';
@@ -82,6 +82,24 @@ export const isNumericSortMethod = (method: MovementSortMethod): boolean =>
   method === 'rate_desc' ||
   method === 'rate_asc';
 
+export const sanitizeMovementConfig = (cfg: MovementReportConfig): MovementReportConfig => {
+  const expandAllLevels = cfg.reportFormat === 'detailed' ? Boolean(cfg.expandAllLevels) : false;
+  const typeOfGrouping =
+    cfg.groupBy === 'stock_items'
+      ? cfg.typeOfGrouping
+      : DEFAULT_MOVEMENT_CONFIG.typeOfGrouping;
+  const sortBySide = isNumericSortMethod(cfg.sortingMethod)
+    ? cfg.sortBySide
+    : DEFAULT_MOVEMENT_CONFIG.sortBySide;
+
+  return {
+    ...cfg,
+    expandAllLevels,
+    typeOfGrouping,
+    sortBySide,
+  };
+};
+
 interface MovementConfigModalProps {
   isOpen: boolean;
   variant: 'ledger_group' | 'stock_group' | 'stock_category' | 'stock_item';
@@ -98,11 +116,17 @@ export const MovementConfigModal: React.FC<MovementConfigModalProps> = ({
   onSave,
 }) => {
   const { t } = useLanguage();
-  const [local, setLocal] = useState<MovementReportConfig>(config);
+  const [local, setLocal] = useState<MovementReportConfig>(() =>
+    sanitizeMovementConfig(config)
+  );
 
   useEffect(() => {
-    setLocal(config);
+    setLocal(sanitizeMovementConfig(config));
   }, [config, isOpen]);
+
+  const updateLocal = (updater: (prev: MovementReportConfig) => MovementReportConfig) => {
+    setLocal((prev) => sanitizeMovementConfig(updater(prev)));
+  };
 
   const isStockGroup = variant === 'stock_group';
   const isStockCategory = variant === 'stock_category';
@@ -143,7 +167,7 @@ export const MovementConfigModal: React.FC<MovementConfigModalProps> = ({
         <div className="w-full flex flex-wrap items-center justify-between gap-3">
           <button
             type="button"
-            onClick={() => setLocal({ ...DEFAULT_MOVEMENT_CONFIG })}
+            onClick={() => setLocal(sanitizeMovementConfig({ ...DEFAULT_MOVEMENT_CONFIG }))}
             className="px-3.5 py-2 rounded-lg border border-border bg-card hover:bg-muted text-xs font-semibold text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
           >
             {t('movementCfg.resetDefaults')}
@@ -159,7 +183,7 @@ export const MovementConfigModal: React.FC<MovementConfigModalProps> = ({
             <button
               type="button"
               onClick={() => {
-                onSave(local);
+                onSave(sanitizeMovementConfig(local));
                 onClose();
               }}
               className="px-4 py-2 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 text-xs font-semibold flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
@@ -172,19 +196,54 @@ export const MovementConfigModal: React.FC<MovementConfigModalProps> = ({
       }
     >
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+        {/* Left Column: Display & Content */}
         <div className="space-y-2.5">
           <div className="flex items-center gap-2 pb-1.5 border-b border-border/70">
             <Eye className="w-3.5 h-3.5 text-primary" />
             <h3 className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-              {t('movementCfg.displaySection')}
+              {t('finWb.displaySection')}
             </h3>
           </div>
+
+          {isStockGroup && (
+            <>
+              <div className="space-y-1">
+                <label className="text-[11px] font-semibold text-muted-foreground block">
+                  {t('movementCfg.formatOfReport')}
+                </label>
+                <select
+                  value={local.reportFormat}
+                  onChange={(e) =>
+                    updateLocal((p) => ({
+                      ...p,
+                      reportFormat: e.target.value as MovementReportFormat,
+                    }))
+                  }
+                  className="w-full h-9 bg-background border border-border rounded-lg px-3 text-xs font-medium text-foreground outline-none focus:border-primary cursor-pointer"
+                >
+                  <option value="condensed">{t('movementCfg.formatCondensed')}</option>
+                  <option value="detailed">{t('movementCfg.formatDetailed')}</option>
+                </select>
+              </div>
+
+              <ConfigToggleRow
+                compact
+                label={t('movementCfg.expandAllLevels')}
+                value={local.expandAllLevels}
+                disabled={local.reportFormat !== 'detailed'}
+                onChange={(v) => updateLocal((p) => ({ ...p, expandAllLevels: v }))}
+                statusHighlight
+                onText={yesText}
+                offText={noText}
+              />
+            </>
+          )}
 
           <ConfigToggleRow
             compact
             label={t('movementCfg.showQuantity')}
             value={local.showQuantity}
-            onChange={(v) => setLocal((p) => ({ ...p, showQuantity: v }))}
+            onChange={(v) => updateLocal((p) => ({ ...p, showQuantity: v }))}
             statusHighlight
             onText={yesText}
             offText={noText}
@@ -196,7 +255,7 @@ export const MovementConfigModal: React.FC<MovementConfigModalProps> = ({
                 compact
                 label={t('movementCfg.showRates')}
                 value={local.showRates}
-                onChange={(v) => setLocal((p) => ({ ...p, showRates: v }))}
+                onChange={(v) => updateLocal((p) => ({ ...p, showRates: v }))}
                 statusHighlight
                 onText={yesText}
                 offText={noText}
@@ -205,57 +264,78 @@ export const MovementConfigModal: React.FC<MovementConfigModalProps> = ({
                 compact
                 label={t('movementCfg.showValue')}
                 value={local.showValue}
-                onChange={(v) => setLocal((p) => ({ ...p, showValue: v }))}
-                statusHighlight
-                onText={yesText}
-                offText={noText}
-              />
-              <ConfigToggleRow
-                compact
-                label={t('movementCfg.enableStripeView')}
-                value={local.enableStripeView}
-                onChange={(v) => setLocal((p) => ({ ...p, enableStripeView: v }))}
+                onChange={(v) => updateLocal((p) => ({ ...p, showValue: v }))}
                 statusHighlight
                 onText={yesText}
                 offText={noText}
               />
 
-              <div className="space-y-1 pt-2 border-t border-border/70">
-                <label className="text-[11px] font-semibold text-muted-foreground block">
-                  {t('movementCfg.displayNameLedgers')}
-                </label>
-                <select
-                  value={local.ledgerNameFormat}
-                  onChange={(e) =>
-                    setLocal((p) => ({ ...p, ledgerNameFormat: e.target.value as NameDisplayMode }))
+              <div className="pt-2 border-t border-border/70 space-y-2">
+                <h4 className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                  {t('movementCfg.movementSectionsTitle')}
+                </h4>
+                <ConfigToggleRow
+                  compact
+                  label={t('movementCfg.showSuppliers')}
+                  value={local.showSuppliers}
+                  onChange={(v) => updateLocal((p) => ({ ...p, showSuppliers: v }))}
+                  statusHighlight
+                  onText={yesText}
+                  offText={noText}
+                />
+                <ConfigToggleRow
+                  compact
+                  label={t('movementCfg.showTransfersInwardProduction')}
+                  value={local.showTransfersInwardProduction}
+                  onChange={(v) =>
+                    updateLocal((p) => ({ ...p, showTransfersInwardProduction: v }))
                   }
-                  className="w-full h-9 bg-background border border-border rounded-lg px-3 text-xs font-medium text-foreground outline-none focus:border-primary cursor-pointer"
-                >
-                  {nameFormatOptions.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-[11px] font-semibold text-muted-foreground block">
-                  {t('movementCfg.sortingMethod')}
-                </label>
-                <select
-                  value={local.sortingMethod}
-                  onChange={(e) =>
-                    setLocal((p) => ({ ...p, sortingMethod: e.target.value as MovementSortMethod }))
+                  statusHighlight
+                  onText={yesText}
+                  offText={noText}
+                />
+                <ConfigToggleRow
+                  compact
+                  label={t('movementCfg.showJobWorkTransferInward')}
+                  value={local.showJobWorkTransferInward}
+                  onChange={(v) =>
+                    updateLocal((p) => ({ ...p, showJobWorkTransferInward: v }))
                   }
-                  className="w-full h-9 bg-background border border-border rounded-lg px-3 text-xs font-medium text-foreground outline-none focus:border-primary cursor-pointer"
-                >
-                  {sortOptions.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
+                  statusHighlight
+                  onText={yesText}
+                  offText={noText}
+                />
+                <ConfigToggleRow
+                  compact
+                  label={t('movementCfg.showBuyers')}
+                  value={local.showBuyers}
+                  onChange={(v) => updateLocal((p) => ({ ...p, showBuyers: v }))}
+                  statusHighlight
+                  onText={yesText}
+                  offText={noText}
+                />
+                <ConfigToggleRow
+                  compact
+                  label={t('movementCfg.showTransfersOutwardConsumption')}
+                  value={local.showTransfersOutwardConsumption}
+                  onChange={(v) =>
+                    updateLocal((p) => ({ ...p, showTransfersOutwardConsumption: v }))
+                  }
+                  statusHighlight
+                  onText={yesText}
+                  offText={noText}
+                />
+                <ConfigToggleRow
+                  compact
+                  label={t('movementCfg.showJobWorkTransferOutward')}
+                  value={local.showJobWorkTransferOutward}
+                  onChange={(v) =>
+                    updateLocal((p) => ({ ...p, showJobWorkTransferOutward: v }))
+                  }
+                  statusHighlight
+                  onText={yesText}
+                  offText={noText}
+                />
               </div>
             </>
           ) : (
@@ -264,7 +344,7 @@ export const MovementConfigModal: React.FC<MovementConfigModalProps> = ({
                 compact
                 label={t('movementCfg.showAlternateUnits')}
                 value={local.showAlternateUnits}
-                onChange={(v) => setLocal((p) => ({ ...p, showAlternateUnits: v }))}
+                onChange={(v) => updateLocal((p) => ({ ...p, showAlternateUnits: v }))}
                 statusHighlight
                 onText={yesText}
                 offText={noText}
@@ -273,7 +353,7 @@ export const MovementConfigModal: React.FC<MovementConfigModalProps> = ({
                 compact
                 label={t('movementCfg.showEffectiveRate')}
                 value={local.showEffectiveRate}
-                onChange={(v) => setLocal((p) => ({ ...p, showEffectiveRate: v }))}
+                onChange={(v) => updateLocal((p) => ({ ...p, showEffectiveRate: v }))}
                 statusHighlight
                 onText={yesText}
                 offText={noText}
@@ -282,7 +362,7 @@ export const MovementConfigModal: React.FC<MovementConfigModalProps> = ({
                 compact
                 label={t('movementCfg.showValue')}
                 value={local.showValue}
-                onChange={(v) => setLocal((p) => ({ ...p, showValue: v }))}
+                onChange={(v) => updateLocal((p) => ({ ...p, showValue: v }))}
                 statusHighlight
                 onText={yesText}
                 offText={noText}
@@ -295,7 +375,7 @@ export const MovementConfigModal: React.FC<MovementConfigModalProps> = ({
                     : t('movementCfg.showPurchases')
                 }
                 value={local.showPrimarySide}
-                onChange={(v) => setLocal((p) => ({ ...p, showPrimarySide: v }))}
+                onChange={(v) => updateLocal((p) => ({ ...p, showPrimarySide: v }))}
                 statusHighlight
                 onText={yesText}
                 offText={noText}
@@ -308,16 +388,7 @@ export const MovementConfigModal: React.FC<MovementConfigModalProps> = ({
                     : t('movementCfg.showSales')
                 }
                 value={local.showSecondarySide}
-                onChange={(v) => setLocal((p) => ({ ...p, showSecondarySide: v }))}
-                statusHighlight
-                onText={yesText}
-                offText={noText}
-              />
-              <ConfigToggleRow
-                compact
-                label={t('movementCfg.enableStripeView')}
-                value={local.enableStripeView}
-                onChange={(v) => setLocal((p) => ({ ...p, enableStripeView: v }))}
+                onChange={(v) => updateLocal((p) => ({ ...p, showSecondarySide: v }))}
                 statusHighlight
                 onText={yesText}
                 offText={noText}
@@ -326,166 +397,38 @@ export const MovementConfigModal: React.FC<MovementConfigModalProps> = ({
           )}
         </div>
 
-        {isStockItem ? (
-          <div className="space-y-2.5">
-            <div className="flex items-center gap-2 pb-1.5 border-b border-border/70">
-              <SlidersHorizontal className="w-3.5 h-3.5 text-primary" />
-              <h3 className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                {t('movementCfg.movementSectionsTitle')}
-              </h3>
-            </div>
-
-            <ConfigToggleRow
-              compact
-              label={t('movementCfg.showSuppliers')}
-              value={local.showSuppliers}
-              onChange={(v) => setLocal((p) => ({ ...p, showSuppliers: v }))}
-              statusHighlight
-              onText={yesText}
-              offText={noText}
-            />
-            <ConfigToggleRow
-              compact
-              label={t('movementCfg.showTransfersInwardProduction')}
-              value={local.showTransfersInwardProduction}
-              onChange={(v) => setLocal((p) => ({ ...p, showTransfersInwardProduction: v }))}
-              statusHighlight
-              onText={yesText}
-              offText={noText}
-            />
-            <ConfigToggleRow
-              compact
-              label={t('movementCfg.showJobWorkTransferInward')}
-              value={local.showJobWorkTransferInward}
-              onChange={(v) => setLocal((p) => ({ ...p, showJobWorkTransferInward: v }))}
-              statusHighlight
-              onText={yesText}
-              offText={noText}
-            />
-            <ConfigToggleRow
-              compact
-              label={t('movementCfg.showBuyers')}
-              value={local.showBuyers}
-              onChange={(v) => setLocal((p) => ({ ...p, showBuyers: v }))}
-              statusHighlight
-              onText={yesText}
-              offText={noText}
-            />
-            <ConfigToggleRow
-              compact
-              label={t('movementCfg.showTransfersOutwardConsumption')}
-              value={local.showTransfersOutwardConsumption}
-              onChange={(v) => setLocal((p) => ({ ...p, showTransfersOutwardConsumption: v }))}
-              statusHighlight
-              onText={yesText}
-              offText={noText}
-            />
-            <ConfigToggleRow
-              compact
-              label={t('movementCfg.showJobWorkTransferOutward')}
-              value={local.showJobWorkTransferOutward}
-              onChange={(v) => setLocal((p) => ({ ...p, showJobWorkTransferOutward: v }))}
-              statusHighlight
-              onText={yesText}
-              offText={noText}
-            />
+        {/* Right Column: Formatting, Sorting & Appearance */}
+        <div className="space-y-3">
+          <div className="flex items-center gap-2 pb-1.5 border-b border-border/70">
+            <Palette className="w-3.5 h-3.5 text-primary" />
+            <h3 className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+              {t('finWb.appearanceSection')}
+            </h3>
           </div>
-        ) : (
-          (isLedgerOrGroup || isStockGroup || isStockCategory) && (
-            <div className="space-y-3">
-              <div className="flex items-center gap-2 pb-1.5 border-b border-border/70">
-                <SlidersHorizontal className="w-3.5 h-3.5 text-primary" />
-                <h3 className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                  {t('movementCfg.namingGroupingSection')}
-                </h3>
-              </div>
 
-              {isStockGroup && (
-                <>
-                  <div className="space-y-1">
-                    <label className="text-[11px] font-semibold text-muted-foreground block">
-                      {t('movementCfg.groupBy')}
-                    </label>
-                    <select
-                      value={local.groupBy}
-                      onChange={(e) =>
-                        setLocal((p) => ({ ...p, groupBy: e.target.value as MovementGroupBy }))
-                      }
-                      className="w-full h-9 bg-background border border-border rounded-lg px-3 text-xs font-medium text-foreground outline-none focus:border-primary cursor-pointer"
-                    >
-                      <option value="ledgers">{t('movementCfg.groupByLedgers')}</option>
-                      <option value="stock_items">{t('movementCfg.groupByStockItems')}</option>
-                    </select>
-                  </div>
+          <ConfigToggleRow
+            compact
+            label={t('wb.stripeView')}
+            value={local.enableStripeView}
+            onChange={(v) => updateLocal((p) => ({ ...p, enableStripeView: v }))}
+            statusHighlight
+            onText={t('wb.on')}
+            offText={t('wb.off')}
+          />
 
-                  {local.groupBy === 'stock_items' && (
-                    <div className="space-y-1">
-                      <label className="text-[11px] font-semibold text-muted-foreground block">
-                        {t('movementCfg.typeOfGrouping')}
-                      </label>
-                      <select
-                        value={local.typeOfGrouping}
-                        onChange={(e) =>
-                          setLocal((p) => ({
-                            ...p,
-                            typeOfGrouping: e.target.value as MovementGroupingType,
-                          }))
-                        }
-                        className="w-full h-9 bg-background border border-border rounded-lg px-3 text-xs font-medium text-foreground outline-none focus:border-primary cursor-pointer"
-                      >
-                        <option value="stock_group_wise">
-                          {t('movementCfg.groupingStockGroupWise')}
-                        </option>
-                        <option value="stock_item_wise">
-                          {t('movementCfg.groupingStockItemWise')}
-                        </option>
-                      </select>
-                    </div>
-                  )}
-
-                  <div className="space-y-1">
-                    <label className="text-[11px] font-semibold text-muted-foreground block">
-                      {t('movementCfg.formatOfReport')}
-                    </label>
-                    <select
-                      value={local.reportFormat}
-                      onChange={(e) =>
-                        setLocal((p) => ({
-                          ...p,
-                          reportFormat: e.target.value as MovementReportFormat,
-                        }))
-                      }
-                      className="w-full h-9 bg-background border border-border rounded-lg px-3 text-xs font-medium text-foreground outline-none focus:border-primary cursor-pointer"
-                    >
-                      <option value="condensed">{t('movementCfg.formatCondensed')}</option>
-                      <option value="detailed">{t('movementCfg.formatDetailed')}</option>
-                    </select>
-                  </div>
-
-                  {local.reportFormat === 'detailed' && (
-                    <ConfigToggleRow
-                      compact
-                      label={t('movementCfg.expandAllLevels')}
-                      value={local.expandAllLevels}
-                      onChange={(v) => setLocal((p) => ({ ...p, expandAllLevels: v }))}
-                      statusHighlight
-                      onText={yesText}
-                      offText={noText}
-                    />
-                  )}
-                </>
-              )}
-
+          {isStockItem ? (
+            <>
               <div className="space-y-1">
                 <label className="text-[11px] font-semibold text-muted-foreground block">
-                  {isStockGroup
-                    ? t('movementCfg.displayNameItemsFor')
-                    : t('movementCfg.displayNameItems')}
+                  {t('movementCfg.displayNameLedgers')}
                 </label>
                 <select
-                  value={local.itemNameFormat}
+                  value={local.ledgerNameFormat}
                   onChange={(e) =>
-                    setLocal((p) => ({ ...p, itemNameFormat: e.target.value as NameDisplayMode }))
+                    updateLocal((p) => ({
+                      ...p,
+                      ledgerNameFormat: e.target.value as NameDisplayMode,
+                    }))
                   }
                   className="w-full h-9 bg-background border border-border rounded-lg px-3 text-xs font-medium text-foreground outline-none focus:border-primary cursor-pointer"
                 >
@@ -497,27 +440,6 @@ export const MovementConfigModal: React.FC<MovementConfigModalProps> = ({
                 </select>
               </div>
 
-              {isStockGroup && (
-                <div className="space-y-1">
-                  <label className="text-[11px] font-semibold text-muted-foreground block">
-                    {t('movementCfg.displayNameGroupsFor')}
-                  </label>
-                  <select
-                    value={local.groupNameFormat}
-                    onChange={(e) =>
-                      setLocal((p) => ({ ...p, groupNameFormat: e.target.value as NameDisplayMode }))
-                    }
-                    className="w-full h-9 bg-background border border-border rounded-lg px-3 text-xs font-medium text-foreground outline-none focus:border-primary cursor-pointer"
-                  >
-                    {nameFormatOptions.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
               <div className="space-y-1">
                 <label className="text-[11px] font-semibold text-muted-foreground block">
                   {t('movementCfg.sortingMethod')}
@@ -525,7 +447,10 @@ export const MovementConfigModal: React.FC<MovementConfigModalProps> = ({
                 <select
                   value={local.sortingMethod}
                   onChange={(e) =>
-                    setLocal((p) => ({ ...p, sortingMethod: e.target.value as MovementSortMethod }))
+                    updateLocal((p) => ({
+                      ...p,
+                      sortingMethod: e.target.value as MovementSortMethod,
+                    }))
                   }
                   className="w-full h-9 bg-background border border-border rounded-lg px-3 text-xs font-medium text-foreground outline-none focus:border-primary cursor-pointer"
                 >
@@ -536,27 +461,152 @@ export const MovementConfigModal: React.FC<MovementConfigModalProps> = ({
                   ))}
                 </select>
               </div>
+            </>
+          ) : (
+            (isLedgerOrGroup || isStockGroup || isStockCategory) && (
+              <>
+                {isStockGroup && (
+                  <>
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-semibold text-muted-foreground block">
+                        {t('movementCfg.groupBy')}
+                      </label>
+                      <select
+                        value={local.groupBy}
+                        onChange={(e) =>
+                          updateLocal((p) => ({
+                            ...p,
+                            groupBy: e.target.value as MovementGroupBy,
+                          }))
+                        }
+                        className="w-full h-9 bg-background border border-border rounded-lg px-3 text-xs font-medium text-foreground outline-none focus:border-primary cursor-pointer"
+                      >
+                        <option value="ledgers">{t('movementCfg.groupByLedgers')}</option>
+                        <option value="stock_items">{t('movementCfg.groupByStockItems')}</option>
+                      </select>
+                    </div>
 
-              {isStockGroup && isNumericSortMethod(local.sortingMethod) && (
+                    {local.groupBy === 'stock_items' && (
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-semibold text-muted-foreground block">
+                          {t('movementCfg.typeOfGrouping')}
+                        </label>
+                        <select
+                          value={local.typeOfGrouping}
+                          onChange={(e) =>
+                            updateLocal((p) => ({
+                              ...p,
+                              typeOfGrouping: e.target.value as MovementGroupingType,
+                            }))
+                          }
+                          className="w-full h-9 bg-background border border-border rounded-lg px-3 text-xs font-medium text-foreground outline-none focus:border-primary cursor-pointer"
+                        >
+                          <option value="stock_group_wise">
+                            {t('movementCfg.groupingStockGroupWise')}
+                          </option>
+                          <option value="stock_item_wise">
+                            {t('movementCfg.groupingStockItemWise')}
+                          </option>
+                        </select>
+                      </div>
+                    )}
+                  </>
+                )}
+
                 <div className="space-y-1">
                   <label className="text-[11px] font-semibold text-muted-foreground block">
-                    {t('movementCfg.sortBySide')}
+                    {isStockGroup
+                      ? t('movementCfg.displayNameItemsFor')
+                      : t('movementCfg.displayNameItems')}
                   </label>
                   <select
-                    value={local.sortBySide}
+                    value={local.itemNameFormat}
                     onChange={(e) =>
-                      setLocal((p) => ({ ...p, sortBySide: e.target.value as MovementSortSide }))
+                      updateLocal((p) => ({
+                        ...p,
+                        itemNameFormat: e.target.value as NameDisplayMode,
+                      }))
                     }
                     className="w-full h-9 bg-background border border-border rounded-lg px-3 text-xs font-medium text-foreground outline-none focus:border-primary cursor-pointer"
                   >
-                    <option value="inwards">{t('movementCfg.sortInwards')}</option>
-                    <option value="outwards">{t('movementCfg.sortOutwards')}</option>
+                    {nameFormatOptions.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
                   </select>
                 </div>
-              )}
-            </div>
-          )
-        )}
+
+                {isStockGroup && (
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-semibold text-muted-foreground block">
+                      {t('movementCfg.displayNameGroupsFor')}
+                    </label>
+                    <select
+                      value={local.groupNameFormat}
+                      onChange={(e) =>
+                        updateLocal((p) => ({
+                          ...p,
+                          groupNameFormat: e.target.value as NameDisplayMode,
+                        }))
+                      }
+                      className="w-full h-9 bg-background border border-border rounded-lg px-3 text-xs font-medium text-foreground outline-none focus:border-primary cursor-pointer"
+                    >
+                      {nameFormatOptions.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-muted-foreground block">
+                    {t('movementCfg.sortingMethod')}
+                  </label>
+                  <select
+                    value={local.sortingMethod}
+                    onChange={(e) =>
+                      updateLocal((p) => ({
+                        ...p,
+                        sortingMethod: e.target.value as MovementSortMethod,
+                      }))
+                    }
+                    className="w-full h-9 bg-background border border-border rounded-lg px-3 text-xs font-medium text-foreground outline-none focus:border-primary cursor-pointer"
+                  >
+                    {sortOptions.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {isStockGroup && isNumericSortMethod(local.sortingMethod) && (
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-semibold text-muted-foreground block">
+                      {t('movementCfg.sortBySide')}
+                    </label>
+                    <select
+                      value={local.sortBySide}
+                      onChange={(e) =>
+                        updateLocal((p) => ({
+                          ...p,
+                          sortBySide: e.target.value as MovementSortSide,
+                        }))
+                      }
+                      className="w-full h-9 bg-background border border-border rounded-lg px-3 text-xs font-medium text-foreground outline-none focus:border-primary cursor-pointer"
+                    >
+                      <option value="inwards">{t('movementCfg.sortInwards')}</option>
+                      <option value="outwards">{t('movementCfg.sortOutwards')}</option>
+                    </select>
+                  </div>
+                )}
+              </>
+            )
+          )}
+        </div>
       </div>
     </EnterpriseModal>
   );

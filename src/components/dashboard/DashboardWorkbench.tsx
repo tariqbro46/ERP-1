@@ -151,7 +151,7 @@ export const DashboardWorkbench: React.FC<DashboardWorkbenchProps> = ({
         badge: t('dashWb.mod.vouchers.badge'),
         url: '/vouchers/new',
         icon: FileText,
-        accentClass: 'text-blue-600 dark:text-blue-400 bg-blue-500/10',
+        accentClass: 'text-primary bg-primary/10',
       },
       {
         id: 'ledgers',
@@ -430,8 +430,8 @@ export const DashboardWorkbench: React.FC<DashboardWorkbenchProps> = ({
   const bankVal = cashBankData.find((d) => d.name === 'Bank Accounts')?.value || 0;
   const localizedCashBankData = useMemo(
     () => [
-      { name: t('dashWb.cashInHand'), value: cashVal, color: '#10b981' },
-      { name: t('dashWb.bankAccounts'), value: bankVal, color: '#3b82f6' },
+      { name: t('dashWb.cashInHand'), value: cashVal, color: 'var(--highlight)' },
+      { name: t('dashWb.bankAccounts'), value: bankVal, color: 'var(--primary)' },
     ],
     [bankVal, cashVal, t]
   );
@@ -589,7 +589,7 @@ export const DashboardWorkbench: React.FC<DashboardWorkbenchProps> = ({
                 localStorage.removeItem('erp_demo_db_initialized');
                 window.location.href = '/';
               }}
-              className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 text-[10px] font-semibold uppercase tracking-wider shrink-0 cursor-pointer"
+              className="px-2.5 py-1 rounded-lg bg-highlight text-highlight-foreground hover:bg-highlight/90 text-[10px] font-semibold uppercase tracking-wider shrink-0 cursor-pointer"
             >
               {t('dashWb.exitHub')}
             </button>
@@ -659,7 +659,7 @@ export const DashboardWorkbench: React.FC<DashboardWorkbenchProps> = ({
                     company.name;
                 }
               }}
-              className="px-3 py-1.5 rounded-lg bg-foreground text-background text-[11px] font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+              className="px-3 py-1.5 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 text-[11px] font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
             >
               <CreditCard className="w-3.5 h-3.5" />
               <span>{t('dash.renewPlan')}</span>
@@ -860,18 +860,18 @@ export const DashboardWorkbench: React.FC<DashboardWorkbenchProps> = ({
                 </div>
 
                 <div className="grid grid-cols-2 gap-2.5 pt-3 border-t border-border/70 mt-2">
-                  <div className="p-2 rounded-lg border border-emerald-500/20 bg-emerald-500/5">
-                    <span className="text-[10px] font-semibold uppercase text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
-                      <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block" />
+                  <div className="p-2 rounded-lg border border-highlight/20 bg-highlight/5">
+                    <span className="text-[10px] font-semibold uppercase text-highlight flex items-center gap-1.5">
+                      <span className="w-2 h-2 rounded-full bg-highlight inline-block" />
                       {t('dashWb.cashInHand')}
                     </span>
                     <span className="text-sm font-mono font-bold tabular-nums text-foreground mt-0.5 block">
                       ৳ {formatNumber(cashVal)}
                     </span>
                   </div>
-                  <div className="p-2 rounded-lg border border-blue-500/20 bg-blue-500/5">
-                    <span className="text-[10px] font-semibold uppercase text-blue-600 dark:text-blue-400 flex items-center gap-1.5">
-                      <span className="w-2 h-2 rounded-full bg-blue-500 inline-block" />
+                  <div className="p-2 rounded-lg border border-primary/20 bg-primary/5">
+                    <span className="text-[10px] font-semibold uppercase text-primary flex items-center gap-1.5">
+                      <span className="w-2 h-2 rounded-full bg-primary inline-block" />
                       {t('dashWb.bankAccounts')}
                     </span>
                     <span className="text-sm font-mono font-bold tabular-nums text-foreground mt-0.5 block">
@@ -1204,7 +1204,7 @@ export const DashboardWorkbench: React.FC<DashboardWorkbenchProps> = ({
                                     ? 'text-emerald-600 dark:text-emerald-400'
                                     : v.v_type === 'Payment'
                                       ? 'text-rose-600 dark:text-rose-400'
-                                      : 'text-blue-600 dark:text-blue-400'
+                                      : 'text-primary'
                                 )}
                               >
                                 {v.v_type}

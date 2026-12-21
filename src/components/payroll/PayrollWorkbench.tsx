@@ -311,7 +311,7 @@ export const PayrollWorkbench: React.FC<PayrollWorkbenchProps> = ({
                 <button
                   type="button"
                   onClick={onOpenNewLoan}
-                  className="h-8 px-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1 shadow-xs transition-colors cursor-pointer whitespace-nowrap"
+                  className="h-8 px-2.5 rounded-lg bg-secondary hover:bg-secondary/90 text-secondary-foreground text-xs font-semibold inline-flex items-center gap-1 shadow-xs transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>{t('payWb.newLoan')}</span>
@@ -327,7 +327,7 @@ export const PayrollWorkbench: React.FC<PayrollWorkbenchProps> = ({
               className={cn(
                 'h-8 px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap',
                 uiConfig.enableStripeView
-                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600 shadow-xs'
+                  ? 'bg-highlight hover:bg-highlight/90 text-highlight-foreground border-highlight shadow-xs'
                   : 'border-border bg-background hover:bg-muted text-foreground'
               )}
             >
@@ -401,7 +401,7 @@ export const PayrollWorkbench: React.FC<PayrollWorkbenchProps> = ({
                     }}
                     className="w-full px-3 py-1.5 text-left text-xs hover:bg-muted flex items-center gap-2 cursor-pointer"
                   >
-                    <Mail className="w-3.5 h-3.5 text-blue-500" />
+                    <Mail className="w-3.5 h-3.5 text-primary" />
                     <span>{t('payWb.shareEmail')}</span>
                   </button>
                 </div>
@@ -457,7 +457,7 @@ export const PayrollWorkbench: React.FC<PayrollWorkbenchProps> = ({
                         }}
                         className="w-full px-3 py-1.5 text-left text-xs hover:bg-muted flex items-center gap-2 cursor-pointer disabled:opacity-50"
                       >
-                        <ShieldCheck className="w-3.5 h-3.5 text-indigo-500" />
+                        <ShieldCheck className="w-3.5 h-3.5 text-secondary" />
                         <span>{isVoucherPosted ? t('payWb.journalPosted') : t('payWb.postJournal')}</span>
                       </button>
 
@@ -624,7 +624,7 @@ export const PayrollWorkbench: React.FC<PayrollWorkbenchProps> = ({
                   'h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap',
                   isVoucherPosted
                     ? 'bg-emerald-600/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30'
-                    : 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs'
+                    : 'bg-secondary hover:bg-secondary/90 text-secondary-foreground shadow-xs'
                 )}
               >
                 <ShieldCheck className="w-3.5 h-3.5" />
@@ -666,7 +666,7 @@ export const PayrollWorkbench: React.FC<PayrollWorkbenchProps> = ({
                 <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground truncate">
                   {t('payWb.kpi.grossComp')}
                 </p>
-                <p className="text-xs font-bold text-indigo-600 dark:text-indigo-400 tabular-nums">
+                <p className="text-xs font-bold text-primary tabular-nums">
                   {formatCurrency(totalGross, baseCurrencySymbol)}
                 </p>
               </div>
@@ -858,7 +858,7 @@ export const PayrollWorkbench: React.FC<PayrollWorkbenchProps> = ({
                                   </span>
                                   <span className="text-muted-foreground"> / {sheet.totalDays ?? totalMonthDays}</span>
                                   {sheet.overtimeHours > 0 && (
-                                    <div className="text-[10px] text-indigo-500 font-medium">
+                                    <div className="text-[10px] text-secondary font-medium">
                                       +{sheet.overtimeHours}h OT
                                     </div>
                                   )}
@@ -901,7 +901,7 @@ export const PayrollWorkbench: React.FC<PayrollWorkbenchProps> = ({
                             {uiConfig.showJournalCol && (
                               <td className="px-3 py-2 text-center border-l border-border/20 align-middle tabular-nums">
                                 {sheet.journalVoucherId ? (
-                                  <span className="text-[11px] font-mono font-semibold text-indigo-600 dark:text-indigo-400">
+                                  <span className="text-[11px] font-mono font-semibold text-primary">
                                     #{sheet.journalVoucherNo || sheet.journalVoucherId.substring(0, 6)}
                                   </span>
                                 ) : (
@@ -915,7 +915,7 @@ export const PayrollWorkbench: React.FC<PayrollWorkbenchProps> = ({
                                   type="button"
                                   onClick={() => onViewPayslip(sheet, emp)}
                                   title={t('payWb.viewPayslip')}
-                                  className="h-7 px-2 text-[11px] font-semibold rounded-md bg-emerald-600 text-white hover:bg-emerald-700 transition-colors cursor-pointer inline-flex items-center gap-1 shadow-2xs"
+                                  className="h-7 px-2 text-[11px] font-semibold rounded-md bg-primary text-primary-foreground hover:bg-primary/90 transition-colors cursor-pointer inline-flex items-center gap-1 shadow-2xs"
                                 >
                                   <Printer className="w-3 h-3" />
                                 </button>

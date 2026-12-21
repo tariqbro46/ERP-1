@@ -111,9 +111,9 @@ export const NotificationWorkbench: React.FC<NotificationWorkbenchProps> = ({
       case 'error':
         return <AlertCircle className="w-4 h-4 text-rose-500 shrink-0" />;
       case 'system_update':
-        return <Activity className="w-4 h-4 text-indigo-500 shrink-0" />;
+        return <Activity className="w-4 h-4 text-secondary shrink-0" />;
       default:
-        return <Info className="w-4 h-4 text-blue-500 shrink-0" />;
+        return <Info className="w-4 h-4 text-primary shrink-0" />;
     }
   };
 
@@ -141,9 +141,9 @@ export const NotificationWorkbench: React.FC<NotificationWorkbenchProps> = ({
       case 'error':
         return 'bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/20';
       case 'system_update':
-        return 'bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border-indigo-500/20';
+        return 'bg-secondary/10 text-secondary border-secondary/20';
       default:
-        return 'bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/20';
+        return 'bg-primary/10 text-primary border-primary/20';
     }
   };
 
@@ -425,7 +425,7 @@ export const NotificationWorkbench: React.FC<NotificationWorkbenchProps> = ({
                       className={cn(
                         'text-[10px] tracking-wide',
                         stripeView
-                          ? 'px-1.5 py-0.5 rounded font-bold bg-emerald-600 text-white'
+                          ? 'px-1.5 py-0.5 rounded font-bold bg-highlight text-highlight-foreground'
                           : 'font-normal text-muted-foreground'
                       )}
                     >

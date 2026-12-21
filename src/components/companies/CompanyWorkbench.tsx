@@ -133,7 +133,7 @@ export const CompanyWorkbench: React.FC<CompanyWorkbenchProps> = ({
               className={cn(
                 'px-2.5 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors',
                 uiConfig.enableStripeView
-                  ? 'border-emerald-600/40 bg-emerald-600/10 text-emerald-600 dark:text-emerald-400'
+                  ? 'border-highlight/40 bg-highlight/10 text-highlight'
                   : 'border-border bg-background hover:bg-muted text-foreground'
               )}
             >

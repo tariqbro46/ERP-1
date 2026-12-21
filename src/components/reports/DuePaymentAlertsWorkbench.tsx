@@ -414,7 +414,7 @@ export const DuePaymentAlertsWorkbench: React.FC<DuePaymentAlertsWorkbenchProps>
                       className={cn(
                         'text-[10px] tracking-wide',
                         stripeView
-                          ? 'px-1.5 py-0.5 rounded font-bold bg-emerald-600 text-white'
+                          ? 'px-1.5 py-0.5 rounded font-bold bg-highlight text-highlight-foreground'
                           : 'font-normal text-muted-foreground'
                       )}
                     >
@@ -666,7 +666,7 @@ export const DuePaymentAlertsWorkbench: React.FC<DuePaymentAlertsWorkbenchProps>
                             <button
                               type="button"
                               onClick={() => onOpenSms(cust)}
-                              className="p-1.5 rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition-colors cursor-pointer print:hidden"
+                              className="p-1.5 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 transition-colors cursor-pointer print:hidden"
                               title={t('dueWb.sendSms')}
                             >
                               <Phone className="w-3.5 h-3.5" />
@@ -679,7 +679,7 @@ export const DuePaymentAlertsWorkbench: React.FC<DuePaymentAlertsWorkbenchProps>
                               className={cn(
                                 'p-1.5 rounded-lg transition-colors cursor-pointer print:hidden',
                                 cust.email
-                                  ? 'bg-indigo-600 text-white hover:bg-indigo-700'
+                                  ? 'bg-secondary text-secondary-foreground hover:bg-secondary/90'
                                   : 'bg-muted text-muted-foreground/40 cursor-not-allowed'
                               )}
                               title={t('dueWb.sendEmail')}

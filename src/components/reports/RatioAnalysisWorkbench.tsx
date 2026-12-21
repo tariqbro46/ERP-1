@@ -529,7 +529,7 @@ export const RatioAnalysisWorkbench: React.FC<RatioAnalysisWorkbenchProps> = ({
                       className={cn(
                         'text-[10px] tracking-wide',
                         enableStripeView
-                          ? 'px-1.5 py-0.5 rounded font-bold bg-emerald-600 text-white'
+                          ? 'px-1.5 py-0.5 rounded font-bold bg-highlight text-highlight-foreground'
                           : 'font-normal text-muted-foreground'
                       )}
                     >
@@ -547,7 +547,7 @@ export const RatioAnalysisWorkbench: React.FC<RatioAnalysisWorkbenchProps> = ({
                       className={cn(
                         'text-[10px] tracking-wide',
                         showExplanation
-                          ? 'px-1.5 py-0.5 rounded font-bold bg-emerald-600 text-white'
+                          ? 'px-1.5 py-0.5 rounded font-bold bg-highlight text-highlight-foreground'
                           : 'font-normal text-muted-foreground'
                       )}
                     >
@@ -565,7 +565,7 @@ export const RatioAnalysisWorkbench: React.FC<RatioAnalysisWorkbenchProps> = ({
                       className={cn(
                         'text-[10px] tracking-wide',
                         viewVertical
-                          ? 'px-1.5 py-0.5 rounded font-bold bg-emerald-600 text-white'
+                          ? 'px-1.5 py-0.5 rounded font-bold bg-highlight text-highlight-foreground'
                           : 'font-normal text-muted-foreground'
                       )}
                     >

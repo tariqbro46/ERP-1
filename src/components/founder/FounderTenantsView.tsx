@@ -327,19 +327,19 @@ export const FounderTenantsView: React.FC<FounderTenantsViewProps> = ({
         <div
           className={cn(
             'bg-card border border-border rounded-xl p-6 shadow-sm transition-all',
-            uiStyle === 'UI/UX 2' && 'bg-blue-600 border-blue-700 text-white shadow-blue-200'
+            uiStyle === 'UI/UX 2' && 'bg-primary border-primary/80 text-primary-foreground shadow-primary/20'
           )}
         >
           <div className="flex items-center gap-4">
-            <div className={cn('p-3 rounded-lg', uiStyle === 'UI/UX 2' ? 'bg-white/20' : 'bg-primary/10')}>
+            <div className={cn('p-3 rounded-lg', uiStyle === 'UI/UX 2' ? 'bg-primary-foreground/20' : 'bg-primary/10')}>
               {usersLoaded ? (
-                <Users className={cn('w-6 h-6', uiStyle === 'UI/UX 2' ? 'text-white' : 'text-primary')} />
+                <Users className={cn('w-6 h-6', uiStyle === 'UI/UX 2' ? 'text-primary-foreground' : 'text-primary')} />
               ) : (
-                <Building2 className={cn('w-6 h-6', uiStyle === 'UI/UX 2' ? 'text-white' : 'text-primary')} />
+                <Building2 className={cn('w-6 h-6', uiStyle === 'UI/UX 2' ? 'text-primary-foreground' : 'text-primary')} />
               )}
             </div>
             <div>
-              <p className={cn('text-sm', uiStyle === 'UI/UX 2' ? 'text-blue-100' : 'text-muted-foreground')}>
+              <p className={cn('text-sm', uiStyle === 'UI/UX 2' ? 'text-primary-foreground/80' : 'text-muted-foreground')}>
                 {usersLoaded ? 'Total Users' : 'Total Tenants'}
               </p>
               <p className="text-2xl font-bold">{usersLoaded ? allUsers.length : companies.length}</p>
@@ -479,7 +479,7 @@ export const FounderTenantsView: React.FC<FounderTenantsViewProps> = ({
       <div
         className={cn(
           'bg-card border border-border rounded-xl shadow-sm overflow-x-auto',
-          uiStyle === 'UI/UX 2' && 'border-blue-100 shadow-md'
+          uiStyle === 'UI/UX 2' && 'border-primary/20 shadow-md'
         )}
       >
         <div className="min-w-[1000px] lg:min-w-0">
@@ -487,7 +487,7 @@ export const FounderTenantsView: React.FC<FounderTenantsViewProps> = ({
             <thead
               className={cn(
                 'font-medium border-b border-border',
-                uiStyle === 'UI/UX 2' ? 'bg-blue-600 text-white' : 'bg-muted/50 text-muted-foreground'
+                uiStyle === 'UI/UX 2' ? 'bg-primary text-primary-foreground' : 'bg-muted/50 text-muted-foreground'
               )}
             >
               <tr>
@@ -506,7 +506,7 @@ export const FounderTenantsView: React.FC<FounderTenantsViewProps> = ({
                     key={company.id}
                     className={cn(
                       'transition-colors group',
-                      uiStyle === 'UI/UX 2' ? 'hover:bg-blue-50/50' : 'hover:bg-muted/30'
+                      uiStyle === 'UI/UX 2' ? 'hover:bg-primary/5' : 'hover:bg-muted/30'
                     )}
                   >
                     <td className="px-6 py-4 align-middle">
@@ -802,7 +802,7 @@ export const FounderTenantsView: React.FC<FounderTenantsViewProps> = ({
                               className={cn(
                                 'py-2 px-3 rounded-lg text-[10px] font-bold uppercase tracking-widest border transition-all',
                                 editDraft.planType === plan
-                                  ? 'bg-primary border-primary text-white shadow-lg'
+                                  ? 'bg-primary border-primary text-primary-foreground shadow-lg'
                                   : 'bg-background border-border text-muted-foreground hover:border-foreground'
                               )}
                             >
@@ -1246,8 +1246,8 @@ export const FounderTenantsView: React.FC<FounderTenantsViewProps> = ({
                           </div>
                         </div>
 
-                        <div className="space-y-2 border-t border-border pt-3 mt-3 bg-blue-500/5 p-3 rounded-lg border border-dashed border-blue-500/20">
-                          <p className="text-[10px] text-blue-500 uppercase font-black tracking-widest flex items-center gap-1.5">
+                        <div className="space-y-2 border-t border-border pt-3 mt-3 bg-primary/5 p-3 rounded-lg border border-dashed border-primary/20">
+                          <p className="text-[10px] text-primary uppercase font-black tracking-widest flex items-center gap-1.5">
                             <RefreshCw className="w-3.5 h-3.5 animate-spin [animation-duration:6s]" />
                             <span>Live Force Refresh / ফোর্স রিফ্রেশ:</span>
                           </p>
@@ -1268,7 +1268,7 @@ export const FounderTenantsView: React.FC<FounderTenantsViewProps> = ({
                                 showNotification('Failed to send refresh command.', 'error');
                               }
                             }}
-                            className="w-full mt-1.5 py-1.5 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white text-[10px] font-bold uppercase tracking-widest rounded-md shadow-md transition-all flex items-center justify-center gap-1.5"
+                            className="w-full mt-1.5 py-1.5 bg-primary hover:bg-primary/90 active:scale-95 text-primary-foreground text-[10px] font-bold uppercase tracking-widest rounded-md shadow-md transition-all flex items-center justify-center gap-1.5"
                           >
                             <RefreshCw className="w-3 h-3" />
                             <span>Force Refresh All Sessions / রিফ্রেশ করুন</span>

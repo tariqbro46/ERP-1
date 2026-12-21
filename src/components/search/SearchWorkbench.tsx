@@ -85,9 +85,9 @@ export const getMatchBadgeThemeStyle = (category: string) => {
     case 'amount':
       return 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/25 hover:bg-emerald-500/15';
     case 'serial_no':
-      return 'bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border-indigo-500/25 hover:bg-indigo-500/15';
+      return 'bg-secondary/10 text-secondary border-secondary/25 hover:bg-secondary/15';
     case 'voucher_no':
-      return 'bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/25 hover:bg-blue-500/15';
+      return 'bg-primary/10 text-primary border-primary/25 hover:bg-primary/15';
     case 'party':
       return 'bg-purple-500/10 text-purple-700 dark:text-purple-300 border-purple-500/25 hover:bg-purple-500/15';
     case 'narration':
@@ -108,7 +108,7 @@ const getEntityBadgeStyle = (type: SearchResultItem['type']) => {
       };
     case 'ledger':
       return {
-        pill: 'bg-blue-500/12 text-blue-700 dark:text-blue-300 border-blue-500/30',
+        pill: 'bg-primary/12 text-primary border-primary/30',
         icon: Hash,
       };
     case 'item':
@@ -118,7 +118,7 @@ const getEntityBadgeStyle = (type: SearchResultItem['type']) => {
       };
     case 'employee':
       return {
-        pill: 'bg-purple-500/12 text-purple-700 dark:text-purple-300 border-purple-500/30',
+        pill: 'bg-secondary/12 text-secondary border-secondary/30',
         icon: Users,
       };
   }
@@ -634,7 +634,7 @@ export const SearchWorkbench: React.FC<SearchWorkbenchProps> = ({
                       className={cn(
                         'text-[10px] tracking-wide',
                         stripeView
-                          ? 'px-1.5 py-0.5 rounded font-bold bg-emerald-600 text-white'
+                          ? 'px-1.5 py-0.5 rounded font-bold bg-highlight text-highlight-foreground'
                           : 'font-normal text-muted-foreground'
                       )}
                     >
@@ -654,7 +654,7 @@ export const SearchWorkbench: React.FC<SearchWorkbenchProps> = ({
                       className={cn(
                         'text-[10px] tracking-wide',
                         showMatchBadges
-                          ? 'px-1.5 py-0.5 rounded font-bold bg-emerald-600 text-white'
+                          ? 'px-1.5 py-0.5 rounded font-bold bg-highlight text-highlight-foreground'
                           : 'font-normal text-muted-foreground'
                       )}
                     >
@@ -672,7 +672,7 @@ export const SearchWorkbench: React.FC<SearchWorkbenchProps> = ({
                       className={cn(
                         'text-[10px] tracking-wide',
                         showDates
-                          ? 'px-1.5 py-0.5 rounded font-bold bg-emerald-600 text-white'
+                          ? 'px-1.5 py-0.5 rounded font-bold bg-highlight text-highlight-foreground'
                           : 'font-normal text-muted-foreground'
                       )}
                     >

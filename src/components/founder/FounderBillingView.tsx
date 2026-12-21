@@ -218,12 +218,7 @@ export const FounderBillingView: React.FC<FounderBillingViewProps> = ({
               setCurrentPlan(DEFAULT_PLAN_DRAFT);
               setIsEditingPlan(true);
             }}
-            className={cn(
-              'flex items-center gap-2 px-4 py-2 text-xs font-bold uppercase tracking-widest rounded-lg transition-all shadow-md',
-              uiStyle === 'UI/UX 2'
-                ? 'bg-blue-600 text-white hover:bg-blue-700'
-                : 'bg-primary text-white hover:opacity-90'
-            )}
+            className="flex items-center gap-2 px-4 py-2 text-xs font-bold uppercase tracking-widest rounded-lg transition-all shadow-md bg-primary text-primary-foreground hover:bg-primary/90"
           >
             <Plus className="w-4 h-4" />
             New Plan
@@ -240,11 +235,11 @@ export const FounderBillingView: React.FC<FounderBillingViewProps> = ({
                 key={plan.id}
                 className={cn(
                   'bg-card border border-border rounded-2xl p-6 space-y-4 transition-all hover:shadow-xl',
-                  uiStyle === 'UI/UX 2' && 'border-blue-100',
+                  uiStyle === 'UI/UX 2' && 'border-primary/20',
                   plan.tier === 1 && 'border-slate-200 dark:border-slate-800',
                   plan.tier === 2 && 'border-slate-300 dark:border-slate-700',
                   plan.tier === 3 && 'border-amber-200 dark:border-amber-900/50',
-                  plan.tier === 4 && 'border-blue-200 dark:border-blue-900/50'
+                  plan.tier === 4 && 'border-primary/30'
                 )}
               >
                 <div className="flex justify-between items-start">
@@ -263,7 +258,7 @@ export const FounderBillingView: React.FC<FounderBillingViewProps> = ({
                         setCurrentPlan(plan);
                         setIsEditingPlan(true);
                       }}
-                      className="p-2 text-blue-500 hover:bg-blue-500/10 rounded-lg transition-colors"
+                      className="p-2 text-primary hover:bg-primary/10 rounded-lg transition-colors"
                     >
                       <Settings className="w-4 h-4" />
                     </button>
@@ -725,7 +720,7 @@ export const FounderBillingView: React.FC<FounderBillingViewProps> = ({
                                     className={cn(
                                       'w-8 h-8 rounded-full flex items-center justify-center shrink-0',
                                       isSelected
-                                        ? 'bg-primary text-white'
+                                        ? 'bg-primary text-primary-foreground'
                                         : 'bg-muted text-muted-foreground'
                                     )}
                                   >
@@ -777,7 +772,7 @@ export const FounderBillingView: React.FC<FounderBillingViewProps> = ({
                 </button>
                 <button
                   onClick={handleSavePlan}
-                  className="flex-1 py-3 bg-primary text-white text-[10px] font-bold uppercase tracking-widest rounded-xl hover:opacity-90 transition-all shadow-lg shadow-primary/20"
+                  className="flex-1 py-3 bg-primary text-primary-foreground text-[10px] font-bold uppercase tracking-widest rounded-xl hover:opacity-90 transition-all shadow-lg shadow-primary/20"
                 >
                   Save Plan
                 </button>

@@ -363,7 +363,7 @@ export default function FacebookProfileMenu({
                     <span className="text-[11px] font-semibold text-primary group-hover/card:underline">
                       {t('profileMenu.viewProfile')}
                     </span>
-                    <span className="text-[9px] font-bold uppercase bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 rounded px-2 py-0.5 font-mono">
+                    <span className="text-[9px] font-bold uppercase bg-highlight/10 text-highlight border border-highlight/20 rounded px-2 py-0.5 font-mono">
                       {t('profileMenu.activeSession')}
                     </span>
                   </div>
@@ -378,7 +378,7 @@ export default function FacebookProfileMenu({
                     className="w-full flex items-center justify-between p-2 rounded-lg hover:bg-muted/70 transition-colors text-left group cursor-pointer"
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-8 h-8 rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/15 flex items-center justify-center shrink-0">
+                      <div className="w-8 h-8 rounded-lg bg-primary/10 text-primary border border-primary/15 flex items-center justify-center shrink-0">
                         <Bell className="w-4 h-4" />
                       </div>
                       <div className="min-w-0">
@@ -427,7 +427,7 @@ export default function FacebookProfileMenu({
                     className="w-full flex items-center justify-between p-2 rounded-lg hover:bg-muted/70 transition-colors text-left group cursor-pointer"
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-8 h-8 rounded-lg bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/15 flex items-center justify-center shrink-0">
+                      <div className="w-8 h-8 rounded-lg bg-primary/10 text-primary border border-primary/15 flex items-center justify-center shrink-0">
                         <Moon className="w-4 h-4" />
                       </div>
                       <div className="min-w-0">
@@ -495,7 +495,7 @@ export default function FacebookProfileMenu({
                       className="w-full flex items-center justify-between p-2 rounded-lg hover:bg-muted/70 transition-colors text-left group"
                     >
                       <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-8 h-8 rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/15 flex items-center justify-center shrink-0">
+                        <div className="w-8 h-8 rounded-lg bg-primary/10 text-primary border border-primary/15 flex items-center justify-center shrink-0">
                           <Link2 className="w-4 h-4" />
                         </div>
                         <div className="min-w-0">
@@ -583,7 +583,7 @@ export default function FacebookProfileMenu({
                     }}
                     className="w-full flex items-center gap-3 p-2.5 rounded-lg hover:bg-muted/70 text-left transition-colors cursor-pointer"
                   >
-                    <div className="w-8 h-8 rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/15 flex items-center justify-center shrink-0">
+                    <div className="w-8 h-8 rounded-lg bg-primary/10 text-primary border border-primary/15 flex items-center justify-center shrink-0">
                       <BookOpen className="w-4 h-4" />
                     </div>
                     <div>
@@ -612,7 +612,7 @@ export default function FacebookProfileMenu({
                   <div className="border-t border-border/60 my-2 pt-2" />
                   <div className="flex items-center justify-between p-2.5 rounded-lg bg-muted/30 border border-border">
                     <div className="flex items-center gap-3">
-                      <div className="w-8 h-8 rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/15 flex items-center justify-center shrink-0">
+                      <div className="w-8 h-8 rounded-lg bg-primary/10 text-primary border border-primary/15 flex items-center justify-center shrink-0">
                         <BookOpen className="w-4 h-4" />
                       </div>
                       <div>
@@ -649,8 +649,8 @@ export default function FacebookProfileMenu({
                       className={cn(
                         'relative inline-flex h-5.5 w-10 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out',
                         (user?.showSystemGuide ?? true)
-                          ? 'bg-emerald-500 dark:bg-emerald-600'
-                          : 'bg-slate-300 dark:bg-slate-700'
+                          ? 'bg-highlight'
+                          : 'bg-muted-foreground/30'
                       )}
                       title={t('profileMenu.toggleGuideTooltip')}
                     >
