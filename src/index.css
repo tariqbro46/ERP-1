@@ -505,19 +505,39 @@
     animation: shimmer-sweep 2s infinite;
   }
 
-  /* Global Enterprise Skeleton Shimmer (no per-instance style tags) */
+  /* Global Enterprise Skeleton Shimmer (GPU-composited sweep, crisp across all widths) */
   @keyframes erp-skeleton-shimmer {
-    0% { background-position: 200% 0; }
-    100% { background-position: -200% 0; }
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(100%); }
   }
   .erp-skeleton-item {
-    background-image: var(--skeleton-shimmer, linear-gradient(110deg, transparent 25%, rgba(148, 163, 184, 0.16) 50%, transparent 75%));
-    background-size: 200% 100%;
-    animation: erp-skeleton-shimmer var(--skeleton-duration, 1.8s) infinite linear;
+    position: relative;
+    overflow: hidden;
+    background-image: none;
+  }
+  .erp-skeleton-item::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    transform: translateX(-100%);
+    background-image: var(
+      --skeleton-shimmer,
+      linear-gradient(
+        100deg,
+        transparent 0%,
+        color-mix(in srgb, var(--primary) 16%, transparent) 48%,
+        color-mix(in srgb, var(--foreground) 6%, transparent) 52%,
+        transparent 100%
+      )
+    );
+    will-change: transform;
+    pointer-events: none;
+    animation: erp-skeleton-shimmer var(--skeleton-duration, 1.65s) infinite ease-in-out;
   }
   @media (prefers-reduced-motion: reduce) {
-    .erp-skeleton-item {
+    .erp-skeleton-item::after {
       animation: none;
+      display: none;
     }
   }
 
@@ -819,18 +839,26 @@
     border-color: var(--border) !important;
   }
 
-  [data-ui-style="UI/UX 4"] .bg-slate-100,
-  [data-ui-style="UI/UX 4"] .bg-gray-100,
-  [data-ui-style="UI/UX 4"] .bg-zinc-100,
-  [data-ui-style="UI/UX 4"] .bg-neutral-100,
-  [data-ui-style="UI/UX 4"] .bg-slate-200,
-  [data-ui-style="UI/UX 4"] .bg-gray-200,
-  [data-ui-style="UI/UX 4"] .bg-slate-50\/50,
-  [data-ui-style="UI/UX 4"] .bg-gray-50\/50,
-  [data-ui-style="UI/UX 4"] .bg-muted\/10,
-  [data-ui-style="UI/UX 4"] .bg-card\/50 {
+  [data-ui-style="UI/UX 4"] .bg-slate-100:not([data-skeleton="true"]):not(.erp-skeleton-item),
+  [data-ui-style="UI/UX 4"] .bg-gray-100:not([data-skeleton="true"]):not(.erp-skeleton-item),
+  [data-ui-style="UI/UX 4"] .bg-zinc-100:not([data-skeleton="true"]):not(.erp-skeleton-item),
+  [data-ui-style="UI/UX 4"] .bg-neutral-100:not([data-skeleton="true"]):not(.erp-skeleton-item),
+  [data-ui-style="UI/UX 4"] .bg-slate-200:not([data-skeleton="true"]):not(.erp-skeleton-item),
+  [data-ui-style="UI/UX 4"] .bg-gray-200:not([data-skeleton="true"]):not(.erp-skeleton-item),
+  [data-ui-style="UI/UX 4"] .bg-slate-50\/50:not([data-skeleton="true"]):not(.erp-skeleton-item),
+  [data-ui-style="UI/UX 4"] .bg-gray-50\/50:not([data-skeleton="true"]):not(.erp-skeleton-item),
+  [data-ui-style="UI/UX 4"] .bg-muted\/10:not([data-skeleton="true"]):not(.erp-skeleton-item) {
     background-color: color-mix(in srgb, var(--muted) 72%, transparent) !important;
     color: var(--foreground) !important;
+  }
+
+  [data-ui-style="UI/UX 4"] .bg-card\/50:not([data-skeleton="true"]):not(.erp-skeleton-item) {
+    background-color: color-mix(in srgb, var(--card) 82%, transparent) !important;
+    color: var(--foreground) !important;
+  }
+
+  [data-ui-style="UI/UX 4"] [data-skeleton="true"] {
+    color: var(--foreground);
   }
 
   [data-ui-style="UI/UX 4"] td,
@@ -1005,7 +1033,6 @@
 /* Hide all top bars and banners when Audit Record Inspector popup is open */
 body.audit-inspector-open header:not(.modal-header),
 body.audit-inspector-open .app-topbar,
-body.audit-inspector-open [id="quota-warning-banner"],
 body.audit-inspector-open main > header {
   display: none !important;
 }
@@ -1019,8 +1046,7 @@ body.erp-modal-open aside.app-sidebar,
 body.erp-modal-open .app-ribbon,
 body.erp-modal-open .app-macos-bar,
 body.erp-modal-open .app-win11-bar,
-body.erp-modal-open .app-mobile-nav,
-body.erp-modal-open [id="quota-warning-banner"] {
+body.erp-modal-open .app-mobile-nav {
   z-index: 10 !important;
   filter: blur(8px) saturate(0.92);
   pointer-events: none !important;
@@ -1070,7 +1096,6 @@ body.erp-modal-open [data-enterprise-modal="true"] {
   .non-printable,
   [data-non-printable],
   .app-topbar,
-  #quota-warning-banner,
   .app-mobile-nav,
   aside.app-sidebar,
   .app-ribbon,

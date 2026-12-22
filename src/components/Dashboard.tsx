@@ -4,7 +4,7 @@ import {
   AreaChart, Area, LineChart, Line, PieChart, Pie, Cell, Legend
 } from 'recharts';
 import { motion } from 'motion/react';
-import { ArrowUpRight, ArrowDownRight, Activity, Users, Package, CreditCard, Loader2, Plus, Calendar, ShieldCheck, AlertTriangle, AlertCircle, Clock, Hammer, CheckCircle2, ListTodo, TrendingUp, RefreshCw, ChevronRight, Calculator, Bookmark, Pin, Layers, FileText, BookOpen, BarChart3, LayoutDashboard, Cpu, Coins, Trash2, BellRing, Wallet, Landmark, PieChart as PieChartIcon } from 'lucide-react';
+import { ArrowUpRight, ArrowDownRight, Activity, Users, Package, CreditCard, Loader2, Plus, ShieldCheck, AlertTriangle, AlertCircle, Clock, TrendingUp, RefreshCw, ChevronRight, Calculator, Bookmark, FileText, BookOpen, BarChart3, LayoutDashboard, Trash2, BellRing, Wallet, Landmark, PieChart as PieChartIcon } from 'lucide-react';
 import { erpService } from '../services/erpService';
 import { useNavigate } from 'react-router-dom';
 import { useTheme } from '../contexts/ThemeContext';
@@ -2322,7 +2322,7 @@ export function Dashboard() {
   }
 
   if (dashboardDesign === 'Design 2') {
-    const { revenue, profit, activeLedgers, stockValue, chartData } = stats;
+    const { chartData } = stats;
 
     return (
       <div className="flex flex-col min-h-full bg-[#f8f9fa] transition-colors font-sans">

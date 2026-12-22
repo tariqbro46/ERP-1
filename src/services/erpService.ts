@@ -15792,7 +15792,25 @@ export const erpService: any = {
     writes: number,
     deletes: number = 0
   ) {
-    if (!companyId || companyId === "placeholder" || companyId === "test") return;
+    const cleanCompanyId = typeof companyId === "string" ? companyId.trim() : "";
+    if (
+      !cleanCompanyId ||
+      cleanCompanyId === "placeholder" ||
+      cleanCompanyId === "test" ||
+      cleanCompanyId === "reads" ||
+      cleanCompanyId === "writes" ||
+      cleanCompanyId === "deletes"
+    ) return;
+
+    const safeReads = Number.isFinite(reads) && reads > 0 ? reads : 0;
+    const safeWrites = Number.isFinite(writes) && writes > 0 ? writes : 0;
+    const safeDeletes = Number.isFinite(deletes) && deletes > 0 ? deletes : 0;
+    if (safeReads === 0 && safeWrites === 0 && safeDeletes === 0) return;
+
+    companyId = cleanCompanyId;
+    reads = safeReads;
+    writes = safeWrites;
+    deletes = safeDeletes;
     
     const { slotKey } = this.getBstQuotaSlot();
 
@@ -15823,17 +15841,24 @@ export const erpService: any = {
       let localData: any = { reads: 0, writes: 0, deletes: 0, hourly: {} };
       if (existing) {
         try {
-          localData = JSON.parse(existing);
-          if (!localData.hourly) localData.hourly = {};
+          const parsedExisting = JSON.parse(existing);
+          if (parsedExisting && typeof parsedExisting === 'object') {
+            localData = {
+              reads: Number.isFinite(parsedExisting.reads) && parsedExisting.reads > 0 ? parsedExisting.reads : 0,
+              writes: Number.isFinite(parsedExisting.writes) && parsedExisting.writes > 0 ? parsedExisting.writes : 0,
+              deletes: Number.isFinite(parsedExisting.deletes) && parsedExisting.deletes > 0 ? parsedExisting.deletes : 0,
+              hourly: parsedExisting.hourly && typeof parsedExisting.hourly === 'object' ? parsedExisting.hourly : {},
+            };
+          }
         } catch (e) {}
       }
       localData.reads += reads;
       localData.writes += writes;
       localData.deletes += deletes;
       if (!localData.hourly[slotKey]) localData.hourly[slotKey] = { reads: 0, writes: 0, deletes: 0 };
-      localData.hourly[slotKey].reads += reads;
-      localData.hourly[slotKey].writes += writes;
-      localData.hourly[slotKey].deletes += deletes;
+      localData.hourly[slotKey].reads = (Number.isFinite(localData.hourly[slotKey].reads) ? localData.hourly[slotKey].reads : 0) + reads;
+      localData.hourly[slotKey].writes = (Number.isFinite(localData.hourly[slotKey].writes) ? localData.hourly[slotKey].writes : 0) + writes;
+      localData.hourly[slotKey].deletes = (Number.isFinite(localData.hourly[slotKey].deletes) ? localData.hourly[slotKey].deletes : 0) + deletes;
       localStorage.setItem(storedKey, JSON.stringify(localData));
     } catch (e) {
       console.warn('Error saving unsaved quota backup:', e);
@@ -16165,30 +16190,48 @@ export const erpService: any = {
     // Recover unsaved quota from localStorage on startup
     setTimeout(async () => {
       try {
+        // Remove any previously polluted synthetic keys from the old trackQuota('reads', 1) bug
+        try {
+          localStorage.removeItem('unsaved_quota_reads');
+          localStorage.removeItem('unsaved_quota_writes');
+          localStorage.removeItem('unsaved_quota_deletes');
+        } catch {}
+
         for (let i = 0; i < localStorage.length; i++) {
           const key = localStorage.key(i);
           if (key && key.startsWith('unsaved_quota_')) {
-            const companyId = key.replace('unsaved_quota_', '');
+            const companyId = key.replace('unsaved_quota_', '').trim();
+            if (!companyId || companyId === 'placeholder' || companyId === 'test' || companyId === 'reads' || companyId === 'writes' || companyId === 'deletes') {
+              continue;
+            }
             const raw = localStorage.getItem(key);
             if (raw) {
               try {
                 const data = JSON.parse(raw);
-                if (data && (data.reads > 0 || data.writes > 0 || data.deletes > 0)) {
+                const r = Number.isFinite(data?.reads) && data.reads > 0 ? data.reads : 0;
+                const w = Number.isFinite(data?.writes) && data.writes > 0 ? data.writes : 0;
+                const d = Number.isFinite(data?.deletes) && data.deletes > 0 ? data.deletes : 0;
+                if (r > 0 || w > 0 || d > 0) {
                   if (!this._quotaBuffer[companyId]) {
                     this._quotaBuffer[companyId] = { reads: 0, writes: 0, deletes: 0, hourly: {} };
                   }
-                  this._quotaBuffer[companyId].reads += data.reads || 0;
-                  this._quotaBuffer[companyId].writes += data.writes || 0;
-                  this._quotaBuffer[companyId].deletes += data.deletes || 0;
-                  if (data.hourly) {
+                  this._quotaBuffer[companyId].reads += r;
+                  this._quotaBuffer[companyId].writes += w;
+                  this._quotaBuffer[companyId].deletes += d;
+                  if (data.hourly && typeof data.hourly === 'object') {
                     if (!this._quotaBuffer[companyId].hourly) this._quotaBuffer[companyId].hourly = {};
                     Object.keys(data.hourly).forEach(sK => {
+                      const slot = data.hourly[sK];
+                      const sr = Number.isFinite(slot?.reads) && slot.reads > 0 ? slot.reads : 0;
+                      const sw = Number.isFinite(slot?.writes) && slot.writes > 0 ? slot.writes : 0;
+                      const sd = Number.isFinite(slot?.deletes) && slot.deletes > 0 ? slot.deletes : 0;
+                      if (sr === 0 && sw === 0 && sd === 0) return;
                       if (!this._quotaBuffer[companyId].hourly![sK]) {
                         this._quotaBuffer[companyId].hourly![sK] = { reads: 0, writes: 0, deletes: 0 };
                       }
-                      this._quotaBuffer[companyId].hourly![sK].reads += data.hourly[sK].reads || 0;
-                      this._quotaBuffer[companyId].hourly![sK].writes += data.hourly[sK].writes || 0;
-                      this._quotaBuffer[companyId].hourly![sK].deletes += data.hourly[sK].deletes || 0;
+                      this._quotaBuffer[companyId].hourly![sK].reads += sr;
+                      this._quotaBuffer[companyId].hourly![sK].writes += sw;
+                      this._quotaBuffer[companyId].hourly![sK].deletes += sd;
                     });
                   }
                 }
@@ -16288,9 +16331,17 @@ export const erpService: any = {
     }
     try {
       const snap = await firestoreGetDoc(doc(db, 'users', uid));
-      this.trackQuota('reads', 1);
       if (snap.exists()) {
         const data = snap.data() as Record<string, any>;
+        const resolvedCompanyId =
+          typeof data?.companyId === 'string' && data.companyId.trim()
+            ? data.companyId.trim()
+            : typeof data?.company_id === 'string' && data.company_id.trim()
+              ? data.company_id.trim()
+              : '';
+        if (resolvedCompanyId) {
+          this.trackQuota(resolvedCompanyId, 1, 0, 0);
+        }
         return { exists: true, data };
       }
       return { exists: false, data: null };

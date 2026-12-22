@@ -423,68 +423,226 @@ export function Daybook() {
     setConfig((prev) => ({ ...prev, enableStripeView: nextVal }));
   };
 
+  const normalizeParticularsText = (val: any): string => String(val ?? '').trim();
+
+  const isPurchaseVType = (vType: any): boolean => {
+    const t = normalizeParticularsText(vType).toLowerCase();
+    return t === 'purchase' || t === 'purchase voucher' || t === 'purchase invoice';
+  };
+
+  const isSalesVType = (vType: any): boolean => {
+    const t = normalizeParticularsText(vType).toLowerCase();
+    return t === 'sales' || t === 'sale' || t === 'sales voucher' || t === 'sales invoice';
+  };
+
+  const isGenericPurchaseLabel = (name: string): boolean => {
+    const n = normalizeParticularsText(name).toLowerCase().replace(/\s+/g, ' ');
+    return (
+      n === 'purchase' ||
+      n === 'purchase a/c' ||
+      n === 'purchase ac' ||
+      n === 'purchase account' ||
+      n === 'purchase ledger'
+    );
+  };
+
+  const isGenericSalesLabel = (name: string): boolean => {
+    const n = normalizeParticularsText(name).toLowerCase().replace(/\s+/g, ' ');
+    return (
+      n === 'sales' ||
+      n === 'sale' ||
+      n === 'sales a/c' ||
+      n === 'sales ac' ||
+      n === 'sales account' ||
+      n === 'sales ledger'
+    );
+  };
+
+  const isPartyGroupLabel = (group: string): boolean => {
+    const g = normalizeParticularsText(group).toLowerCase();
+    return (
+      g.includes('sundry creditor') ||
+      g.includes('sundry debtor') ||
+      g.includes('supplier') ||
+      g.includes('customer') ||
+      g.includes('payable') ||
+      g.includes('receivable')
+    );
+  };
+
   const getOtherPartyName = (v: any, currentLedgers: any[]) => {
     const entries = Array.isArray(v?.entries)
       ? v.entries
       : Array.isArray(v?.voucher_entries)
         ? v.voucher_entries
-        : [];
+        : Array.isArray(v?.ledger_entries)
+          ? v.ledger_entries
+          : [];
     if (entries.length === 0) return null;
 
-    const findLedger = (ledgerId: any) =>
-      currentLedgers.find((l) => String(l.id) === String(ledgerId));
+    const findLedger = (ledgerId: any) => {
+      const targetId = normalizeParticularsText(ledgerId);
+      if (!targetId) return undefined;
+      return currentLedgers.find((l) => normalizeParticularsText(l?.id) === targetId);
+    };
+
+    const getEntryLedgerId = (e: any) =>
+      e?.ledger_id ?? e?.ledgerId ?? e?.account_id ?? e?.accountId ?? e?.party_id ?? e?.partyId;
+
+    const resolveEntryName = (e: any): string => {
+      const ledger = findLedger(getEntryLedgerId(e));
+      return (
+        normalizeParticularsText(ledger?.name) ||
+        normalizeParticularsText(e?.party_name) ||
+        normalizeParticularsText(e?.partyName) ||
+        normalizeParticularsText(e?.ledger_name) ||
+        normalizeParticularsText(e?.ledgerName) ||
+        normalizeParticularsText(e?.account_name) ||
+        normalizeParticularsText(e?.accountName) ||
+        normalizeParticularsText(e?.particulars) ||
+        normalizeParticularsText(e?.name)
+      );
+    };
+
+    const resolveEntryGroup = (e: any): string => {
+      const ledger = findLedger(getEntryLedgerId(e));
+      return normalizeParticularsText(
+        ledger?.ledger_groups?.name || ledger?.group_name || ledger?.group || e?.group_name || e?.groupName
+      );
+    };
+
+    const vTypeLower = normalizeParticularsText(v?.v_type).toLowerCase();
 
     // For Receipt/Payment/Contra, find the ledger that isn't Cash/Bank
-    if (['Receipt', 'Payment', 'Contra'].includes(v.v_type)) {
-      const isBankCash = (l: any) => {
-        const name = l.name?.toLowerCase() || '';
-        const group = l.ledger_groups?.name?.toLowerCase() || l.group_name?.toLowerCase() || '';
-        return name.includes('cash') || name.includes('bank') || 
-               group.includes('cash') || group.includes('bank');
+    if (['receipt', 'payment', 'contra'].includes(vTypeLower)) {
+      const isBankCash = (name: string, group: string) => {
+        const n = name.toLowerCase();
+        const g = group.toLowerCase();
+        return n.includes('cash') || n.includes('bank') || g.includes('cash') || g.includes('bank');
       };
 
-      // First try to find entries that are NOT Cash/Bank
-      const otherEntries = entries.filter((e: any) => {
-        const ledger = findLedger(e.ledger_id);
-        return ledger && !isBankCash(ledger);
-      });
+      const otherNames = entries
+        .map((e: any) => ({ name: resolveEntryName(e), group: resolveEntryGroup(e) }))
+        .filter((x) => x.name && !isBankCash(x.name, x.group))
+        .map((x) => x.name);
 
-      if (otherEntries.length === 1) {
-        return findLedger(otherEntries[0].ledger_id)?.name;
-      } else if (otherEntries.length > 1) {
-        return otherEntries.map((e: any) => findLedger(e.ledger_id)?.name).filter(Boolean).join(', ');
+      const uniqueNames = Array.from(new Set(otherNames));
+      if (uniqueNames.length === 1) {
+        return uniqueNames[0];
+      } else if (uniqueNames.length > 1) {
+        return uniqueNames.join(', ');
       }
     }
 
-    // For Sales/Purchase, usually the party is the one that's NOT the Sales/Purchase account
-    if (['Sales', 'Purchase'].includes(v.v_type)) {
-      const isSalesPurchaseAccount = (l: any) => {
-        const name = l.name?.toLowerCase() || '';
-        const group = l.ledger_groups?.name?.toLowerCase() || l.group_name?.toLowerCase() || '';
-        return group.includes('sales account') || group.includes('purchase account') ||
-               name === 'sales' || name === 'purchase' || name === 'sales account' || name === 'purchase account';
+    // For Sales/Purchase, resolve the party/supplier ledger that isn't the Sales/Purchase account
+    const isPurchase = isPurchaseVType(v?.v_type);
+    const isSales = isSalesVType(v?.v_type);
+    if (isPurchase || isSales) {
+      const isSalesPurchaseAccount = (name: string, group: string) => {
+        const g = group.toLowerCase();
+        if (
+          g.includes('sales account') ||
+          g.includes('purchase account') ||
+          g === 'sales' ||
+          g === 'purchase'
+        ) {
+          return true;
+        }
+        return isGenericPurchaseLabel(name) || isGenericSalesLabel(name);
       };
 
-      const otherEntries = entries.filter((e: any) => {
-        const ledger = findLedger(e.ledger_id);
-        return ledger && !isSalesPurchaseAccount(ledger);
-      });
-      if (otherEntries.length > 0) {
-        return findLedger(otherEntries[0].ledger_id)?.name;
-      }
+      const nonAccountEntries = entries
+        .map((e: any) => ({ name: resolveEntryName(e), group: resolveEntryGroup(e) }))
+        .filter((x) => x.name && !isSalesPurchaseAccount(x.name, x.group));
+
+      const partyFirst = nonAccountEntries.find((x) => isPartyGroupLabel(x.group));
+      if (partyFirst?.name) return partyFirst.name;
+      if (nonAccountEntries.length > 0) return nonAccountEntries[0].name;
     }
 
     return null;
   };
 
   const getLedgerName = (v: any, currentLedgers: any[] = ledgers) => {
-    // Try the calculated other party first (especially for detailed mode)
-    const otherParty = getOtherPartyName(v, currentLedgers);
-    if (otherParty) return otherParty;
+    const findLedgerNameById = (id: any): string => {
+      const targetId = normalizeParticularsText(id);
+      if (!targetId) return '';
+      return normalizeParticularsText(
+        currentLedgers.find((l) => normalizeParticularsText(l?.id) === targetId)?.name
+      );
+    };
 
-    const name = v.party_ledger_name || v.ledger_name || v.ledgers || (['Sales', 'Purchase'].includes(v.particulars) ? '' : v.particulars) || v.v_type || 'Voucher';
-    const alias = v.alias || ''; 
-    
+    const isPurchase = isPurchaseVType(v?.v_type);
+    const isSales = isSalesVType(v?.v_type);
+    const isValidTradeParty = (candidate: string): boolean => {
+      const c = normalizeParticularsText(candidate);
+      if (!c) return false;
+      if (isPurchase && isGenericPurchaseLabel(c)) return false;
+      if (isSales && isGenericSalesLabel(c)) return false;
+      return true;
+    };
+
+    let name = '';
+
+    if (isPurchase || isSales) {
+      const explicitPartyCandidates = [
+        v?.partyName,
+        v?.supplierName,
+        v?.partyLedgerName,
+        v?.party_ledger_name,
+        v?.supplier_name,
+        v?.customerName,
+        v?.customer_name,
+        v?.party_name,
+        findLedgerNameById(v?.partyId ?? v?.party_id),
+        findLedgerNameById(v?.partyLedgerId ?? v?.party_ledger_id),
+        findLedgerNameById(v?.supplierId ?? v?.supplier_id),
+        findLedgerNameById(v?.customerId ?? v?.customer_id),
+      ];
+      name = explicitPartyCandidates.map(normalizeParticularsText).find(isValidTradeParty) || '';
+
+      if (!name) {
+        const otherParty = getOtherPartyName(v, currentLedgers);
+        if (otherParty && isValidTradeParty(otherParty)) {
+          name = otherParty;
+        }
+      }
+
+      if (!name) {
+        const secondaryCandidates = [
+          v?.ledgerName,
+          v?.ledger_name,
+          v?.ledgers,
+          findLedgerNameById(v?.ledgerId ?? v?.ledger_id),
+          findLedgerNameById(v?.accountId ?? v?.account_id),
+          v?.particulars,
+        ];
+        name = secondaryCandidates.map(normalizeParticularsText).find(isValidTradeParty) || '';
+      }
+
+      if (!name) {
+        name = isPurchase ? 'Purchase A/c' : 'Sales A/c';
+      }
+    } else {
+      const otherParty = getOtherPartyName(v, currentLedgers);
+      name =
+        otherParty ||
+        normalizeParticularsText(v?.partyName) ||
+        normalizeParticularsText(v?.supplierName) ||
+        normalizeParticularsText(v?.partyLedgerName) ||
+        normalizeParticularsText(v?.party_ledger_name) ||
+        normalizeParticularsText(v?.party_name) ||
+        findLedgerNameById(v?.partyId ?? v?.party_id ?? v?.partyLedgerId ?? v?.party_ledger_id) ||
+        normalizeParticularsText(v?.ledgerName) ||
+        normalizeParticularsText(v?.ledger_name) ||
+        normalizeParticularsText(v?.ledgers) ||
+        normalizeParticularsText(v?.particulars) ||
+        normalizeParticularsText(v?.v_type) ||
+        'Voucher';
+    }
+
+    const alias = v?.alias || '';
+
     switch (config.ledgerDisplayName) {
       case 'Alias (Name)':
         return alias ? `${alias} (${name})` : name;
@@ -836,7 +994,7 @@ export function Daybook() {
                 <div className="flex justify-between items-center">
                   <div className="flex flex-col">
                     <span className="text-xs font-bold text-foreground">
-                      {v.party_ledger_name || v.ledger_name || v.ledgers || (['Sales', 'Purchase'].includes(v.particulars) ? '' : v.particulars) || v.v_type}
+                      {getLedgerName(v)}
                     </span>
                     {config.showInventoryDetails && v.item_names && (
                       <span className="text-[9px] text-muted-foreground uppercase tracking-widest">{v.item_names}</span>

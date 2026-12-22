@@ -133,10 +133,11 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
 
   // Hero Engine draft state (read authoritatively from systemConfig first, fallback to resolved context)
   const rawSavedHeroStyle = systemConfig?.heroDesignStyle ?? heroDesignStyle;
+  const activeHeroStyleIds = ['enterprise-ledger', 'enterprise-saas', 'precision-enterprise', 'threeui', 'monochrome-parallax', 'default'];
   const normalizedHeroStyle =
-    rawSavedHeroStyle === 'three-matrix' || rawSavedHeroStyle === 'three-interactive'
-      ? 'monochrome-parallax'
-      : rawSavedHeroStyle || 'monochrome-parallax';
+    rawSavedHeroStyle && activeHeroStyleIds.includes(rawSavedHeroStyle)
+      ? rawSavedHeroStyle
+      : 'monochrome-parallax';
 
   const initialHeroSnapshot = useMemo(
     () => ({

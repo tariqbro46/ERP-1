@@ -551,7 +551,7 @@ export const ProductionReportsWorkbench: React.FC<ProductionReportsWorkbenchProp
       <div className="flex-1 min-h-0 p-3 sm:p-4 lg:p-5 flex flex-col overflow-hidden">
         {loading ? (
           <div className="bg-card border border-border rounded-xl p-4 shadow-xs">
-            <SkeletonLoader type="table" pageKey="payroll" isFullPage={false} />
+            <SkeletonLoader type="table" pageKey="production" isFullPage={false} />
           </div>
         ) : (
           <div className="flex-1 min-h-0 bg-card border border-border rounded-xl shadow-xs flex flex-col overflow-hidden">

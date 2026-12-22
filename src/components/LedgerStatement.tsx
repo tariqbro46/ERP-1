@@ -3,7 +3,7 @@ import { Search, Printer, Download, FileSpreadsheet, Mail, FileText, Settings as
 import { SkeletonLoader } from './SkeletonLoader';
 import { EnterpriseModal } from './ui/EnterpriseModal';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { cn, formatNumber, formatQuantity, formatVoucherNo, compareLedgerVouchers } from '../lib/utils';
+import { cn, formatNumber, formatQuantity, formatVoucherNo, compareLedgerVouchers, parseOptionalDate } from '../lib/utils';
 import { erpService } from '../services/erpService';
 import { useAuth } from '../contexts/AuthContext';
 import { useSettings } from '../contexts/SettingsContext';
@@ -12,6 +12,7 @@ import { DEFAULT_PRINT_FOOTER, executePrint, resolveLedgerStreetAddress } from '
 import { exportToCSV, exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
 import { printToPDF } from '../utils/pdfExportService';
 import { generateLedgerStatementHtml } from '../utils/reports/ledgerStatementReport';
+import { normalizeStatementDatePair } from '../utils/reports/financialStatementReports';
 import { resolveCompanyLegalIdentity, DEFAULT_APP_BRANDING } from '../constants/appIdentity';
 import { DateInput } from './DateInput';
 import { formatDate as formatReportDate } from '../utils/dateUtils';
@@ -109,8 +110,8 @@ export function LedgerStatement() {
 
   const formatDate = (dateStr: string) => {
     if (!dateStr) return '—';
-    const date = new Date(dateStr);
-    if (Number.isNaN(date.getTime())) return '—';
+    const date = parseOptionalDate(dateStr);
+    if (!date || Number.isNaN(date.getTime())) return '—';
     const day = date.getDate();
     const month = date.toLocaleString('en-GB', { month: 'short' });
     const year = date.getFullYear().toString().slice(-2);
@@ -342,29 +343,57 @@ export function LedgerStatement() {
       return;
     }
 
+    const cid = String(user.companyId).trim();
     const reqId = ++entriesReqIdRef.current;
-    const isSwapped = startDate > endDate;
-    const queryStart = isSwapped ? endDate : startDate;
-    const queryEnd = isSwapped ? startDate : endDate;
-    
+
+    const toLocalYmd = (val: any): string => {
+      const parsed = parseOptionalDate(val);
+      if (!parsed || Number.isNaN(parsed.getTime())) return '';
+      const y = parsed.getFullYear();
+      const m = String(parsed.getMonth() + 1).padStart(2, '0');
+      const d = String(parsed.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    };
+
+    const norm = (val: any): string => String(val ?? '').trim().toLowerCase();
+
+    const { effectiveStart, effectiveEnd } = normalizeStatementDatePair(startDate, endDate);
+    const queryStart = toLocalYmd(effectiveStart) || effectiveStart;
+    const queryEnd = toLocalYmd(effectiveEnd) || effectiveEnd;
+
     setLoading(true);
     try {
-      const [data, movementBefore] = await Promise.all([
-        erpService.getVoucherWithEntries(user.companyId, selectedLedger, queryStart, queryEnd),
-        erpService.getLedgerMovementBeforeDate(user.companyId, selectedLedger, queryStart)
-      ]);
-      if (reqId !== entriesReqIdRef.current) return;
-      
-      const l = ledgers.find(l => l.id === selectedLedger);
-      setOpeningBalance((l?.opening_balance || 0) + movementBefore);
-      
-      const targetLedgerId = String(selectedLedger);
-      const selectedLedgerNameLower = String(l?.name || '').trim().toLowerCase();
+      const targetLedgerId = String(selectedLedger).trim();
+      const l = ledgers.find(
+        (item) =>
+          String(item?.id ?? '').trim() === targetLedgerId ||
+          norm(item?.name) === norm(targetLedgerId)
+      );
+      const selectedLedgerNameLower = norm(l?.name || ledgerSearch);
+      const effectiveLedgerId = String(l?.id ?? targetLedgerId).trim();
+
       const ledgerById = new Map<string, any>();
       ledgers.forEach((ledgerItem) => {
         const lid = String(ledgerItem?.id ?? '').trim();
         if (lid) ledgerById.set(lid, ledgerItem);
       });
+
+      const [data, movementBefore] = await Promise.all([
+        erpService.getVoucherWithEntries(cid, effectiveLedgerId, queryStart, queryEnd),
+        erpService.getLedgerMovementBeforeDate(cid, effectiveLedgerId, queryStart)
+      ]);
+      if (reqId !== entriesReqIdRef.current) return;
+
+      setOpeningBalance((l?.opening_balance || 0) + movementBefore);
+
+      const getVoucherLines = (v: any): any[] =>
+        Array.isArray(v?.voucher_entries)
+          ? v.voucher_entries
+          : Array.isArray(v?.entries)
+            ? v.entries
+            : Array.isArray(v?.ledger_entries)
+              ? v.ledger_entries
+              : [];
 
       const readLineAmounts = (line: any) => {
         let debit = Number(line?.debit) || 0;
@@ -380,16 +409,132 @@ export function LedgerStatement() {
         return { debit, credit };
       };
 
-      const processed = data.map((v: any) => {
-        const allLines: any[] = Array.isArray(v.voucher_entries)
-          ? v.voucher_entries
-          : Array.isArray(v.entries)
-            ? v.entries
-            : Array.isArray(v.ledger_entries)
-              ? v.ledger_entries
-              : [];
-        // Sum all entries for our selected ledger (handles compound vouchers cleanly)
-        const matchingEntries = allLines.filter((e: any) => String(e?.ledger_id ?? e?.ledgerId ?? '') === targetLedgerId);
+      const lineMatchesTarget = (line: any): boolean => {
+        const candidateIds = [
+          line?.ledger_id,
+          line?.ledgerId,
+          line?.account_id,
+          line?.accountId,
+          line?.party_id,
+          line?.partyId,
+        ]
+          .map((x) => String(x ?? '').trim())
+          .filter(Boolean);
+        if (candidateIds.includes(effectiveLedgerId) || candidateIds.includes(targetLedgerId)) {
+          return true;
+        }
+        if (selectedLedgerNameLower) {
+          const lookupName = candidateIds.map((id) => norm(ledgerById.get(id)?.name));
+          const candidateNames = [
+            line?.ledger_name,
+            line?.ledgerName,
+            line?.account_name,
+            line?.accountName,
+            line?.party_name,
+            line?.partyName,
+            line?.particulars,
+            line?.name,
+            ...lookupName,
+          ].map(norm);
+          if (candidateNames.includes(selectedLedgerNameLower)) {
+            return true;
+          }
+        }
+        return false;
+      };
+
+      const voucherMatchesTarget = (v: any): boolean => {
+        const topIds = [
+          v?.partyId,
+          v?.party_id,
+          v?.partyLedgerId,
+          v?.party_ledger_id,
+          v?.ledgerId,
+          v?.ledger_id,
+          v?.accountId,
+          v?.account_id,
+          v?.supplierId,
+          v?.supplier_id,
+          v?.customerId,
+          v?.customer_id,
+        ]
+          .map((x) => String(x ?? '').trim())
+          .filter(Boolean);
+        if (topIds.includes(effectiveLedgerId) || topIds.includes(targetLedgerId)) {
+          return true;
+        }
+        if (selectedLedgerNameLower) {
+          const topNames = [
+            v?.partyName,
+            v?.party_name,
+            v?.partyLedgerName,
+            v?.party_ledger_name,
+            v?.supplierName,
+            v?.supplier_name,
+            v?.customerName,
+            v?.customer_name,
+            v?.ledgerName,
+            v?.ledger_name,
+            v?.ledgers,
+          ].map(norm);
+          if (topNames.includes(selectedLedgerNameLower)) {
+            return true;
+          }
+        }
+        return getVoucherLines(v).some(lineMatchesTarget);
+      };
+
+      const matchesCompanyScope = (v: any): boolean => {
+        const vCid = String(v?.companyId ?? v?.company_id ?? '').trim();
+        return !vCid || vCid === cid;
+      };
+
+      const isInDateWindow = (v: any): boolean => {
+        const vy = toLocalYmd(v?.v_date || v?.date || v?.voucher_date || v?.createdAt);
+        if (!vy) return false;
+        return vy >= queryStart && vy <= queryEnd;
+      };
+
+      // Merge primary results with already-cached vouchers (0 extra Firestore reads)
+      const mergedMap = new Map<string, any>();
+      (Array.isArray(data) ? data : []).forEach((v: any) => {
+        if (v?.id && matchesCompanyScope(v) && isInDateWindow(v)) {
+          mergedMap.set(String(v.id), v);
+        }
+      });
+
+      const cachedVouchers = erpService.getCachedCollectionSnapshot('vouchers', cid) || [];
+      cachedVouchers.forEach((v: any) => {
+        const vid = String(v?.id ?? '').trim();
+        if (!vid || mergedMap.has(vid)) return;
+        if (matchesCompanyScope(v) && isInDateWindow(v) && voucherMatchesTarget(v)) {
+          mergedMap.set(vid, v);
+        }
+      });
+
+      // Fallback only if still empty (uses cached-first targeted range query; zero extra listeners)
+      if (mergedMap.size === 0 && erpService.canQueryNetwork()) {
+        try {
+          const rangeVouchers = await erpService.getVouchersByDateRange(cid, queryStart, queryEnd, false);
+          if (reqId !== entriesReqIdRef.current) return;
+          (rangeVouchers || []).forEach((v: any) => {
+            const vid = String(v?.id ?? '').trim();
+            if (!vid || mergedMap.has(vid)) return;
+            if (matchesCompanyScope(v) && isInDateWindow(v) && voucherMatchesTarget(v)) {
+              mergedMap.set(vid, v);
+            }
+          });
+        } catch {
+          // Keep graceful empty result on network/quota fallback
+        }
+      }
+
+      const mergedVouchers = Array.from(mergedMap.values());
+
+      const processed = mergedVouchers.map((v: any) => {
+        const allLines = getVoucherLines(v);
+        // Sum all entries for our selected ledger (handles IDs, compound vouchers, and normalized names)
+        const matchingEntries = allLines.filter(lineMatchesTarget);
         let totalDebit = 0;
         let totalCredit = 0;
         matchingEntries.forEach((e: any) => {
@@ -398,20 +543,36 @@ export function LedgerStatement() {
           totalCredit += amt.credit;
         });
 
+        // If matched via top-level partyId/ledgerId/partyName without attached entry lines, derive side safely
+        if (matchingEntries.length === 0 && totalDebit === 0 && totalCredit === 0) {
+          const fallbackAmount = Number(v?.total_amount ?? v?.amount ?? 0) || 0;
+          const vTypeLower = norm(v?.v_type);
+          if (fallbackAmount > 0) {
+            if (vTypeLower === 'purchase' || vTypeLower === 'credit note' || vTypeLower === 'receipt') {
+              totalCredit = fallbackAmount;
+            } else if (vTypeLower === 'sales' || vTypeLower === 'sale' || vTypeLower === 'debit note' || vTypeLower === 'payment') {
+              totalDebit = fallbackAmount;
+            } else if (Number(v?.debit) || Number(v?.credit)) {
+              totalDebit = Number(v?.debit) || 0;
+              totalCredit = Number(v?.credit) || 0;
+            }
+          }
+        }
+
         // Find non-zero opposite/other ledger lines for accurate particulars
         const otherEntries = allLines.filter((e: any) => {
-          const lid = String(e?.ledger_id ?? e?.ledgerId ?? '');
-          if (lid === targetLedgerId) return false;
+          if (lineMatchesTarget(e)) return false;
           const amt = readLineAmounts(e);
           return amt.debit > 0 || amt.credit > 0;
         });
 
         const resolveOtherName = (line: any) => {
-          const lid = String(line?.ledger_id ?? line?.ledgerId ?? '').trim();
+          const lid = String(line?.ledger_id ?? line?.ledgerId ?? line?.account_id ?? line?.accountId ?? '').trim();
           return (
             String(ledgerById.get(lid)?.name || '').trim() ||
-            String(line?.ledger_name || '').trim() ||
-            String(line?.account_name || '').trim() ||
+            String(line?.ledger_name || line?.ledgerName || '').trim() ||
+            String(line?.account_name || line?.accountName || '').trim() ||
+            String(line?.party_name || line?.partyName || '').trim() ||
             String(line?.particulars || '').trim() ||
             String(line?.name || '').trim()
           );
@@ -423,11 +584,18 @@ export function LedgerStatement() {
         } else if (otherEntries.length > 1) {
           particulars = 'As per details';
         } else {
+          const vTypeLower = norm(v?.v_type);
           const fallbackName = [
-            v.party_ledger_name,
-            v.cash_bank_ledger_name,
-            v.sales_purchase_ledger_name,
-            v.particulars
+            v?.cash_bank_ledger_name,
+            v?.sales_purchase_ledger_name,
+            v?.partyLedgerName,
+            v?.party_ledger_name,
+            v?.partyName,
+            v?.supplierName,
+            v?.ledgerName,
+            v?.ledger_name,
+            v?.particulars,
+            vTypeLower === 'purchase' ? 'Purchase A/c' : vTypeLower === 'sales' ? 'Sales A/c' : '',
           ]
             .map((val) => String(val ?? '').trim())
             .find((val) => val && val.toLowerCase() !== selectedLedgerNameLower);

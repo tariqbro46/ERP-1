@@ -732,7 +732,7 @@ export const SupplyChainWorkbench: React.FC<SupplyChainWorkbenchProps> = ({
         <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
           {loading ? (
             <div className="bg-card border border-border rounded-xl p-4 shadow-xs">
-              <SkeletonLoader type="table" pageKey="reports" isFullPage={false} />
+              <SkeletonLoader type="table" pageKey="supply" isFullPage={false} />
             </div>
           ) : (
             <div className="flex-1 min-h-0 bg-card border border-border rounded-xl shadow-xs flex flex-col overflow-hidden">

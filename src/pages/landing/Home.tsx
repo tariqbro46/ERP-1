@@ -30,8 +30,6 @@ import { EnterpriseLedgerHero } from '../../components/landing/EnterpriseLedgerH
 import { ErpModuleHighlights } from '../../components/landing/ErpModuleHighlights';
 import { ThreeUiHeroDashboard } from '../../components/landing/ThreeUiHeroDashboard';
 import { MonochromeParallaxHero } from '../../components/landing/MonochromeParallaxHero';
-import { ThreeInteractiveHero } from '../../components/landing/ThreeInteractiveHero';
-import { ThreeMatrixHero } from '../../components/landing/ThreeMatrixHero';
 import { cn } from '../../lib/utils';
 import { LATEST_VERSION } from '../../data/releaseNotes';
 
@@ -57,17 +55,17 @@ export const Home = () => {
   } = settings;
 
   const location = useLocation();
+  const validHeroStyles = React.useMemo(
+    () => ['enterprise-ledger', 'enterprise-saas', 'precision-enterprise', 'threeui', 'monochrome-parallax', 'default'],
+    []
+  );
   const queryHero = React.useMemo(() => {
     const param = new URLSearchParams(location.search).get('hero');
-    const valid = ['enterprise-ledger', 'enterprise-saas', 'precision-enterprise', 'threeui', 'monochrome-parallax', 'default'];
-    return param && valid.includes(param) ? param : null;
-  }, [location.search]);
+    return param && validHeroStyles.includes(param) ? param : null;
+  }, [location.search, validHeroStyles]);
 
-  // Normalize hero style: any legacy 'three-matrix' / 'three-interactive' or falsy strictly maps to 'monochrome-parallax'
   const rawStyle = queryHero || heroDesignStyle || 'monochrome-parallax';
-  const effectiveHeroStyle = (rawStyle === 'three-matrix' || rawStyle === 'three-interactive')
-    ? 'monochrome-parallax'
-    : rawStyle;
+  const effectiveHeroStyle = validHeroStyles.includes(rawStyle) ? rawStyle : 'monochrome-parallax';
 
   const DEFAULT_CONTENT = {
     heroTitle: language === 'bn' ? 'বুদ্ধিমত্তার সাথে আপনার ব্যবসা পরিচালনা করুন' : 'Manage Your Business With Pure Intelligence',

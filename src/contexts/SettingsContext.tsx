@@ -132,8 +132,18 @@ export const SKELETON_PAGE_MODULES = [
   { id: 'reports', label: 'Financial Reports (BS, P&L, TB, Ratio)', labelBn: 'আর্থিক রিপোর্ট (BS, P&L, TB, রেশিও)' },
   { id: 'inventory', label: 'Inventory & Stock Summary', labelBn: 'ইনভেন্টরি ও স্টক সামারি' },
   { id: 'ledgers', label: 'Ledgers, Statements & Alerts', labelBn: 'লেজার, স্টেটমেন্ট ও অ্যালার্ট' },
-  { id: 'payroll', label: 'Payroll & Production', labelBn: 'পেরোল ও প্রোডাকশন' },
+  { id: 'payroll', label: 'Payroll & Employees', labelBn: 'পেরোল ও কর্মচারী' },
+  { id: 'production', label: 'Production & Manufacturing', labelBn: 'প্রোডাকশন ও ম্যানুফ্যাকচারিং' },
   { id: 'analytics', label: 'Business Intelligence & Statistics', labelBn: 'বিআই অ্যানালিটিক্স ও পরিসংখ্যান' },
+  { id: 'crm', label: 'CRM & Leads', labelBn: 'সিআরএম ও লিডস' },
+  { id: 'supply', label: 'Supply Chain & Purchase', labelBn: 'সাপ্লাই চেইন ও পারচেজ' },
+  { id: 'tax', label: 'Tax & Compliance', labelBn: 'ট্যাক্স ও ভ্যাট' },
+  { id: 'datacenter', label: 'Data Center & Exports', labelBn: 'ডেটা সেন্টার ও এক্সপোর্ট' },
+  { id: 'notes', label: 'Notes & Workspace', labelBn: 'নোটস ও ওয়ার্কস্পেস' },
+  { id: 'search', label: 'Global Search', labelBn: 'গ্লোবাল সার্চ' },
+  { id: 'ai-insights', label: 'AI Insights', labelBn: 'এআই ইনসাইটস' },
+  { id: 'profile', label: 'User Profile', labelBn: 'ইউজার প্রোফাইল' },
+  { id: 'help', label: 'Help & Release Notes', labelBn: 'হেল্প ও রিলিজ নোটস' },
   { id: 'settings', label: 'Settings & Masters', labelBn: 'সেটিংস ও মাস্টার্স' },
 ] as const;
 
@@ -318,7 +328,7 @@ interface SettingsContextType {
   skeletonEnabled?: boolean;
   skeletonDashboardOnly?: boolean;
   skeletonPageOverrides?: Record<string, boolean>;
-  skeletonType?: 'automatic' | 'table' | 'cards' | 'profile' | 'form';
+  skeletonType?: 'automatic' | 'table' | 'cards' | 'profile' | 'form' | 'workbench';
   skeletonSpeed?: 'slow' | 'normal' | 'fast';
   skeletonTheme?: 'classic' | 'modern' | 'glass' | 'neon';
   skeletonRows?: number;
@@ -351,7 +361,7 @@ interface SettingsContextType {
   maintenanceReason?: string;
   maintenanceUpdates?: string;
   landingPageEnabled?: boolean;
-  heroDesignStyle?: 'enterprise-ledger' | 'enterprise-saas' | 'precision-enterprise' | 'three-interactive' | 'three-matrix' | 'threeui' | 'monochrome-parallax' | 'classic-saas' | 'default';
+  heroDesignStyle?: 'enterprise-ledger' | 'enterprise-saas' | 'precision-enterprise' | 'threeui' | 'monochrome-parallax' | 'default';
   heroThreeUiTheme?: 'cyber-dark' | 'glass-light' | 'aurora-navy' | 'emerald-obsidian';
   heroThreeUiGlowColor?: 'cyan' | 'emerald' | 'indigo' | 'amber';
   heroThreeUiPerspective?: 'subtle' | 'cinematic' | 'extreme';
@@ -465,15 +475,15 @@ const defaultSettings: SettingsContextType = {
   dateFormat: 'DD-MM-YYYY',
   voucherHeaderCompact: false,
   voucherTableCompact: false,
-  voucherLayout: 'Layout 1',
-  voucherEntryUiMode: 'classic',
-  voucherFieldSize: 'medium',
+  voucherLayout: 'Layout 2',
+  voucherEntryUiMode: 'workbench',
+  voucherFieldSize: 'semi-compact',
   voucherShowBalance: true,
   voucherShowQuantity: true,
   voucherShowBalancedBadge: true,
   reportLayout: 'Layout 2',
-  dashboardDesign: 'workbench',
-  menuBarStyle: 'classic',
+  dashboardDesign: 'Design 6',
+  menuBarStyle: 'workbench',
   layoutWidth: 'constrained',
   sidebarDefaultExpanded: true,
   enableTax: true,
@@ -486,35 +496,35 @@ const defaultSettings: SettingsContextType = {
   pwaEnabled: true,
   showScrollingBar: false,
   uiStyle: 'UI/UX 1',
-  colourSystemMode: 'current',
+  colourSystemMode: 'tallyflow_enterprise',
   systemUiStyle: undefined,
   systemMenuBarStyle: undefined,
   alterPageUiStyle: 'workbench',
   reportsPageUiStyle: 'workbench',
   groupPageUiStyle: 'workbench',
   searchPageUiStyle: 'workbench',
-  itemPageUiStyle: 'classic',
-  accountsPageUiStyle: 'classic',
-  daybookPageUiStyle: 'classic',
-  balanceSheetPageUiStyle: 'classic',
-  profitAndLossPageUiStyle: 'classic',
-  stockSummaryPageUiStyle: 'classic',
-  ratioAnalysisPageUiStyle: 'classic',
-  productionOrdersPageUiStyle: 'classic',
-  productionMachinesPageUiStyle: 'classic',
-  productionReportsPageUiStyle: 'classic',
-  taxManagementPageUiStyle: 'classic',
-  crmPageUiStyle: 'classic',
-  supplyChainPageUiStyle: 'classic',
-  inventoryAdvancedPageUiStyle: 'classic',
-  dataCenterPageUiStyle: 'classic',
-  aiInsightsPageUiStyle: 'classic',
-  payrollPageUiStyle: 'classic',
-  settingsPageUiStyle: 'classic',
-  notesPageUiStyle: 'classic',
-  companiesPageUiStyle: 'classic',
-  usersPageUiStyle: 'classic',
-  subscriptionPageUiStyle: 'classic',
+  itemPageUiStyle: 'workbench',
+  accountsPageUiStyle: 'workbench',
+  daybookPageUiStyle: 'workbench',
+  balanceSheetPageUiStyle: 'workbench',
+  profitAndLossPageUiStyle: 'workbench',
+  stockSummaryPageUiStyle: 'workbench',
+  ratioAnalysisPageUiStyle: 'workbench',
+  productionOrdersPageUiStyle: 'workbench',
+  productionMachinesPageUiStyle: 'workbench',
+  productionReportsPageUiStyle: 'workbench',
+  taxManagementPageUiStyle: 'workbench',
+  crmPageUiStyle: 'workbench',
+  supplyChainPageUiStyle: 'workbench',
+  inventoryAdvancedPageUiStyle: 'workbench',
+  dataCenterPageUiStyle: 'workbench',
+  aiInsightsPageUiStyle: 'workbench',
+  payrollPageUiStyle: 'workbench',
+  settingsPageUiStyle: 'workbench',
+  notesPageUiStyle: 'workbench',
+  companiesPageUiStyle: 'workbench',
+  usersPageUiStyle: 'workbench',
+  subscriptionPageUiStyle: 'workbench',
   businessIntelligencePageUiStyle: 'workbench',
   notificationPageUiStyle: 'workbench',
   userProfilePageUiStyle: 'workbench',
@@ -531,12 +541,12 @@ const defaultSettings: SettingsContextType = {
   integrationSmsGatewayEnabled: false,
   integrationSmsProvider: 'SSLWireless',
   integrationSmsSenderId: '',
-  reportsColumnsPerRow: 4,
-  alterColumnsPerRow: 3,
+  reportsColumnsPerRow: 5,
+  alterColumnsPerRow: 5,
   enableUserSortViewPref: false,
   sidebarBgColor: 'default',
   sidebarTextColor: 'default',
-  glassBackground: 'default',
+  glassBackground: 'aurora',
   notificationDuration: 5000,
   notificationAnimationStyle: 'default',
   notificationStyle: 'default',
@@ -718,6 +728,21 @@ const sanitizeCompanySettingsPayload = (raw: Record<string, any> | null | undefi
   delete cleaned.heroShowExperienceHubDemo;
   delete cleaned.heroShowExploreLiveDemo;
   delete cleaned.heroShowFloatingQuickNav;
+  delete cleaned.uiStyle;
+  delete cleaned.systemUiStyle;
+  delete cleaned.menuBarStyle;
+  delete cleaned.systemMenuBarStyle;
+  delete cleaned.dashboardDesign;
+  delete cleaned.globalDashboardDesign;
+  delete cleaned.glassBackground;
+  delete cleaned.voucherLayout;
+  delete cleaned.voucherFieldSize;
+  delete cleaned.alterColumnsPerRow;
+  delete cleaned.reportsColumnsPerRow;
+  delete cleaned.alterPageUiStyle;
+  delete cleaned.reportsPageUiStyle;
+  delete cleaned.groupPageUiStyle;
+  delete cleaned.searchPageUiStyle;
   delete cleaned.voucherEntryUiMode;
   delete cleaned.voucherShowBalance;
   delete cleaned.voucherShowQuantity;
@@ -776,11 +801,74 @@ const pickPref = <T,>(userVal: T | undefined, sysVal: T | undefined, fallback: T
   return fallback;
 };
 
+const VALID_HERO_STYLES: ReadonlySet<string> = new Set([
+  'enterprise-ledger',
+  'enterprise-saas',
+  'precision-enterprise',
+  'threeui',
+  'monochrome-parallax',
+  'default',
+]);
+
 const normalizeHeroStyle = (style: any): SettingsContextType['heroDesignStyle'] | undefined => {
   if (!style) return undefined;
-  if (style === 'three-matrix' || style === 'three-interactive') return 'monochrome-parallax';
-  return style;
+  return VALID_HERO_STYLES.has(style) ? (style as SettingsContextType['heroDesignStyle']) : 'monochrome-parallax';
 };
+
+const LOCKED_UI_STYLE: SettingsContextType['uiStyle'] = 'UI/UX 1';
+const LOCKED_GLASS_BACKGROUND: SettingsContextType['glassBackground'] = 'aurora';
+const LOCKED_COLOUR_SYSTEM_MODE: ColourSystemMode = 'tallyflow_enterprise';
+const LOCKED_MENU_BAR_STYLE: SettingsContextType['menuBarStyle'] = 'workbench';
+const LOCKED_DASHBOARD_DESIGN: SettingsContextType['dashboardDesign'] = 'Design 6';
+const LOCKED_VOUCHER_LAYOUT: SettingsContextType['voucherLayout'] = 'Layout 2';
+const LOCKED_VOUCHER_ENTRY_UI_MODE: 'classic' | 'workbench' = 'workbench';
+const LOCKED_VOUCHER_FIELD_SIZE: SettingsContextType['voucherFieldSize'] = 'semi-compact';
+const LOCKED_COLUMNS_PER_ROW = 5;
+const LOCKED_PAGE_UI_STYLE: 'classic' | 'workbench' = 'workbench';
+
+const PAGE_UI_STYLE_KEYS = [
+  'alterPageUiStyle',
+  'reportsPageUiStyle',
+  'groupPageUiStyle',
+  'searchPageUiStyle',
+  'itemPageUiStyle',
+  'accountsPageUiStyle',
+  'daybookPageUiStyle',
+  'balanceSheetPageUiStyle',
+  'profitAndLossPageUiStyle',
+  'stockSummaryPageUiStyle',
+  'ratioAnalysisPageUiStyle',
+  'productionOrdersPageUiStyle',
+  'productionMachinesPageUiStyle',
+  'productionReportsPageUiStyle',
+  'taxManagementPageUiStyle',
+  'crmPageUiStyle',
+  'supplyChainPageUiStyle',
+  'inventoryAdvancedPageUiStyle',
+  'dataCenterPageUiStyle',
+  'aiInsightsPageUiStyle',
+  'payrollPageUiStyle',
+  'settingsPageUiStyle',
+  'notesPageUiStyle',
+  'companiesPageUiStyle',
+  'usersPageUiStyle',
+  'subscriptionPageUiStyle',
+  'businessIntelligencePageUiStyle',
+  'notificationPageUiStyle',
+  'userProfilePageUiStyle',
+  'inventoryOverviewPageUiStyle',
+] as const;
+
+const normalizeUiStyle = (_val?: any): SettingsContextType['uiStyle'] => LOCKED_UI_STYLE;
+const normalizeGlassBackground = (_val?: any): SettingsContextType['glassBackground'] => LOCKED_GLASS_BACKGROUND;
+const normalizeColourSystemMode = (_val?: any): ColourSystemMode => LOCKED_COLOUR_SYSTEM_MODE;
+const normalizeMenuBarStyle = (_val?: any): SettingsContextType['menuBarStyle'] => LOCKED_MENU_BAR_STYLE;
+const normalizeDashboardDesign = (_val?: any): SettingsContextType['dashboardDesign'] => LOCKED_DASHBOARD_DESIGN;
+const normalizeVoucherLayout = (_val?: any): SettingsContextType['voucherLayout'] => LOCKED_VOUCHER_LAYOUT;
+const normalizeVoucherEntryUiMode = (_val?: any): 'classic' | 'workbench' => LOCKED_VOUCHER_ENTRY_UI_MODE;
+const normalizeVoucherFieldSize = (_val?: any): SettingsContextType['voucherFieldSize'] => LOCKED_VOUCHER_FIELD_SIZE;
+const normalizeColumnsPerRow = (_val?: any): number => LOCKED_COLUMNS_PER_ROW;
+const normalizePageUiStyle = (_val?: any): 'classic' | 'workbench' => LOCKED_PAGE_UI_STYLE;
 
 const normalizeSystemConfig = (raw: Record<string, any> | null | undefined): Partial<SettingsContextType> => {
   if (!raw || typeof raw !== 'object') return {};
@@ -794,7 +882,7 @@ const normalizeSystemConfig = (raw: Record<string, any> | null | undefined): Par
   [
     'statusOnlineText', 'statusOfflineText', 'statusErrorText',
     'showGoToShortcut', 'showTopbarSearch', 'showTopbarNotifications', 'showTopbarInstructions',
-    'englishFont', 'banglaFont', 'logoBgColor', 'glassBackground',
+    'englishFont', 'banglaFont', 'logoBgColor',
     'notificationAnimationStyle', 'notificationStyle', 'notificationPosition',
     'searchPlaceholder', 'searchHelpText', 'showSearchShortcut', 'searchIconColor',
     'loaderBlurStyle', 'loaderIconStyle', 'loaderPhrases', 'loaderTheme', 'adaptiveLoaderEnabled',
@@ -802,7 +890,6 @@ const normalizeSystemConfig = (raw: Record<string, any> | null | undefined): Par
     'showDashboardLowStockAlert', 'showDashboardDueAlert', 'showDashboardCashBank', 'showDashboardTopExpenses',
     'customControlCenterTheme', 'customWelcomeMessage', 'splashSubDesign',
     'skeletonEnabled', 'skeletonDashboardOnly', 'skeletonPageOverrides', 'skeletonType', 'skeletonSpeed', 'skeletonTheme', 'skeletonWaveColor',
-    'voucherLayout', 'voucherEntryUiMode', 'voucherFieldSize',
     'voucherShowBalance', 'voucherShowQuantity', 'voucherShowBalancedBadge', 'voucherPrintLocationEnabled',
     'warningSelectItemsInPhysicalStock', 'warningInvalidQtyInPhysicalStock', 'warningPrefixSelectFill',
     'warningPartyName', 'warningSupplierName', 'warningSalesLedger', 'warningPurchaseLedger',
@@ -811,7 +898,7 @@ const normalizeSystemConfig = (raw: Record<string, any> | null | undefined): Par
     'warningProductionItems', 'warningDestItemName', 'warningDestItemQty',
     'warningSingleAccount', 'warningSingleParticulars', 'warningSingleAmount',
     'warningJournalLedgerName', 'warningJournalDebitCreditAmount', 'warningJournalNotBalanced',
-    'alterPageUiStyle', 'reportsPageUiStyle', 'groupPageUiStyle', 'searchPageUiStyle', 'itemPageUiStyle', 'accountsPageUiStyle', 'daybookPageUiStyle', 'balanceSheetPageUiStyle', 'profitAndLossPageUiStyle', 'stockSummaryPageUiStyle', 'ratioAnalysisPageUiStyle', 'productionOrdersPageUiStyle', 'productionMachinesPageUiStyle', 'productionReportsPageUiStyle', 'taxManagementPageUiStyle', 'crmPageUiStyle', 'supplyChainPageUiStyle', 'inventoryAdvancedPageUiStyle', 'dataCenterPageUiStyle', 'aiInsightsPageUiStyle', 'payrollPageUiStyle', 'settingsPageUiStyle', 'notesPageUiStyle', 'companiesPageUiStyle', 'usersPageUiStyle', 'subscriptionPageUiStyle', 'businessIntelligencePageUiStyle', 'notificationPageUiStyle', 'userProfilePageUiStyle', 'inventoryOverviewPageUiStyle', 'enableUserSortViewPref',
+    'enableUserSortViewPref',
     'sidebarBgColor', 'sidebarTextColor', 'sidebarDefaultExpanded', 'layoutWidth', 'showScrollingBar',
     'showMobileNav', 'mobileBottomNavItems', 'enableHelpButton',
     'showQuickActions', 'dashboardQuickActions', 'dashboardCards',
@@ -827,8 +914,8 @@ const normalizeSystemConfig = (raw: Record<string, any> | null | undefined): Par
   ].forEach((k) => copyIfDefined(k));
 
   copyIfDefined('notificationDuration', (v) => Number(v) || 5000);
-  copyIfDefined('reportsColumnsPerRow', (v) => Number(v) || 4);
-  copyIfDefined('alterColumnsPerRow', (v) => Number(v) || 3);
+  copyIfDefined('reportsColumnsPerRow', normalizeColumnsPerRow);
+  copyIfDefined('alterColumnsPerRow', normalizeColumnsPerRow);
   copyIfDefined('skeletonRows', (v) => Number(v) || 5);
   copyIfDefined('soundVolume', (v) => (typeof v === 'number' ? v : Number(v ?? 0.5)));
   copyIfDefined('voucherStockItemDescMaxLength', (v) => {
@@ -836,21 +923,27 @@ const normalizeSystemConfig = (raw: Record<string, any> | null | undefined): Par
     return Number.isFinite(n) ? Math.min(120, Math.max(10, n)) : 45;
   });
 
-  copyIfDefined('colourSystemMode', (v) => (v === 'tallyflow_enterprise' ? 'tallyflow_enterprise' : 'current'));
+  copyIfDefined('glassBackground', normalizeGlassBackground);
+  copyIfDefined('colourSystemMode', normalizeColourSystemMode);
+  copyIfDefined('voucherLayout', normalizeVoucherLayout);
+  copyIfDefined('voucherEntryUiMode', normalizeVoucherEntryUiMode);
+  copyIfDefined('voucherFieldSize', normalizeVoucherFieldSize);
+  PAGE_UI_STYLE_KEYS.forEach((k) => copyIfDefined(k, normalizePageUiStyle));
+
   if (raw.heroDesignStyle !== undefined) {
     out.heroDesignStyle = normalizeHeroStyle(raw.heroDesignStyle) || 'monochrome-parallax';
   }
-  if (raw.uiStyle) {
-    out.uiStyle = raw.uiStyle;
-    out.systemUiStyle = raw.uiStyle;
+  if (raw.uiStyle !== undefined || raw.systemUiStyle !== undefined) {
+    out.uiStyle = normalizeUiStyle(raw.uiStyle ?? raw.systemUiStyle);
+    out.systemUiStyle = LOCKED_UI_STYLE;
   }
-  if (raw.menuBarStyle) {
-    out.menuBarStyle = raw.menuBarStyle;
-    out.systemMenuBarStyle = raw.menuBarStyle;
+  if (raw.menuBarStyle !== undefined || raw.systemMenuBarStyle !== undefined) {
+    out.menuBarStyle = normalizeMenuBarStyle(raw.menuBarStyle ?? raw.systemMenuBarStyle);
+    out.systemMenuBarStyle = LOCKED_MENU_BAR_STYLE;
   }
-  if (raw.dashboardDesign) {
-    out.dashboardDesign = raw.dashboardDesign;
-    out.globalDashboardDesign = raw.dashboardDesign;
+  if (raw.dashboardDesign !== undefined || raw.globalDashboardDesign !== undefined) {
+    out.dashboardDesign = normalizeDashboardDesign(raw.dashboardDesign ?? raw.globalDashboardDesign);
+    out.globalDashboardDesign = LOCKED_DASHBOARD_DESIGN;
   }
 
   return out;
@@ -948,7 +1041,7 @@ const writePinnedDefaults = (key: string, patch: Record<string, any>, onlyMissin
 
 const readFounderMasterDefaults = (): Record<string, any> => {
   const raw = readPinnedDefaults(FOUNDER_MASTER_DEFAULTS_KEY);
-  const out: Record<string, any> = { ...raw };
+  const out: Record<string, any> = { ...raw, ...normalizeSystemConfig(raw) };
   if (out.voucherStockItemDescMaxLength !== undefined) {
     out.voucherStockItemDescMaxLength = clampVoucherStockItemDescMaxLength(out.voucherStockItemDescMaxLength);
   }
@@ -962,11 +1055,21 @@ const writeFounderMasterDefaults = (patch: Record<string, any>, stripTenantField
     if (stripTenantFields && MASTER_ANCHOR_EXCLUDED_KEYS.has(k)) return;
     filtered[k] = k === 'voucherStockItemDescMaxLength' ? clampVoucherStockItemDescMaxLength(patch[k]) : patch[k];
   });
-  if (filtered.uiStyle) filtered.systemUiStyle = filtered.uiStyle;
-  if (filtered.menuBarStyle) filtered.systemMenuBarStyle = filtered.menuBarStyle;
-  if (filtered.dashboardDesign) filtered.globalDashboardDesign = filtered.dashboardDesign;
-  if (Object.keys(filtered).length === 0) return readFounderMasterDefaults();
-  return writePinnedDefaults(FOUNDER_MASTER_DEFAULTS_KEY, filtered, false);
+  const sanitized: Record<string, any> = { ...filtered, ...normalizeSystemConfig(filtered) };
+  if (sanitized.uiStyle !== undefined || sanitized.systemUiStyle !== undefined) {
+    sanitized.uiStyle = normalizeUiStyle(sanitized.uiStyle ?? sanitized.systemUiStyle);
+    sanitized.systemUiStyle = LOCKED_UI_STYLE;
+  }
+  if (sanitized.menuBarStyle !== undefined || sanitized.systemMenuBarStyle !== undefined) {
+    sanitized.menuBarStyle = normalizeMenuBarStyle(sanitized.menuBarStyle ?? sanitized.systemMenuBarStyle);
+    sanitized.systemMenuBarStyle = LOCKED_MENU_BAR_STYLE;
+  }
+  if (sanitized.dashboardDesign !== undefined || sanitized.globalDashboardDesign !== undefined) {
+    sanitized.dashboardDesign = normalizeDashboardDesign(sanitized.dashboardDesign ?? sanitized.globalDashboardDesign);
+    sanitized.globalDashboardDesign = LOCKED_DASHBOARD_DESIGN;
+  }
+  if (Object.keys(sanitized).length === 0) return readFounderMasterDefaults();
+  return writePinnedDefaults(FOUNDER_MASTER_DEFAULTS_KEY, sanitized, false);
 };
 
 const pickNormalizedMasterOverlay = (rawMaster: Record<string, any>): Partial<SettingsContextType> => {
@@ -977,9 +1080,6 @@ const pickNormalizedMasterOverlay = (rawMaster: Record<string, any>): Partial<Se
     'showPrintItemDescription',
     'showPrintNarration',
     'showPrintItemLocation',
-    'voucherEntryUiMode',
-    'voucherLayout',
-    'voucherFieldSize',
     'voucherShowBalance',
     'voucherShowQuantity',
     'voucherShowBalancedBadge',
@@ -1000,10 +1100,6 @@ const pickNormalizedMasterOverlay = (rawMaster: Record<string, any>): Partial<Se
     'dashboardQuickActions',
     'dashboardCards',
     'layoutWidth',
-    'systemUiStyle',
-    'systemMenuBarStyle',
-    'globalDashboardDesign',
-    'colourSystemMode',
     'englishFont',
     'banglaFont',
   ].forEach((k) => {
@@ -1106,8 +1202,8 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       } catch {}
 
       // Normalize legacy hero styles to 'monochrome-parallax'
-      if (cachedSystem.heroDesignStyle === 'three-matrix' || cachedSystem.heroDesignStyle === 'three-interactive') {
-        cachedSystem.heroDesignStyle = 'monochrome-parallax';
+      if (cachedSystem.heroDesignStyle !== undefined) {
+        cachedSystem.heroDesignStyle = normalizeHeroStyle(cachedSystem.heroDesignStyle) || 'monochrome-parallax';
       }
 
       let resolvedAppVersion = explicitAppVersion || cachedSystem.appVersion || defaultSettings.appVersion;
@@ -1331,24 +1427,29 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         const persistedAppIdentity = localStorage.getItem(APP_IDENTITY_STORAGE_KEY);
         const founderMaster = readFounderMasterDefaults();
         const founderMasterOverlay = pickNormalizedMasterOverlay(founderMaster);
-        const pinnedSystem = readPinnedDefaults(PINNED_SYSTEM_KEY);
+        const rawPinnedSystem = readPinnedDefaults(PINNED_SYSTEM_KEY);
+        const pinnedSystem = { ...rawPinnedSystem, ...normalizeSystemConfig(rawPinnedSystem) };
         const rawCachedSystem = persisted ? JSON.parse(persisted) : {};
         // Strict precedence: in-flight -> pinnedSystem -> founderMaster -> stale swr_system_config
-        const cachedSystem = {
+        const mergedCachedSystem = {
           ...(rawCachedSystem && typeof rawCachedSystem === 'object' ? rawCachedSystem : {}),
           ...founderMaster,
           ...pinnedSystem,
           ...inFlightSystemPatchRef.current,
         };
-        if (cachedSystem.voucherStockItemDescMaxLength !== undefined) {
-          cachedSystem.voucherStockItemDescMaxLength = clampVoucherStockItemDescMaxLength(cachedSystem.voucherStockItemDescMaxLength);
+        if (mergedCachedSystem.voucherStockItemDescMaxLength !== undefined) {
+          mergedCachedSystem.voucherStockItemDescMaxLength = clampVoucherStockItemDescMaxLength(mergedCachedSystem.voucherStockItemDescMaxLength);
         }
+        const normalizedCachedSystem = normalizeSystemConfig(mergedCachedSystem);
+        const cachedSystem = {
+          ...mergedCachedSystem,
+          ...normalizedCachedSystem,
+        };
         const cachedIdentity = persistedAppIdentity ? JSON.parse(persistedAppIdentity) : {};
         systemConfigCacheRef.current = cachedSystem;
         appIdentityDocCacheRef.current = cachedIdentity;
 
         if (persisted || persistedAppIdentity || Object.keys(pinnedSystem).length > 0 || Object.keys(founderMaster).length > 0) {
-          const normalizedCachedSystem = normalizeSystemConfig(cachedSystem);
           const resolvedIdentity = resolveAppBranding(cachedIdentity, cachedSystem);
           setSettings(prev => ({
             ...prev,
@@ -1415,18 +1516,24 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
           const rawRemote = snap.data() || {};
           const founderMaster = readFounderMasterDefaults();
           const founderMasterOverlay = pickNormalizedMasterOverlay(founderMaster);
-          const pinnedSystem = readPinnedDefaults(PINNED_SYSTEM_KEY);
+          const rawPinnedSystem = readPinnedDefaults(PINNED_SYSTEM_KEY);
+          const pinnedSystem = { ...rawPinnedSystem, ...normalizeSystemConfig(rawPinnedSystem) };
           const isFromCache = Boolean(snap.metadata?.fromCache);
           // Never let older/empty/quota-paused system/config overwrite Founder master or pinned defaults
-          const mergedData = {
+          const mergedRawData = {
             ...rawRemote,
             ...founderMaster,
             ...pinnedSystem,
             ...inFlightSystemPatchRef.current,
           };
-          if (mergedData.voucherStockItemDescMaxLength !== undefined) {
-            mergedData.voucherStockItemDescMaxLength = clampVoucherStockItemDescMaxLength(mergedData.voucherStockItemDescMaxLength);
+          if (mergedRawData.voucherStockItemDescMaxLength !== undefined) {
+            mergedRawData.voucherStockItemDescMaxLength = clampVoucherStockItemDescMaxLength(mergedRawData.voucherStockItemDescMaxLength);
           }
+          const normalizedData = normalizeSystemConfig(mergedRawData);
+          const mergedData: Record<string, any> = {
+            ...mergedRawData,
+            ...normalizedData,
+          };
           systemConfigCacheRef.current = mergedData;
           const resolvedIdentity = resolveAppBranding(appIdentityDocCacheRef.current, mergedData);
           const incomingVer = mergedData.appVersion;
@@ -1437,9 +1544,9 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
             localStorage.setItem('tallyflow_active_version', effectiveVer);
           } catch (e) {}
           if (!isFromCache && !isOfflineOrQuotaCooldown() && Object.keys(rawRemote).length > 0) {
-            writePinnedDefaults(PINNED_SYSTEM_KEY, rawRemote, true);
+            const normalizedRemote = { ...rawRemote, ...normalizeSystemConfig(rawRemote) };
+            writePinnedDefaults(PINNED_SYSTEM_KEY, normalizedRemote, true);
           }
-          const normalizedData = normalizeSystemConfig(mergedData);
           setSettings(prev => ({
             ...prev,
             ...founderMasterOverlay,
@@ -1460,9 +1567,15 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
             systemLogoBgColor: resolvedIdentity.appLogoBgColor,
             logoBgColor: mergedData.logoBgColor || resolvedIdentity.appLogoBgColor,
             systemFavicon: resolvedIdentity.faviconUrl,
-            systemUiStyle: mergedData.uiStyle || prev.systemUiStyle || undefined,
-            systemMenuBarStyle: mergedData.menuBarStyle || prev.systemMenuBarStyle || undefined,
-            globalDashboardDesign: mergedData.dashboardDesign || prev.globalDashboardDesign || undefined,
+            systemUiStyle: mergedData.systemUiStyle !== undefined || mergedData.uiStyle !== undefined
+              ? normalizeUiStyle(mergedData.systemUiStyle ?? mergedData.uiStyle)
+              : prev.systemUiStyle ? normalizeUiStyle(prev.systemUiStyle) : undefined,
+            systemMenuBarStyle: mergedData.systemMenuBarStyle !== undefined || mergedData.menuBarStyle !== undefined
+              ? normalizeMenuBarStyle(mergedData.systemMenuBarStyle ?? mergedData.menuBarStyle)
+              : prev.systemMenuBarStyle ? normalizeMenuBarStyle(prev.systemMenuBarStyle) : undefined,
+            globalDashboardDesign: mergedData.globalDashboardDesign !== undefined || mergedData.dashboardDesign !== undefined
+              ? normalizeDashboardDesign(mergedData.globalDashboardDesign ?? mergedData.dashboardDesign)
+              : prev.globalDashboardDesign ? normalizeDashboardDesign(prev.globalDashboardDesign) : undefined,
             heroDesignStyle: normalizedData.heroDesignStyle || prev.heroDesignStyle || 'monochrome-parallax',
           }));
         }, (error) => {
@@ -1931,17 +2044,61 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     }
 
     let detached = false;
+    let settingsSettled = false;
     let unsubscribe: (() => void) | null = null;
+    let settingsFallbackTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const clearSettingsFallbackTimer = () => {
+      if (settingsFallbackTimer !== null) {
+        clearTimeout(settingsFallbackTimer);
+        settingsFallbackTimer = null;
+      }
+    };
+
+    const markSettingsSettled = () => {
+      settingsSettled = true;
+      clearSettingsFallbackTimer();
+    };
+
     const detachSettings = () => {
       if (detached) return;
       detached = true;
+      clearSettingsFallbackTimer();
       if (unsubscribe) {
         try { unsubscribe(); } catch {}
         unsubscribe = null;
       }
     };
 
+    // Safety fallback: if no local cache exists and Firestore snapshot stalls silently, dismiss settingsLoading.
+    settingsFallbackTimer = setTimeout(() => {
+      if (detached || settingsSettled) return;
+      settingsSettled = true;
+      settingsFallbackTimer = null;
+      warnSettingsGuardOnce('company settings listener timed out; falling back to local defaults');
+      const localOverrides = getEffectiveLocalOverrides(user.companyId);
+      const founderMasterOverlay = pickNormalizedMasterOverlay(readFounderMasterDefaults());
+      const pinnedCompany = sanitizeCompanySettingsPayload(readPinnedDefaults(getPinnedCompanyKey(user.companyId)));
+      setSettings(prev =>
+        prev.loading
+          ? {
+              ...prev,
+              ...founderMasterOverlay,
+              ...pinnedCompany,
+              ...localOverrides,
+              voucherStockItemDescMaxLength: clampVoucherStockItemDescMaxLength(
+                founderMasterOverlay.voucherStockItemDescMaxLength ??
+                  prev.voucherStockItemDescMaxLength ??
+                  defaultSettings.voucherStockItemDescMaxLength
+              ),
+              loading: false,
+            }
+          : prev
+      );
+    }, 4500);
+
     unsubscribe = onSnapshot(ref, (snap) => {
+      markSettingsSettled();
       const localOverrides = getEffectiveLocalOverrides(user.companyId);
       const pinnedCompany = sanitizeCompanySettingsPayload(readPinnedDefaults(getPinnedCompanyKey(user.companyId)));
       const isFromCache = Boolean(snap.metadata?.fromCache);
@@ -2108,6 +2265,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         }));
       }
     }, (error) => {
+      markSettingsSettled();
       if (isQuotaErrorLike(error)) {
         activateResourceExhaustedCooldown(`settings/${user.companyId}`);
         warnSettingsGuardOnce('company settings listener paused (quota)', error);
@@ -2404,22 +2562,30 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       } catch (e) {}
     }
 
-    if (newSettings.heroDesignStyle === 'three-matrix' || newSettings.heroDesignStyle === 'three-interactive') {
-      newSettings.heroDesignStyle = 'monochrome-parallax';
+    if (newSettings.heroDesignStyle !== undefined) {
+      newSettings.heroDesignStyle = normalizeHeroStyle(newSettings.heroDesignStyle) || 'monochrome-parallax';
     }
 
     if (newSettings.voucherStockItemDescMaxLength !== undefined) {
       newSettings.voucherStockItemDescMaxLength = clampVoucherStockItemDescMaxLength(newSettings.voucherStockItemDescMaxLength);
     }
 
-    const mergedSystemConfig = {
-      ...systemConfigCacheRef.current,
+    const normalizedNewSettings: Record<string, any> = {
       ...newSettings,
+      ...normalizeSystemConfig(newSettings),
+    };
+    const mergedRawSystemConfig = {
+      ...systemConfigCacheRef.current,
+      ...normalizedNewSettings,
+    };
+    const normalizedPatch = normalizeSystemConfig(mergedRawSystemConfig);
+    const mergedSystemConfig = {
+      ...mergedRawSystemConfig,
+      ...normalizedPatch,
     };
     systemConfigCacheRef.current = mergedSystemConfig;
-    const normalizedPatch = normalizeSystemConfig(mergedSystemConfig);
-    writePinnedDefaults(PINNED_SYSTEM_KEY, newSettings);
-    writeFounderMasterDefaults(newSettings, false);
+    writePinnedDefaults(PINNED_SYSTEM_KEY, normalizedNewSettings);
+    writeFounderMasterDefaults(normalizedNewSettings, false);
 
     if (localStorage.getItem('erp_is_demo_mode') === 'true') {
       try {
@@ -2436,13 +2602,14 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
 
     inFlightSystemPatchRef.current = {
       ...inFlightSystemPatchRef.current,
-      ...newSettings,
+      ...normalizedNewSettings,
     };
 
     try {
       const persisted = localStorage.getItem('swr_system_config');
       const cur = persisted ? JSON.parse(persisted) : {};
-      localStorage.setItem('swr_system_config', JSON.stringify({ ...cur, ...newSettings }));
+      const nextStored = { ...cur, ...normalizedNewSettings };
+      localStorage.setItem('swr_system_config', JSON.stringify({ ...nextStored, ...normalizeSystemConfig(nextStored) }));
     } catch (e) {}
 
     // Update local state immediately so changes render cleanly across views and survive quota errors
@@ -2459,7 +2626,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     }
 
     try {
-      await erpService.updateSystemConfig(newSettings);
+      await erpService.updateSystemConfig(normalizedNewSettings);
       if (hasLegacyBrandingPatch) {
         await setDoc(doc(db, 'system', 'app_identity'), {
           ...nextIdentity,
@@ -2467,8 +2634,8 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
           updatedBy: user?.email || user?.uid || 'founder',
         }, { merge: true });
       }
-      Object.keys(newSettings).forEach((k) => {
-        if (inFlightSystemPatchRef.current[k] === newSettings[k]) {
+      Object.keys(normalizedNewSettings).forEach((k) => {
+        if (inFlightSystemPatchRef.current[k] === normalizedNewSettings[k]) {
           delete inFlightSystemPatchRef.current[k];
         }
       });
@@ -2556,49 +2723,51 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       companyCreatedAt: company?.companyCreatedAt || (typeof company?.createdAt === 'string' ? company.createdAt : undefined) || '',
       companyCreatedBy: company?.createdBy || company?.ownerId || '',
       booksBeginningFrom: company?.booksBeginningFrom || company?.financial_year_start || settings.financialYearStart || '',
-      alterPageUiStyle: settings.alterPageUiStyle || 'workbench',
-      reportsPageUiStyle: settings.reportsPageUiStyle || 'workbench',
-      groupPageUiStyle: settings.groupPageUiStyle || 'workbench',
-      searchPageUiStyle: settings.searchPageUiStyle || 'workbench',
-      itemPageUiStyle: settings.itemPageUiStyle === 'workbench' ? 'workbench' : 'classic',
-      accountsPageUiStyle: settings.accountsPageUiStyle === 'workbench' ? 'workbench' : 'classic',
-      daybookPageUiStyle: settings.daybookPageUiStyle === 'workbench' ? 'workbench' : 'classic',
-      balanceSheetPageUiStyle: settings.balanceSheetPageUiStyle === 'workbench' ? 'workbench' : 'classic',
-      profitAndLossPageUiStyle: settings.profitAndLossPageUiStyle === 'workbench' ? 'workbench' : 'classic',
-      stockSummaryPageUiStyle: settings.stockSummaryPageUiStyle === 'workbench' ? 'workbench' : 'classic',
-      ratioAnalysisPageUiStyle: settings.ratioAnalysisPageUiStyle === 'workbench' ? 'workbench' : 'classic',
-      productionOrdersPageUiStyle: settings.productionOrdersPageUiStyle === 'workbench' ? 'workbench' : 'classic',
-      productionMachinesPageUiStyle: settings.productionMachinesPageUiStyle === 'workbench' ? 'workbench' : 'classic',
-      productionReportsPageUiStyle: settings.productionReportsPageUiStyle === 'workbench' ? 'workbench' : 'classic',
-      taxManagementPageUiStyle: settings.taxManagementPageUiStyle === 'workbench' ? 'workbench' : 'classic',
-      crmPageUiStyle: settings.crmPageUiStyle === 'workbench' ? 'workbench' : 'classic',
-      supplyChainPageUiStyle: settings.supplyChainPageUiStyle === 'workbench' ? 'workbench' : 'classic',
-      inventoryAdvancedPageUiStyle: settings.inventoryAdvancedPageUiStyle === 'workbench' ? 'workbench' : 'classic',
-      dataCenterPageUiStyle: settings.dataCenterPageUiStyle === 'workbench' ? 'workbench' : 'classic',
-      aiInsightsPageUiStyle: settings.aiInsightsPageUiStyle === 'workbench' ? 'workbench' : 'classic',
-      payrollPageUiStyle: settings.payrollPageUiStyle === 'workbench' ? 'workbench' : 'classic',
-      settingsPageUiStyle: settings.settingsPageUiStyle === 'workbench' ? 'workbench' : 'classic',
-      notesPageUiStyle: settings.notesPageUiStyle === 'workbench' ? 'workbench' : 'classic',
-      companiesPageUiStyle: settings.companiesPageUiStyle === 'workbench' ? 'workbench' : 'classic',
-      usersPageUiStyle: settings.usersPageUiStyle === 'workbench' ? 'workbench' : 'classic',
-      subscriptionPageUiStyle: settings.subscriptionPageUiStyle === 'workbench' ? 'workbench' : 'classic',
-      businessIntelligencePageUiStyle: settings.businessIntelligencePageUiStyle === 'classic' ? 'classic' : 'workbench',
-      notificationPageUiStyle: settings.notificationPageUiStyle === 'classic' ? 'classic' : 'workbench',
-      userProfilePageUiStyle: settings.userProfilePageUiStyle === 'classic' ? 'classic' : 'workbench',
-      inventoryOverviewPageUiStyle: settings.inventoryOverviewPageUiStyle === 'classic' ? 'classic' : 'workbench',
-      reportsColumnsPerRow: settings.reportsColumnsPerRow || 4,
-      alterColumnsPerRow: settings.alterColumnsPerRow || 3,
-      voucherEntryUiMode: settings.voucherEntryUiMode === 'workbench' ? 'workbench' : 'classic',
+      alterPageUiStyle: normalizePageUiStyle(settings.alterPageUiStyle),
+      reportsPageUiStyle: normalizePageUiStyle(settings.reportsPageUiStyle),
+      groupPageUiStyle: normalizePageUiStyle(settings.groupPageUiStyle),
+      searchPageUiStyle: normalizePageUiStyle(settings.searchPageUiStyle),
+      itemPageUiStyle: normalizePageUiStyle(settings.itemPageUiStyle),
+      accountsPageUiStyle: normalizePageUiStyle(settings.accountsPageUiStyle),
+      daybookPageUiStyle: normalizePageUiStyle(settings.daybookPageUiStyle),
+      balanceSheetPageUiStyle: normalizePageUiStyle(settings.balanceSheetPageUiStyle),
+      profitAndLossPageUiStyle: normalizePageUiStyle(settings.profitAndLossPageUiStyle),
+      stockSummaryPageUiStyle: normalizePageUiStyle(settings.stockSummaryPageUiStyle),
+      ratioAnalysisPageUiStyle: normalizePageUiStyle(settings.ratioAnalysisPageUiStyle),
+      productionOrdersPageUiStyle: normalizePageUiStyle(settings.productionOrdersPageUiStyle),
+      productionMachinesPageUiStyle: normalizePageUiStyle(settings.productionMachinesPageUiStyle),
+      productionReportsPageUiStyle: normalizePageUiStyle(settings.productionReportsPageUiStyle),
+      taxManagementPageUiStyle: normalizePageUiStyle(settings.taxManagementPageUiStyle),
+      crmPageUiStyle: normalizePageUiStyle(settings.crmPageUiStyle),
+      supplyChainPageUiStyle: normalizePageUiStyle(settings.supplyChainPageUiStyle),
+      inventoryAdvancedPageUiStyle: normalizePageUiStyle(settings.inventoryAdvancedPageUiStyle),
+      dataCenterPageUiStyle: normalizePageUiStyle(settings.dataCenterPageUiStyle),
+      aiInsightsPageUiStyle: normalizePageUiStyle(settings.aiInsightsPageUiStyle),
+      payrollPageUiStyle: normalizePageUiStyle(settings.payrollPageUiStyle),
+      settingsPageUiStyle: normalizePageUiStyle(settings.settingsPageUiStyle),
+      notesPageUiStyle: normalizePageUiStyle(settings.notesPageUiStyle),
+      companiesPageUiStyle: normalizePageUiStyle(settings.companiesPageUiStyle),
+      usersPageUiStyle: normalizePageUiStyle(settings.usersPageUiStyle),
+      subscriptionPageUiStyle: normalizePageUiStyle(settings.subscriptionPageUiStyle),
+      businessIntelligencePageUiStyle: normalizePageUiStyle(settings.businessIntelligencePageUiStyle),
+      notificationPageUiStyle: normalizePageUiStyle(settings.notificationPageUiStyle),
+      userProfilePageUiStyle: normalizePageUiStyle(settings.userProfilePageUiStyle),
+      inventoryOverviewPageUiStyle: normalizePageUiStyle(settings.inventoryOverviewPageUiStyle),
+      reportsColumnsPerRow: normalizeColumnsPerRow(settings.reportsColumnsPerRow),
+      alterColumnsPerRow: normalizeColumnsPerRow(settings.alterColumnsPerRow),
+      voucherLayout: normalizeVoucherLayout(userSettings.voucherLayout ?? settings.voucherLayout),
+      voucherFieldSize: normalizeVoucherFieldSize(userSettings.voucherFieldSize ?? settings.voucherFieldSize),
+      voucherEntryUiMode: normalizeVoucherEntryUiMode(settings.voucherEntryUiMode),
       voucherShowBalance: settings.voucherShowBalance !== false,
       voucherShowQuantity: settings.voucherShowQuantity !== false,
       voucherShowBalancedBadge: settings.voucherShowBalancedBadge !== false,
       enableUserSortViewPref: settings.enableUserSortViewPref !== undefined ? settings.enableUserSortViewPref : false,
       englishFont: userSettings.englishFont || settings.englishFont || 'Inter',
       banglaFont: userSettings.banglaFont || settings.banglaFont || 'Hind Siliguri',
-      colourSystemMode: settings.colourSystemMode === 'tallyflow_enterprise' ? 'tallyflow_enterprise' : 'current',
-      uiStyle: settings.systemUiStyle || pickPref(userSettings.uiStyle, settings.uiStyle, 'UI/UX 1'),
-      menuBarStyle: settings.systemMenuBarStyle || pickPref(userSettings.menuBarStyle, settings.menuBarStyle, 'classic'),
-      dashboardDesign: settings.globalDashboardDesign || pickPref(userSettings.dashboardDesign, settings.dashboardDesign, 'workbench'),
+      colourSystemMode: normalizeColourSystemMode(settings.colourSystemMode),
+      uiStyle: normalizeUiStyle(settings.systemUiStyle || pickPref(userSettings.uiStyle, settings.uiStyle, LOCKED_UI_STYLE)),
+      menuBarStyle: normalizeMenuBarStyle(settings.systemMenuBarStyle || pickPref(userSettings.menuBarStyle, settings.menuBarStyle, LOCKED_MENU_BAR_STYLE)),
+      dashboardDesign: normalizeDashboardDesign(settings.globalDashboardDesign || pickPref(userSettings.dashboardDesign, settings.dashboardDesign, LOCKED_DASHBOARD_DESIGN)),
       showGoToShortcut: settings.showGoToShortcut !== undefined ? settings.showGoToShortcut : defaultSettings.showGoToShortcut,
       showTopbarSearch: settings.showTopbarSearch !== undefined ? settings.showTopbarSearch : defaultSettings.showTopbarSearch,
       showTopbarNotifications: settings.showTopbarNotifications !== undefined ? settings.showTopbarNotifications : defaultSettings.showTopbarNotifications,
@@ -2614,7 +2783,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       showQuickActions: userSettings.showQuickActions !== undefined ? userSettings.showQuickActions : (settings.showQuickActions !== undefined ? settings.showQuickActions : defaultSettings.showQuickActions),
       dashboardQuickActions: userSettings.dashboardQuickActions !== undefined ? userSettings.dashboardQuickActions : (settings.dashboardQuickActions !== undefined ? settings.dashboardQuickActions : defaultSettings.dashboardQuickActions),
       dashboardCards: userSettings.dashboardCards !== undefined ? userSettings.dashboardCards : (settings.dashboardCards !== undefined ? settings.dashboardCards : defaultSettings.dashboardCards),
-      glassBackground: pickPref(userSettings.glassBackground, settings.glassBackground, 'default'),
+      glassBackground: normalizeGlassBackground(pickPref(userSettings.glassBackground, settings.glassBackground, LOCKED_GLASS_BACKGROUND)),
       sidebarBgColor: pickPref(userSettings.sidebarBgColor, settings.sidebarBgColor, 'default'),
       sidebarTextColor: pickPref(userSettings.sidebarTextColor, settings.sidebarTextColor, 'default'),
       notificationStyle: pickPref(userSettings.notificationStyle, settings.notificationStyle, 'default'),

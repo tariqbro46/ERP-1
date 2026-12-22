@@ -5,15 +5,12 @@ import {
   Bell,
   CheckSquare,
   ChevronRight,
-  Clock,
-  Cpu,
   Database,
   EyeOff,
   FileImage,
   Globe,
   GripVertical,
   Info,
-  LayoutDashboard,
   LayoutGrid,
   ListTree,
   Loader2,
@@ -42,7 +39,14 @@ import { FeatureCategory } from '../../constants/features';
 import { DEFAULT_APP_BRANDING } from '../../constants/appIdentity';
 import { erpService, deduplicateMenuConfig } from '../../services/erpService';
 import { soundService } from '../../services/soundService';
-import { useSettings, SIDEBAR_BG_OPTIONS, SIDEBAR_TEXT_OPTIONS, ColourSystemMode } from '../../contexts/SettingsContext';
+import {
+  useSettings,
+  SIDEBAR_BG_OPTIONS,
+  SIDEBAR_TEXT_OPTIONS,
+  ColourSystemMode,
+  SKELETON_PAGE_MODULES,
+  SkeletonPageModuleId,
+} from '../../contexts/SettingsContext';
 import { useLanguage } from '../../contexts/LanguageContext';
 import { MenuConfig, MenuGroupConfig, MenuItemConfig, UserProfile } from '../../types';
 import { LATEST_VERSION } from '../../data/releaseNotes';
@@ -143,6 +147,7 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
     sidebarTextColor,
     skeletonEnabled,
     skeletonDashboardOnly,
+    skeletonPageOverrides,
     skeletonType,
     skeletonSpeed,
     skeletonTheme,
@@ -218,43 +223,43 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
         appVersion: sc.appVersion || appVersion || LATEST_VERSION || 'v1.9.9.53',
         developerContactText: sc.developerContactText || developerContactText || appIdentity.softwareFooterText || DEFAULT_APP_BRANDING.softwareFooterText,
         developerContactAlignment: (sc.developerContactAlignment || developerContactAlignment || appIdentity.softwareFooterAlignment || 'center') as 'left' | 'center' | 'right',
-        uiStyle: sc.uiStyle || uiStyle || 'UI/UX 1',
-        colourSystemMode: (sc.colourSystemMode === 'tallyflow_enterprise' ? 'tallyflow_enterprise' : 'current') as ColourSystemMode,
+        uiStyle: 'UI/UX 1',
+        colourSystemMode: 'tallyflow_enterprise' as ColourSystemMode,
         englishFont: sc.englishFont || 'Inter',
         banglaFont: sc.banglaFont || 'Hind Siliguri',
-        menuBarStyle: sc.menuBarStyle || menuBarStyle || 'classic',
-        alterPageUiStyle: sc.alterPageUiStyle || alterPageUiStyle || 'workbench',
-        reportsPageUiStyle: sc.reportsPageUiStyle || reportsPageUiStyle || 'workbench',
-        groupPageUiStyle: (sc.groupPageUiStyle || groupPageUiStyle || 'workbench') as 'classic' | 'workbench',
-        searchPageUiStyle: sc.searchPageUiStyle || searchPageUiStyle || 'workbench',
-        itemPageUiStyle: (sc.itemPageUiStyle || itemPageUiStyle || 'classic') as 'classic' | 'workbench',
-        accountsPageUiStyle: (sc.accountsPageUiStyle || accountsPageUiStyle || 'classic') as 'classic' | 'workbench',
-        daybookPageUiStyle: (sc.daybookPageUiStyle || daybookPageUiStyle || 'classic') as 'classic' | 'workbench',
-        balanceSheetPageUiStyle: (sc.balanceSheetPageUiStyle || balanceSheetPageUiStyle || 'classic') as 'classic' | 'workbench',
-        profitAndLossPageUiStyle: (sc.profitAndLossPageUiStyle || profitAndLossPageUiStyle || 'classic') as 'classic' | 'workbench',
-        stockSummaryPageUiStyle: (sc.stockSummaryPageUiStyle || stockSummaryPageUiStyle || 'classic') as 'classic' | 'workbench',
-        ratioAnalysisPageUiStyle: (sc.ratioAnalysisPageUiStyle || ratioAnalysisPageUiStyle || 'classic') as 'classic' | 'workbench',
-        productionOrdersPageUiStyle: (sc.productionOrdersPageUiStyle || productionOrdersPageUiStyle || 'classic') as 'classic' | 'workbench',
-        productionMachinesPageUiStyle: (sc.productionMachinesPageUiStyle || productionMachinesPageUiStyle || 'classic') as 'classic' | 'workbench',
-        productionReportsPageUiStyle: (sc.productionReportsPageUiStyle || productionReportsPageUiStyle || 'classic') as 'classic' | 'workbench',
-        taxManagementPageUiStyle: (sc.taxManagementPageUiStyle || taxManagementPageUiStyle || 'classic') as 'classic' | 'workbench',
-        crmPageUiStyle: (sc.crmPageUiStyle || crmPageUiStyle || 'classic') as 'classic' | 'workbench',
-        supplyChainPageUiStyle: (sc.supplyChainPageUiStyle || supplyChainPageUiStyle || 'classic') as 'classic' | 'workbench',
-        inventoryAdvancedPageUiStyle: (sc.inventoryAdvancedPageUiStyle || inventoryAdvancedPageUiStyle || 'classic') as 'classic' | 'workbench',
-        dataCenterPageUiStyle: (sc.dataCenterPageUiStyle || dataCenterPageUiStyle || 'classic') as 'classic' | 'workbench',
-        aiInsightsPageUiStyle: (sc.aiInsightsPageUiStyle || aiInsightsPageUiStyle || 'classic') as 'classic' | 'workbench',
-        payrollPageUiStyle: (sc.payrollPageUiStyle || payrollPageUiStyle || 'classic') as 'classic' | 'workbench',
-        settingsPageUiStyle: (sc.settingsPageUiStyle || settingsPageUiStyle || 'classic') as 'classic' | 'workbench',
-        notesPageUiStyle: (sc.notesPageUiStyle || notesPageUiStyle || 'classic') as 'classic' | 'workbench',
-        companiesPageUiStyle: (sc.companiesPageUiStyle || companiesPageUiStyle || 'classic') as 'classic' | 'workbench',
-        usersPageUiStyle: (sc.usersPageUiStyle || usersPageUiStyle || 'classic') as 'classic' | 'workbench',
-        subscriptionPageUiStyle: (sc.subscriptionPageUiStyle || subscriptionPageUiStyle || 'classic') as 'classic' | 'workbench',
-        reportsColumnsPerRow: Number(sc.reportsColumnsPerRow ?? reportsColumnsPerRow ?? 4),
-        alterColumnsPerRow: Number(sc.alterColumnsPerRow ?? alterColumnsPerRow ?? 3),
+        menuBarStyle: 'workbench',
+        alterPageUiStyle: 'workbench',
+        reportsPageUiStyle: 'workbench',
+        groupPageUiStyle: 'workbench' as 'classic' | 'workbench',
+        searchPageUiStyle: 'workbench',
+        itemPageUiStyle: 'workbench' as 'classic' | 'workbench',
+        accountsPageUiStyle: 'workbench' as 'classic' | 'workbench',
+        daybookPageUiStyle: 'workbench' as 'classic' | 'workbench',
+        balanceSheetPageUiStyle: 'workbench' as 'classic' | 'workbench',
+        profitAndLossPageUiStyle: 'workbench' as 'classic' | 'workbench',
+        stockSummaryPageUiStyle: 'workbench' as 'classic' | 'workbench',
+        ratioAnalysisPageUiStyle: 'workbench' as 'classic' | 'workbench',
+        productionOrdersPageUiStyle: 'workbench' as 'classic' | 'workbench',
+        productionMachinesPageUiStyle: 'workbench' as 'classic' | 'workbench',
+        productionReportsPageUiStyle: 'workbench' as 'classic' | 'workbench',
+        taxManagementPageUiStyle: 'workbench' as 'classic' | 'workbench',
+        crmPageUiStyle: 'workbench' as 'classic' | 'workbench',
+        supplyChainPageUiStyle: 'workbench' as 'classic' | 'workbench',
+        inventoryAdvancedPageUiStyle: 'workbench' as 'classic' | 'workbench',
+        dataCenterPageUiStyle: 'workbench' as 'classic' | 'workbench',
+        aiInsightsPageUiStyle: 'workbench' as 'classic' | 'workbench',
+        payrollPageUiStyle: 'workbench' as 'classic' | 'workbench',
+        settingsPageUiStyle: 'workbench' as 'classic' | 'workbench',
+        notesPageUiStyle: 'workbench' as 'classic' | 'workbench',
+        companiesPageUiStyle: 'workbench' as 'classic' | 'workbench',
+        usersPageUiStyle: 'workbench' as 'classic' | 'workbench',
+        subscriptionPageUiStyle: 'workbench' as 'classic' | 'workbench',
+        reportsColumnsPerRow: 5,
+        alterColumnsPerRow: 5,
         enableUserSortViewPref: sc.enableUserSortViewPref ?? enableUserSortViewPref ?? false,
         sidebarBgColor: sc.sidebarBgColor || sidebarBgColor || 'default',
         sidebarTextColor: sc.sidebarTextColor || sidebarTextColor || 'default',
-        glassBackground: sc.glassBackground || glassBackground || 'default',
+        glassBackground: 'aurora',
         notificationDuration: Number(sc.notificationDuration ?? notificationDuration ?? 5000),
         notificationAnimationStyle: sc.notificationAnimationStyle || notificationAnimationStyle || 'default',
         notificationStyle: sc.notificationStyle || notificationStyle || 'default',
@@ -266,7 +271,7 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
         searchPlaceholder: sc.searchPlaceholder ?? searchPlaceholder ?? '',
         searchHelpText: sc.searchHelpText ?? searchHelpText ?? '',
         showSearchShortcut: sc.showSearchShortcut ?? showSearchShortcut ?? true,
-        dashboardDesign: sc.dashboardDesign || globalDashboardDesign || 'workbench',
+        dashboardDesign: 'Design 6',
         loaderBlurStyle: sc.loaderBlurStyle || loaderBlurStyle || 'md',
         loaderIconStyle: sc.loaderIconStyle || loaderIconStyle || 'spinner',
         loaderPhrases: sc.loaderPhrases || loaderPhrases || 'Connecting to server, Requesting data, Waiting for response, Almost done, Here we go!',
@@ -279,14 +284,24 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
         splashSubDesign: sc.splashSubDesign || splashSubDesign || 'grid',
         skeletonEnabled: sc.skeletonEnabled ?? skeletonEnabled ?? true,
         skeletonDashboardOnly: sc.skeletonDashboardOnly ?? skeletonDashboardOnly ?? true,
+        skeletonPageOverrides: (() => {
+          const rawOverrides = sc.skeletonPageOverrides ?? skeletonPageOverrides ?? {};
+          const cleanOverrides: Partial<Record<SkeletonPageModuleId, boolean>> = {};
+          SKELETON_PAGE_MODULES.forEach((mod) => {
+            if (typeof rawOverrides[mod.id] === 'boolean') {
+              cleanOverrides[mod.id] = rawOverrides[mod.id];
+            }
+          });
+          return cleanOverrides;
+        })(),
         skeletonType: sc.skeletonType || skeletonType || 'automatic',
         skeletonSpeed: sc.skeletonSpeed || skeletonSpeed || 'normal',
         skeletonTheme: sc.skeletonTheme || skeletonTheme || 'modern',
         skeletonRows: Number(sc.skeletonRows ?? skeletonRows ?? 5),
         skeletonWaveColor: sc.skeletonWaveColor || skeletonWaveColor || 'indigo',
-        voucherLayout: sc.voucherLayout || voucherLayout || 'Layout 1',
-        voucherEntryUiMode: (sc.voucherEntryUiMode || voucherEntryUiMode || 'classic') as 'classic' | 'workbench',
-        voucherFieldSize: sc.voucherFieldSize || voucherFieldSize || 'medium',
+        voucherLayout: 'Layout 2',
+        voucherEntryUiMode: 'workbench' as 'classic' | 'workbench',
+        voucherFieldSize: 'semi-compact',
         warningSelectItemsInPhysicalStock: sc.warningSelectItemsInPhysicalStock || warningSelectItemsInPhysicalStock || 'Please select Item Name in the item table.',
         warningInvalidQtyInPhysicalStock: sc.warningInvalidQtyInPhysicalStock || warningInvalidQtyInPhysicalStock || 'Please fill in a valid Quantity for all selected items.',
         warningPrefixSelectFill: sc.warningPrefixSelectFill || warningPrefixSelectFill || 'Please select or fill in:',
@@ -394,6 +409,7 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
       splashSubDesign,
       skeletonEnabled,
       skeletonDashboardOnly,
+      skeletonPageOverrides,
       skeletonType,
       skeletonSpeed,
       skeletonTheme,
@@ -1149,10 +1165,7 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                         onChange={(e) => setDraft((p) => ({ ...p, uiStyle: e.target.value as any }))}
                         className="w-full bg-background border border-border rounded-lg px-3 py-2 text-xs"
                       >
-                        <option value="UI/UX 1">UI/UX 1 (Classic)</option>
-                        <option value="UI/UX 2">UI/UX 2 (Modern Colorized)</option>
-                        <option value="UI/UX 3">UI/UX 3 (Glassmorphism macOS)</option>
-                        <option value="UI/UX 4">UI/UX 4 (Aurora Holographic Carbon)</option>
+                        <option value="UI/UX 1">UI/UX 1 (Classic — Default)</option>
                       </select>
                     </div>
                     <div className="space-y-1.5">
@@ -1162,16 +1175,12 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                         onChange={(e) => setDraft((p) => ({ ...p, glassBackground: e.target.value as any }))}
                         className="w-full bg-background border border-border rounded-lg px-3 py-2 text-xs"
                       >
-                        <option value="default">Default Cyber Carbon</option>
-                        <option value="sunset">Sunset Glow</option>
-                        <option value="ocean">Deep Ocean</option>
-                        <option value="aurora">Aurora Borealis</option>
-                        <option value="minimal">Minimal Soft Dark</option>
+                        <option value="aurora">Aurora Borealis (Default)</option>
                       </select>
                     </div>
                   </div>
 
-                  {/* Selectable Colour System (Current vs TallyFlow Enterprise Primary/Secondary/Highlight) */}
+                  {/* Selectable Colour System (Locked to TallyFlow Enterprise Primary/Secondary/Highlight) */}
                   <div className="pt-3 border-t border-border/70 grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
                     <div className="space-y-1.5">
                       <label className="text-[10px] uppercase font-bold text-muted-foreground">
@@ -1187,7 +1196,6 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                         }
                         className="w-full bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
                       >
-                        <option value="current">{t('founderTheme.colourSystemCurrent')}</option>
                         <option value="tallyflow_enterprise">{t('founderTheme.colourSystemEnterprise')}</option>
                       </select>
                       <p className="text-[10px] text-muted-foreground leading-relaxed">
@@ -1197,18 +1205,13 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
 
                     <div className="space-y-1.5">
                       <span className="text-[10px] uppercase font-bold text-muted-foreground block">
-                        {draft.colourSystemMode === 'tallyflow_enterprise'
-                          ? t('founderTheme.colourSystemEnterprise')
-                          : t('founderTheme.colourSystemCurrent')}
+                        {t('founderTheme.colourSystemEnterprise')}
                       </span>
                       <div className="grid grid-cols-3 gap-2">
                         <div className="rounded-lg border border-border bg-background p-2 flex items-center gap-2">
                           <span
                             className="w-4 h-4 rounded shrink-0 border border-black/10"
-                            style={{
-                              backgroundColor:
-                                draft.colourSystemMode === 'tallyflow_enterprise' ? '#1d4ed8' : 'var(--primary)',
-                            }}
+                            style={{ backgroundColor: '#1d4ed8' }}
                           />
                           <span className="text-[10px] font-bold uppercase tracking-wider text-foreground truncate">
                             {t('founderTheme.tokenPrimary')}
@@ -1217,10 +1220,7 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                         <div className="rounded-lg border border-border bg-background p-2 flex items-center gap-2">
                           <span
                             className="w-4 h-4 rounded shrink-0 border border-black/10"
-                            style={{
-                              backgroundColor:
-                                draft.colourSystemMode === 'tallyflow_enterprise' ? '#0f172a' : 'var(--secondary)',
-                            }}
+                            style={{ backgroundColor: '#0f172a' }}
                           />
                           <span className="text-[10px] font-bold uppercase tracking-wider text-foreground truncate">
                             {t('founderTheme.tokenSecondary')}
@@ -1229,10 +1229,7 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                         <div className="rounded-lg border border-border bg-background p-2 flex items-center gap-2">
                           <span
                             className="w-4 h-4 rounded shrink-0 border border-black/10"
-                            style={{
-                              backgroundColor:
-                                draft.colourSystemMode === 'tallyflow_enterprise' ? '#059669' : 'var(--highlight)',
-                            }}
+                            style={{ backgroundColor: '#059669' }}
                           />
                           <span className="text-[10px] font-bold uppercase tracking-wider text-foreground truncate">
                             {t('founderTheme.tokenHighlight')}
@@ -1302,17 +1299,11 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                       onChange={(e) => setDraft((p) => ({ ...p, menuBarStyle: e.target.value as any }))}
                       className="bg-background border border-border rounded-lg px-3 py-2 text-xs"
                     >
-                      <option value="classic">Classic Sidebar</option>
                       <option value="workbench">
                         {language === 'bn'
-                          ? 'Enterprise Ledger & Workbench (কমপ্যাক্ট সাইডবার)'
-                          : 'Enterprise Ledger & Workbench'}
+                          ? 'Enterprise Ledger & Workbench (কমপ্যাক্ট সাইডবার — ডিফল্ট)'
+                          : 'Enterprise Ledger & Workbench (Default)'}
                       </option>
-                      <option value="firebase_console">Firebase Console Style</option>
-                      <option value="ribbon">Microsoft Office Ribbon</option>
-                      <option value="macos">macOS Top Menu Bar</option>
-                      <option value="windows11">Windows 11 Taskbar Style</option>
-                      <option value="colorful">Classic Professional</option>
                     </select>
                     <select
                       value={draft.sidebarBgColor}
@@ -1360,8 +1351,6 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                       className="bg-background border border-border rounded-lg px-3 py-2 text-xs"
                     >
                       <option value="workbench">{t('founderSearch.mode.workbench')}</option>
-                      <option value="classic">{t('founderSearch.mode.classic')}</option>
-                      <option value="modern">{t('founderSearch.mode.modern')}</option>
                     </select>
                     <select
                       value={draft.alterPageUiStyle}
@@ -1369,8 +1358,6 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                       className="bg-background border border-border rounded-lg px-3 py-2 text-xs"
                     >
                       <option value="workbench">{t('founderUi.alter.workbench')}</option>
-                      <option value="classic">{t('founderUi.alter.classic')}</option>
-                      <option value="modern">{t('founderUi.alter.modern')}</option>
                     </select>
                     <select
                       value={draft.reportsPageUiStyle}
@@ -1378,9 +1365,6 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                       className="bg-background border border-border rounded-lg px-3 py-2 text-xs"
                     >
                       <option value="workbench">{t('founderUi.reports.workbench')}</option>
-                      <option value="classic">{t('founderUi.reports.classic')}</option>
-                      <option value="modern">{t('founderUi.reports.modern')}</option>
-                      <option value="grid">{t('founderUi.reports.grid')}</option>
                     </select>
                     <select
                       value={draft.groupPageUiStyle}
@@ -1388,7 +1372,6 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                       className="bg-background border border-border rounded-lg px-3 py-2 text-xs"
                     >
                       <option value="workbench">{t('founderUi.group.workbench')}</option>
-                      <option value="classic">{t('founderUi.group.classic')}</option>
                     </select>
                     <select
                       value={draft.itemPageUiStyle}
@@ -1396,7 +1379,6 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                       className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
                       title={t('founderUi.item.label')}
                     >
-                      <option value="classic">{t('founderUi.item.classic')}</option>
                       <option value="workbench">{t('founderUi.item.workbench')}</option>
                     </select>
                     <select
@@ -1405,7 +1387,6 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                       className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
                       title={t('founderUi.accounts.label')}
                     >
-                      <option value="classic">{t('founderUi.accounts.classic')}</option>
                       <option value="workbench">{t('founderUi.accounts.workbench')}</option>
                     </select>
                     <select
@@ -1414,7 +1395,6 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                       className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
                       title={t('founderUi.daybook.label')}
                     >
-                      <option value="classic">{t('founderUi.daybook.classic')}</option>
                       <option value="workbench">{t('founderUi.daybook.workbench')}</option>
                     </select>
                     <select
@@ -1423,7 +1403,6 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                       className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
                       title={t('founderUi.balanceSheet.label')}
                     >
-                      <option value="classic">{t('founderUi.balanceSheet.classic')}</option>
                       <option value="workbench">{t('founderUi.balanceSheet.workbench')}</option>
                     </select>
                     <select
@@ -1432,7 +1411,6 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                       className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
                       title={t('founderUi.profitLoss.label')}
                     >
-                      <option value="classic">{t('founderUi.profitLoss.classic')}</option>
                       <option value="workbench">{t('founderUi.profitLoss.workbench')}</option>
                     </select>
                     <select
@@ -1441,7 +1419,6 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                       className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
                       title={t('founderUi.stockSummary.label')}
                     >
-                      <option value="classic">{t('founderUi.stockSummary.classic')}</option>
                       <option value="workbench">{t('founderUi.stockSummary.workbench')}</option>
                     </select>
                     <select
@@ -1450,7 +1427,6 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                       className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
                       title={t('founderUi.ratioAnalysis.label')}
                     >
-                      <option value="classic">{t('founderUi.ratioAnalysis.classic')}</option>
                       <option value="workbench">{t('founderUi.ratioAnalysis.workbench')}</option>
                     </select>
                     <select
@@ -1459,7 +1435,6 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                       className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
                       title={t('founderUi.productionOrders.label')}
                     >
-                      <option value="classic">{t('founderUi.productionOrders.classic')}</option>
                       <option value="workbench">{t('founderUi.productionOrders.workbench')}</option>
                     </select>
                     <select
@@ -1468,7 +1443,6 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                       className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
                       title={t('founderUi.productionMachines.label')}
                     >
-                      <option value="classic">{t('founderUi.productionMachines.classic')}</option>
                       <option value="workbench">{t('founderUi.productionMachines.workbench')}</option>
                     </select>
                     <select
@@ -1477,7 +1451,6 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                       className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
                       title={t('founderUi.productionReports.label')}
                     >
-                      <option value="classic">{t('founderUi.productionReports.classic')}</option>
                       <option value="workbench">{t('founderUi.productionReports.workbench')}</option>
                     </select>
                     <select
@@ -1486,7 +1459,6 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                       className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
                       title={t('founderUi.taxManagement.label')}
                     >
-                      <option value="classic">{t('founderUi.taxManagement.classic')}</option>
                       <option value="workbench">{t('founderUi.taxManagement.workbench')}</option>
                     </select>
                     <select
@@ -1495,7 +1467,6 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                       className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
                       title={t('founderUi.crm.label')}
                     >
-                      <option value="classic">{t('founderUi.crm.classic')}</option>
                       <option value="workbench">{t('founderUi.crm.workbench')}</option>
                     </select>
                     <select
@@ -1504,7 +1475,6 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                       className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
                       title={t('founderUi.supplyChain.label')}
                     >
-                      <option value="classic">{t('founderUi.supplyChain.classic')}</option>
                       <option value="workbench">{t('founderUi.supplyChain.workbench')}</option>
                     </select>
                     <select
@@ -1513,7 +1483,6 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                       className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
                       title={t('founderUi.inventoryAdvanced.label')}
                     >
-                      <option value="classic">{t('founderUi.inventoryAdvanced.classic')}</option>
                       <option value="workbench">{t('founderUi.inventoryAdvanced.workbench')}</option>
                     </select>
                     <select
@@ -1522,7 +1491,6 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                       className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
                       title={t('founderUi.dataCenter.label')}
                     >
-                      <option value="classic">{t('founderUi.dataCenter.classic')}</option>
                       <option value="workbench">{t('founderUi.dataCenter.workbench')}</option>
                     </select>
                     <select
@@ -1531,7 +1499,6 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                       className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
                       title={t('founderUi.aiInsights.label')}
                     >
-                      <option value="classic">{t('founderUi.aiInsights.classic')}</option>
                       <option value="workbench">{t('founderUi.aiInsights.workbench')}</option>
                     </select>
                     <select
@@ -1540,7 +1507,6 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                       className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
                       title={t('founderUi.payroll.label')}
                     >
-                      <option value="classic">{t('founderUi.payroll.classic')}</option>
                       <option value="workbench">{t('founderUi.payroll.workbench')}</option>
                     </select>
                     <select
@@ -1549,7 +1515,6 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                       className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
                       title={t('founderUi.settings.label')}
                     >
-                      <option value="classic">{t('founderUi.settings.classic')}</option>
                       <option value="workbench">{t('founderUi.settings.workbench')}</option>
                     </select>
                     <select
@@ -1558,7 +1523,6 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                       className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
                       title={t('founderUi.notes.label')}
                     >
-                      <option value="classic">{t('founderUi.notes.classic')}</option>
                       <option value="workbench">{t('founderUi.notes.workbench')}</option>
                     </select>
                     <select
@@ -1567,7 +1531,6 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                       className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
                       title={t('founderUi.companies.label')}
                     >
-                      <option value="classic">{t('founderUi.companies.classic')}</option>
                       <option value="workbench">{t('founderUi.companies.workbench')}</option>
                     </select>
                     <select
@@ -1576,7 +1539,6 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                       className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
                       title={t('founderUi.users.label')}
                     >
-                      <option value="classic">{t('founderUi.users.classic')}</option>
                       <option value="workbench">{t('founderUi.users.workbench')}</option>
                     </select>
                     <select
@@ -1585,7 +1547,6 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                       className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
                       title={t('founderUi.subscription.label')}
                     >
-                      <option value="classic">{t('founderUi.subscription.classic')}</option>
                       <option value="workbench">{t('founderUi.subscription.workbench')}</option>
                     </select>
                     <select
@@ -1593,18 +1554,14 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                       onChange={(e) => setDraft((p) => ({ ...p, alterColumnsPerRow: Number(e.target.value) }))}
                       className="bg-background border border-border rounded-lg px-3 py-2 text-xs"
                     >
-                      {[1, 2, 3, 4, 5].map((n) => (
-                        <option key={n} value={n}>Alter: {n} Columns</option>
-                      ))}
+                      <option value={5}>Alter: 5 Columns (Default)</option>
                     </select>
                     <select
                       value={draft.reportsColumnsPerRow}
                       onChange={(e) => setDraft((p) => ({ ...p, reportsColumnsPerRow: Number(e.target.value) }))}
                       className="bg-background border border-border rounded-lg px-3 py-2 text-xs"
                     >
-                      {[1, 2, 3, 4, 5].map((n) => (
-                        <option key={n} value={n}>Reports: {n} Columns</option>
-                      ))}
+                      <option value={5}>Reports: 5 Columns (Default)</option>
                     </select>
                     <select
                       value={draft.enableUserSortViewPref ? 'true' : 'false'}
@@ -1620,11 +1577,8 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                       className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium"
                       title={language === 'bn' ? 'সকল ইউজারের জন্য ডিফল্ট ভাউচার এন্ট্রি UI' : 'Default Voucher Entry UI for all users'}
                     >
-                      <option value="classic">
-                        {language === 'bn' ? 'ভাউচার UI: ক্লাসিক ফর্ম' : 'Voucher UI: Classic'}
-                      </option>
                       <option value="workbench">
-                        {language === 'bn' ? 'ভাউচার UI: এন্টারপ্রাইজ লেজার ও ওয়ার্কবেঞ্চ' : 'Voucher UI: Enterprise Ledger & Workbench'}
+                        {language === 'bn' ? 'ভাউচার UI: এন্টারপ্রাইজ লেজার ও ওয়ার্কবেঞ্চ (ডিফল্ট)' : 'Voucher UI: Enterprise Ledger & Workbench (Default)'}
                       </option>
                     </select>
                     <select
@@ -1632,36 +1586,29 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                       onChange={(e) => setDraft((p) => ({ ...p, voucherLayout: e.target.value as any }))}
                       className="bg-background border border-border rounded-lg px-3 py-2 text-xs"
                     >
-                      <option value="Layout 1">Voucher Layout 1</option>
-                      <option value="Layout 2">Voucher Layout 2 (Compact)</option>
+                      <option value="Layout 2">Voucher Layout 2 (Compact — Default)</option>
                     </select>
                     <select
                       value={draft.voucherFieldSize}
                       onChange={(e) => setDraft((p) => ({ ...p, voucherFieldSize: e.target.value as any }))}
                       className="bg-background border border-border rounded-lg px-3 py-2 text-xs"
                     >
-                      <option value="small">Field Size: Small</option>
-                      <option value="semi-compact">Field Size: Semi-Compact</option>
-                      <option value="medium">Field Size: Medium</option>
-                      <option value="large">Field Size: Large</option>
+                      <option value="semi-compact">Field Size: Semi-Compact (Default)</option>
                     </select>
                     <select
                       value={draft.dashboardDesign}
                       onChange={(e) => setDraft((p) => ({ ...p, dashboardDesign: e.target.value as any }))}
                       className="bg-background border border-border rounded-lg px-3 py-2 text-xs"
                     >
-                      <option value="workbench">
+                      <option value="Design 6">
                         {language === 'bn'
-                          ? 'ড্যাশবোর্ড: এন্টারপ্রাইজ লেজার ও ওয়ার্কবেঞ্চ (ডিফল্ট)'
-                          : 'Dashboard: Enterprise Ledger & Workbench (Default)'}
+                          ? 'ড্যাশবোর্ড: Design 6 (ডিফল্ট)'
+                          : 'Dashboard: Design 6 (Default)'}
                       </option>
-                      {['Design 1', 'Design 2', 'Design 3', 'Design 4', 'Design 5', 'Design 6'].map((d) => (
-                        <option key={d} value={d}>Dashboard: {d}</option>
-                      ))}
                     </select>
                   </div>
 
-                  {(draft.dashboardDesign === 'Design 5' || draft.dashboardDesign === 'Design 6') && (
+                  {draft.dashboardDesign === 'Design 6' && (
                     <div className="p-4 bg-muted/20 border border-border rounded-xl grid grid-cols-1 md:grid-cols-2 gap-4">
                       <input
                         type="text"
@@ -1772,11 +1719,9 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                     <p className="text-xs font-bold text-foreground">{t('founderSearch.uiModeTitle')}</p>
                     <p className="text-[11px] text-muted-foreground mt-0.5">{t('founderSearch.uiModeDesc')}</p>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                  <div className="grid grid-cols-1 gap-2 pt-1">
                     {([
                       { id: 'workbench', labelKey: 'founderSearch.mode.workbench' },
-                      { id: 'classic', labelKey: 'founderSearch.mode.classic' },
-                      { id: 'modern', labelKey: 'founderSearch.mode.modern' },
                     ] as const).map((mode) => (
                       <button
                         key={mode.id}
@@ -1955,13 +1900,19 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                     onChange={(e) => setDraft((p) => ({ ...p, skeletonType: e.target.value as any }))}
                     className="bg-background border border-border rounded-lg px-3 py-2 text-xs"
                   >
-                    <option value="automatic">Auto-Route</option>
-                    <option value="table">Table/Ledger</option>
-                    <option value="cards">Bento Cards</option>
-                    <option value="profile">Profile</option>
-                    <option value="form">Form/Voucher</option>
+                    <option value="automatic">Auto-Route (Page Default)</option>
+                    <option value="table">Global: Table/Ledger</option>
+                    <option value="cards">Global: Bento Cards</option>
+                    <option value="workbench">Global: Workbench</option>
+                    <option value="profile">Global: Profile</option>
+                    <option value="form">Global: Form/Voucher</option>
                   </select>
                 </div>
+                <p className="text-[11px] text-muted-foreground">
+                  {language === 'bn'
+                    ? 'Auto-Route থাকলে প্রতিটি পেজের নিজস্ব default type ব্যবহৃত হবে; নির্দিষ্ট layout নির্বাচন করলে সেটি সব পেজের skeleton-এ global override হিসেবে প্রযোজ্য হবে।'
+                    : "Auto-Route uses each page's default type prop; selecting a specific layout applies as a global override across all page skeletons."}
+                </p>
                 <div className="flex items-center gap-4">
                   <span className="text-[10px] font-bold uppercase text-muted-foreground">Rows:</span>
                   <input
@@ -1973,6 +1924,89 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
                     className="flex-1"
                   />
                   <span className="font-mono text-xs font-bold px-2 py-0.5 border border-border rounded">{draft.skeletonRows}</span>
+                </div>
+
+                {/* Per-Page Skeleton Overrides */}
+                <div className="border-t border-border pt-4 space-y-3">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <div>
+                      <h5 className="text-xs font-bold text-foreground">
+                        {language === 'bn' ? 'পেজ-ভিত্তিক স্কেলেটন ওভাররাইড' : 'Per-Page Skeleton Overrides'}
+                      </h5>
+                      <p className="text-[11px] text-muted-foreground">
+                        {language === 'bn'
+                          ? 'গ্লোবাল মোডের বাইরে নির্দিষ্ট মডিউলের জন্য স্কেলেটন চালু বা বন্ধ করুন।'
+                          : 'Override the global mode for specific route modules (Inherit / Force On / Force Off).'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={Object.keys(draft.skeletonPageOverrides || {}).length === 0}
+                      onClick={() => setDraft((p) => ({ ...p, skeletonPageOverrides: {} }))}
+                      className="px-2.5 py-1.5 rounded-lg border border-border bg-background hover:bg-muted text-[10px] font-bold uppercase tracking-wider text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      {language === 'bn' ? 'ওভাররাইড রিসেট' : 'Reset Overrides'}
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+                    {SKELETON_PAGE_MODULES.map((mod) => {
+                      const currentOverride = draft.skeletonPageOverrides?.[mod.id];
+                      const selectValue =
+                        typeof currentOverride === 'boolean'
+                          ? currentOverride
+                            ? 'on'
+                            : 'off'
+                          : 'inherit';
+
+                      return (
+                        <div
+                          key={mod.id}
+                          className={cn(
+                            'flex items-center justify-between gap-2 p-2.5 rounded-xl border transition-colors',
+                            selectValue === 'on'
+                              ? 'bg-highlight/10 border-highlight/30'
+                              : selectValue === 'off'
+                              ? 'bg-rose-500/5 border-rose-500/25'
+                              : 'bg-muted/20 border-border'
+                          )}
+                        >
+                          <div className="min-w-0">
+                            <p className="text-[11px] font-semibold text-foreground truncate">
+                              {language === 'bn' ? mod.labelBn : mod.label}
+                            </p>
+                            <p className="text-[9px] font-mono text-muted-foreground truncate">
+                              {mod.id}
+                            </p>
+                          </div>
+                          <select
+                            aria-label={`${mod.label} skeleton override`}
+                            value={selectValue}
+                            onChange={(e) => {
+                              const nextVal = e.target.value;
+                              setDraft((p) => {
+                                const nextOverrides = { ...(p.skeletonPageOverrides || {}) };
+                                if (nextVal === 'on') {
+                                  nextOverrides[mod.id] = true;
+                                } else if (nextVal === 'off') {
+                                  nextOverrides[mod.id] = false;
+                                } else {
+                                  delete nextOverrides[mod.id];
+                                }
+                                return { ...p, skeletonPageOverrides: nextOverrides };
+                              });
+                            }}
+                            className="bg-background border border-border rounded-lg px-2 py-1 text-[10px] font-semibold text-foreground shrink-0 outline-none focus:ring-1 focus:ring-primary"
+                          >
+                            <option value="inherit">{language === 'bn' ? 'ডিফল্ট' : 'Inherit'}</option>
+                            <option value="on">{language === 'bn' ? 'চালু' : 'On'}</option>
+                            <option value="off">{language === 'bn' ? 'বন্ধ' : 'Off'}</option>
+                          </select>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
             )}

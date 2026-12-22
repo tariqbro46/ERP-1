@@ -22,10 +22,43 @@ export interface ReleaseVersion {
   bugFixes: ReleaseNoteItem[];
 }
 
-export const LATEST_VERSION = "v1.9.9.54-alpha.2";
+export const LATEST_VERSION = "v1.9.9.54-alpha.3";
 export const LAST_SEEN_VERSION_KEY = "tallyflow_last_seen_release_version";
 
 export const RELEASE_NOTES: ReleaseVersion[] = [
+  {
+    version: "v1.9.9.54-alpha.3",
+    releaseDate: "December 22, 2026",
+    bnReleaseDate: "২২ ডিসেম্বর, ২০২৬",
+    title: "Quota Banner Removal, Settings Normalization Lock, Mobile Upgrade & Daybook Party Resolution",
+    bnTitle: "কোটা ব্যানার অপসারণ, সেটিংস নর্মালাইজেশন লক, মোবাইল আপগ্রেড ও ডেবুক পার্টি রিজোলিউশন",
+    summary: "Alpha release fixing quota tracking guards and removing synthetic cache multipliers, removing the top quota warning banner while keeping the bottom toast and full-width layouts, upgrading mobile UI (< 768px), fixing PURCHASE/SALES party Particulars in Daybook and LedgerStatement matching, cleaning verified dead code, and sealing P1 persistence/normalization leaks in SettingsContext.",
+    bnSummary: "আলফা রিলিজ: কোটা ট্র্যাকিং গার্ড ফিক্স ও সিনথেটিক ক্যাশ মাল্টিপ্লায়ার অপসারণ, ফুল-উইডথ লেআউট ও নিচের টোস্ট অক্ষত রেখে উপরের কোটা ব্যানার অপসারণ, মোবাইল UI আপগ্রেড (< 768px), ডেবুকে PURCHASE/SALES পার্টি Particulars ও LedgerStatement ম্যাচিং ফিক্স, ভেরিফায়েড ডেড কোড ক্লিনআপ এবং SettingsContext-এর P1 নর্মালাইজেশন/পারসিস্টেন্স লিক বন্ধ করা হয়েছে।",
+    isLatest: true,
+    newFeatures: [],
+    improvements: [
+      {
+        id: "imp-alpha3-mobile-cleanup-settings-lock",
+        title: "Locked Baseline Normalization & Verified Dead Code Cleanup",
+        bnTitle: "লকড বেসলাইন নর্মালাইজেশন ও ভেরিফায়েড ডেড কোড ক্লিনআপ",
+        description: "Sealed internal persistence leaks in SettingsContext across pickNormalizedMasterOverlay, sanitizeCompanySettingsPayload, read/writeFounderMasterDefaults, and system/config snapshot merges without altering locked UI defaults. Removed verified unused imports/options and kept desktop full-width layouts untouched.",
+        bnDescription: "লকড UI ডিফল্ট অপরিবর্তিত রেখে SettingsContext-এর pickNormalizedMasterOverlay, sanitizeCompanySettingsPayload, read/writeFounderMasterDefaults এবং system/config স্ন্যাপশট মার্জের ইন্টারনাল পারসিস্টেন্স লিক বন্ধ করা হয়েছে। ভেরিফায়েড অব্যবহৃত ইম্পোর্ট/অপশন সরানো হয়েছে এবং ডেস্কটপ ফুল-উইডথ লেআউট অক্ষত রাখা হয়েছে।",
+        module: "Settings & Reliability",
+        badge: "IMPROVEMENT"
+      }
+    ],
+    bugFixes: [
+      {
+        id: "fix-alpha3-quota-daybook-ledger",
+        title: "Quota Tracking Guard, Honest Cache Metrics & Daybook/Ledger Matching",
+        bnTitle: "কোটা ট্র্যাকিং গার্ড, বাস্তব ক্যাশ মেট্রিক্স ও ডেবুক/লেজার ম্যাচিং",
+        description: "Guarded trackQuota and getUserProfileDoc against missing companyId and cleaned legacy unsaved_quota_* keys, replaced synthetic cachedCounts.total * 3 metrics with N/A, removed the top #quota-warning-banner while retaining #quota-exceeded-toast, and aligned Daybook/LedgerStatement party resolution and timezone-safe date windows.",
+        bnDescription: "অনুপস্থিত companyId-এর বিরুদ্ধে trackQuota ও getUserProfileDoc গার্ড করে পুরোনো unsaved_quota_* কী ক্লিনআপ করা হয়েছে, সিনথেটিক cachedCounts.total * 3-এর বদলে N/A দেখানো হয়েছে, #quota-exceeded-toast অক্ষত রেখে উপরের #quota-warning-banner সরানো হয়েছে এবং Daybook ও LedgerStatement-এর পার্টি রিজোলিউশন ও টাইমজোন-সেফ তারিখ ম্যাচিং ঠিক করা হয়েছে।",
+        module: "Quota & Reporting",
+        badge: "FIX"
+      }
+    ]
+  },
   {
     version: "v1.9.9.54-alpha.2",
     releaseDate: "December 19, 2026",
@@ -34,7 +67,7 @@ export const RELEASE_NOTES: ReleaseVersion[] = [
     bnTitle: "কোটা-কুলডাউন গার্ড, মাল্টি-কোম্পানি ক্যাশ আইসোলেশন ও রিপোর্ট রিড-লিক হার্ডেনিং",
     summary: "Alpha hardening release eliminating background Firestore read leaks, enforcing strict quota-cooldown and offline gating across auth/profile/audit/error services and inventory/financial reports, isolating voucher detail caches by company, decoupling language toggles from data refetches, and fixing 4-segment pre-release version bumping.",
     bnSummary: "আলফা হার্ডেনিং রিলিজ: ব্যাকগ্রাউন্ড ফায়ারস্টোর রিড-লিক বন্ধ করা হয়েছে, অথ/প্রোফাইল/অডিট/এরর সার্ভিস এবং ইনভেন্টরি ও আর্থিক রিপোর্টে কঠোর কোটা-কুলডাউন ও অফলাইন গার্ড যুক্ত করা হয়েছে, ভাউচার ডিটেইল ক্যাশ কোম্পানি অনুযায়ী আলাদা করা হয়েছে, ভাষা পরিবর্তনে অপ্রয়োজনীয় রিফেচ বন্ধ করা হয়েছে এবং ৪-সেগমেন্ট প্রি-রিলিজ ভার্সন বাম্পিং ঠিক করা হয়েছে।",
-    isLatest: true,
+    isLatest: false,
     newFeatures: [],
     improvements: [
       {

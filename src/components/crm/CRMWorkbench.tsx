@@ -749,7 +749,7 @@ export const CRMWorkbench: React.FC<CRMWorkbenchProps> = ({
         <div className="flex-1 min-w-0 min-h-0 flex flex-col bg-card border border-border rounded-xl shadow-xs overflow-hidden">
           {loading ? (
             <div className="p-4">
-              <SkeletonLoader type="table" pageKey="reports" isFullPage={false} />
+              <SkeletonLoader type="table" pageKey="crm" isFullPage={false} />
             </div>
           ) : (
             <>

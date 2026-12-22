@@ -325,13 +325,6 @@ export default function QuotaDashboardModal({
     return { vouchers, ledgers, items, total: vouchers + ledgers + items };
   }, [company?.id, isOpen]);
 
-  const cacheHitRate = useMemo(() => {
-    const estimatedSaved = cachedCounts.total * 3;
-    const totalRequests = totalOps + estimatedSaved;
-    if (totalRequests === 0) return 0;
-    return Math.min(99, Math.round((estimatedSaved / totalRequests) * 100));
-  }, [totalOps, cachedCounts]);
-
   const handleSaveCompanyLimit = async () => {
     if (!company?.id) return;
     setIsSavingLimit(true);
@@ -802,8 +795,10 @@ export default function QuotaDashboardModal({
                       {t('quotaDash.swrCacheTitle')}
                     </h3>
                   </div>
-                  <span className="text-xs font-mono font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2.5 py-1 rounded border border-emerald-500/20">
-                    {t('quotaDash.cacheHitRatio', { rate: String(cacheHitRate) })}
+                  <span className="text-xs font-mono font-bold text-muted-foreground bg-muted/60 px-2.5 py-1 rounded border border-border">
+                    {language === 'bn'
+                      ? `ক্যাশ হিট হার: N/A · ক্যাশকৃত ডক: ${cachedCounts.total.toLocaleString()}`
+                      : `Cache Hit Rate: N/A · Cached Docs: ${cachedCounts.total.toLocaleString()}`}
                   </span>
                 </div>
 
@@ -840,8 +835,8 @@ export default function QuotaDashboardModal({
                     <span className="text-[10px] text-muted-foreground font-semibold uppercase block">
                       {t('quotaDash.preventedReads')}
                     </span>
-                    <span className="text-sm font-mono font-bold text-emerald-600 dark:text-emerald-400">
-                      ~{(cachedCounts.total * 3).toLocaleString()}
+                    <span className="text-sm font-mono font-bold text-muted-foreground">
+                      N/A
                     </span>
                   </div>
                 </div>

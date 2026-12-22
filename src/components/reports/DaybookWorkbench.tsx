@@ -106,12 +106,104 @@ export const DaybookWorkbench: React.FC<DaybookWorkbenchProps> = ({
   const [hasNavigated, setHasNavigated] = useState(false);
   const [openMenu, setOpenMenu] = useState<'export' | 'actions' | null>(null);
 
+  const resolveParticulars = useCallback(
+    (v: any): string => {
+      const norm = (val: any) => String(val ?? '').trim();
+      const vTypeLower = norm(v?.v_type).toLowerCase();
+      const isPurchase =
+        vTypeLower === 'purchase' ||
+        vTypeLower === 'purchase voucher' ||
+        vTypeLower === 'purchase invoice';
+      const isSales =
+        vTypeLower === 'sales' ||
+        vTypeLower === 'sale' ||
+        vTypeLower === 'sales voucher' ||
+        vTypeLower === 'sales invoice';
+
+      const isGenericPurchase = (s: string) => {
+        const n = norm(s).toLowerCase().replace(/\s+/g, ' ');
+        return (
+          n === 'purchase' ||
+          n === 'purchase a/c' ||
+          n === 'purchase ac' ||
+          n === 'purchase account' ||
+          n === 'purchase ledger'
+        );
+      };
+      const isGenericSales = (s: string) => {
+        const n = norm(s).toLowerCase().replace(/\s+/g, ' ');
+        return (
+          n === 'sales' ||
+          n === 'sale' ||
+          n === 'sales a/c' ||
+          n === 'sales ac' ||
+          n === 'sales account' ||
+          n === 'sales ledger'
+        );
+      };
+
+      const isValidParty = (s: string) => {
+        const clean = norm(s);
+        if (!clean) return false;
+        if (isPurchase && isGenericPurchase(clean)) return false;
+        if (isSales && isGenericSales(clean)) return false;
+        return true;
+      };
+
+      const primary = norm(getLedgerName(v));
+      if (!isPurchase && !isSales) {
+        return primary || norm(v?.v_type) || 'Voucher';
+      }
+      if (isValidParty(primary)) return primary;
+
+      const directParty = [
+        v?.partyName,
+        v?.supplierName,
+        v?.partyLedgerName,
+        v?.party_ledger_name,
+        v?.supplier_name,
+        v?.customerName,
+        v?.customer_name,
+        v?.party_name,
+      ]
+        .map(norm)
+        .find(isValidParty);
+      if (directParty) return directParty;
+
+      const lines = Array.isArray(v?.entries)
+        ? v.entries
+        : Array.isArray(v?.voucher_entries)
+          ? v.voucher_entries
+          : Array.isArray(v?.ledger_entries)
+            ? v.ledger_entries
+            : [];
+      const lineParty = lines
+        .map((e: any) =>
+          norm(
+            e?.party_name ||
+              e?.partyName ||
+              e?.ledger_name ||
+              e?.ledgerName ||
+              e?.account_name ||
+              e?.accountName ||
+              e?.particulars ||
+              e?.name
+          )
+        )
+        .find(isValidParty);
+      if (lineParty) return lineParty;
+
+      return isPurchase ? 'Purchase A/c' : 'Sales A/c';
+    },
+    [getLedgerName]
+  );
+
   // Client-side filter over already-loaded vouchers (zero Firestore reads)
   const filteredVouchers = useMemo(() => {
     const q = localQuery.trim().toLowerCase();
     if (!q) return vouchers;
     return vouchers.filter((v) => {
-      const ledgerName = (getLedgerName(v) || '').toLowerCase();
+      const ledgerName = resolveParticulars(v).toLowerCase();
       const vType = (v.v_type || '').toLowerCase();
       const vNo = formatVoucherNo(v.v_no || v.reference_no || '').toLowerCase();
       const serial = String(v.serial_no || v.auto_serial_no || '').toLowerCase();
@@ -126,7 +218,7 @@ export const DaybookWorkbench: React.FC<DaybookWorkbenchProps> = ({
         itemNames.includes(q)
       );
     });
-  }, [vouchers, localQuery, getLedgerName]);
+  }, [vouchers, localQuery, resolveParticulars]);
 
   const totalPages = Math.max(1, Math.ceil(filteredVouchers.length / pageSize));
 
@@ -700,7 +792,7 @@ export const DaybookWorkbench: React.FC<DaybookWorkbenchProps> = ({
                       paginatedVouchers.map((v, idx) => {
                         const rowNumber = (currentPage - 1) * pageSize + idx + 1;
                         const isSelected = hasNavigated && selectedIndex === idx;
-                        const ledgerLabel = getLedgerName(v);
+                        const ledgerLabel = resolveParticulars(v);
 
                         return (
                           <React.Fragment key={v.id}>

@@ -7,35 +7,19 @@ import { LATEST_VERSION } from './data/releaseNotes';
 import * as LucideIcons from 'lucide-react';
 import { 
   LayoutDashboard, 
-  FileText, 
   BookOpen, 
   Settings as SettingsIcon, 
-  StickyNote, 
   Database,
   ChevronRight,
-  ChevronLeft,
   LogOut,
-  Scale,
-  TrendingUp,
   Package,
-  ClipboardList,
-  UserPlus,
-  Activity,
   Plus,
-  MapPin,
-  Sun,
-  Moon,
   Menu,
   X,
-  Users,
   Building2,
-  Shield,
   Award,
-  DollarSign,
   Search,
   AlertCircle,
-  Printer,
-  Cpu,
   BarChart3,
   ChevronsUpDown,
   ChevronDown,
@@ -84,7 +68,6 @@ import FounderDocsDesk from './components/FounderDocsDesk';
 import SubscriptionRequired from './components/SubscriptionRequired';
 import { SubscriptionPage } from './components/SubscriptionPage';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import NotificationCenter from './components/NotificationCenter';
 import FacebookProfileMenu from './components/FacebookProfileMenu';
 import QuotaDashboardModal from './components/QuotaDashboardModal';
 import NotificationPage from './components/NotificationPage';
@@ -113,7 +96,6 @@ import { InventoryBooks } from './components/InventoryBooks';
 import { AccountBooks } from './components/AccountBooks';
 import MaintenancePage from './components/MaintenancePage';
 import QuotaExceededModal from './components/QuotaExceededModal';
-import { ReportPlaceholder } from './components/ReportPlaceholder';
 import { GroupDashboard } from './components/GroupDashboard';
 import { VoucherDetail } from './components/VoucherDetail';
 import { PageHelp } from './components/PageHelp';
@@ -129,7 +111,7 @@ import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
 import { ReleaseNotes } from './components/ReleaseNotes';
 import { cn } from './lib/utils';
 import { resolveCompanyLegalIdentity, DEFAULT_APP_BRANDING } from './constants/appIdentity';
-import { AuthProvider, useAuth } from './contexts/AuthContext';
+import { useAuth } from './contexts/AuthContext';
 import { LanguageProvider, useLanguage } from './contexts/LanguageContext';
 import { Login, Register } from './components/Auth';
 import { useNavigate } from 'react-router-dom';
@@ -141,6 +123,16 @@ import { useSubscription } from './hooks/useSubscription';
 import { SkeletonLoader } from './components/SkeletonLoader';
 import { SidebarWorkbench } from './components/sidebar/SidebarWorkbench';
 import { focusFirstInContainer, isVisibleFocusableElement } from './components/voucher/types';
+import {
+  LoaderIcon,
+  LOADER_BLUR_CLASSES,
+  LOADER_OVERLAY_CLASSES,
+  LOADER_PANEL_CLASSES,
+  LOADER_SUBLABEL_CLASSES,
+  LOADER_TEXT_CLASSES,
+  LoaderBlurStyle,
+  LoaderThemeStyle
+} from './contexts/LoaderContext';
 
 import { Home } from './pages/landing/Home';
 import { Features } from './pages/landing/Features';
@@ -393,7 +385,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
   const location = useLocation();
   const [coaSubviewTitle, setCoaSubviewTitle] = React.useState<string | null>(null);
   const { theme, setTheme } = useTheme();
-  const { language, setLanguage, t } = useLanguage();
+  const { language, t } = useLanguage();
   const { user, company, logout, isAdmin, isSuperAdmin, hasPermission } = useAuth();
   const searchIconColor = company?.search_config?.iconColor;
   const { isFeatureEnabled } = useSubscription();
@@ -403,17 +395,14 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
     logoBgColor,
     slogan, 
     features = [], 
-    menuBarStyle = 'classic', 
+    menuBarStyle: rawMenuBarStyle = 'workbench', 
     layoutWidth = 'constrained', 
     sidebarDefaultExpanded = true,
-    showMobileNav = false,
     mobileBottomNavItems = [],
-    uiStyle = 'UI/UX 1',
-    reportsPageUiStyle = 'modern',
-    glassBackground = 'default',
-    colourSystemMode = 'current',
-    englishFont = 'Inter',
-    banglaFont = 'Hind Siliguri',
+    uiStyle: rawUiStyle = 'UI/UX 1',
+    reportsPageUiStyle: rawReportsPageUiStyle = 'workbench',
+    glassBackground: rawGlassBackground = 'aurora',
+    colourSystemMode: rawColourSystemMode = 'tallyflow_enterprise',
     appVersion = LATEST_VERSION || 'v1.9.9.50',
     statusOnlineText = 'Status: Online',
     showGoToShortcut = true,
@@ -424,9 +413,15 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
     subscriptionPlans = [],
     sidebarBgColor = 'default',
     sidebarTextColor = 'default',
-    appIdentity,
-    updateSettings
+    appIdentity
   } = useSettings();
+
+  // Safety normalization: silently coerce any legacy/unknown persisted value to the locked baseline
+  const menuBarStyle = (rawMenuBarStyle === 'workbench' ? rawMenuBarStyle : 'workbench') as typeof rawMenuBarStyle;
+  const uiStyle = (rawUiStyle === 'UI/UX 1' ? rawUiStyle : 'UI/UX 1') as typeof rawUiStyle;
+  const reportsPageUiStyle = (rawReportsPageUiStyle === 'workbench' ? rawReportsPageUiStyle : 'workbench') as typeof rawReportsPageUiStyle;
+  const glassBackground = (rawGlassBackground === 'aurora' ? rawGlassBackground : 'aurora') as typeof rawGlassBackground;
+  const colourSystemMode = (rawColourSystemMode === 'tallyflow_enterprise' ? rawColourSystemMode : 'tallyflow_enterprise') as typeof rawColourSystemMode;
 
   const companyIdentity = resolveCompanyLegalIdentity(
     { companyName, companyLogo, companyAddress: (company as any)?.address },
@@ -760,12 +755,6 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
     window.addEventListener('storage', handleStorageChange);
     return () => window.removeEventListener('storage', handleStorageChange);
   }, []);
-
-  const [bannerLang, setBannerLang] = React.useState<'en' | 'bn'>(language === 'bn' ? 'bn' : 'en');
-
-  React.useEffect(() => {
-    setBannerLang(language === 'bn' ? 'bn' : 'en');
-  }, [language]);
 
   const isInventoryEnabled = features.find(f => f.id === 'inv')?.enabled ?? true;
   const [expandedGroups, setExpandedGroups] = React.useState<Set<string>>(new Set());
@@ -2838,69 +2827,6 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
         {menuBarStyle === 'ribbon' && renderRibbonMenu()}
         {menuBarStyle === 'macos' && renderMacOSMenu()}
 
-        {/* Database Quota Exceeded Sticky Banner */}
-        {isQuotaExceeded && (
-          <div id="quota-warning-banner" className="bg-rose-600 dark:bg-rose-950/95 border-b border-rose-500/30 px-4 lg:px-6 py-3 flex flex-col md:flex-row items-center justify-between gap-3 text-white dark:text-rose-200 text-xs font-semibold animate-fadeIn z-[400] relative">
-            <div className="flex items-center gap-3 w-full md:w-auto">
-              <LucideIcons.ShieldAlert className="w-5 h-5 text-white dark:text-rose-400 shrink-0" />
-              <div className="flex-1">
-                {bannerLang === 'bn' ? (
-                  <span>
-                    এই ডেটাবেসটি বর্তমানে কোটা সীমা অতিক্রম করেছে। এই সীমাবদ্ধতাগুলো দূর করতে, এই ডেটাবেসটিকে উন্নত কোটা বিলিং-এ স্থানান্তর করুন।{' '}
-                    <button 
-                      onClick={() => setIsQuotaDashboardOpen(true)}
-                      className="underline text-rose-100 dark:text-rose-300 hover:text-rose-200 dark:hover:text-rose-100 font-bold ml-1 transition-colors cursor-pointer"
-                    >
-                      আরও জানুন
-                    </button>
-                  </span>
-                ) : (
-                  <span>
-                    This database is currently over quota. To overcome these limitations, migrate this database to enhanced quota billing.{' '}
-                    <button 
-                      onClick={() => setIsQuotaDashboardOpen(true)}
-                      className="underline text-rose-100 dark:text-rose-300 hover:text-rose-200 dark:hover:text-rose-100 font-bold ml-1 transition-colors cursor-pointer"
-                    >
-                      Learn more
-                    </button>
-                  </span>
-                )}
-              </div>
-            </div>
-            
-            <div className="flex items-center gap-3 shrink-0">
-              {/* Language Switch Toggle Options */}
-              <div className="flex items-center bg-rose-700/55 dark:bg-rose-900/40 rounded-md p-0.5 border border-rose-500/25">
-                <button 
-                  onClick={() => setBannerLang('en')}
-                  className={cn(
-                    "px-2 py-0.5 rounded text-[10px] uppercase font-bold tracking-wider transition-all cursor-pointer",
-                    bannerLang === 'en' ? "bg-rose-800 dark:bg-rose-600 text-white shadow-sm" : "text-rose-200 dark:text-rose-300 hover:text-white dark:hover:text-rose-100"
-                  )}
-                >
-                  English
-                </button>
-                <button 
-                  onClick={() => setBannerLang('bn')}
-                  className={cn(
-                    "px-2 py-0.5 rounded text-[10px] font-bold transition-all cursor-pointer",
-                    bannerLang === 'bn' ? "bg-rose-800 dark:bg-rose-600 text-white shadow-sm" : "text-rose-200 dark:text-rose-300 hover:text-white dark:hover:text-rose-100"
-                  )}
-                >
-                  বাংলা
-                </button>
-              </div>
-
-              <button
-                onClick={() => setIsQuotaDashboardOpen(true)}
-                className="text-[10px] uppercase font-bold tracking-wider px-3 py-1.5 rounded bg-white/20 dark:bg-rose-500/20 hover:bg-white/30 dark:hover:bg-rose-500/35 text-white dark:text-rose-100 border border-white/30 dark:border-rose-500/30 transition-all cursor-pointer"
-              >
-                {bannerLang === 'bn' ? 'বিস্তারিত দেখুন' : 'View Details'}
-              </button>
-            </div>
-          </div>
-        )}
-
         <div ref={scrollRef} 
         tabIndex={-1}
         data-scrolling-tables={showScrollingBar}
@@ -3105,12 +3031,12 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
 }
 
 function AppContent() {
-  const { user, loading, isSuperAdmin, isFounder, logout, firebaseUser } = useAuth();
+  const { user, loading, isFounder } = useAuth();
   const { language, t } = useLanguage();
   const { 
     englishFont = 'Inter', 
     banglaFont = 'Hind Siliguri',
-    colourSystemMode = 'current',
+    colourSystemMode = 'tallyflow_enterprise',
     loaderBlurStyle = 'md',
     loaderIconStyle = 'spinner',
     loaderPhrases,
@@ -3135,32 +3061,72 @@ function AppContent() {
     document.documentElement.setAttribute('data-colour-system', colourSystemMode);
   }, [colourSystemMode]);
   
+  const parsedLoaderPhrases = React.useMemo(() => {
+    if (!loaderPhrases) return [];
+    return loaderPhrases
+      .split(',')
+      .map((p) => p.trim())
+      .filter(Boolean);
+  }, [loaderPhrases]);
+
+  const [bootPhraseIndex, setBootPhraseIndex] = React.useState(0);
+
+  React.useEffect(() => {
+    if (!(loading || settingsLoading) || !adaptiveLoaderEnabled || parsedLoaderPhrases.length <= 1) {
+      setBootPhraseIndex(0);
+      return;
+    }
+    const interval = setInterval(() => {
+      setBootPhraseIndex((prev) => (prev + 1) % parsedLoaderPhrases.length);
+    }, 900);
+    return () => clearInterval(interval);
+  }, [loading, settingsLoading, adaptiveLoaderEnabled, parsedLoaderPhrases]);
+
   if (loading || settingsLoading) {
-    const renderLoaderIcon = () => {
-      switch (loaderIconStyle) {
-        case 'dots':
-          return (
-            <div className="flex items-center gap-1.5 h-8">
-              <span className="w-2 h-2 rounded-full bg-primary animate-bounce [animation-delay:-0.3s]" />
-              <span className="w-2 h-2 rounded-full bg-primary animate-bounce [animation-delay:-0.15s]" />
-              <span className="w-2 h-2 rounded-full bg-primary animate-bounce" />
-            </div>
-          );
-        case 'circle-bar':
-        case 'quantum':
-        case 'spinner':
-        default:
-          return <LucideIcons.Loader2 className="w-7 h-7 animate-spin text-primary stroke-[1.75]" />;
-      }
-    };
+    const activeBlur: LoaderBlurStyle = (loaderBlurStyle || 'md') as LoaderBlurStyle;
+    const activeTheme: LoaderThemeStyle = (loaderTheme || 'glass') as LoaderThemeStyle;
+    const activeBootPhrase =
+      adaptiveLoaderEnabled && parsedLoaderPhrases.length > 0
+        ? parsedLoaderPhrases[bootPhraseIndex % parsedLoaderPhrases.length]
+        : t('appShell.preparingWorkspace');
 
     return (
-      <div className="h-screen flex items-center justify-center bg-background text-foreground p-4">
-        <div className="flex flex-col items-center gap-3 px-6 py-5 rounded-xl border border-border bg-card shadow-sm">
-          {renderLoaderIcon()}
-          <span className="text-xs font-medium text-muted-foreground tracking-wide">
-            {t('appShell.preparingWorkspace')}
-          </span>
+      <div
+        role="status"
+        aria-live="polite"
+        className={cn(
+          'h-screen flex items-center justify-center bg-background text-foreground p-4 relative overflow-hidden',
+          LOADER_BLUR_CLASSES[activeBlur] ?? LOADER_BLUR_CLASSES.md,
+          LOADER_OVERLAY_CLASSES[activeTheme] ?? LOADER_OVERLAY_CLASSES.glass
+        )}
+      >
+        <div
+          className={cn(
+            'flex flex-col items-center gap-3 px-6 py-5 rounded-xl border border-t-2 border-t-[var(--primary)] min-w-[220px]',
+            LOADER_PANEL_CLASSES[activeTheme] ?? LOADER_PANEL_CLASSES.glass
+          )}
+        >
+          <LoaderIcon style={loaderIconStyle} size="sm" />
+          <div className="flex flex-col items-center gap-0.5 text-center">
+            {adaptiveLoaderEnabled && (
+              <span
+                className={cn(
+                  'text-[9px] font-mono font-bold uppercase tracking-widest',
+                  LOADER_SUBLABEL_CLASSES[activeTheme] ?? LOADER_SUBLABEL_CLASSES.glass
+                )}
+              >
+                {t('appShell.preparingWorkspace')}
+              </span>
+            )}
+            <span
+              className={cn(
+                'text-xs font-medium tracking-wide',
+                LOADER_TEXT_CLASSES[activeTheme] ?? LOADER_TEXT_CLASSES.glass
+              )}
+            >
+              {activeBootPhrase}
+            </span>
+          </div>
         </div>
       </div>
     );
@@ -3239,15 +3205,35 @@ function RegisterWrapper() {
   return <Register onToggle={() => navigate('/login')} />;
 }
 
+function RouteGuardFallback({ fullScreen = false }: { fullScreen?: boolean }) {
+  const { loaderIconStyle = 'spinner' } = useSettings();
+  const { t } = useLanguage();
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className={cn(
+        'flex items-center justify-center bg-background text-foreground p-4',
+        fullScreen ? 'min-h-screen' : 'min-h-[50vh]'
+      )}
+    >
+      <div className="flex items-center gap-3 px-5 py-3.5 rounded-xl border border-border bg-card shadow-sm">
+        <LoaderIcon style={loaderIconStyle} size="sm" />
+        <span className="text-xs font-medium text-muted-foreground">
+          {t('common.loading')}
+        </span>
+      </div>
+    </div>
+  );
+}
+
 function ProtectedRoute() {
-  const { user, isFounder, isSuperAdmin, logout, firebaseUser, loading, company } = useAuth();
+  const { user, isFounder, isSuperAdmin, logout, firebaseUser, loading } = useAuth();
   const { t } = useLanguage();
   const navigate = useNavigate();
   const [isSearchOpen, setIsSearchOpen] = React.useState(false);
 
-  if (loading) return null;
-
-  const searchIconColor = company?.search_config?.iconColor;
+  if (loading) return <RouteGuardFallback fullScreen />;
 
   if (firebaseUser && !user) {
     return (
@@ -3462,7 +3448,7 @@ function SettingsRouteGuard({ children, feature }: { children: React.ReactNode; 
   const { t } = useLanguage();
   const navigate = useNavigate();
 
-  if (loading) return null;
+  if (loading) return <RouteGuardFallback />;
 
   const canAccess = Boolean(
     isFounder || isSuperAdmin || isAdmin || user?.role === 'Admin' || user?.role === 'Manager'
@@ -3501,7 +3487,7 @@ function AdminRouteGuard({ children }: { children: React.ReactNode }) {
   const { t } = useLanguage();
   const navigate = useNavigate();
 
-  if (loading) return null;
+  if (loading) return <RouteGuardFallback />;
 
   const canAccess = Boolean(isFounder || isSuperAdmin || isAdmin);
 

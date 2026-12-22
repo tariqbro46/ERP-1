@@ -109,7 +109,12 @@ export const LedgerStatementWorkbench: React.FC<LedgerStatementWorkbenchProps> =
   const filteredLedgers = useMemo(() => {
     const q = (ledgerSearch || '').trim().toLowerCase();
     if (!q) return ledgers.slice(0, 60);
-    return ledgers.filter((l) => (l.name || '').toLowerCase().includes(q));
+    return ledgers.filter((l) => {
+      const name = String(l?.name || '').trim().toLowerCase();
+      const alias = String(l?.alias || '').trim().toLowerCase();
+      const mailing = String(l?.mailing_name || '').trim().toLowerCase();
+      return name.includes(q) || alias.includes(q) || mailing.includes(q);
+    });
   }, [ledgers, ledgerSearch]);
 
   // Precompute running balance from full chronological entries before optional local filter
@@ -128,19 +133,56 @@ export const LedgerStatementWorkbench: React.FC<LedgerStatementWorkbenchProps> =
     const q = localFilter.trim().toLowerCase();
     if (!q) return entriesWithBalance;
     return entriesWithBalance.filter((e) => {
-      const particulars = (e.particulars || '').toLowerCase();
-      const vType = (e.vouchers?.v_type || '').toLowerCase();
+      const v = e.vouchers || {};
+      const particulars = String(e.particulars || '').trim().toLowerCase();
+      const vType = String(v.v_type || '').trim().toLowerCase();
       const refNo = formatVoucherNo(
-        e.vouchers?.v_no || e.vouchers?.ref_no || e.vouchers?.reference_no || ''
-      ).toLowerCase();
-      const serial = String(e.vouchers?.serial_no || e.vouchers?.auto_serial_no || '').toLowerCase();
-      const narration = (e.vouchers?.narration || '').toLowerCase();
+        v.v_no || v.ref_no || v.reference_no || ''
+      ).trim().toLowerCase();
+      const serial = String(v.serial_no || v.auto_serial_no || '').trim().toLowerCase();
+      const narration = String(v.narration || '').trim().toLowerCase();
+      const partyNames = [
+        v.partyName,
+        v.party_name,
+        v.partyLedgerName,
+        v.party_ledger_name,
+        v.supplierName,
+        v.supplier_name,
+        v.customerName,
+        v.customer_name,
+        v.ledgerName,
+        v.ledger_name,
+        v.ledgers,
+      ]
+        .map((x) => String(x || '').trim().toLowerCase())
+        .filter(Boolean);
+      const entryLines = Array.isArray(v.voucher_entries)
+        ? v.voucher_entries
+        : Array.isArray(v.entries)
+          ? v.entries
+          : Array.isArray(v.ledger_entries)
+            ? v.ledger_entries
+            : [];
+      const lineNamesMatch = entryLines.some((line: any) =>
+        [
+          line?.ledger_name,
+          line?.ledgerName,
+          line?.party_name,
+          line?.partyName,
+          line?.account_name,
+          line?.accountName,
+          line?.particulars,
+          line?.name,
+        ].some((val) => String(val || '').trim().toLowerCase().includes(q))
+      );
       return (
         particulars.includes(q) ||
         vType.includes(q) ||
         refNo.includes(q) ||
         serial.includes(q) ||
-        narration.includes(q)
+        narration.includes(q) ||
+        partyNames.some((pn) => pn.includes(q)) ||
+        lineNamesMatch
       );
     });
   }, [entriesWithBalance, localFilter]);
