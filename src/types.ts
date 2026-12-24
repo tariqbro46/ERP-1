@@ -90,6 +90,14 @@ export interface Ledger {
   bank_code?: string;
   bank_name?: string;
   credit_limit?: number;
+  mill_warehouses?: LedgerMillWarehouse[];
+}
+
+export interface LedgerMillWarehouse {
+  id: string;
+  name: string;
+  location: string;
+  phone: string;
 }
 
 export interface BankDetails {
@@ -116,6 +124,10 @@ export interface Voucher {
   entries: VoucherEntry[];
   inventory?: InventoryEntry[];
   bank_details?: BankDetails;
+  mill_warehouse_id?: string;
+  consignee_name?: string;
+  consignee_address?: string;
+  consignee_phone?: string;
 }
 
 export interface UserProfile {

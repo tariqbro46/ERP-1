@@ -209,6 +209,22 @@ export interface SettingsWorkbenchPanelsProps {
   setLocalShowPrintItemDescription: (v: boolean) => void;
   localShowPrintNarration: boolean;
   setLocalShowPrintNarration: (v: boolean) => void;
+  localShowPrintPartyName: boolean;
+  setLocalShowPrintPartyName: (v: boolean) => void;
+  localShowPrintPartyAddress: boolean;
+  setLocalShowPrintPartyAddress: (v: boolean) => void;
+  localShowPrintPartyPhone: boolean;
+  setLocalShowPrintPartyPhone: (v: boolean) => void;
+  localShowPrintPartyEmail: boolean;
+  setLocalShowPrintPartyEmail: (v: boolean) => void;
+  localShowPrintShipToName: boolean;
+  setLocalShowPrintShipToName: (v: boolean) => void;
+  localShowPrintShipToAddress: boolean;
+  setLocalShowPrintShipToAddress: (v: boolean) => void;
+  localShowPrintShipToPhone: boolean;
+  setLocalShowPrintShipToPhone: (v: boolean) => void;
+  localPrintShipToLabel: 'Ship to' | 'Delivery to';
+  setLocalPrintShipToLabel: (v: 'Ship to' | 'Delivery to') => void;
   localPrintSignature1: string;
   setLocalPrintSignature1: (v: string) => void;
   localPrintSignature2: string;
@@ -1605,6 +1621,104 @@ export const SettingsWorkbenchPanels: React.FC<SettingsWorkbenchPanelsProps> = (
                 onToggle={() => props.setLocalShowPrintNarration(!props.localShowPrintNarration)}
                 ariaLabel={t('settingsWb.showPrintNarration')}
               />
+            </div>
+          </div>
+        </div>
+
+        {/* Party Display & Secondary Address Label */}
+        <div className="pt-5 border-t border-border space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              {language === 'bn' ? 'পার্টি তথ্য ও ডেলিভারি লেবেল (প্রিন্ট/PDF)' : 'Party Display & Shipping Label (Print/PDF)'}
+            </h3>
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-muted-foreground">
+                {language === 'bn' ? 'দ্বিতীয় ঠিকানা লেবেল:' : 'Secondary Address Label:'}
+              </span>
+              <select
+                value={props.localPrintShipToLabel}
+                onChange={(e) => props.setLocalPrintShipToLabel(e.target.value === 'Delivery to' ? 'Delivery to' : 'Ship to')}
+                className="h-8 px-2.5 rounded-lg border border-border bg-background text-xs text-foreground focus:outline-none focus:border-primary"
+              >
+                <option value="Ship to">Ship to</option>
+                <option value="Delivery to">Delivery to</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+            {[
+              {
+                label: language === 'bn' ? 'পার্টির নাম দেখান' : 'Show Party Name',
+                checked: props.localShowPrintPartyName,
+                toggle: () => props.setLocalShowPrintPartyName(!props.localShowPrintPartyName),
+              },
+              {
+                label: language === 'bn' ? 'পার্টির ঠিকানা দেখান' : 'Show Party Address',
+                checked: props.localShowPrintPartyAddress,
+                toggle: () => props.setLocalShowPrintPartyAddress(!props.localShowPrintPartyAddress),
+              },
+              {
+                label: language === 'bn' ? 'পার্টির ফোন দেখান' : 'Show Party Phone',
+                checked: props.localShowPrintPartyPhone,
+                toggle: () => props.setLocalShowPrintPartyPhone(!props.localShowPrintPartyPhone),
+              },
+              {
+                label: language === 'bn' ? 'পার্টির ইমেইল দেখান' : 'Show Party Email',
+                checked: props.localShowPrintPartyEmail,
+                toggle: () => props.setLocalShowPrintPartyEmail(!props.localShowPrintPartyEmail),
+              },
+            ].map((item) => (
+              <div
+                key={item.label}
+                className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl border border-border bg-card min-w-0"
+              >
+                <span className="text-xs font-medium text-foreground leading-snug">{item.label}</span>
+                <SwitchToggle
+                  checked={item.checked}
+                  onToggle={item.toggle}
+                  ariaLabel={item.label}
+                />
+              </div>
+            ))}
+          </div>
+
+          <div className="pt-2">
+            <p className="text-[11px] font-medium text-muted-foreground mb-2">
+              {language === 'bn'
+                ? `${props.localPrintShipToLabel === 'Delivery to' ? 'Delivery to' : 'Ship to'} তথ্য প্রদর্শন (প্রিন্ট/PDF)`
+                : `${props.localPrintShipToLabel === 'Delivery to' ? 'Delivery to' : 'Ship to'} Display Fields (Print/PDF)`}
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {[
+                {
+                  label: language === 'bn' ? 'নাম দেখান' : 'Show Ship To Name',
+                  checked: props.localShowPrintShipToName,
+                  toggle: () => props.setLocalShowPrintShipToName(!props.localShowPrintShipToName),
+                },
+                {
+                  label: language === 'bn' ? 'ঠিকানা / লোকেশন দেখান' : 'Show Ship To Location',
+                  checked: props.localShowPrintShipToAddress,
+                  toggle: () => props.setLocalShowPrintShipToAddress(!props.localShowPrintShipToAddress),
+                },
+                {
+                  label: language === 'bn' ? 'ফোন / যোগাযোগ ব্যক্তি দেখান' : 'Show Ship To Phone',
+                  checked: props.localShowPrintShipToPhone,
+                  toggle: () => props.setLocalShowPrintShipToPhone(!props.localShowPrintShipToPhone),
+                },
+              ].map((item) => (
+                <div
+                  key={item.label}
+                  className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl border border-border bg-card min-w-0"
+                >
+                  <span className="text-xs font-medium text-foreground leading-snug">{item.label}</span>
+                  <SwitchToggle
+                    checked={item.checked}
+                    onToggle={item.toggle}
+                    ariaLabel={item.label}
+                  />
+                </div>
+              ))}
             </div>
           </div>
         </div>

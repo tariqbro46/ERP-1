@@ -44,6 +44,16 @@ export const VoucherWorkbenchHeader: React.FC<VoucherWorkbenchProps> = ({
   setBankCashLedgerId,
   salespersonId,
   setSalespersonId,
+  selectedMillWarehouseId = '',
+  setSelectedMillWarehouseId,
+  consigneeName = '',
+  setConsigneeName,
+  consigneeAddress = '',
+  setConsigneeAddress,
+  consigneePhone = '',
+  setConsigneePhone,
+  shipToLabel = 'Ship to',
+  showShipTo = true,
   ledgers,
   users,
   balances,
@@ -68,10 +78,28 @@ export const VoucherWorkbenchHeader: React.FC<VoucherWorkbenchProps> = ({
   formatBalance,
   checkLimit,
   t,
+  language,
 }) => {
   const [revealedBalances, setRevealedBalances] = useState<
     Record<string, boolean>
   >({});
+  const [showManualShipTo, setShowManualShipTo] = useState(false);
+
+  const selectedPartyLedger = partyLedgerId
+    ? ledgers.find((l) => l.id === partyLedgerId)
+    : undefined;
+  const partyMillWarehouses: Array<{ id: string; name: string; location: string; phone: string }> =
+    Array.isArray(selectedPartyLedger?.mill_warehouses)
+      ? selectedPartyLedger.mill_warehouses
+      : [];
+  const hasConsigneeValue = Boolean(consigneeName || consigneeAddress || consigneePhone);
+  const showShipToStrip =
+    showShipTo &&
+    !isPhysicalStock &&
+    !isStockJournal &&
+    isInventory &&
+    Boolean(partyLedgerId) &&
+    (partyMillWarehouses.length > 0 || hasConsigneeValue || showManualShipTo);
 
   const baseAvailableTypes = ALL_VOUCHER_TYPES.filter(
     (type) =>
@@ -540,6 +568,151 @@ export const VoucherWorkbenchHeader: React.FC<VoucherWorkbenchProps> = ({
             </div>
           )}
         </div>
+      )}
+      {/* Mill / Warehouse & Ship to / Delivery to Strip (Inventory Vouchers) */}
+      {showShipTo && !isPhysicalStock && !isStockJournal && isInventory && partyLedgerId && (
+        showShipToStrip ? (
+          <div className="pt-2 border-t border-border/60 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2 items-end">
+            {partyMillWarehouses.length > 0 && (
+              <div className="space-y-1 lg:col-span-3">
+                <label className={labelClass}>
+                  {language === 'bn' ? 'মিল / ওয়্যারহাউস নির্বাচন' : 'Select Mill / Warehouse'}
+                </label>
+                <select
+                  value={selectedMillWarehouseId}
+                  onChange={(e) => {
+                    const mwId = e.target.value;
+                    setSelectedMillWarehouseId?.(mwId);
+                    if (!mwId) {
+                      setConsigneeName?.('');
+                      setConsigneeAddress?.('');
+                      setConsigneePhone?.('');
+                      return;
+                    }
+                    const found = partyMillWarehouses.find((m) => String(m.id) === mwId);
+                    if (found) {
+                      setConsigneeName?.(found.name || '');
+                      setConsigneeAddress?.(found.location || '');
+                      setConsigneePhone?.(found.phone || '');
+                    }
+                  }}
+                  tabIndex={8}
+                  className={inputClass}
+                >
+                  <option value="">
+                    {language === 'bn' ? '— নির্বাচন করুন —' : '— Select Mill / Warehouse —'}
+                  </option>
+                  {partyMillWarehouses.map((mw, idx) => (
+                    <option key={mw.id || idx} value={mw.id || `mw_${idx}`}>
+                      {mw.name || mw.location || `Mill ${idx + 1}`}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            <div className={cn('space-y-1', partyMillWarehouses.length > 0 ? 'lg:col-span-3' : 'lg:col-span-4')}>
+              <label className={labelClass}>{shipToLabel} — {language === 'bn' ? 'নাম' : 'Name'}</label>
+              <input
+                type="text"
+                list={partyMillWarehouses.length > 0 ? 'voucher-mill-warehouse-list' : undefined}
+                value={consigneeName}
+                onChange={(e) => {
+                  const nextVal = e.target.value;
+                  setConsigneeName?.(nextVal);
+                  const trimmedLower = nextVal.trim().toLowerCase();
+                  if (!trimmedLower) {
+                    if (!consigneeAddress && !consigneePhone) {
+                      setSelectedMillWarehouseId?.('');
+                    }
+                    return;
+                  }
+                  const matched = partyMillWarehouses.find(
+                    (m) => String(m.name || '').trim().toLowerCase() === trimmedLower
+                  );
+                  if (matched) {
+                    setSelectedMillWarehouseId?.(matched.id || '');
+                    setConsigneeAddress?.(matched.location || '');
+                    setConsigneePhone?.(matched.phone || '');
+                  }
+                }}
+                placeholder={language === 'bn' ? 'মিল / ওয়্যারহাউসের নাম' : 'Mill / Warehouse Name'}
+                tabIndex={9}
+                className={inputClass}
+              />
+              {partyMillWarehouses.length > 0 && (
+                <datalist id="voucher-mill-warehouse-list">
+                  {partyMillWarehouses.map((mw, idx) =>
+                    mw.name ? <option key={mw.id || idx} value={mw.name} /> : null
+                  )}
+                </datalist>
+              )}
+            </div>
+            <div className={cn('space-y-1', partyMillWarehouses.length > 0 ? 'lg:col-span-3' : 'lg:col-span-4')}>
+              <label className={labelClass}>{language === 'bn' ? 'লোকেশন' : 'Location'}</label>
+              <input
+                type="text"
+                value={consigneeAddress}
+                onChange={(e) => {
+                  const nextVal = e.target.value;
+                  setConsigneeAddress?.(nextVal);
+                  if (!nextVal.trim() && !consigneeName.trim() && !consigneePhone.trim()) {
+                    setSelectedMillWarehouseId?.('');
+                  }
+                }}
+                placeholder={language === 'bn' ? 'ডেলিভারি ঠিকানা / লোকেশন' : 'Delivery location'}
+                tabIndex={10}
+                className={inputClass}
+              />
+            </div>
+            <div className={cn('space-y-1', partyMillWarehouses.length > 0 ? 'lg:col-span-3' : 'lg:col-span-4')}>
+              <div className="flex items-center justify-between gap-2">
+                <label className={labelClass}>{language === 'bn' ? 'ফোন (নামসহ)' : 'Phone (Contact)'}</label>
+                {hasConsigneeValue && (
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    onClick={() => {
+                      setSelectedMillWarehouseId?.('');
+                      setConsigneeName?.('');
+                      setConsigneeAddress?.('');
+                      setConsigneePhone?.('');
+                      setShowManualShipTo(false);
+                    }}
+                    className="text-[10px] text-rose-500 hover:underline cursor-pointer"
+                  >
+                    {language === 'bn' ? 'মুছুন' : 'Clear'}
+                  </button>
+                )}
+              </div>
+              <input
+                type="text"
+                value={consigneePhone}
+                onChange={(e) => {
+                  const nextVal = e.target.value;
+                  setConsigneePhone?.(nextVal);
+                  if (!nextVal.trim() && !consigneeName.trim() && !consigneeAddress.trim()) {
+                    setSelectedMillWarehouseId?.('');
+                  }
+                }}
+                placeholder="017xxxxxxxx (Name)"
+                tabIndex={11}
+                className={inputClass}
+              />
+            </div>
+          </div>
+        ) : (
+          <div className="pt-1 flex justify-end">
+            <button
+              type="button"
+              tabIndex={8}
+              onClick={() => setShowManualShipTo(true)}
+              className="text-[11px] text-primary hover:underline font-medium inline-flex items-center gap-1 cursor-pointer"
+            >
+              <PlusCircle className="w-3 h-3" />
+              {shipToLabel}
+            </button>
+          </div>
+        )
       )}
     </div>
   );

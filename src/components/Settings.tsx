@@ -64,6 +64,14 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
     showPrintItemLocation = true,
     showPrintItemDescription = true,
     showPrintNarration = true,
+    showPrintPartyName = true,
+    showPrintPartyAddress = true,
+    showPrintPartyPhone = true,
+    showPrintPartyEmail = true,
+    showPrintShipToName = true,
+    showPrintShipToAddress = true,
+    showPrintShipToPhone = true,
+    printShipToLabel = 'Ship to',
     voucherPrintLocationEnabled = false,
     systemConfig,
     printSignature1,
@@ -196,6 +204,14 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
   const [localShowPrintItemLocation, setLocalShowPrintItemLocation] = useState(showPrintItemLocation ?? true);
   const [localShowPrintItemDescription, setLocalShowPrintItemDescription] = useState(showPrintItemDescription ?? true);
   const [localShowPrintNarration, setLocalShowPrintNarration] = useState(showPrintNarration ?? true);
+  const [localShowPrintPartyName, setLocalShowPrintPartyName] = useState(showPrintPartyName ?? true);
+  const [localShowPrintPartyAddress, setLocalShowPrintPartyAddress] = useState(showPrintPartyAddress ?? true);
+  const [localShowPrintPartyPhone, setLocalShowPrintPartyPhone] = useState(showPrintPartyPhone ?? true);
+  const [localShowPrintPartyEmail, setLocalShowPrintPartyEmail] = useState(showPrintPartyEmail ?? true);
+  const [localShowPrintShipToName, setLocalShowPrintShipToName] = useState(showPrintShipToName ?? true);
+  const [localShowPrintShipToAddress, setLocalShowPrintShipToAddress] = useState(showPrintShipToAddress ?? true);
+  const [localShowPrintShipToPhone, setLocalShowPrintShipToPhone] = useState(showPrintShipToPhone ?? true);
+  const [localPrintShipToLabel, setLocalPrintShipToLabel] = useState<'Ship to' | 'Delivery to'>(printShipToLabel === 'Delivery to' ? 'Delivery to' : 'Ship to');
   const canConfigurePrintLocation =
     systemConfig?.voucherPrintLocationEnabled === true ||
     (systemConfig?.voucherPrintLocationEnabled === undefined && voucherPrintLocationEnabled === true);
@@ -391,6 +407,14 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
     setLocalShowPrintItemLocation(showPrintItemLocation ?? true);
     setLocalShowPrintItemDescription(showPrintItemDescription ?? true);
     setLocalShowPrintNarration(showPrintNarration ?? true);
+    setLocalShowPrintPartyName(showPrintPartyName ?? true);
+    setLocalShowPrintPartyAddress(showPrintPartyAddress ?? true);
+    setLocalShowPrintPartyPhone(showPrintPartyPhone ?? true);
+    setLocalShowPrintPartyEmail(showPrintPartyEmail ?? true);
+    setLocalShowPrintShipToName(showPrintShipToName ?? true);
+    setLocalShowPrintShipToAddress(showPrintShipToAddress ?? true);
+    setLocalShowPrintShipToPhone(showPrintShipToPhone ?? true);
+    setLocalPrintShipToLabel(printShipToLabel === 'Delivery to' ? 'Delivery to' : 'Ship to');
     setLocalPrintSignature1(printSignature1 || '');
     setLocalPrintSignature2(printSignature2 || '');
     setLocalPrintSignature3(printSignature3 || '');
@@ -460,7 +484,10 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
   }, [
     companyName, companyLogo, companyAddress, slogan, printHeader, printFooter, printPhone,
     printEmail, printWebsite, showPrintHeader, showPrintPhone, showPrintEmail,
-    showPrintWebsite, showPrintFooter, showPrintItemLocation, showPrintItemDescription, showPrintNarration, printSignature1, printSignature2,
+    showPrintWebsite, showPrintFooter, showPrintItemLocation, showPrintItemDescription, showPrintNarration,
+    showPrintPartyName, showPrintPartyAddress, showPrintPartyPhone, showPrintPartyEmail,
+    showPrintShipToName, showPrintShipToAddress, showPrintShipToPhone, printShipToLabel,
+    printSignature1, printSignature2,
     printSignature3, showSignature1, showSignature2, showSignature3,
     signatureAlignment, financialYearStart,
     baseCurrencySymbol, timezone, refNoFormat, showFreeQty, showDiscPercent,
@@ -661,6 +688,14 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
       showPrintItemLocation: localShowPrintItemLocation,
       showPrintItemDescription: localShowPrintItemDescription,
       showPrintNarration: localShowPrintNarration,
+      showPrintPartyName: localShowPrintPartyName,
+      showPrintPartyAddress: localShowPrintPartyAddress,
+      showPrintPartyPhone: localShowPrintPartyPhone,
+      showPrintPartyEmail: localShowPrintPartyEmail,
+      showPrintShipToName: localShowPrintShipToName,
+      showPrintShipToAddress: localShowPrintShipToAddress,
+      showPrintShipToPhone: localShowPrintShipToPhone,
+      printShipToLabel: localPrintShipToLabel,
       printSignature1: localPrintSignature1,
       printSignature2: localPrintSignature2,
       printSignature3: localPrintSignature3,
@@ -780,6 +815,14 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
         showPrintEmail: localShowPrintEmail,
         showPrintWebsite: localShowPrintWebsite,
         showPrintFooter: localShowPrintFooter,
+        showPrintPartyName: localShowPrintPartyName,
+        showPrintPartyAddress: localShowPrintPartyAddress,
+        showPrintPartyPhone: localShowPrintPartyPhone,
+        showPrintPartyEmail: localShowPrintPartyEmail,
+        showPrintShipToName: localShowPrintShipToName,
+        showPrintShipToAddress: localShowPrintShipToAddress,
+        showPrintShipToPhone: localShowPrintShipToPhone,
+        printShipToLabel: localPrintShipToLabel,
         printSignature1: localPrintSignature1,
         printSignature2: localPrintSignature2,
         printSignature3: localPrintSignature3,
@@ -925,6 +968,8 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
           'showTaxPercent', 'showCurrency', 'showExRate', 'showRunningBalance',
           'printHeader', 'printFooter', 'printPhone', 'printEmail', 'printWebsite',
           'showPrintHeader', 'showPrintPhone', 'showPrintEmail', 'showPrintWebsite', 'showPrintFooter',
+          'showPrintPartyName', 'showPrintPartyAddress', 'showPrintPartyPhone', 'showPrintPartyEmail',
+          'showPrintShipToName', 'showPrintShipToAddress', 'showPrintShipToPhone', 'printShipToLabel',
           'printSignature1', 'printSignature2', 'printSignature3', 'showSignature1', 'showSignature2',
           'showSignature3', 'signatureAlignment', 'notifications', 'whatsappTemplates',
           'tallyVaultEnabled', 'securityControlEnabled', 'smtpEnabled', 'smtpHost', 'smtpPort',
@@ -1318,6 +1363,8 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
     localPrintHeader, localPrintFooter, localShowPrintHeader, localShowPrintPhone,
     localShowPrintEmail, localShowPrintWebsite, localShowPrintFooter,
     localShowPrintItemLocation, localShowPrintItemDescription, localShowPrintNarration,
+    localShowPrintPartyName, localShowPrintPartyAddress, localShowPrintPartyPhone, localShowPrintPartyEmail,
+    localShowPrintShipToName, localShowPrintShipToAddress, localShowPrintShipToPhone, localPrintShipToLabel,
     localPrintSignature1, localPrintSignature2, localPrintSignature3,
     localShowSignature1, localShowSignature2, localShowSignature3, localSignatureAlignment,
     localReportLayout, localNotifications, localWhatsappTemplates,
@@ -2345,6 +2392,111 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
                           localShowPrintNarration ? "right-0.5" : "left-0.5"
                         )} />
                       </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-4">
+                  <div className="flex justify-between items-center border-b border-border pb-2 gap-3 flex-wrap">
+                    <h3 className="text-foreground text-sm font-bold uppercase tracking-widest">
+                      {language === 'bn' ? 'পার্টি তথ্য ও ডেলিভারি লেবেল (প্রিন্ট/PDF)' : 'Party Display & Shipping Label (Print/PDF)'}
+                    </h3>
+                    <div className="flex items-center gap-3">
+                      <label className="text-[10px] text-gray-500 uppercase">
+                        {language === 'bn' ? 'দ্বিতীয় ঠিকানা লেবেল:' : 'Secondary Address Label:'}
+                      </label>
+                      <select
+                        value={localPrintShipToLabel}
+                        onChange={(e) => setLocalPrintShipToLabel(e.target.value === 'Delivery to' ? 'Delivery to' : 'Ship to')}
+                        className="bg-background border border-border text-foreground px-2 py-1 text-[10px] outline-none focus:border-foreground"
+                      >
+                        <option value="Ship to">Ship to</option>
+                        <option value="Delivery to">Delivery to</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+                    {[
+                      {
+                        label: language === 'bn' ? 'পার্টির নাম দেখান' : 'Show Party Name',
+                        checked: localShowPrintPartyName,
+                        toggle: () => setLocalShowPrintPartyName(!localShowPrintPartyName),
+                      },
+                      {
+                        label: language === 'bn' ? 'পার্টির ঠিকানা দেখান' : 'Show Party Address',
+                        checked: localShowPrintPartyAddress,
+                        toggle: () => setLocalShowPrintPartyAddress(!localShowPrintPartyAddress),
+                      },
+                      {
+                        label: language === 'bn' ? 'পার্টির ফোন দেখান' : 'Show Party Phone',
+                        checked: localShowPrintPartyPhone,
+                        toggle: () => setLocalShowPrintPartyPhone(!localShowPrintPartyPhone),
+                      },
+                      {
+                        label: language === 'bn' ? 'পার্টির ইমেইল দেখান' : 'Show Party Email',
+                        checked: localShowPrintPartyEmail,
+                        toggle: () => setLocalShowPrintPartyEmail(!localShowPrintPartyEmail),
+                      },
+                    ].map((item) => (
+                      <div key={item.label} className="flex items-center justify-between p-4 bg-foreground/5 border border-border rounded-lg gap-4 min-w-0">
+                        <span className="text-xs font-bold text-foreground uppercase leading-snug">{item.label}</span>
+                        <button
+                          type="button"
+                          onClick={item.toggle}
+                          className={cn(
+                            "w-8 h-4 rounded-full transition-colors relative shrink-0 cursor-pointer",
+                            item.checked ? "bg-highlight" : "bg-muted-foreground/30"
+                          )}
+                        >
+                          <div className={cn(
+                            "absolute top-0.5 w-3 h-3 rounded-full bg-white transition-all",
+                            item.checked ? "right-0.5" : "left-0.5"
+                          )} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="pt-1 space-y-2">
+                    <p className="text-[10px] font-bold text-gray-500 uppercase tracking-wider">
+                      {language === 'bn'
+                        ? `${localPrintShipToLabel === 'Delivery to' ? 'Delivery to' : 'Ship to'} তথ্য প্রদর্শন (প্রিন্ট/PDF)`
+                        : `${localPrintShipToLabel === 'Delivery to' ? 'Delivery to' : 'Ship to'} Display Fields (Print/PDF)`}
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      {[
+                        {
+                          label: language === 'bn' ? 'নাম দেখান' : 'Show Ship To Name',
+                          checked: localShowPrintShipToName,
+                          toggle: () => setLocalShowPrintShipToName(!localShowPrintShipToName),
+                        },
+                        {
+                          label: language === 'bn' ? 'ঠিকানা / লোকেশন দেখান' : 'Show Ship To Location',
+                          checked: localShowPrintShipToAddress,
+                          toggle: () => setLocalShowPrintShipToAddress(!localShowPrintShipToAddress),
+                        },
+                        {
+                          label: language === 'bn' ? 'ফোন / যোগাযোগ ব্যক্তি দেখান' : 'Show Ship To Phone',
+                          checked: localShowPrintShipToPhone,
+                          toggle: () => setLocalShowPrintShipToPhone(!localShowPrintShipToPhone),
+                        },
+                      ].map((item) => (
+                        <div key={item.label} className="flex items-center justify-between p-4 bg-foreground/5 border border-border rounded-lg gap-4 min-w-0">
+                          <span className="text-xs font-bold text-foreground uppercase leading-snug">{item.label}</span>
+                          <button
+                            type="button"
+                            onClick={item.toggle}
+                            className={cn(
+                              "w-8 h-4 rounded-full transition-colors relative shrink-0 cursor-pointer",
+                              item.checked ? "bg-highlight" : "bg-muted-foreground/30"
+                            )}
+                          >
+                            <div className={cn(
+                              "absolute top-0.5 w-3 h-3 rounded-full bg-white transition-all",
+                              item.checked ? "right-0.5" : "left-0.5"
+                            )} />
+                          </button>
+                        </div>
+                      ))}
                     </div>
                   </div>
                 </div>
@@ -3552,6 +3704,22 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
         setLocalShowPrintItemDescription={setLocalShowPrintItemDescription}
         localShowPrintNarration={localShowPrintNarration}
         setLocalShowPrintNarration={setLocalShowPrintNarration}
+        localShowPrintPartyName={localShowPrintPartyName}
+        setLocalShowPrintPartyName={setLocalShowPrintPartyName}
+        localShowPrintPartyAddress={localShowPrintPartyAddress}
+        setLocalShowPrintPartyAddress={setLocalShowPrintPartyAddress}
+        localShowPrintPartyPhone={localShowPrintPartyPhone}
+        setLocalShowPrintPartyPhone={setLocalShowPrintPartyPhone}
+        localShowPrintPartyEmail={localShowPrintPartyEmail}
+        setLocalShowPrintPartyEmail={setLocalShowPrintPartyEmail}
+        localShowPrintShipToName={localShowPrintShipToName}
+        setLocalShowPrintShipToName={setLocalShowPrintShipToName}
+        localShowPrintShipToAddress={localShowPrintShipToAddress}
+        setLocalShowPrintShipToAddress={setLocalShowPrintShipToAddress}
+        localShowPrintShipToPhone={localShowPrintShipToPhone}
+        setLocalShowPrintShipToPhone={setLocalShowPrintShipToPhone}
+        localPrintShipToLabel={localPrintShipToLabel}
+        setLocalPrintShipToLabel={setLocalPrintShipToLabel}
         localPrintSignature1={localPrintSignature1}
         setLocalPrintSignature1={setLocalPrintSignature1}
         localPrintSignature2={localPrintSignature2}

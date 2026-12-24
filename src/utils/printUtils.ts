@@ -192,12 +192,20 @@ const getHeaderHtml = (settings: any, title: string, subtitle?: string, company?
 
 export function resolveCurrencyDisplaySymbol(raw?: string, settings?: any): string {
   const candidate = String(raw || settings?.baseCurrencySymbol || '৳').trim();
-  const upper = candidate.toUpperCase();
-  if (!candidate || candidate === '৳' || upper === 'BDT' || upper === 'TAKA') return '৳';
-  if (candidate === '$' || upper === 'USD') return '$';
-  if (candidate === '€' || upper === 'EUR') return '€';
-  if (candidate === '£' || upper === 'GBP') return '£';
-  if (candidate === '₹' || upper === 'INR') return '₹';
+  const normalizedUpper = candidate.toUpperCase().replace(/\.+$/, '').trim();
+  if (
+    !candidate ||
+    candidate === '৳' ||
+    normalizedUpper === 'BDT' ||
+    normalizedUpper === 'TAKA' ||
+    normalizedUpper === 'TK'
+  ) {
+    return '৳';
+  }
+  if (candidate === '$' || normalizedUpper === 'USD') return '$';
+  if (candidate === '€' || normalizedUpper === 'EUR') return '€';
+  if (candidate === '£' || normalizedUpper === 'GBP') return '£';
+  if (candidate === '₹' || normalizedUpper === 'INR') return '₹';
   return candidate;
 }
 
@@ -910,9 +918,9 @@ export function normalizeVoucherForExport(
     party_email: partyEmail,
     party_vat_no: partyVatNo,
     party_contact_name: partyContactName,
-    consignee_name: String(voucher.consignee_name || '').trim(),
-    consignee_address: cleanAddressField(voucher.consignee_address),
-    consignee_phone: String(voucher.consignee_phone || '').trim(),
+    consignee_name: String(voucher.consignee_name || voucher.mill_warehouse_name || '').trim(),
+    consignee_address: cleanAddressField(voucher.consignee_address || voucher.delivery_location || voucher.mill_warehouse_location),
+    consignee_phone: String(voucher.consignee_phone || voucher.delivery_phone || voucher.mill_warehouse_phone || '').trim(),
     reference_date: voucher.reference_date || voucher.ref_date || '',
     order_no: String(voucher.buyer_order_no || voucher.order_no || '').trim(),
     supplier_invoice_no: String(voucher.supplier_invoice_no || '').trim(),
@@ -987,17 +995,50 @@ const formatGroupedQuantitiesHtml = (rows: any[]): string => {
     }
   }
   const parts = Array.from(buckets.values()).map(
-    ({ label, qty }) => `${formatPrintedQuantity(qty, label)}${label ? ` ${escapeHtml(label)}` : ''}`
+    ({ label, qty }) => `${formatPrintedQuantity(qty, label)}${label ? `&nbsp;${escapeHtml(label)}` : ''}`
   );
   if (parts.length === 0) return '';
-  return parts.length > 2 ? parts.join('<br />') : parts.join(', ');
+  return parts.length > 1 ? parts.join('<br />') : parts[0];
 };
 
-const renderItemSublineHtml = (
+const isAdditionalItemDescEnabled = (settings?: any): boolean =>
+  settings?.provideStockItemDesc === true &&
+  settings?.showPrintItemDescription !== false;
+
+const getItemAdditionalDesc = (item: any, settings?: any): string => {
+  if (!isAdditionalItemDescEnabled(settings)) return '';
+  const raw = String(item?.description ?? '').trim();
+  if (!raw) return '';
+  const rawMax = Math.round(
+    Number(
+      settings?.systemConfig?.voucherStockItemDescMaxLength ??
+        settings?.voucherStockItemDescMaxLength ??
+        45
+    )
+  );
+  const maxLen = Number.isFinite(rawMax) ? Math.min(120, Math.max(10, rawMax)) : 45;
+  return raw.slice(0, maxLen).trim();
+};
+
+const renderItemAdditionalDescHtml = (item: any, settings?: any): string => {
+  const desc = getItemAdditionalDesc(item, settings);
+  if (!desc) return '';
+  return `<div class="item-additional-desc">${escapeHtml(desc).replace(/\r?\n/g, '<br />')}</div>`;
+};
+
+const estimateWrappedLineCount = (text: string, charsPerLine: number): number => {
+  const clean = String(text ?? '').trim();
+  if (!clean) return 0;
+  return clean
+    .split(/\r?\n/)
+    .reduce((sum, line) => sum + Math.max(1, Math.ceil(line.trim().length / charsPerLine)), 0);
+};
+
+const buildItemSublineParts = (
   item: any,
   settings?: any,
   opts: { includeGodown?: boolean; includeBatch?: boolean; includeDisc?: boolean } = {}
-): string => {
+): string[] => {
   const { includeGodown = true, includeBatch = true, includeDisc = true } = opts;
   const parts: string[] = [];
   const founderLocationAllowed =
@@ -1021,19 +1062,184 @@ const renderItemSublineHtml = (
   }
   if (includeDisc && Number(item.disc_percent) > 0) parts.push(`Disc: ${Number(item.disc_percent)}%`);
   if (Number(item.tax_percent) > 0) parts.push(`Tax: ${Number(item.tax_percent)}%`);
-  const itemDescAllowed =
-    settings?.provideStockItemDesc === true &&
-    settings?.showPrintItemDescription !== false;
-  if (itemDescAllowed && item.description) {
-    const rawMax = Math.round(
-      Number(settings?.systemConfig?.voucherStockItemDescMaxLength ?? settings?.voucherStockItemDescMaxLength ?? 45)
-    );
-    const maxLen = Number.isFinite(rawMax) ? Math.min(120, Math.max(10, rawMax)) : 45;
-    const clippedDesc = String(item.description).trim().slice(0, maxLen);
-    if (clippedDesc) parts.push(escapeHtml(clippedDesc));
-  }
+  return parts;
+};
+
+const renderItemSublineHtml = (
+  item: any,
+  settings?: any,
+  opts: { includeGodown?: boolean; includeBatch?: boolean; includeDisc?: boolean } = {}
+): string => {
+  const parts = buildItemSublineParts(item, settings, opts);
   if (parts.length === 0) return '';
   return `<div class="subline">${parts.join(' &middot; ')}</div>`;
+};
+
+const estimateInventoryRowHeightPx = (
+  item: any,
+  settings?: any,
+  compact: boolean = false
+): number => {
+  const basePaddingAndBorders = compact ? 9 : 16; // compact: 4+4+1; normal: 7.5+7.5+1
+  const titleLines = Math.max(1, estimateWrappedLineCount(item?.item_name || '—', compact ? 38 : 35));
+  const titleHeight = titleLines * (compact ? 12.4 : 14.4);
+
+  const desc = getItemAdditionalDesc(item, settings);
+  const descLines = desc ? estimateWrappedLineCount(desc, compact ? 48 : 44) : 0;
+  const descHeight = descLines > 0 ? (compact ? 1 : 2) + descLines * (compact ? 10.2 : 12.2) : 0;
+
+  const subText = buildItemSublineParts(item, settings, {
+    includeGodown: true,
+    includeBatch: true,
+    includeDisc: false
+  })
+    .join(' · ')
+    .replace(/&middot;/g, '·');
+  const subLines = subText ? estimateWrappedLineCount(subText, compact ? 48 : 44) : 0;
+  const subHeight = Math.max(
+    subLines > 0 ? (compact ? 1 : 1.5) + subLines * (compact ? 10 : 12) : 0,
+    Number(item?.free_qty) > 0 ? (compact ? 11 : 13.5) : 0
+  );
+
+  return Math.max(
+    compact ? 22 : 31,
+    Math.ceil(basePaddingAndBorders + titleHeight + descHeight + subHeight)
+  );
+};
+
+const paginateInventoryItemsWithDescriptions = (
+  items: any[],
+  settings: any,
+  opts: {
+    hasBreakdownRows: boolean;
+    breakdownRowCount: number;
+    extraTotalLines?: number;
+    page1HeaderOverheadPx?: number;
+    finalFooterOverheadPx?: number;
+  }
+): { pages: Array<{ items: any[]; startIndex: number }>; compact: boolean } => {
+  if (items.length === 0) return { pages: [{ items: [], startIndex: 0 }], compact: false };
+
+  // Real A4 printable height at 96dpi (276.5mm ≈ 1045px, matching pdfExportService margins)
+  const USABLE_PAGE_HEIGHT_PX = 1045;
+  const CONT_HEADER_OVERHEAD_PX = 74; // .tp-cont-header (32) + margin (8) + thead (32) + borders (2)
+  const CONT_FOOTER_OVERHEAD_PX = 48; // cont-notice-row (30) + margin-bottom (8) + safety buffer (10)
+
+  const page1HeaderPx = opts.page1HeaderOverheadPx ?? 280;
+  const endExtraPx =
+    (opts.hasBreakdownRows ? opts.breakdownRowCount * 31 : 0) +
+    Math.max(0, opts.extraTotalLines || 0) * 15;
+  const finalFooterPx = (opts.finalFooterOverheadPx ?? 290) + endExtraPx;
+
+  // Height/flow-based budgets (no fixed item count cap on Page 1)
+  const PAGE_1_SINGLE_BUDGET = Math.max(180, USABLE_PAGE_HEIGHT_PX - page1HeaderPx - finalFooterPx);
+  const PAGE_1_CONT_BUDGET = Math.max(260, USABLE_PAGE_HEIGHT_PX - page1HeaderPx - CONT_FOOTER_OVERHEAD_PX);
+  const CONT_BUDGET = Math.max(360, USABLE_PAGE_HEIGHT_PX - CONT_HEADER_OVERHEAD_PX - CONT_FOOTER_OVERHEAD_PX);
+  const CONT_FINAL_BUDGET = Math.max(240, USABLE_PAGE_HEIGHT_PX - CONT_HEADER_OVERHEAD_PX - finalFooterPx);
+
+  const heights = items.map((item) => estimateInventoryRowHeightPx(item, settings, false));
+  const totalHeight = heights.reduce((sum, h) => sum + h, 0);
+
+  // Fits naturally on 1 single page with normal spacing
+  if (totalHeight <= PAGE_1_SINGLE_BUDGET) {
+    return { pages: [{ items, startIndex: 0 }], compact: false };
+  }
+
+  const pages: Array<{ items: any[]; startIndex: number }> = [];
+  let cursor = 0;
+
+  while (cursor < items.length) {
+    const isPage1 = pages.length === 0;
+    const remainingHeight = heights.slice(cursor).reduce((sum, h) => sum + h, 0);
+
+    // If remaining items fit naturally on this final page WITH totals/declaration/signature/footer
+    const finalBudget = isPage1 ? PAGE_1_SINGLE_BUDGET : CONT_FINAL_BUDGET;
+    if (remainingHeight <= finalBudget) {
+      pages.push({ items: items.slice(cursor), startIndex: cursor });
+      break;
+    }
+
+    const contBudget = isPage1 ? PAGE_1_CONT_BUDGET : CONT_BUDGET;
+    let take = 0;
+    let usedHeight = 0;
+
+    while (cursor + take < items.length) {
+      const h = heights[cursor + take];
+      if (take > 0 && usedHeight + h > contBudget) break;
+      usedHeight += h;
+      take += 1;
+    }
+
+    // Never leave zero item rows on the final totals/signature page
+    if (cursor + take >= items.length && take > 1) {
+      take -= 1;
+    }
+
+    // Ensure progress even for an unusually tall single row
+    if (take === 0) take = 1;
+
+    pages.push({ items: items.slice(cursor, cursor + take), startIndex: cursor });
+    cursor += take;
+  }
+
+  // 1) Widow-page / single-item pull-up: if only 1 orphan item spilled onto Page 2
+  //    and descriptions are short (<= 2 lines), try tightening vertical spacing slightly
+  //    so all items fit cleanly on Page 1 without empty space or a 1-item tail page.
+  if (pages.length === 2 && pages[1].items.length === 1) {
+    const allShortDescs = items.every((item) => {
+      const desc = getItemAdditionalDesc(item, settings);
+      return !desc || estimateWrappedLineCount(desc, 48) <= 2;
+    });
+    if (allShortDescs) {
+      const compactHeights = items.map((item) => estimateInventoryRowHeightPx(item, settings, true));
+      const compactTotalHeight = compactHeights.reduce((sum, h) => sum + h, 0);
+      const compactHeaderPx = Math.max(210, page1HeaderPx - 46);
+      const compactEndExtraPx =
+        (opts.hasBreakdownRows ? opts.breakdownRowCount * 22 : 0) +
+        Math.max(0, opts.extraTotalLines || 0) * 12;
+      const compactFooterPx = Math.max(175, (opts.finalFooterOverheadPx ?? 290) - 82) + compactEndExtraPx;
+      const compactSingleBudget = Math.max(260, USABLE_PAGE_HEIGHT_PX - compactHeaderPx - compactFooterPx);
+      if (compactTotalHeight <= compactSingleBudget) {
+        return { pages: [{ items, startIndex: 0 }], compact: true };
+      }
+    }
+  }
+
+  // 2) Balanced fallback split: if content genuinely cannot fit on 1 page without clipping/cramping,
+  //    rebalance the final 2 pages so we never leave a 1-item tail page.
+  if (pages.length >= 2 && pages[pages.length - 1].items.length === 1) {
+    const prevIdx = pages.length - 2;
+    const prevStart = pages[prevIdx].startIndex;
+    const combinedCount = pages[prevIdx].items.length + pages[pages.length - 1].items.length;
+    if (combinedCount >= 2) {
+      const idealTailCount = Math.max(
+        Math.min(combinedCount - 1, 2),
+        Math.floor(combinedCount / 2)
+      );
+      let chosenTailCount = 1;
+      for (let tailCount = idealTailCount; tailCount >= 2; tailCount--) {
+        const tailStart = prevStart + combinedCount - tailCount;
+        const tailHeight = heights.slice(tailStart, prevStart + combinedCount).reduce((s, h) => s + h, 0);
+        if (tailHeight <= CONT_FINAL_BUDGET) {
+          chosenTailCount = tailCount;
+          break;
+        }
+      }
+      if (chosenTailCount > 1) {
+        const splitAt = prevStart + combinedCount - chosenTailCount;
+        pages[prevIdx] = {
+          items: items.slice(prevStart, splitAt),
+          startIndex: prevStart
+        };
+        pages[pages.length - 1] = {
+          items: items.slice(splitAt, prevStart + combinedCount),
+          startIndex: splitAt
+        };
+      }
+    }
+  }
+
+  return { pages, compact: false };
 };
 
 const buildInstrumentDetailParts = (v: any, settings?: any, includeSalesperson: boolean = true): string[] => {
@@ -1057,27 +1263,49 @@ const buildInstrumentDetailParts = (v: any, settings?: any, includeSalesperson: 
 
 export function getVoucherMetaHtml(voucher: any, partyLabel: string = 'Party Name', settings?: any) {
   const vType = String(voucher?.v_type || '').trim().toLowerCase();
+  const showPartyName = settings?.showPrintPartyName !== false;
+  const showPartyAddr = settings?.showPrintPartyAddress !== false;
+  const showPartyPhone = settings?.showPrintPartyPhone !== false;
+  const showPartyEmail = settings?.showPrintPartyEmail !== false;
+  const showShipToName = settings?.showPrintShipToName !== false;
+  const showShipToAddr = settings?.showPrintShipToAddress !== false;
+  const showShipToPhone = settings?.showPrintShipToPhone !== false;
+  const shipToLabel = settings?.printShipToLabel === 'Delivery to' ? 'Delivery to' : 'Ship to';
+
   const partyNameStr = escapeHtml(voucher?.party_ledger_name || voucher?.party_name || voucher?.ledger_name || '');
   const partyAddressStr = escapeHtml(cleanAddressField(voucher?.party_address));
   const partyPhoneStr = escapeHtml(voucher?.party_phone || voucher?.contact_phone || voucher?.primary_mobile || '');
+  const partyEmailStr = escapeHtml(voucher?.party_email || voucher?.contact_email || '');
+  const consigneeNameStr = escapeHtml(String(voucher?.consignee_name || voucher?.mill_warehouse_name || '').trim());
+  const consigneeAddrStr = escapeHtml(cleanAddressField(voucher?.consignee_address || voucher?.delivery_location || voucher?.mill_warehouse_location));
+  const consigneePhoneStr = escapeHtml(String(voucher?.consignee_phone || voucher?.delivery_phone || voucher?.mill_warehouse_phone || '').trim());
+  const hasConsignee = Boolean(
+    (showShipToName && consigneeNameStr) ||
+    (showShipToAddr && consigneeAddrStr) ||
+    (showShipToPhone && consigneePhoneStr)
+  );
+
   const serialVal = escapeHtml(voucher?.serial_no || voucher?.auto_serial_no || '');
   const vNoRaw = String(voucher?.v_no || '').trim();
   const refRaw = String(voucher?.reference_no || voucher?.ref_no || '').trim();
-  const vNoVal = escapeHtml(vNoRaw || refRaw || '—');
-  const showRefRow = Boolean(refRaw && refRaw !== (vNoRaw || refRaw));
+  const mergedNoRefRaw =
+    vNoRaw && refRaw && vNoRaw.toLowerCase() !== refRaw.toLowerCase()
+      ? `${vNoRaw} / ${refRaw}`
+      : (vNoRaw || refRaw || '—');
+  const mergedNoRef = escapeHtml(mergedNoRefRaw);
   const formattedVoucherDate = escapeHtml(formatPrintDate(voucher?.v_date || voucher?.date, settings?.dateFormat));
   const bank = voucher?.bank_details || {};
   const cashBank = voucher?.cash_bank_ledger_name || voucher?.bank_cash_ledger_name || voucher?.bank_ledger_name || voucher?.cash_ledger_name || '';
-  const spLedger = voucher?.sales_purchase_ledger_name || '';
-  const payMode = voucher?.payment_mode || bank.transaction_type || '';
   const bankName = voucher?.bank_name || bank.bank_name || '';
   const chequeNo = voucher?.cheque_no || bank.instrument_no || bank.inst_no || '';
   const chequeDateRaw = voucher?.cheque_date || bank.instrument_date || bank.inst_date || '';
   const salespersonName = String(voucher?.salesperson_name || '').trim();
   const exchangeRate = Number(voucher?.exchange_rate) || 1;
   const currencyDisplay = escapeHtml(voucher?.currency || '৳');
+  const voucherTypeLabel = escapeHtml(String(voucher?.v_type || 'Voucher'));
 
   const showAddressPlaceholder =
+    showPartyAddr &&
     Boolean(partyNameStr) &&
     vType !== 'stock journal' &&
     vType !== 'physical stock' &&
@@ -1086,12 +1314,6 @@ export function getVoucherMetaHtml(voucher: any, partyLabel: string = 'Party Nam
 
   const detailParts: string[] = [];
   if (cashBank) detailParts.push(`<span><strong>Account:</strong> ${escapeHtml(cashBank)}</span>`);
-  if (spLedger && (vType === 'sales' || vType === 'purchase' || INVENTORY_VOUCHER_TYPE_SET.has(vType))) {
-    detailParts.push(`<span><strong>Ledger:</strong> ${escapeHtml(spLedger)}</span>`);
-  }
-  if (payMode && String(payMode).toLowerCase() !== 'others') {
-    detailParts.push(`<span><strong>Mode:</strong> ${escapeHtml(payMode)}</span>`);
-  }
   if (bankName) detailParts.push(`<span><strong>Bank:</strong> ${escapeHtml(bankName)}</span>`);
   if (chequeNo) {
     const chDate = chequeDateRaw ? ` (${escapeHtml(formatPrintDate(chequeDateRaw, settings?.dateFormat))})` : '';
@@ -1105,40 +1327,49 @@ export function getVoucherMetaHtml(voucher: any, partyLabel: string = 'Party Nam
 
   return `
     <div class="meta-box">
-      <div class="meta-left">
-        <div class="meta-kicker">${escapeHtml(partyLabel.replace(/:$/, ''))}</div>
-        ${partyNameStr ? `<div class="meta-party">${partyNameStr}</div>` : `<div class="meta-muted">—</div>`}
-        ${partyAddressStr
-          ? `<div class="meta-line"><strong>Address:</strong> ${partyAddressStr}</div>`
-          : showAddressPlaceholder
-            ? `<div class="meta-line"><strong>Address:</strong> —</div>`
-            : ''}
-        ${partyPhoneStr ? `<div class="meta-line"><strong>Phone:</strong> ${partyPhoneStr}</div>` : ''}
-        ${detailParts.length > 0 ? `<div class="meta-extra">${detailParts.join('<span class="meta-sep">|</span>')}</div>` : ''}
+      <div class="meta-left" style="${hasConsignee ? 'display:grid;grid-template-columns:1fr 1fr;gap:12px;' : ''}">
+        <div>
+          <div class="meta-kicker">${escapeHtml(partyLabel.replace(/:$/, ''))}</div>
+          ${showPartyName ? (partyNameStr ? `<div class="meta-party">${partyNameStr}</div>` : `<div class="meta-muted">—</div>`) : ''}
+          ${showPartyAddr ? (
+            partyAddressStr
+              ? `<div class="meta-line"><strong>Address:</strong> ${partyAddressStr}</div>`
+              : showAddressPlaceholder
+                ? `<div class="meta-line"><strong>Address:</strong> —</div>`
+                : ''
+          ) : ''}
+          ${showPartyPhone && partyPhoneStr ? `<div class="meta-line"><strong>Phone:</strong> ${partyPhoneStr}</div>` : ''}
+          ${showPartyEmail && partyEmailStr ? `<div class="meta-line"><strong>Email:</strong> ${partyEmailStr}</div>` : ''}
+          ${detailParts.length > 0 ? `<div class="meta-extra">${detailParts.join('<span class="meta-sep">|</span>')}</div>` : ''}
+        </div>
+        ${hasConsignee ? `
+          <div style="border-left:0.6px solid #cbd5e1;padding-left:12px;">
+            <div class="meta-kicker">${escapeHtml(shipToLabel)}</div>
+            ${showShipToName && consigneeNameStr ? `<div class="meta-party">${consigneeNameStr}</div>` : ''}
+            ${showShipToAddr && consigneeAddrStr ? `<div class="meta-line"><strong>Location:</strong> ${consigneeAddrStr}</div>` : ''}
+            ${showShipToPhone && consigneePhoneStr ? `<div class="meta-line"><strong>Phone:</strong> ${consigneePhoneStr}</div>` : ''}
+          </div>
+        ` : ''}
       </div>
       <div class="meta-right">
         <table class="meta-kv">
           <tbody>
             <tr>
-              <td class="kv-label">Voucher No:</td>
-              <td class="kv-val">${vNoVal}</td>
+              <td class="kv-label">Voucher Type:</td>
+              <td class="kv-val">${voucherTypeLabel}</td>
             </tr>
-            ${serialVal ? `
-              <tr>
-                <td class="kv-label">Serial No:</td>
-                <td class="kv-val">${serialVal}</td>
-              </tr>
-            ` : ''}
             <tr>
               <td class="kv-label">Date:</td>
               <td class="kv-val">${formattedVoucherDate}</td>
             </tr>
-            ${showRefRow ? `
-              <tr>
-                <td class="kv-label">Ref No:</td>
-                <td class="kv-val">${escapeHtml(refRaw)}</td>
-              </tr>
-            ` : ''}
+            <tr>
+              <td class="kv-label">Serial Number:</td>
+              <td class="kv-val">${serialVal || '—'}</td>
+            </tr>
+            <tr>
+              <td class="kv-label">Voucher &amp; Reference No.:</td>
+              <td class="kv-val">${mergedNoRef}</td>
+            </tr>
             ${exchangeRate !== 1 ? `
               <tr>
                 <td class="kv-label">Currency:</td>
@@ -1215,10 +1446,25 @@ function renderTallySignaturesHtml(
   `;
 }
 
-function renderInventoryTableHtml(v: any, settings: any, attached: boolean = false): string {
-  const curr = escapeHtml(v.currency || '৳');
-  const items: any[] = Array.isArray(v.inventory) ? v.inventory : [];
-  const subtotal = items.reduce((s, item) => s + (Number(item.amount) || 0), 0);
+function renderInventoryTableHtml(
+  v: any,
+  settings: any,
+  attached: boolean = false,
+  pageOpts?: {
+    sliceItems?: any[];
+    startIndex?: number;
+    showSummaryFooter?: boolean;
+    continuationNotice?: boolean;
+  }
+): string {
+  const currSymbol = resolveCurrencyDisplaySymbol(v.currency || settings?.baseCurrencySymbol || '৳', settings) || '৳';
+  const curr = escapeHtml(currSymbol);
+  const allItems: any[] = Array.isArray(v.inventory) ? v.inventory : [];
+  const items: any[] = pageOpts?.sliceItems ?? allItems;
+  const startIndex = pageOpts?.startIndex ?? 0;
+  const showSummaryFooter = pageOpts?.showSummaryFooter !== false;
+  const continuationNotice = pageOpts?.continuationNotice === true;
+  const subtotal = allItems.reduce((s, item) => s + (Number(item.amount) || 0), 0);
   const rawDisc = Number(v.discount_amount) || 0;
   const effectiveDiscount =
     v.discount_type === 'percent' ? Number(((subtotal * rawDisc) / 100).toFixed(2)) : rawDisc;
@@ -1227,19 +1473,19 @@ function renderInventoryTableHtml(v: any, settings: any, attached: boolean = fal
   const taxIsAdditive =
     taxAmount > 0 && Math.abs(subtotal - effectiveDiscount + taxAmount - grandTotal) <= 0.05;
   const showBreakdown = effectiveDiscount > 0 || taxAmount > 0;
-  const totalQtyHtml = formatGroupedQuantitiesHtml(items);
-  const colWidths = ['6%', '35%', '13%', '12%', '7%', '8%', '19%'];
+  const totalQtyHtml = formatGroupedQuantitiesHtml(allItems);
+  const colWidths = ['5.5%', '33.5%', '14%', '11%', '8%', '8%', '20%'];
 
   const headerHtml = `
       <thead>
         <tr>
-          <th class="text-center">Sl No.</th>
+          <th class="text-center nowrap-cell">Sl No.</th>
           <th>Description of Goods</th>
-          <th class="num-cell">Quantity</th>
-          <th class="num-cell">Rate</th>
-          <th class="text-center">per</th>
-          <th class="num-cell">Disc. %</th>
-          <th class="num-cell">Amount (${curr})</th>
+          <th class="num-cell nowrap-cell">Quantity</th>
+          <th class="num-cell nowrap-cell">Rate</th>
+          <th class="text-center nowrap-cell">per</th>
+          <th class="num-cell nowrap-cell">Disc. %</th>
+          <th class="num-cell nowrap-cell curr-header">Amount (${curr})</th>
         </tr>
       </thead>
   `;
@@ -1256,60 +1502,69 @@ function renderInventoryTableHtml(v: any, settings: any, attached: boolean = fal
             const unitStr = escapeHtml(item.unit || '');
             return `
                 <tr>
-                  <td class="text-center tabular-nums">${idx + 1}</td>
+                  <td class="text-center tabular-nums nowrap-cell">${startIndex + idx + 1}</td>
                   <td class="desc-cell">
                     <div class="item-title">${escapeHtml(item.item_name || '—')}</div>
+                    ${renderItemAdditionalDescHtml(item, settings)}
                     ${renderItemSublineHtml(item, settings, { includeGodown: true, includeBatch: true, includeDisc: false })}
                   </td>
-                  <td class="num-cell">
-                    <strong>${formatPrintedQuantity(qty, item.unit)}${unitStr ? ` ${unitStr}` : ''}</strong>
-                    ${freeQty > 0 ? `<div class="subline">+${formatPrintedQuantity(freeQty, item.unit)} Free</div>` : ''}
+                  <td class="num-cell nowrap-cell">
+                    <strong class="nowrap-cell">${formatPrintedQuantity(qty, item.unit)}${unitStr ? `&nbsp;${unitStr}` : ''}</strong>
+                    ${freeQty > 0 ? `<div class="subline nowrap-cell">+${formatPrintedQuantity(freeQty, item.unit)}&nbsp;Free</div>` : ''}
                   </td>
-                  <td class="num-cell">${formatPrintedAmount(rate)}</td>
-                  <td class="text-center">${unitStr || '—'}</td>
-                  <td class="num-cell">${discPct > 0 ? `${Number(discPct.toFixed(2))}%` : '—'}</td>
-                  <td class="num-cell font-semibold">${formatPrintedAmount(amount)}</td>
+                  <td class="num-cell nowrap-cell">${formatPrintedAmount(rate)}</td>
+                  <td class="text-center nowrap-cell">${unitStr || '—'}</td>
+                  <td class="num-cell nowrap-cell">${discPct > 0 ? `${Number(discPct.toFixed(2))}%` : '—'}</td>
+                  <td class="num-cell nowrap-cell font-semibold">${curr} ${formatPrintedAmount(amount)}</td>
                 </tr>
               `;
           })
           .join('');
 
-  const summaryRowsHtml = `
+  const summaryRowsHtml = showSummaryFooter
+    ? `
         ${showBreakdown ? `
           <tr class="summary-row">
             <td colspan="6" class="text-right">Subtotal</td>
-            <td class="num-cell">${formatPrintedAmount(subtotal)}</td>
+            <td class="num-cell nowrap-cell">${curr} ${formatPrintedAmount(subtotal)}</td>
           </tr>
         ` : ''}
         ${effectiveDiscount > 0 ? `
           <tr class="summary-row">
             <td colspan="6" class="text-right">Less: Discount${v.discount_type === 'percent' ? ` (${rawDisc}%)` : ''}</td>
-            <td class="num-cell">- ${formatPrintedAmount(effectiveDiscount)}</td>
+            <td class="num-cell nowrap-cell">- ${curr} ${formatPrintedAmount(effectiveDiscount)}</td>
           </tr>
         ` : ''}
         ${taxAmount > 0 ? `
           <tr class="summary-row">
             <td colspan="6" class="text-right">${taxIsAdditive ? 'Add: Tax / VAT' : 'Tax / VAT (Included)'}</td>
-            <td class="num-cell">${formatPrintedAmount(taxAmount)}</td>
+            <td class="num-cell nowrap-cell">${curr} ${formatPrintedAmount(taxAmount)}</td>
           </tr>
         ` : ''}
-  `;
-  const totalRowHtml = `
+      `
+    : '';
+  const totalRowHtml = showSummaryFooter
+    ? `
         <tr class="grand-total-row">
           <td colspan="2" class="text-right">Total</td>
-          <td class="num-cell" style="text-transform: none;">${totalQtyHtml || '—'}</td>
-          <td></td>
-          <td></td>
-          <td></td>
-          <td class="num-cell">${curr} ${formatPrintedAmount(grandTotal)}</td>
+          <td class="num-cell nowrap-cell total-qty-cell" style="text-transform: none;">${totalQtyHtml || '—'}</td>
+          <td colspan="3"></td>
+          <td class="num-cell nowrap-cell">${curr} ${formatPrintedAmount(grandTotal)}</td>
         </tr>
-  `;
+      `
+    : continuationNotice
+      ? `
+        <tr class="cont-notice-row">
+          <td colspan="7" class="text-right">Continued on next page…</td>
+        </tr>
+      `
+      : '';
 
   return renderFillTableCardHtml(
     colWidths,
     headerHtml,
-    `${rowsHtml}${summaryRowsHtml}`,
-    totalRowHtml,
+    rowsHtml,
+    `${summaryRowsHtml}${totalRowHtml}`,
     attached ? 'tp-fill-attached' : ''
   );
 }
@@ -1356,7 +1611,7 @@ function renderPhysicalStockSummaryHtml(v: any): string {
     const sign = qty > 0 ? '+' : '';
     return `${sign}${formatPrintedQuantity(qty, label)}${label ? ` ${escapeHtml(label)}` : ''}`;
   });
-  const netDiffHtml = hasDiff ? diffParts.join(', ') : '—';
+  const netDiffHtml = hasDiff ? (diffParts.length > 1 ? diffParts.join('<br />') : diffParts[0]) : '—';
 
   return `
     <div class="tp-verify-summary">
@@ -1401,10 +1656,13 @@ function renderPhysicalStockTableHtml(v: any, settings: any, attached: boolean =
     if (existing) existing.qty += d;
     else diffBuckets.set(key, { label, qty: d });
   });
-  const totalDiffHtml = anyDiff
-    ? Array.from(diffBuckets.values())
-        .map(({ label, qty }) => `${qty > 0 ? '+' : ''}${formatPrintedQuantity(qty, label)}${label ? ` ${escapeHtml(label)}` : ''}`)
-        .join(', ')
+  const totalDiffParts = anyDiff
+    ? Array.from(diffBuckets.values()).map(
+        ({ label, qty }) => `${qty > 0 ? '+' : ''}${formatPrintedQuantity(qty, label)}${label ? ` ${escapeHtml(label)}` : ''}`
+      )
+    : [];
+  const totalDiffHtml = totalDiffParts.length > 0
+    ? (totalDiffParts.length > 1 ? totalDiffParts.join('<br />') : totalDiffParts[0])
     : '—';
   const colWidths = ['6%', '28%', '14%', '11%', '12%', '11%', '18%'];
 
@@ -1471,9 +1729,9 @@ function renderPhysicalStockTableHtml(v: any, settings: any, attached: boolean =
       ? `
           <tr class="grand-total-row">
             <td colspan="3" class="text-right">Total</td>
-            <td class="num-cell" style="text-transform: none;">${totalBookQtyHtml}</td>
-            <td class="num-cell" style="text-transform: none;">${totalPhysQtyHtml || '—'}</td>
-            <td class="num-cell" style="text-transform: none;">${totalDiffHtml}</td>
+            <td class="num-cell total-qty-cell" style="text-transform: none;">${totalBookQtyHtml}</td>
+            <td class="num-cell total-qty-cell" style="text-transform: none;">${totalPhysQtyHtml || '—'}</td>
+            <td class="num-cell total-qty-cell" style="text-transform: none;">${totalDiffHtml}</td>
             <td></td>
           </tr>
         `
@@ -1762,7 +2020,7 @@ function renderStockJournalSectionHtml(
   const totalRowHtml = `
           <tr class="grand-total-row">
             <td colspan="3" class="text-right">Total</td>
-            <td class="num-cell" style="text-transform: none;">${totalQtyHtml || '—'}</td>
+            <td class="num-cell total-qty-cell" style="text-transform: none;">${totalQtyHtml || '—'}</td>
             <td></td>
             <td class="num-cell">${curr} ${formatPrintedAmount(total)}</td>
           </tr>
@@ -1865,30 +2123,34 @@ function renderTallyBoxedHeaderHtml(
   const exchangeRate = Number(v?.exchange_rate) || 1;
   const displayCurrency = v?.currency || '৳';
 
-  const refDisplay = refClean ? (refDate ? `${refClean} (${refDate})` : refClean) : '—';
+  const showPartyName = settings?.showPrintPartyName !== false;
+  const showPartyAddr = opts.showPartyAddress !== false && settings?.showPrintPartyAddress !== false;
+  const showPartyPhone = settings?.showPrintPartyPhone !== false;
+  const showPartyEmail = settings?.showPrintPartyEmail !== false;
+  const showShipToName = settings?.showPrintShipToName !== false;
+  const showShipToAddr = settings?.showPrintShipToAddress !== false;
+  const showShipToPhone = settings?.showPrintShipToPhone !== false;
+  const shipToLabel = settings?.printShipToLabel === 'Delivery to' ? 'Delivery to' : 'Ship to';
+
+  const mergedNoRefBase =
+    vNoRaw && refClean && vNoRaw.toLowerCase() !== refClean.toLowerCase()
+      ? `${vNoRaw} / ${refClean}`
+      : (vNoRaw || refClean || '—');
+  const mergedNoRefDisplay =
+    refDate && refClean ? `${mergedNoRefBase} (${refDate})` : mergedNoRefBase;
+
   const metaCells: MetaCell[] = [
-    { label: opts.primaryNoLabel || 'Voucher No.', value: vNoRaw || refClean || '—' },
-    { label: 'Dated', value: formattedDate },
-    { label: 'Serial No.', value: serialVal || '—' },
+    { label: 'Voucher Type', value: String(v?.v_type || 'Voucher') },
+    { label: 'Date', value: formattedDate },
+    { label: 'Serial Number', value: serialVal || '—' },
     {
-      label: refDate && refClean ? 'Reference No. & Date' : 'Reference No.',
-      value: refDisplay
-    },
-    { label: 'Voucher Type', value: String(v?.v_type || 'Voucher') }
+      label: 'Voucher & Reference No.',
+      value: mergedNoRefDisplay
+    }
   ];
 
-  const modeOrTerms =
-    v?.payment_terms ||
-    (v?.payment_mode && String(v.payment_mode).toLowerCase() !== 'others' ? v.payment_mode : '');
   if (opts.extraMetaCells && opts.extraMetaCells.length > 0) {
     metaCells.push(...opts.extraMetaCells);
-  } else {
-    const modeVal = String(modeOrTerms || (v?.cash_bank_ledger_name ? v.cash_bank_ledger_name : '—'));
-    metaCells.push({
-      label: 'Payment / Mode',
-      value: modeVal,
-      ...(modeVal.length > 22 ? { colSpan: 2 as const } : {})
-    });
   }
 
   if (v?.order_no) {
@@ -1901,14 +2163,6 @@ function renderTallyBoxedHeaderHtml(
   }
   if (v?.supplier_invoice_no && v.supplier_invoice_no !== vNoRaw) {
     metaCells.push({ label: 'Supplier Inv. No.', value: String(v.supplier_invoice_no) });
-  }
-  if (v?.sales_purchase_ledger_name) {
-    const spStr = String(v.sales_purchase_ledger_name);
-    metaCells.push({
-      label: 'Ledger',
-      value: spStr,
-      ...(spStr.length > 20 ? { colSpan: 2 as const } : {})
-    });
   }
   if (v?.salesperson_name) {
     const spLabel =
@@ -1939,19 +2193,30 @@ function renderTallyBoxedHeaderHtml(
     companyContactLines.push(`Web: ${escapeHtml(companyInfo.website)}`);
   }
 
+  const consigneeNameVal = String(v?.consignee_name || '').trim();
+  const consigneeAddrVal = cleanAddressField(v?.consignee_address);
+  const consigneePhoneVal = String(v?.consignee_phone || '').trim();
+  const isShipToEligibleType =
+    vTypeLower === 'sales' ||
+    vTypeLower === 'delivery note' ||
+    vTypeLower === 'purchase' ||
+    vTypeLower === 'receipt note' ||
+    vTypeLower === 'sales return' ||
+    vTypeLower === 'purchase return' ||
+    vTypeLower === 'credit note' ||
+    vTypeLower === 'debit note';
   const hasConsignee =
-    (vTypeLower === 'sales' || vTypeLower === 'delivery note' || vTypeLower === 'purchase') &&
+    isShipToEligibleType &&
     Boolean(
-      v?.consignee_name &&
-        (v.consignee_name.toLowerCase() !== String(v.party_ledger_name || '').toLowerCase() ||
-          (v.consignee_address && v.consignee_address !== v.party_address))
+      (showShipToName && consigneeNameVal) ||
+      (showShipToAddr && consigneeAddrVal) ||
+      (showShipToPhone && consigneePhoneVal)
     );
 
   const partyContactParts: string[] = [];
-  if (v?.party_phone) partyContactParts.push(`Contact: ${escapeHtml(v.party_phone)}`);
-  if (v?.party_email) partyContactParts.push(`Email: ${escapeHtml(v.party_email)}`);
+  if (showPartyPhone && v?.party_phone) partyContactParts.push(`Contact: ${escapeHtml(v.party_phone)}`);
+  if (showPartyEmail && v?.party_email) partyContactParts.push(`Email: ${escapeHtml(v.party_email)}`);
 
-  const showAddr = opts.showPartyAddress !== false;
   const displayPartyName = String(v?.party_ledger_name || '').trim() || (vTypeLower === 'stock journal' ? 'Internal Stock Transfer' : vTypeLower === 'physical stock' ? 'Physical Inventory Verification' : '—');
   const displayPartyAddr = cleanAddressField(v?.party_address);
 
@@ -1982,11 +2247,11 @@ function renderTallyBoxedHeaderHtml(
         </table>
       </div>
     </div>
-    <div class="tp-card tp-party-card">
-      <div class="tp-party-inner">
+    <div class="tp-card tp-party-card${hasConsignee ? ' tp-party-card-split' : ''}">
+      <div class="${hasConsignee ? 'tp-party-col' : 'tp-party-inner'}">
         <div class="tp-meta-k">${escapeHtml(opts.partyTitle)}</div>
-        <div class="tp-inv-party-name">${escapeHtml(displayPartyName)}</div>
-        ${showAddr
+        ${showPartyName ? `<div class="tp-inv-party-name">${escapeHtml(displayPartyName)}</div>` : ''}
+        ${showPartyAddr
           ? displayPartyAddr
             ? `<div class="tp-inv-line" style="white-space: pre-line;">${escapeHtml(displayPartyAddr)}</div>`
             : `<div class="tp-inv-line tp-muted-line">Address: —</div>`
@@ -1996,13 +2261,13 @@ function renderTallyBoxedHeaderHtml(
         ${partyContactParts.length > 0 ? `<div class="tp-inv-line">${partyContactParts.join(' &nbsp;|&nbsp; ')}</div>` : ''}
       </div>
       ${hasConsignee ? `
-        <div class="tp-consignee-inner">
-          <div class="tp-meta-k">Consignee (Ship to)</div>
-          <div class="tp-inv-party-name">${escapeHtml(v.consignee_name)}</div>
-          ${v.consignee_address
-            ? `<div class="tp-inv-line" style="white-space: pre-line;">${escapeHtml(v.consignee_address)}</div>`
-            : `<div class="tp-inv-line tp-muted-line">Address: —</div>`}
-          ${v.consignee_phone ? `<div class="tp-inv-line">Contact: ${escapeHtml(v.consignee_phone)}</div>` : ''}
+        <div class="tp-consignee-col">
+          <div class="tp-meta-k">${escapeHtml(shipToLabel)}</div>
+          ${showShipToName && consigneeNameVal ? `<div class="tp-inv-party-name">${escapeHtml(consigneeNameVal)}</div>` : ''}
+          ${showShipToAddr && consigneeAddrVal
+            ? `<div class="tp-inv-line" style="white-space: pre-line;">${escapeHtml(consigneeAddrVal)}</div>`
+            : ''}
+          ${showShipToPhone && consigneePhoneVal ? `<div class="tp-inv-line">Phone: ${escapeHtml(consigneePhoneVal)}</div>` : ''}
         </div>
       ` : ''}
     </div>
@@ -2080,11 +2345,41 @@ function renderTallyFooterBoxHtml(opts: {
   `;
 }
 
-function renderSalesPurchaseBoxedHtml(
+function renderContinuationHeaderHtml(
   v: any,
   settings: any,
-  companyInfo: VoucherCompanyInfo
+  companyInfo: VoucherCompanyInfo,
+  headingText: string
 ): string {
+  const vNoRaw = cleanMetaValue(v?.v_no);
+  const refClean = cleanMetaValue(v?.reference_no ?? v?.ref_no);
+  const mergedNoRef =
+    vNoRaw && refClean && vNoRaw.toLowerCase() !== refClean.toLowerCase()
+      ? `${vNoRaw} / ${refClean}`
+      : (vNoRaw || refClean || '—');
+  const formattedDate = formatPrintDate(v?.v_date || v?.date, settings?.dateFormat);
+  return `
+    <div class="tp-cont-header">
+      <div class="tp-cont-header-left">
+        <span class="tp-cont-title">${escapeHtml(headingText)}</span>
+        <span class="tp-cont-badge">(Continued)</span>
+        ${companyInfo.name ? `<span class="tp-cont-company">&middot; ${escapeHtml(companyInfo.name)}</span>` : ''}
+      </div>
+      <div class="tp-cont-header-right">
+        <span>No.: <strong>${escapeHtml(mergedNoRef)}</strong></span>
+        <span>Date: <strong>${escapeHtml(formattedDate)}</strong></span>
+      </div>
+    </div>
+  `;
+}
+
+function buildSalesPurchaseBoxedContent(
+  v: any,
+  settings: any,
+  companyInfo: VoucherCompanyInfo,
+  headingText: string,
+  footerNote: string
+): { html: string; paginated: boolean; compact: boolean } {
   const vTypeLower = String(v?.v_type || '').trim().toLowerCase();
   const isOutwardParty = new Set([
     'sales',
@@ -2107,11 +2402,6 @@ function renderSalesPurchaseBoxedHtml(
       : getVoucherPartyLabel(v?.v_type || '');
 
   const inv: any[] = Array.isArray(v?.inventory) ? v.inventory : [];
-  const tableHtml =
-    inv.length > 0
-      ? renderInventoryTableHtml(v, settings, false)
-      : renderAccountingTableHtml(v, settings, { attached: false, includeNarrationRow: false });
-
   const safeTotal = Number(v?.total_amount) || 0;
   const displayCurrency = v?.currency || '৳';
   const declarationText =
@@ -2121,25 +2411,124 @@ function renderSalesPurchaseBoxedHtml(
       ? 'We declare that this voucher shows the actual purchase price of the goods received and that all particulars are true and correct.'
       : 'We declare that this invoice shows the actual price of the goods described and that all particulars are true and correct.');
 
-  return `
-    ${renderTallyBoxedHeaderHtml(v, settings, companyInfo, {
-      partyTitle,
-      primaryNoLabel: vTypeLower === 'sales' ? 'Invoice No.' : 'Voucher No.',
-      showPartyAddress: true
-    })}
-    ${tableHtml}
-    ${renderTallyFooterBoxHtml({
-      companyName: companyInfo.name,
-      settings,
-      wordsLabel: 'Amount Chargeable (in words)',
-      wordsAmount: safeTotal,
-      currency: displayCurrency,
-      narration: v?.narration || '',
-      declarationText,
-      sigLabels: ['Authorised Signatory'],
-      showEoe: true
-    })}
-  `;
+  const headerHtml = renderTallyBoxedHeaderHtml(v, settings, companyInfo, {
+    partyTitle,
+    primaryNoLabel: vTypeLower === 'sales' ? 'Invoice No.' : 'Voucher No.',
+    showPartyAddress: true
+  });
+  const footerBoxHtml = renderTallyFooterBoxHtml({
+    companyName: companyInfo.name,
+    settings,
+    wordsLabel: 'Amount Chargeable (in words)',
+    wordsAmount: safeTotal,
+    currency: displayCurrency,
+    narration: v?.narration || '',
+    declarationText,
+    sigLabels: ['Authorised Signatory'],
+    showEoe: true
+  });
+
+  const hasAnyAdditionalDesc =
+    inv.length > 0 &&
+    isAdditionalItemDescEnabled(settings) &&
+    inv.some((item: any) => Boolean(getItemAdditionalDesc(item, settings)));
+
+  if (hasAnyAdditionalDesc) {
+    const subtotal = inv.reduce((s, item) => s + (Number(item.amount) || 0), 0);
+    const rawDisc = Number(v?.discount_amount) || 0;
+    const effectiveDiscount =
+      v?.discount_type === 'percent' ? Number(((subtotal * rawDisc) / 100).toFixed(2)) : rawDisc;
+    const taxAmount = Number(v?.tax_amount) || 0;
+    const hasBreakdownRows = effectiveDiscount > 0 || taxAmount > 0;
+    const breakdownRowCount =
+      (hasBreakdownRows ? 1 : 0) + (effectiveDiscount > 0 ? 1 : 0) + (taxAmount > 0 ? 1 : 0);
+    const distinctUnitsCount = new Set(
+      inv.map((item: any) => String(item?.unit || '').trim().toLowerCase()).filter(Boolean)
+    ).size;
+
+    // Estimate actual Page 1 header & final footer heights dynamically so Page 1 fits maximally
+    const extraMetaRows =
+      (v?.order_no ? 1 : 0) +
+      (v?.supplier_invoice_no && v.supplier_invoice_no !== cleanMetaValue(v?.v_no) ? 1 : 0) +
+      (v?.salesperson_name ? 1 : 0) +
+      (v?.bank_name ? 1 : 0) +
+      (v?.cheque_no ? 1 : 0) +
+      ((Number(v?.exchange_rate) || 1) !== 1 ? 1 : 0);
+    const companyAddrLines = companyInfo.address ? estimateWrappedLineCount(companyInfo.address, 42) : 0;
+    const partyAddrLines = v?.party_address ? estimateWrappedLineCount(v.party_address, 40) : 1;
+    const consigneeAddrLines = v?.consignee_address ? estimateWrappedLineCount(v.consignee_address, 36) : 0;
+    const page1HeaderOverheadPx =
+      276 +
+      Math.ceil(extraMetaRows / 2) * 48 +
+      Math.max(0, companyAddrLines - 2) * 15 +
+      Math.max(0, Math.max(partyAddrLines, consigneeAddrLines) - 2) * 15;
+
+    const showNarration = settings?.showPrintNarration !== false;
+    const narrationLines = showNarration && v?.narration ? estimateWrappedLineCount(v.narration, 92) : 0;
+    const finalFooterOverheadPx =
+      286 + (showNarration ? Math.max(0, narrationLines - 1) * 15 : -30);
+
+    const paginationResult = paginateInventoryItemsWithDescriptions(inv, settings, {
+      hasBreakdownRows,
+      breakdownRowCount,
+      extraTotalLines: distinctUnitsCount > 1 ? distinctUnitsCount - 1 : 0,
+      page1HeaderOverheadPx,
+      finalFooterOverheadPx
+    });
+    const { pages, compact } = paginationResult;
+
+    if (pages.length > 1) {
+      const renderedPages = pages
+        .map((page, pageIdx) => {
+          const isFirst = pageIdx === 0;
+          const isLast = pageIdx === pages.length - 1;
+          const pageHeader = isFirst
+            ? `<div class="voucher-title-wrap tp-inv-title-wrap"><span class="voucher-title-text">${escapeHtml(headingText)}</span></div>${headerHtml}`
+            : renderContinuationHeaderHtml(v, settings, companyInfo, headingText);
+          const pageTable = renderInventoryTableHtml(v, settings, false, {
+            sliceItems: page.items,
+            startIndex: page.startIndex,
+            showSummaryFooter: isLast,
+            continuationNotice: !isLast
+          });
+          return `
+            <div class="voucher-page${!isLast ? ' voucher-page-break' : ''}">
+              <div class="voucher-main">
+                ${pageHeader}
+                ${pageTable}
+                ${isLast ? footerBoxHtml : ''}
+              </div>
+              ${isLast ? `<div class="voucher-footer"${footerNote ? '' : ' style="visibility: hidden;" aria-hidden="true"'}><div class="voucher-footer-thanks">${footerNote || '&nbsp;'}</div></div>` : ''}
+            </div>
+          `;
+        })
+        .join('');
+      return { html: renderedPages, paginated: true, compact: false };
+    }
+
+    if (compact) {
+      const tableHtml =
+        inv.length > 0
+          ? renderInventoryTableHtml(v, settings, false)
+          : renderAccountingTableHtml(v, settings, { attached: false, includeNarrationRow: false });
+      return {
+        html: `${headerHtml}${tableHtml}${footerBoxHtml}`,
+        paginated: false,
+        compact: true
+      };
+    }
+  }
+
+  const tableHtml =
+    inv.length > 0
+      ? renderInventoryTableHtml(v, settings, false)
+      : renderAccountingTableHtml(v, settings, { attached: false, includeNarrationRow: false });
+
+  return {
+    html: `${headerHtml}${tableHtml}${footerBoxHtml}`,
+    paginated: false,
+    compact: false
+  };
 }
 
 export function getSalesVoucherHtml(voucher: any, settings: any = {}) {
@@ -2269,12 +2658,28 @@ export function buildVoucherPrintHtml(
     </div>
   `;
 
+  const footerNote = escapeHtml(resolvePrintFooterText(settings, legal));
+
   let mainContentHtml = '';
+  let paginatedVoucherHtml = '';
+  let compactVoucher = false;
   if (isSalesPurchase) {
-    mainContentHtml = `
-      ${unifiedTitleHtml}
-      ${renderSalesPurchaseBoxedHtml(v, settings, companyInfo)}
-    `;
+    const builtSalesPurchase = buildSalesPurchaseBoxedContent(
+      v,
+      settings,
+      companyInfo,
+      headingText,
+      footerNote
+    );
+    compactVoucher = builtSalesPurchase.compact;
+    if (builtSalesPurchase.paginated) {
+      paginatedVoucherHtml = builtSalesPurchase.html;
+    } else {
+      mainContentHtml = `
+        ${unifiedTitleHtml}
+        ${builtSalesPurchase.html}
+      `;
+    }
   } else if (hasStockJournalRows) {
     const curr = escapeHtml(displayCurrency);
     const consumption = inv.filter((i: any) => {
@@ -2412,8 +2817,6 @@ export function buildVoucherPrintHtml(
       })}
     `;
   }
-
-  const footerNote = escapeHtml(resolvePrintFooterText(settings, legal));
 
   return `
     <!DOCTYPE html>
@@ -2590,6 +2993,8 @@ export function buildVoucherPrintHtml(
             width: 100%;
             page-break-inside: avoid;
             break-inside: avoid;
+            page-break-after: avoid;
+            break-after: avoid;
           }
           .tp-inv-left {
             width: 52%;
@@ -2622,6 +3027,8 @@ export function buildVoucherPrintHtml(
           .tp-party-card {
             padding: 11px 15px;
             min-height: 66px;
+            page-break-after: avoid;
+            break-after: avoid;
           }
           .tp-party-inner {
             min-width: 0;
@@ -2633,6 +3040,26 @@ export function buildVoucherPrintHtml(
             border-top: 0.6px dashed #cbd5e1;
             min-width: 0;
             width: 100%;
+          }
+          .tp-party-card-split {
+            display: flex;
+            flex-direction: row;
+            align-items: stretch;
+            padding: 0 !important;
+            gap: 0;
+          }
+          .tp-party-col {
+            width: 52%;
+            padding: 11px 15px;
+            min-width: 0;
+            box-sizing: border-box;
+          }
+          .tp-consignee-col {
+            width: 48%;
+            padding: 11px 15px;
+            border-left: 0.6px solid #64748b;
+            min-width: 0;
+            box-sizing: border-box;
           }
           .tp-inv-buyer-block {
             flex: 1 0 auto;
@@ -2787,7 +3214,7 @@ export function buildVoucherPrintHtml(
             background: #ffffff;
             margin: 0 0 8px 0;
             min-height: 140px;
-            overflow: hidden;
+            overflow: visible;
           }
           .sj-fill-card {
             margin-bottom: 0;
@@ -2835,26 +3262,31 @@ export function buildVoucherPrintHtml(
           .tp-table-fill-zone table.tp-inner-items-table thead tr:first-child th {
             border-top: none;
           }
+          .tp-table-fill-zone table.tp-inner-total-table tr:first-child td {
+            border-top: 0.75px solid #334155;
+          }
           .tp-table-fill-zone table.tp-inner-total-table tr.grand-total-row td {
             border-bottom: none;
             border-top: 0.75px solid #334155;
           }
-          table.data-table th, table.data-table td {
+          table.data-table th, table.data-table td,
+          table.tp-inner-items-table th, table.tp-inner-items-table td {
             border: 0.6px solid #94a3b8;
-            padding: 13px 9px;
+            padding: 7.5px 9px;
             font-size: 11.6px;
             vertical-align: middle !important;
-            line-height: 1.38;
+            line-height: 1.24;
             color: #0f172a;
           }
-          table.data-table th {
+          table.data-table th,
+          table.tp-inner-items-table th {
             background: #f8fafc;
             border-color: #475569;
             font-size: 10.6px;
             font-weight: 700;
             color: #0f172a;
             text-align: left;
-            padding: 12px 9px;
+            padding: 8px 9px;
           }
           .tp-diff-pos {
             color: #15803d !important;
@@ -2906,16 +3338,188 @@ export function buildVoucherPrintHtml(
           .subline {
             font-size: 9.8px;
             color: #475569;
+            margin-top: 1.5px;
+            line-height: 1.22;
+          }
+          .item-additional-desc {
+            font-size: 9.6px;
+            color: #334155;
             margin-top: 2px;
-            line-height: 1.3;
+            line-height: 1.25;
+            white-space: normal;
+            word-break: break-word;
+            overflow-wrap: break-word;
+          }
+          .voucher-main > .voucher-title-wrap,
+          .voucher-main > .tp-company-meta-card,
+          .voucher-main > .tp-party-card,
+          .voucher-main > .tp-cont-header,
+          .voucher-main > .tp-words-card,
+          .voucher-main > .tp-sign-card {
+            flex-shrink: 0;
+          }
+          .voucher-page {
+            width: 100%;
+            max-width: 100%;
+            height: auto;
+            min-height: 980px;
+            display: flex;
+            flex-direction: column;
+          }
+          .voucher-page-break {
+            page-break-after: always;
+            break-after: page;
+            margin-bottom: 12px;
+          }
+          .voucher-desc-compact .tp-inv-title-wrap {
+            margin: 0 0 8px 0;
+          }
+          .voucher-desc-compact .tp-card {
+            margin: 0 0 5px 0;
+          }
+          .voucher-desc-compact .tp-inv-party-block {
+            padding: 9px 12px;
+          }
+          .voucher-desc-compact .tp-party-card,
+          .voucher-desc-compact .tp-party-col,
+          .voucher-desc-compact .tp-consignee-col {
+            padding: 8px 12px;
+            min-height: 50px;
+          }
+          .voucher-desc-compact table.tp-inv-meta-table td.tp-meta-cell {
+            padding: 7px 10px;
+          }
+          .voucher-desc-compact .tp-table-fill-zone {
+            margin: 0 0 6px 0;
+          }
+          .voucher-desc-compact table.data-table th,
+          .voucher-desc-compact table.data-table td,
+          .voucher-desc-compact table.tp-inner-items-table th,
+          .voucher-desc-compact table.tp-inner-items-table td {
+            padding: 4px 8px;
+            font-size: 10.6px;
+            line-height: 1.16;
+          }
+          .voucher-desc-compact table.data-table th,
+          .voucher-desc-compact table.tp-inner-items-table th {
+            padding: 5.5px 8px;
+            font-size: 10px;
+          }
+          .voucher-desc-compact .item-additional-desc {
+            font-size: 8.7px;
+            line-height: 1.13;
+            margin-top: 1px;
+          }
+          .voucher-desc-compact .subline {
+            font-size: 8.8px;
+            line-height: 1.12;
+            margin-top: 1px;
+          }
+          .voucher-desc-compact tr.summary-row td {
+            padding: 4px 8px;
+            font-size: 10.4px;
+          }
+          .voucher-desc-compact tr.grand-total-row td {
+            padding: 5px 8px;
+            font-size: 11px;
+          }
+          .voucher-desc-compact .tp-inv-words-row {
+            padding: 7px 12px;
+          }
+          .voucher-desc-compact .tp-inv-narration-row {
+            padding: 5px 12px;
+          }
+          .voucher-desc-compact .tp-inv-decl,
+          .voucher-desc-compact .tp-inv-sign {
+            padding: 8px 12px;
+            min-height: 92px;
+          }
+          .voucher-desc-compact .tp-sig-for {
+            margin-bottom: 36px;
+          }
+          .voucher-desc-compact .voucher-footer {
+            margin-top: 6px;
+            padding-top: 5px;
+            min-height: 22px;
+          }
+          .tp-cont-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            border: 0.75px solid #334155;
+            background: #f8fafc;
+            padding: 7px 12px;
+            margin: 0 0 8px 0;
+            page-break-after: avoid;
+            break-after: avoid;
+          }
+          .tp-cont-header-left {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            min-width: 0;
+          }
+          .tp-cont-title {
+            font-size: 11px;
+            font-weight: 800;
+            text-transform: uppercase;
+            letter-spacing: 0.4px;
+            color: #0f172a;
+          }
+          .tp-cont-badge {
+            font-size: 9.5px;
+            font-weight: 700;
+            color: #475569;
+            text-transform: uppercase;
+          }
+          .tp-cont-company {
+            font-size: 10px;
+            font-weight: 600;
+            color: #334155;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+          }
+          .tp-cont-header-right {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            font-size: 10px;
+            color: #334155;
+            white-space: nowrap;
+            flex-shrink: 0;
+          }
+          tr.cont-notice-row td {
+            background: #f8fafc;
+            font-size: 9.8px;
+            font-style: italic;
+            font-weight: 600;
+            color: #475569;
+            padding: 7px 10px !important;
+            border-top: 0.75px solid #334155;
+            border-bottom: none;
+          }
+          .curr-header {
+            font-family: 'Inter', 'Hind Siliguri', 'Noto Sans Bengali', Arial, sans-serif !important;
+          }
+          .nowrap-cell,
+          .num-cell strong {
+            white-space: nowrap !important;
           }
           .num-cell {
             text-align: right !important;
-            white-space: nowrap;
+            white-space: nowrap !important;
             font-variant-numeric: tabular-nums;
             padding-right: 7px !important;
             padding-left: 5px !important;
             letter-spacing: 0;
+            font-family: 'Inter', 'Hind Siliguri', 'Noto Sans Bengali', Arial, sans-serif;
+          }
+          .total-qty-cell {
+            white-space: nowrap !important;
+            line-height: 1.28 !important;
+            vertical-align: middle !important;
           }
           .text-right {
             text-align: right !important;
@@ -2935,21 +3539,24 @@ export function buildVoucherPrintHtml(
             background: #f8fafc;
             font-weight: 600;
             color: #1e293b;
+            padding: 6.5px 9px;
           }
           tr.grand-total-row td {
             background: #f8fafc;
             font-weight: 800;
-            font-size: 12.2px;
+            font-size: 12px;
             color: #0f172a;
             border-top: 0.75px solid #334155;
             border-bottom: 2px double #334155;
-            padding: 12px 9px;
+            padding: 8px 9px;
           }
           /* Segmented Block 5 (Words/Narration) & Block 6 (Declaration/Signatory) */
           .tp-words-card {
             min-height: 44px;
             max-height: 112px;
             overflow: hidden;
+            page-break-inside: avoid;
+            break-inside: avoid;
           }
           .tp-inv-words-row {
             display: flex;
@@ -2977,6 +3584,8 @@ export function buildVoucherPrintHtml(
             display: flex;
             align-items: stretch;
             margin-bottom: 0;
+            page-break-inside: avoid;
+            break-inside: avoid;
           }
           .tp-inv-decl {
             width: 52%;
@@ -3078,18 +3687,34 @@ export function buildVoucherPrintHtml(
               display: flex !important;
               flex-direction: column !important;
             }
+            .voucher-page {
+              width: 100% !important;
+              max-width: 100% !important;
+              height: auto !important;
+              min-height: 258mm !important;
+              max-height: none !important;
+              display: flex !important;
+              flex-direction: column !important;
+            }
+            .voucher-page-break {
+              page-break-after: always !important;
+              break-after: page !important;
+              margin-bottom: 0 !important;
+            }
           }
         </style>
       </head>
       <body>
-        <div class="voucher-doc">
-          <div class="voucher-main">
-            ${mainContentHtml}
+        ${paginatedVoucherHtml || `
+          <div class="voucher-doc${compactVoucher ? ' voucher-desc-compact' : ''}">
+            <div class="voucher-main">
+              ${mainContentHtml}
+            </div>
+            <div class="voucher-footer"${footerNote ? '' : ' style="visibility: hidden;" aria-hidden="true"'}>
+              <div class="voucher-footer-thanks">${footerNote || '&nbsp;'}</div>
+            </div>
           </div>
-          <div class="voucher-footer"${footerNote ? '' : ' style="visibility: hidden;" aria-hidden="true"'}>
-            <div class="voucher-footer-thanks">${footerNote || '&nbsp;'}</div>
-          </div>
-        </div>
+        `}
       </body>
     </html>
   `;

@@ -441,6 +441,10 @@ export function VoucherEntry() {
   }, [vDate, voucherDateStorageKey, isEdit]);
   const [refNo, setRefNo] = useState('');
   const [partyLedgerId, setPartyLedgerId] = useState('');
+  const [selectedMillWarehouseId, setSelectedMillWarehouseId] = useState('');
+  const [consigneeName, setConsigneeName] = useState('');
+  const [consigneeAddress, setConsigneeAddress] = useState('');
+  const [consigneePhone, setConsigneePhone] = useState('');
   const [salesPurchaseLedgerId, setSalesPurchaseLedgerId] = useState('');
   const [bankCashLedgerId, setBankCashLedgerId] = useState('');
   const [bankDetails, setBankDetails] = useState<BankDetails>({
@@ -488,6 +492,30 @@ export function VoucherEntry() {
   useEffect(() => {
     if (!isWorkbench && partyLedgerId) fetchBalance(partyLedgerId);
   }, [partyLedgerId, isWorkbench]);
+
+  const prevPartyLedgerIdRef = useRef(partyLedgerId);
+  useEffect(() => {
+    if (prevPartyLedgerIdRef.current !== partyLedgerId) {
+      const prevId = prevPartyLedgerIdRef.current;
+      prevPartyLedgerIdRef.current = partyLedgerId;
+      if (prevId && !isEdit) {
+        setSelectedMillWarehouseId('');
+        setConsigneeName('');
+        setConsigneeAddress('');
+        setConsigneePhone('');
+      } else if (prevId && isEdit && selectedMillWarehouseId) {
+        const nextParty = ledgers.find(l => l.id === partyLedgerId);
+        const matches = Array.isArray(nextParty?.mill_warehouses) &&
+          nextParty.mill_warehouses.some((m: any) => String(m?.id || '') === selectedMillWarehouseId);
+        if (!matches) {
+          setSelectedMillWarehouseId('');
+          setConsigneeName('');
+          setConsigneeAddress('');
+          setConsigneePhone('');
+        }
+      }
+    }
+  }, [partyLedgerId, isEdit, selectedMillWarehouseId, ledgers]);
 
   useEffect(() => {
     if (!isWorkbench && salesPurchaseLedgerId) fetchBalance(salesPurchaseLedgerId);
@@ -798,6 +826,10 @@ export function VoucherEntry() {
     setVType(nextType);
     if (!isEdit) {
       setPartyLedgerId('');
+      setSelectedMillWarehouseId('');
+      setConsigneeName('');
+      setConsigneeAddress('');
+      setConsigneePhone('');
       setSalesPurchaseLedgerId('');
       setBankCashLedgerId('');
       setNarration('');
@@ -853,6 +885,10 @@ export function VoucherEntry() {
     setVDate(new Date().toISOString().split('T')[0]);
     setRefNo('');
     setPartyLedgerId('');
+    setSelectedMillWarehouseId('');
+    setConsigneeName('');
+    setConsigneeAddress('');
+    setConsigneePhone('');
     setSalesPurchaseLedgerId('');
     setBankCashLedgerId('');
     setNarration('');
@@ -1045,6 +1081,10 @@ export function VoucherEntry() {
       setCurrency(v.currency || baseCurrencySymbol);
       setExchangeRate(Number(v.exchange_rate) || 1);
       setSalespersonId(v.salesperson_id || '');
+      setSelectedMillWarehouseId(v.mill_warehouse_id || '');
+      setConsigneeName(v.consignee_name || '');
+      setConsigneeAddress(v.consignee_address || '');
+      setConsigneePhone(v.consignee_phone || '');
       setAutoSerialNo(v.serial_no || v.auto_serial_no || null);
       if (v.bank_details) {
         setBankDetails({
@@ -2237,6 +2277,10 @@ export function VoucherEntry() {
         serial_no: autoSerialNo,
         party_ledger_id: partyLedgerId,
         sales_purchase_ledger_id: salesPurchaseLedgerId,
+        mill_warehouse_id: selectedMillWarehouseId || '',
+        consignee_name: consigneeName.trim(),
+        consignee_address: consigneeAddress.trim(),
+        consignee_phone: consigneePhone.trim(),
         ...(isEdit && (isInventory || isStockJournal) && inventoryLoadIssue && !inventoryLoadIssue.overrideAllowed
           ? { __guardMissingInventoryWipe: true }
           : {})
@@ -2307,6 +2351,87 @@ export function VoucherEntry() {
         item_name: items.find(item => item.id === i.item_id)?.name || i.item_name || ''
       })) : []);
 
+      const syncMillWarehouseToLedger = async () => {
+        const cName = consigneeName.trim();
+        const cAddr = consigneeAddress.trim();
+        const cPhone = consigneePhone.trim();
+        if (
+          settings.showVoucherShipTo === false ||
+          isPhysicalStock ||
+          isStockJournal ||
+          !isInventory ||
+          !partyLedgerId ||
+          (!cName && !cAddr && !cPhone)
+        ) {
+          return;
+        }
+        const targetLedger = ledgers.find((l) => l.id === partyLedgerId);
+        if (!targetLedger) return;
+        const norm = (s: string) => String(s || '').trim().toLowerCase();
+        const existingList: Array<{ id: string; name: string; location: string; phone: string }> =
+          Array.isArray(targetLedger.mill_warehouses)
+            ? targetLedger.mill_warehouses.map((mw: any, idx: number) => ({
+                id: String(mw?.id || `mw_legacy_${idx}`),
+                name: String(mw?.name || '').trim(),
+                location: String(mw?.location || '').trim(),
+                phone: String(mw?.phone || '').trim(),
+              }))
+            : [];
+        const updatedList = [...existingList];
+        let changed = false;
+        let matchIdx = selectedMillWarehouseId
+          ? updatedList.findIndex((m) => m.id === selectedMillWarehouseId)
+          : -1;
+        if (matchIdx === -1 && cName) {
+          matchIdx = updatedList.findIndex((m) => norm(m.name) === norm(cName));
+        }
+        if (matchIdx === -1) {
+          matchIdx = updatedList.findIndex(
+            (m) =>
+              norm(m.name) === norm(cName) &&
+              norm(m.location) === norm(cAddr) &&
+              norm(m.phone) === norm(cPhone)
+          );
+        }
+        if (matchIdx >= 0) {
+          const prev = updatedList[matchIdx];
+          const nextEntry = {
+            ...prev,
+            name: cName || prev.name,
+            location: cAddr || prev.location,
+            phone: cPhone || prev.phone,
+          };
+          if (
+            nextEntry.name !== prev.name ||
+            nextEntry.location !== prev.location ||
+            nextEntry.phone !== prev.phone
+          ) {
+            updatedList[matchIdx] = nextEntry;
+            changed = true;
+          }
+        } else {
+          updatedList.push({
+            id: `mw_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            name: cName,
+            location: cAddr,
+            phone: cPhone,
+          });
+          changed = true;
+        }
+        if (changed) {
+          try {
+            await erpService.updateLedger(partyLedgerId, { mill_warehouses: updatedList });
+            setLedgers((prev) =>
+              prev.map((l) =>
+                l.id === partyLedgerId ? { ...l, mill_warehouses: updatedList } : l
+              )
+            );
+          } catch (syncErr) {
+            console.warn('Voucher saved, but failed to sync Mill / Warehouse to ledger:', syncErr);
+          }
+        }
+      };
+
       if (isEdit) {
         await erpService.updateVoucher(
           id!, 
@@ -2314,6 +2439,7 @@ export function VoucherEntry() {
           finalAccEntries, 
           inventoryData
         );
+        await syncMillWarehouseToLedger();
         showNotification('Voucher updated successfully');
       } else {
         await erpService.createVoucher(
@@ -2323,6 +2449,7 @@ export function VoucherEntry() {
           finalAccEntries, 
           inventoryData
         );
+        await syncMillWarehouseToLedger();
         if (sourceOrder?.id && vType === 'Sales') {
           try {
             await erpService.updateOrder(
@@ -2341,6 +2468,10 @@ export function VoucherEntry() {
           const resetIsOutward = ['sales', 'delivery note', 'rejection out', 'purchase return', 'material out', 'debit note'].includes(vType.toLowerCase());
           setNarration('');
           setPartyLedgerId('');
+          setSelectedMillWarehouseId('');
+          setConsigneeName('');
+          setConsigneeAddress('');
+          setConsigneePhone('');
           setBankCashLedgerId('');
           setAccEntries([{ ledger_id: '', debit: 0, credit: 0, amount: 0, type: vType === 'Payment' || vType === 'Receipt' ? (vType === 'Payment' ? 'Dr' : 'Cr') : 'Dr' }]);
           setInvEntries([{ item_id: '', godown_id: '', qty: 0, free_qty: 0, rate: 0, amount: 0, disc_percent: 0, tax_percent: 0, unit: '', batch_no: '', expiry_date: '', entry_type: resetIsOutward ? 'Outward' : 'Inward' }]);
@@ -2611,9 +2742,6 @@ export function VoucherEntry() {
       total_amount: finalTotal,
       ...(isEdit && editSourceVoucher
         ? {
-            consignee_name: editSourceVoucher.consignee_name || undefined,
-            consignee_address: editSourceVoucher.consignee_address || undefined,
-            consignee_phone: editSourceVoucher.consignee_phone || undefined,
             buyer_order_no: editSourceVoucher.buyer_order_no || undefined,
             order_no: editSourceVoucher.order_no || undefined,
             supplier_invoice_no: editSourceVoucher.supplier_invoice_no || undefined,
@@ -2622,6 +2750,10 @@ export function VoucherEntry() {
             declaration: editSourceVoucher.declaration || undefined,
           }
         : {}),
+      mill_warehouse_id: selectedMillWarehouseId || undefined,
+      consignee_name: consigneeName.trim() || undefined,
+      consignee_address: consigneeAddress.trim() || undefined,
+      consignee_phone: consigneePhone.trim() || undefined,
       entries,
       inventory,
     };
@@ -2697,6 +2829,16 @@ export function VoucherEntry() {
           setBankCashLedgerId={setBankCashLedgerId}
           salespersonId={salespersonId}
           setSalespersonId={setSalespersonId}
+          selectedMillWarehouseId={selectedMillWarehouseId}
+          setSelectedMillWarehouseId={setSelectedMillWarehouseId}
+          consigneeName={consigneeName}
+          setConsigneeName={setConsigneeName}
+          consigneeAddress={consigneeAddress}
+          setConsigneeAddress={setConsigneeAddress}
+          consigneePhone={consigneePhone}
+          setConsigneePhone={setConsigneePhone}
+          shipToLabel={settings.printShipToLabel === 'Delivery to' ? 'Delivery to' : 'Ship to'}
+          showShipTo={settings.showVoucherShipTo !== false}
           ledgers={ledgers}
           items={items}
           godowns={godowns}
@@ -3125,6 +3267,122 @@ export function VoucherEntry() {
                 )}
               </div>
             )}
+
+            {/* Classic Mill / Warehouse & Ship to / Delivery to Strip */}
+            {settings.showVoucherShipTo !== false && !isPhysicalStock && !isStockJournal && isInventory && partyLedgerId && (() => {
+              const activeParty = ledgers.find((l) => l.id === partyLedgerId);
+              const partyMills: Array<{ id: string; name: string; location: string; phone: string }> =
+                Array.isArray(activeParty?.mill_warehouses) ? activeParty.mill_warehouses : [];
+              const classicShipToLabel = settings.printShipToLabel === 'Delivery to' ? 'Delivery to' : 'Ship to';
+              return (
+                <div className="pt-2 border-t border-border grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2 items-end">
+                  {partyMills.length > 0 && (
+                    <div className="space-y-1 lg:col-span-3">
+                      <label className={textLabelClass}>
+                        {language === 'bn' ? 'মিল / ওয়্যারহাউস' : 'Mill / Warehouse'}
+                      </label>
+                      <select
+                        value={selectedMillWarehouseId}
+                        onChange={(e) => {
+                          const mwId = e.target.value;
+                          setSelectedMillWarehouseId(mwId);
+                          if (!mwId) {
+                            setConsigneeName('');
+                            setConsigneeAddress('');
+                            setConsigneePhone('');
+                            return;
+                          }
+                          const found = partyMills.find((m) => String(m.id) === mwId);
+                          if (found) {
+                            setConsigneeName(found.name || '');
+                            setConsigneeAddress(found.location || '');
+                            setConsigneePhone(found.phone || '');
+                          }
+                        }}
+                        tabIndex={9}
+                        className={inputPaddingClass}
+                      >
+                        <option value="">{language === 'bn' ? '— নির্বাচন করুন —' : '— Select Mill / Warehouse —'}</option>
+                        {partyMills.map((mw, idx) => (
+                          <option key={mw.id || idx} value={mw.id || `mw_${idx}`}>
+                            {mw.name || mw.location || `Mill ${idx + 1}`}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  <div className={cn('space-y-1', partyMills.length > 0 ? 'lg:col-span-3' : 'lg:col-span-4')}>
+                    <label className={textLabelClass}>{classicShipToLabel} — {language === 'bn' ? 'নাম' : 'Name'}</label>
+                    <input
+                      type="text"
+                      list={partyMills.length > 0 ? 'classic-mill-warehouse-list' : undefined}
+                      value={consigneeName}
+                      onChange={(e) => {
+                        const nextVal = e.target.value;
+                        setConsigneeName(nextVal);
+                        const trimmedLower = nextVal.trim().toLowerCase();
+                        if (!trimmedLower) {
+                          if (!consigneeAddress && !consigneePhone) setSelectedMillWarehouseId('');
+                          return;
+                        }
+                        const matched = partyMills.find(
+                          (m) => String(m.name || '').trim().toLowerCase() === trimmedLower
+                        );
+                        if (matched) {
+                          setSelectedMillWarehouseId(matched.id || '');
+                          setConsigneeAddress(matched.location || '');
+                          setConsigneePhone(matched.phone || '');
+                        }
+                      }}
+                      placeholder="Mill / Warehouse Name"
+                      tabIndex={10}
+                      className={inputPaddingClass}
+                    />
+                    {partyMills.length > 0 && (
+                      <datalist id="classic-mill-warehouse-list">
+                        {partyMills.map((mw, idx) =>
+                          mw.name ? <option key={mw.id || idx} value={mw.name} /> : null
+                        )}
+                      </datalist>
+                    )}
+                  </div>
+                  <div className={cn('space-y-1', partyMills.length > 0 ? 'lg:col-span-3' : 'lg:col-span-4')}>
+                    <label className={textLabelClass}>{language === 'bn' ? 'লোকেশন' : 'Location'}</label>
+                    <input
+                      type="text"
+                      value={consigneeAddress}
+                      onChange={(e) => {
+                        const nextVal = e.target.value;
+                        setConsigneeAddress(nextVal);
+                        if (!nextVal.trim() && !consigneeName.trim() && !consigneePhone.trim()) {
+                          setSelectedMillWarehouseId('');
+                        }
+                      }}
+                      placeholder="Location"
+                      tabIndex={11}
+                      className={inputPaddingClass}
+                    />
+                  </div>
+                  <div className={cn('space-y-1', partyMills.length > 0 ? 'lg:col-span-3' : 'lg:col-span-4')}>
+                    <label className={textLabelClass}>{language === 'bn' ? 'ফোন (নামসহ)' : 'Phone (Contact)'}</label>
+                    <input
+                      type="text"
+                      value={consigneePhone}
+                      onChange={(e) => {
+                        const nextVal = e.target.value;
+                        setConsigneePhone(nextVal);
+                        if (!nextVal.trim() && !consigneeName.trim() && !consigneeAddress.trim()) {
+                          setSelectedMillWarehouseId('');
+                        }
+                      }}
+                      placeholder="017xxxxxxxx (Name)"
+                      tabIndex={12}
+                      className={inputPaddingClass}
+                    />
+                  </div>
+                </div>
+              );
+            })()}
         </div>
 
         {/* Main Entry Table */}
@@ -4836,6 +5094,13 @@ export function VoucherEntry() {
                 label="Show Salesperson/Received by" 
                 enabled={showSalesperson} 
                 onChange={() => updateSettings({ showSalesperson: !showSalesperson })} 
+              />
+              <Toggle 
+                label={language === 'bn'
+                  ? `${settings.printShipToLabel === 'Delivery to' ? 'Delivery to' : 'Ship to'} তথ্য দেখান`
+                  : `Show ${settings.printShipToLabel === 'Delivery to' ? 'Delivery to' : 'Ship to'} Fields`} 
+                enabled={settings.showVoucherShipTo !== false} 
+                onChange={() => updateSettings({ showVoucherShipTo: !(settings.showVoucherShipTo !== false) })} 
               />
               <Toggle 
                 label={t('voucher.provideStockItemDesc')} 

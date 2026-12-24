@@ -187,6 +187,15 @@ interface SettingsContextType {
   showPrintItemLocation?: boolean;
   showPrintItemDescription?: boolean;
   showPrintNarration?: boolean;
+  showPrintPartyName?: boolean;
+  showPrintPartyAddress?: boolean;
+  showPrintPartyPhone?: boolean;
+  showPrintPartyEmail?: boolean;
+  showPrintShipToName?: boolean;
+  showPrintShipToAddress?: boolean;
+  showPrintShipToPhone?: boolean;
+  showVoucherShipTo?: boolean;
+  printShipToLabel?: 'Ship to' | 'Delivery to';
   provideStockItemDesc?: boolean;
   voucherPrintLocationEnabled?: boolean;
   voucherStockItemDescMaxLength?: number;
@@ -447,6 +456,15 @@ const defaultSettings: SettingsContextType = {
   showPrintItemLocation: true,
   showPrintItemDescription: true,
   showPrintNarration: true,
+  showPrintPartyName: true,
+  showPrintPartyAddress: true,
+  showPrintPartyPhone: true,
+  showPrintPartyEmail: true,
+  showPrintShipToName: true,
+  showPrintShipToAddress: true,
+  showPrintShipToPhone: true,
+  showVoucherShipTo: true,
+  printShipToLabel: 'Ship to',
   provideStockItemDesc: false,
   voucherPrintLocationEnabled: false,
   voucherStockItemDescMaxLength: 45,
@@ -1001,6 +1019,9 @@ const getPinnedUserKey = (uid: string) => `tallyflow_pinned_defaults_user_${uid}
 
 const MASTER_ANCHOR_EXCLUDED_KEYS = new Set<string>([
   'companyName', 'companyAddress', 'printPhone', 'printEmail', 'printWebsite',
+  'showPrintPartyName', 'showPrintPartyAddress', 'showPrintPartyPhone', 'showPrintPartyEmail',
+  'showPrintShipToName', 'showPrintShipToAddress', 'showPrintShipToPhone', 'showVoucherShipTo',
+  'printShipToLabel',
   'companyLogo', 'slogan', 'taxId', 'bin', 'vatNo',
   'financialYearStart', 'financialYearEnd', 'companyCreatedAt', 'companyCreatedBy',
   'booksBeginningFrom', 'appVersion', 'loading', 'systemConfig', 'appFeatures',

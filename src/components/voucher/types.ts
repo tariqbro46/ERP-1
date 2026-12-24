@@ -179,6 +179,16 @@ export interface VoucherWorkbenchProps {
   setBankCashLedgerId: (val: string) => void;
   salespersonId: string;
   setSalespersonId: (val: string) => void;
+  selectedMillWarehouseId?: string;
+  setSelectedMillWarehouseId?: (val: string) => void;
+  consigneeName?: string;
+  setConsigneeName?: (val: string) => void;
+  consigneeAddress?: string;
+  setConsigneeAddress?: (val: string) => void;
+  consigneePhone?: string;
+  setConsigneePhone?: (val: string) => void;
+  shipToLabel?: 'Ship to' | 'Delivery to';
+  showShipTo?: boolean;
 
   ledgers: any[];
   items: any[];

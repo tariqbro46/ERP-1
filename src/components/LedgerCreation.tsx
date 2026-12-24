@@ -11,6 +11,7 @@ import {
   Phone,
   Landmark,
   Wallet,
+  Plus,
 } from 'lucide-react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { erpService, deduplicateByName } from '../services/erpService';
@@ -25,7 +26,7 @@ import { EnterpriseModal } from './ui/EnterpriseModal';
 import { SearchableSelect } from './SearchableSelect';
 import { isVisibleFocusableElement } from './voucher/types';
 
-type LedgerSectionFilter = 'all' | 'general' | 'mailing' | 'contact' | 'banking';
+type LedgerSectionFilter = 'all' | 'general' | 'mailing' | 'mills' | 'contact' | 'banking';
 
 const getEmptyLedgerForm = () => ({
   name: '',
@@ -43,6 +44,7 @@ const getEmptyLedgerForm = () => ({
   primary_mobile: '',
   email: '',
   website: '',
+  mill_warehouses: [] as Array<{ id: string; name: string; location: string; phone: string }>,
   provide_contact_details: false,
   contact_name: '',
   contact_phone: '',
@@ -62,7 +64,7 @@ const getEmptyLedgerForm = () => ({
 export function LedgerCreation() {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const { showNotification } = useNotification();
   const { checkLimit, isUnlimitedLimit } = useSubscription();
   const {
@@ -164,6 +166,14 @@ export function LedgerCreation() {
             bank_name: lData.bank_name || '',
             vat_no: lData.vat_no || '',
             credit_limit: lData.credit_limit || 0,
+            mill_warehouses: Array.isArray(lData.mill_warehouses)
+              ? lData.mill_warehouses.map((mw: any, idx: number) => ({
+                  id: String(mw?.id || `mw_${Date.now()}_${idx}`),
+                  name: String(mw?.name || ''),
+                  location: String(mw?.location || ''),
+                  phone: String(mw?.phone || ''),
+                }))
+              : [],
             opening_balance: Math.abs(ob),
             opening_balance_type: ob >= 0 ? 'Dr' : 'Cr',
             provide_contact_details: !!(
@@ -286,6 +296,42 @@ export function LedgerCreation() {
     });
   }, [formData.group_id, groups]);
 
+  const addMillWarehouse = useCallback(() => {
+    setFormData((prev: any) => ({
+      ...prev,
+      mill_warehouses: [
+        ...(Array.isArray(prev.mill_warehouses) ? prev.mill_warehouses : []),
+        {
+          id: `mw_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          name: '',
+          location: '',
+          phone: '',
+        },
+      ],
+    }));
+  }, []);
+
+  const updateMillWarehouse = useCallback(
+    (idx: number, field: 'name' | 'location' | 'phone', value: string) => {
+      setFormData((prev: any) => {
+        const list = Array.isArray(prev.mill_warehouses) ? [...prev.mill_warehouses] : [];
+        if (!list[idx]) return prev;
+        list[idx] = { ...list[idx], [field]: value };
+        return { ...prev, mill_warehouses: list };
+      });
+    },
+    []
+  );
+
+  const removeMillWarehouse = useCallback((idx: number) => {
+    setFormData((prev: any) => ({
+      ...prev,
+      mill_warehouses: (Array.isArray(prev.mill_warehouses) ? prev.mill_warehouses : []).filter(
+        (_: any, i: number) => i !== idx
+      ),
+    }));
+  }, []);
+
   const advanceFocusFromElement = useCallback((el: HTMLElement) => {
     const formScope = formRef.current;
     if (!formScope) return;
@@ -402,6 +448,15 @@ export function LedgerCreation() {
       const finalOpeningBalance =
         opening_balance_type === 'Dr' ? Math.abs(opening_balance) : -Math.abs(opening_balance);
 
+      const cleanedMillWarehouses = (Array.isArray(formData.mill_warehouses) ? formData.mill_warehouses : [])
+        .map((mw: any, idx: number) => ({
+          id: String(mw?.id || `mw_${Date.now()}_${idx}`),
+          name: String(mw?.name || '').trim(),
+          location: String(mw?.location || '').trim(),
+          phone: String(mw?.phone || '').trim(),
+        }))
+        .filter((mw: any) => mw.name || mw.location || mw.phone);
+
       const payload = {
         ...cleanFormData,
         name: trimmedName,
@@ -410,6 +465,7 @@ export function LedgerCreation() {
         parent_group_id:
           selectedGroup?.parent_id || selectedGroup?.parent_group_id || formData.group_id,
         opening_balance: finalOpeningBalance,
+        mill_warehouses: cleanedMillWarehouses,
       };
 
       if (isEdit) {
@@ -912,6 +968,83 @@ export function LedgerCreation() {
               </div>
             </div>
 
+            {/* Mill / Warehouse Locations Section */}
+            <div className="pt-6 border-t border-border space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <h3 className="text-[11px] text-foreground font-bold uppercase tracking-[0.2em]">
+                  {language === 'bn' ? 'মিল / ওয়্যারহাউস ঠিকানা' : 'Mill / Warehouse Locations'}
+                </h3>
+                <button
+                  type="button"
+                  onClick={addMillWarehouse}
+                  className="px-3 py-1.5 border border-border bg-foreground/5 hover:bg-foreground/10 text-[10px] font-bold uppercase tracking-wider text-foreground inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" />
+                  {language === 'bn' ? 'যোগ করুন' : 'Add Mill / Warehouse'}
+                </button>
+              </div>
+              {Array.isArray(formData.mill_warehouses) && formData.mill_warehouses.length > 0 ? (
+                <div className="space-y-3">
+                  {formData.mill_warehouses.map((mw: any, idx: number) => (
+                    <div key={mw.id || idx} className="grid grid-cols-1 md:grid-cols-12 gap-3 p-3 border border-border bg-foreground/[0.02]">
+                      <div className="md:col-span-4 space-y-1">
+                        <label className="text-[9px] text-gray-500 uppercase tracking-widest block">
+                          {language === 'bn' ? 'মিল / ওয়্যারহাউসের নাম' : 'Mill / Warehouse Name'}
+                        </label>
+                        <input
+                          type="text"
+                          value={mw.name || ''}
+                          onChange={(e) => updateMillWarehouse(idx, 'name', e.target.value)}
+                          placeholder={language === 'bn' ? 'যেমন: Main Factory / Mill 1' : 'e.g. Main Factory / Mill 1'}
+                          className="w-full bg-background border border-border text-foreground p-2.5 text-sm outline-none focus:border-foreground"
+                        />
+                      </div>
+                      <div className="md:col-span-4 space-y-1">
+                        <label className="text-[9px] text-gray-500 uppercase tracking-widest block">
+                          {language === 'bn' ? 'লোকেশন / ঠিকানা' : 'Location'}
+                        </label>
+                        <input
+                          type="text"
+                          value={mw.location || ''}
+                          onChange={(e) => updateMillWarehouse(idx, 'location', e.target.value)}
+                          placeholder={language === 'bn' ? 'যেমন: Gazipur Industrial Area' : 'e.g. Gazipur Industrial Area'}
+                          className="w-full bg-background border border-border text-foreground p-2.5 text-sm outline-none focus:border-foreground"
+                        />
+                      </div>
+                      <div className="md:col-span-3 space-y-1">
+                        <label className="text-[9px] text-gray-500 uppercase tracking-widest block">
+                          {language === 'bn' ? 'ফোন (ব্যক্তির নামসহ)' : 'Phone (Contact Name)'}
+                        </label>
+                        <input
+                          type="text"
+                          value={mw.phone || ''}
+                          onChange={(e) => updateMillWarehouse(idx, 'phone', e.target.value)}
+                          placeholder="017xxxxxxxx (Name)"
+                          className="w-full bg-background border border-border text-foreground p-2.5 text-sm outline-none focus:border-foreground"
+                        />
+                      </div>
+                      <div className="md:col-span-1 flex items-end justify-end">
+                        <button
+                          type="button"
+                          onClick={() => removeMillWarehouse(idx)}
+                          aria-label="Remove Mill / Warehouse"
+                          className="p-2.5 text-rose-500 hover:bg-rose-500/10 border border-border cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  {language === 'bn'
+                    ? 'কোনো মিল / ওয়্যারহাউস যোগ করা হয়নি। ভাউচার এন্ট্রিতে Ship to / Delivery to অটো-ফিল করতে এখানে যোগ করুন।'
+                    : 'No Mill / Warehouse entries added yet. Add entries here to auto-fill Ship to / Delivery to in Voucher Entry.'}
+                </p>
+              )}
+            </div>
+
             {/* Opening Balance Section */}
             <div className="pt-8 border-t border-border flex flex-col items-end">
               <div className="w-full md:w-1/2 space-y-2">
@@ -1015,6 +1148,7 @@ export function LedgerCreation() {
               <option value="all">{t('ledgerForm.sectionAll')}</option>
               <option value="general">{t('ledgerForm.sectionGeneral')}</option>
               <option value="mailing">{t('ledgerForm.sectionMailing')}</option>
+              <option value="mills">{language === 'bn' ? 'মিল / ওয়্যারহাউস' : 'Mill / Warehouse'}</option>
               <option value="contact">{t('ledgerForm.sectionContact')}</option>
               <option value="banking">{t('ledgerForm.sectionBanking')}</option>
             </select>
@@ -1323,6 +1457,91 @@ export function LedgerCreation() {
                   />
                 </div>
               </div>
+            </div>
+          )}
+
+          {(activeSection === 'all' || activeSection === 'mills') && (
+            <div className="bg-card border border-border rounded-xl p-4 lg:p-5 space-y-4 shadow-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5">
+                <div className="flex items-center gap-2">
+                  <Building2 className="w-4 h-4 text-primary" />
+                  <h2 className="text-xs font-bold uppercase tracking-wider text-foreground">
+                    {language === 'bn' ? 'মিল / ওয়্যারহাউস লোকেশন' : 'Mill / Warehouse Locations'}
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={addMillWarehouse}
+                  className="h-8 px-3 rounded-lg border border-border bg-background hover:bg-muted text-xs font-semibold text-foreground inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5 text-primary" />
+                  <span>{language === 'bn' ? 'নতুন যোগ করুন' : 'Add Mill / Warehouse'}</span>
+                </button>
+              </div>
+
+              {Array.isArray(formData.mill_warehouses) && formData.mill_warehouses.length > 0 ? (
+                <div className="space-y-3">
+                  {formData.mill_warehouses.map((mw: any, idx: number) => (
+                    <div
+                      key={mw.id || idx}
+                      className="grid grid-cols-1 md:grid-cols-12 gap-3 p-3 rounded-lg border border-border bg-background/50"
+                    >
+                      <div className="md:col-span-4 space-y-1.5">
+                        <label className="text-[10px] text-muted-foreground uppercase font-semibold tracking-wider block">
+                          {language === 'bn' ? 'মিল / ওয়্যারহাউসের নাম' : 'Mill / Warehouse Name'}
+                        </label>
+                        <input
+                          type="text"
+                          value={mw.name || ''}
+                          onChange={(e) => updateMillWarehouse(idx, 'name', e.target.value)}
+                          placeholder={language === 'bn' ? 'যেমন: Main Factory / Mill 1' : 'e.g. Main Factory / Mill 1'}
+                          className="w-full h-9 bg-background border border-border rounded-lg px-3 text-sm text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/15"
+                        />
+                      </div>
+                      <div className="md:col-span-4 space-y-1.5">
+                        <label className="text-[10px] text-muted-foreground uppercase font-semibold tracking-wider block">
+                          {language === 'bn' ? 'লোকেশন' : 'Location'}
+                        </label>
+                        <input
+                          type="text"
+                          value={mw.location || ''}
+                          onChange={(e) => updateMillWarehouse(idx, 'location', e.target.value)}
+                          placeholder={language === 'bn' ? 'যেমন: Gazipur Industrial Area' : 'e.g. Gazipur Industrial Area'}
+                          className="w-full h-9 bg-background border border-border rounded-lg px-3 text-sm text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/15"
+                        />
+                      </div>
+                      <div className="md:col-span-3 space-y-1.5">
+                        <label className="text-[10px] text-muted-foreground uppercase font-semibold tracking-wider block">
+                          {language === 'bn' ? 'ফোন নম্বর (নামসহ)' : 'Phone (Contact Name)'}
+                        </label>
+                        <input
+                          type="text"
+                          value={mw.phone || ''}
+                          onChange={(e) => updateMillWarehouse(idx, 'phone', e.target.value)}
+                          placeholder="017xxxxxxxx (Name)"
+                          className="w-full h-9 bg-background border border-border rounded-lg px-3 text-sm text-foreground tabular-nums outline-none focus:border-primary focus:ring-2 focus:ring-primary/15"
+                        />
+                      </div>
+                      <div className="md:col-span-1 flex items-end justify-end">
+                        <button
+                          type="button"
+                          onClick={() => removeMillWarehouse(idx)}
+                          aria-label="Remove Mill / Warehouse"
+                          className="h-9 w-9 rounded-lg border border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400 hover:bg-rose-600 hover:text-white inline-flex items-center justify-center transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  {language === 'bn'
+                    ? 'কোনো মিল / ওয়্যারহাউস যোগ করা হয়নি। ভাউচার এন্ট্রিতে Ship to / Delivery to অটো-ফিল করতে এখানে যুক্ত করুন।'
+                    : 'No Mill / Warehouse entries added yet. Add entries here to auto-fill Ship to / Delivery to in Voucher Entry.'}
+                </p>
+              )}
             </div>
           )}
 

@@ -22,10 +22,53 @@ export interface ReleaseVersion {
   bugFixes: ReleaseNoteItem[];
 }
 
-export const LATEST_VERSION = "v1.9.9.54-alpha.3";
+export const LATEST_VERSION = "v1.9.9.54-alpha.4";
 export const LAST_SEEN_VERSION_KEY = "tallyflow_last_seen_release_version";
 
 export const RELEASE_NOTES: ReleaseVersion[] = [
+  {
+    version: "v1.9.9.54-alpha.4",
+    releaseDate: "December 24, 2026",
+    bnReleaseDate: "২৪ ডিসেম্বর, ২০২৬",
+    title: "Voucher Print/PDF Layout Polish, Ship-To Mill Sync & Widow-Aware Pagination",
+    bnTitle: "ভাউচার প্রিন্ট/PDF লেআউট পরিমার্জন, Ship-To মিল সিঙ্ক ও উইডো-সচেতন পেজিনেশন",
+    summary: "Alpha release refining voucher Print/PDF item row spacing, header/meta grid order, company-scoped party & Ship to/Delivery to display toggles, two-way ledger mill_warehouses sync, multi-unit total line wrapping, ৳/nowrap alignment, footerNote TDZ fix, and height/flow-based pagination with single-item widow pull-up and balanced fallback splits.",
+    bnSummary: "আলফা রিলিজ: ভাউচার প্রিন্ট/PDF আইটেম রো স্পেসিং, হেডার/মেটা গ্রিড ক্রম, কোম্পানি-ভিত্তিক পার্টি ও Ship to/Delivery to ডিসপ্লে সেটিংস, লেজার mill_warehouses টু-ওয়ে সিঙ্ক, মাল্টি-ইউনিট টোটাল লাইন র‍্যাপিং, ৳/nowrap অ্যালাইনমেন্ট, footerNote TDZ ফিক্স এবং উইডো পুল-আপ ও ব্যালেন্সড ফলব্যাকসহ হাইট-ভিত্তিক পেজিনেশন যুক্ত করা হয়েছে।",
+    isLatest: true,
+    newFeatures: [
+      {
+        id: "feat-alpha4-shipto-mill-sync",
+        title: "Company-Scoped Party & Ship to/Delivery to Settings with Two-Way Mill Sync",
+        bnTitle: "কোম্পানি-ভিত্তিক পার্টি ও Ship to/Delivery to সেটিংস এবং টু-ওয়ে মিল সিঙ্ক",
+        description: "Added per-company Print/PDF party and Ship to/Delivery to visibility toggles, Voucher Configuration toggle with Tab navigation, and automatic upsert sync between Voucher Entry Ship to details and ledger mill_warehouses locations.",
+        bnDescription: "প্রতিটি কোম্পানির জন্য প্রিন্ট/PDF-এ পার্টি ও Ship to/Delivery to ফিল্ড টগল, Tab নেভিগেশনসহ ভাউচার কনফিগারেশন টগল এবং ভাউচার এন্ট্রির Ship to তথ্য ও লেজারের mill_warehouses তালিকার মধ্যে স্বয়ংক্রিয় টু-ওয়ে সিঙ্ক যুক্ত করা হয়েছে।",
+        module: "Vouchers & Settings",
+        badge: "NEW"
+      }
+    ],
+    improvements: [
+      {
+        id: "imp-alpha4-print-pdf-pagination",
+        title: "Flow-Based Description Pagination, Widow Pull-Up & Stacked Summary Block",
+        bnTitle: "ফ্লো-ভিত্তিক বিবরণ পেজিনেশন, উইডো পুল-আপ ও স্ট্যাকড সামারি ব্লক",
+        description: "Replaced the fixed 10-item Page 1 cap with height/flow-based pagination, added compact single-page pull-up for 1-item widow tails and balanced multi-page fallback splits, anchored Page 1 meta/Ship-to blocks above the item table, stacked Subtotal/Discount/Tax directly above Total, enforced multi-unit total line wrapping, restored ৳ currency symbols, and added nowrap on Quantity/Rate/per/Amount cells.",
+        bnDescription: "ফিক্সড ১০-আইটেম পেজ ১ ক্যাপ বাদ দিয়ে হাইট/ফ্লো-ভিত্তিক পেজিনেশন, ১-আইটেম উইডো টেইলের জন্য কম্প্যাক্ট পুল-আপ ও ব্যালেন্সড মাল্টি-পেজ ফলব্যাক, পেজ ১-এ হেডার/Ship-to অ্যাঙ্করিং, Total-এর ঠিক ওপরে স্ট্যাকড Subtotal/Discount/Tax ব্লক, মাল্টি-ইউনিট টোটাল লাইন র‍্যাপিং, ৳ চিহ্ন পুনরুদ্ধার এবং Quantity/Rate/per/Amount সেলে nowrap নিশ্চিত করা হয়েছে।",
+        module: "Print & PDF",
+        badge: "IMPROVEMENT"
+      }
+    ],
+    bugFixes: [
+      {
+        id: "fix-alpha4-footernote-tdz",
+        title: "Fixed footerNote Temporal Dead Zone ReferenceError in Voucher Print/PDF",
+        bnTitle: "ভাউচার প্রিন্ট/PDF-এ footerNote TDZ ReferenceError সমাধান",
+        description: "Initialized footerNote before buildSalesPurchaseBoxedContent inside buildVoucherPrintHtml to prevent runtime ReferenceError during voucher PDF downloads.",
+        bnDescription: "ভাউচার PDF ডাউনলোডের সময় রানটাইম ReferenceError এড়াতে buildVoucherPrintHtml-এ buildSalesPurchaseBoxedContent কলের আগেই footerNote ইনিশিয়ালাইজ করা হয়েছে।",
+        module: "Print & PDF",
+        badge: "FIX"
+      }
+    ]
+  },
   {
     version: "v1.9.9.54-alpha.3",
     releaseDate: "December 22, 2026",
@@ -34,7 +77,7 @@ export const RELEASE_NOTES: ReleaseVersion[] = [
     bnTitle: "কোটা ব্যানার অপসারণ, সেটিংস নর্মালাইজেশন লক, মোবাইল আপগ্রেড ও ডেবুক পার্টি রিজোলিউশন",
     summary: "Alpha release fixing quota tracking guards and removing synthetic cache multipliers, removing the top quota warning banner while keeping the bottom toast and full-width layouts, upgrading mobile UI (< 768px), fixing PURCHASE/SALES party Particulars in Daybook and LedgerStatement matching, cleaning verified dead code, and sealing P1 persistence/normalization leaks in SettingsContext.",
     bnSummary: "আলফা রিলিজ: কোটা ট্র্যাকিং গার্ড ফিক্স ও সিনথেটিক ক্যাশ মাল্টিপ্লায়ার অপসারণ, ফুল-উইডথ লেআউট ও নিচের টোস্ট অক্ষত রেখে উপরের কোটা ব্যানার অপসারণ, মোবাইল UI আপগ্রেড (< 768px), ডেবুকে PURCHASE/SALES পার্টি Particulars ও LedgerStatement ম্যাচিং ফিক্স, ভেরিফায়েড ডেড কোড ক্লিনআপ এবং SettingsContext-এর P1 নর্মালাইজেশন/পারসিস্টেন্স লিক বন্ধ করা হয়েছে।",
-    isLatest: true,
+    isLatest: false,
     newFeatures: [],
     improvements: [
       {
