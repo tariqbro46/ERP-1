@@ -26,6 +26,11 @@ import {
   NotificationTypeFilter,
   NotificationWorkbench,
 } from './notifications/NotificationWorkbench';
+import {
+  NOTIFICATIONS_CHANGED_EVENT,
+  filterVisibleNotifications,
+  getUnreadNotifications,
+} from '../utils/notificationUtils';
 
 export default function NotificationPage() {
   const { user } = useAuth();
@@ -44,20 +49,32 @@ export default function NotificationPage() {
   const [typeFilter, setTypeFilter] = useState<NotificationTypeFilter>('all');
   const deleteConfirmBtnRef = useRef<HTMLButtonElement | null>(null);
 
-  const isSuperAdmin = user?.role === 'Founder' || user?.email === 'sapientman46@gmail.com';
+  const isSuperAdmin =
+    user?.role === 'Founder' || user?.email?.toLowerCase() === 'sapientman46@gmail.com';
 
   const loadNotifications = useCallback(
     async (forceRefresh = false) => {
       if (!user) return;
+      const companyId = user.companyId || '';
+      if (!forceRefresh) {
+        const snap = erpService.getCachedNotificationsSnapshot(user.uid, companyId, isSuperAdmin);
+        if (snap.data !== null) {
+          setNotifications(snap.data);
+          if (!snap.isStale) {
+            setLoading(false);
+            return;
+          }
+        }
+      }
       setLoading(true);
       try {
         const data = await erpService.getNotifications(
           user.uid,
-          user.companyId || '',
+          companyId,
           isSuperAdmin,
           forceRefresh
         );
-        setNotifications(Array.isArray(data) ? data : []);
+        setNotifications(filterVisibleNotifications(data, isSuperAdmin));
       } catch (err) {
         console.error('Error loading notifications:', err);
         showNotification(t('notifWb.loadError'), 'error');
@@ -70,6 +87,14 @@ export default function NotificationPage() {
 
   useEffect(() => {
     loadNotifications(false);
+  }, [loadNotifications]);
+
+  useEffect(() => {
+    const handleChanged = () => {
+      loadNotifications(false);
+    };
+    window.addEventListener(NOTIFICATIONS_CHANGED_EVENT, handleChanged);
+    return () => window.removeEventListener(NOTIFICATIONS_CHANGED_EVENT, handleChanged);
   }, [loadNotifications]);
 
   const handleConfirmDelete = useCallback(async () => {
@@ -201,7 +226,7 @@ export default function NotificationPage() {
     }
   };
 
-  const unreadCount = notifications.filter((n) => !n.readBy?.includes(user?.uid || '')).length;
+  const unreadCount = getUnreadNotifications(notifications, user?.uid).length;
   const selectedIsRead = Boolean(selectedNotification?.readBy?.includes(user?.uid || ''));
 
   return (

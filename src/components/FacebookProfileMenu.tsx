@@ -30,6 +30,11 @@ import { cn, ensureDate } from '../lib/utils';
 import { ResilientImage } from './ImageNotFoundFrame';
 import { EnterpriseModal } from './ui/EnterpriseModal';
 import { resolveUserAvatar } from '../utils/avatarPresets';
+import {
+  NOTIFICATIONS_CHANGED_EVENT,
+  filterVisibleNotifications,
+  getUnreadNotifications,
+} from '../utils/notificationUtils';
 
 interface FacebookProfileMenuProps {
   isOpen: boolean;
@@ -143,41 +148,59 @@ export default function FacebookProfileMenu({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, pendingDeleteNotif, onClose]);
 
-  // Load notifications only when topbar notifications are enabled (uses 5-min cached service call)
-  useEffect(() => {
-    if (showTopbarNotifications === false) {
-      setNotifications([]);
-      setLoadingNotifications(false);
-      return;
-    }
-    if (!isOpen || !user) return;
-
-    let active = true;
-    const loadNotifications = async () => {
-      setLoadingNotifications(true);
+  const syncMenuNotifications = React.useCallback(
+    async (allowWhenTopbarOff = false) => {
+      if (!user) {
+        setNotifications([]);
+        setLoadingNotifications(false);
+        return;
+      }
+      if (!allowWhenTopbarOff && showTopbarNotifications === false) {
+        setNotifications([]);
+        setLoadingNotifications(false);
+        return;
+      }
+      const companyId = user.companyId || '';
+      const snap = erpService.getCachedNotificationsSnapshot(user.uid, companyId, isSuperAdmin);
+      if (snap.data !== null) {
+        setNotifications(snap.data);
+        setLoadingNotifications(false);
+      }
+      if (snap.data !== null && !snap.isStale) {
+        return;
+      }
+      setLoadingNotifications(snap.data === null);
       try {
-        const list = await erpService.getNotifications(
-          user.uid,
-          user.companyId,
-          isSuperAdmin
-        );
-        if (active) setNotifications(list);
+        const list = await erpService.getNotifications(user.uid, companyId, isSuperAdmin, false);
+        setNotifications(filterVisibleNotifications(list, isSuperAdmin));
       } catch (err) {
         console.error('Error loading menu notifications:', err);
       } finally {
-        if (active) setLoadingNotifications(false);
+        setLoadingNotifications(false);
+      }
+    },
+    [user?.uid, user?.companyId, isSuperAdmin, showTopbarNotifications]
+  );
+
+  // Immediately hydrate from shared cache on open and when opening Recent Notifications submenu
+  useEffect(() => {
+    if (!isOpen || !user) return;
+    syncMenuNotifications(activeMenu === 'notifications');
+  }, [isOpen, activeMenu, user?.uid, syncMenuNotifications]);
+
+  // Keep menu notifications and unread badge in sync whenever notifications change anywhere
+  useEffect(() => {
+    if (!user) return;
+    const handleChanged = () => {
+      if (isOpen || showTopbarNotifications !== false) {
+        syncMenuNotifications(activeMenu === 'notifications');
       }
     };
+    window.addEventListener(NOTIFICATIONS_CHANGED_EVENT, handleChanged);
+    return () => window.removeEventListener(NOTIFICATIONS_CHANGED_EVENT, handleChanged);
+  }, [isOpen, activeMenu, user?.uid, showTopbarNotifications, syncMenuNotifications]);
 
-    loadNotifications();
-    return () => {
-      active = false;
-    };
-  }, [isOpen, user, isSuperAdmin, showTopbarNotifications]);
-
-  const unreadCount = notifications.filter(
-    (n) => n.status !== 'draft' && !n.readBy?.includes(user?.uid || '')
-  ).length;
+  const unreadCount = getUnreadNotifications(notifications, user?.uid).length;
 
   const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];

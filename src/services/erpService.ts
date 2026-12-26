@@ -2,6 +2,11 @@ import { db, auth } from '../firebase';
 import { ensureDate, parseOptionalDate, calculateRemainingDays, formatToYMD, parseEntryDate, getMovementType, compareLedgerVouchers, getVoucherTypeSortPriority, compareInventorySequence, calculateBstQuotaSlot, getFirestoreDailyResetWindow } from '../lib/utils';
 import { errorService } from './errorService';
 import { LATEST_VERSION } from '../data/releaseNotes';
+import {
+  NOTIFICATIONS_CACHE_TTL_MS,
+  emitNotificationsChanged,
+  filterVisibleNotifications,
+} from '../utils/notificationUtils';
 import { 
   collection, 
   addDoc as firestoreAddDoc, 
@@ -11039,20 +11044,82 @@ export const erpService: any = {
 
   _notificationsCache: {} as Record<string, { data: AppNotification[]; timestamp: number }>,
 
-  // Notifications
-  async getNotifications(userId: string, companyId: string, isSuperAdmin: boolean, forceRefresh = false): Promise<AppNotification[]> {
+  _clearNotificationsCache() {
+    this._notificationsCache = {};
+    try {
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith('cache_notifications_')) {
+          keysToRemove.push(k);
+        }
+      }
+      keysToRemove.forEach((k) => localStorage.removeItem(k));
+    } catch {}
+  },
+
+  _patchNotificationsReadState(id: string, userId: string, isRead: boolean) {
+    const applyPatch = (list: AppNotification[]): AppNotification[] =>
+      list.map((n) => {
+        if (n.id !== id) return n;
+        const current = Array.isArray(n.readBy) ? n.readBy : [];
+        const nextReadBy = isRead
+          ? Array.from(new Set([...current, userId]))
+          : current.filter((uid) => uid !== userId);
+        return { ...n, readBy: nextReadBy };
+      });
+
+    if (this._notificationsCache) {
+      Object.keys(this._notificationsCache).forEach((key) => {
+        const entry = this._notificationsCache[key];
+        if (entry && Array.isArray(entry.data)) {
+          entry.data = applyPatch(entry.data);
+        }
+      });
+    }
+
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (!k || !k.startsWith('cache_notifications_')) continue;
+        const raw = localStorage.getItem(k);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        if (parsed && Array.isArray(parsed.data)) {
+          localStorage.setItem(
+            k,
+            JSON.stringify({
+              ...parsed,
+              data: applyPatch(parsed.data),
+            })
+          );
+        }
+      }
+    } catch {}
+  },
+
+  getCachedNotificationsSnapshot(
+    userId: string,
+    companyId: string,
+    isSuperAdmin: boolean
+  ): { data: AppNotification[] | null; timestamp: number; isStale: boolean } {
     if (localStorage.getItem('erp_is_demo_mode') === 'true') {
-      return this._getDemoData('notifications') || [];
+      const demo = filterVisibleNotifications(this._getDemoData('notifications') || [], isSuperAdmin);
+      return { data: demo, timestamp: Date.now(), isStale: false };
     }
-    const cacheKey = `${userId}_${companyId}_${isSuperAdmin}`;
+    const normalizedCompanyId = companyId || '';
+    const cacheKey = `${userId}_${normalizedCompanyId}_${isSuperAdmin}`;
     const now = Date.now();
-    const TTL = 300000; // 5 minutes cache
 
-    if (!forceRefresh && this._notificationsCache && this._notificationsCache[cacheKey] && (now - this._notificationsCache[cacheKey].timestamp < TTL)) {
-      return this._notificationsCache[cacheKey].data;
+    const mem = this._notificationsCache?.[cacheKey];
+    if (mem && Array.isArray(mem.data)) {
+      return {
+        data: filterVisibleNotifications(mem.data, isSuperAdmin),
+        timestamp: mem.timestamp || 0,
+        isStale: now - (mem.timestamp || 0) >= NOTIFICATIONS_CACHE_TTL_MS,
+      };
     }
 
-    let staleList: AppNotification[] | null = this._notificationsCache?.[cacheKey]?.data || null;
     try {
       const stored = localStorage.getItem(`cache_notifications_${cacheKey}`);
       if (stored) {
@@ -11062,8 +11129,55 @@ export const erpService: any = {
             ...n,
             createdAt: ensureDate(n.createdAt),
             scheduledAt: n.scheduledAt ? ensureDate(n.scheduledAt) : undefined,
-            sentAt: n.sentAt ? ensureDate(n.sentAt) : undefined
+            sentAt: n.sentAt ? ensureDate(n.sentAt) : undefined,
           })) as AppNotification[];
+          const filtered = filterVisibleNotifications(revived, isSuperAdmin);
+          const ts = parsed.timestamp || 0;
+          if (!this._notificationsCache) this._notificationsCache = {};
+          this._notificationsCache[cacheKey] = { data: filtered, timestamp: ts };
+          return {
+            data: filtered,
+            timestamp: ts,
+            isStale: now - ts >= NOTIFICATIONS_CACHE_TTL_MS,
+          };
+        }
+      }
+    } catch {}
+
+    return { data: null, timestamp: 0, isStale: true };
+  },
+
+  // Notifications
+  async getNotifications(userId: string, companyId: string, isSuperAdmin: boolean, forceRefresh = false): Promise<AppNotification[]> {
+    if (localStorage.getItem('erp_is_demo_mode') === 'true') {
+      return filterVisibleNotifications(this._getDemoData('notifications') || [], isSuperAdmin);
+    }
+    const normalizedCompanyId = companyId || '';
+    const cacheKey = `${userId}_${normalizedCompanyId}_${isSuperAdmin}`;
+    const now = Date.now();
+    const TTL = NOTIFICATIONS_CACHE_TTL_MS;
+
+    if (!forceRefresh && this._notificationsCache && this._notificationsCache[cacheKey] && (now - this._notificationsCache[cacheKey].timestamp < TTL)) {
+      return filterVisibleNotifications(this._notificationsCache[cacheKey].data, isSuperAdmin);
+    }
+
+    let staleList: AppNotification[] | null = this._notificationsCache?.[cacheKey]?.data
+      ? filterVisibleNotifications(this._notificationsCache[cacheKey].data, isSuperAdmin)
+      : null;
+    try {
+      const stored = localStorage.getItem(`cache_notifications_${cacheKey}`);
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (parsed && Array.isArray(parsed.data)) {
+          const revived = filterVisibleNotifications(
+            parsed.data.map((n: any) => ({
+              ...n,
+              createdAt: ensureDate(n.createdAt),
+              scheduledAt: n.scheduledAt ? ensureDate(n.scheduledAt) : undefined,
+              sentAt: n.sentAt ? ensureDate(n.sentAt) : undefined
+            })) as AppNotification[],
+            isSuperAdmin
+          );
           if (!staleList) staleList = revived;
           if (!forceRefresh && (now - (parsed.timestamp || 0) < TTL)) {
             if (!this._notificationsCache) this._notificationsCache = {};
@@ -11171,15 +11285,7 @@ export const erpService: any = {
           return [];
         }
 
-        let finalResult = allNotifications;
-        if (!isSuperAdmin) {
-          const nowDate = new Date();
-          finalResult = allNotifications.filter(n => {
-            if (n.status === 'draft') return false;
-            if (n.status === 'scheduled' && n.scheduledAt && n.scheduledAt > nowDate) return false;
-            return true;
-          });
-        }
+        const finalResult = filterVisibleNotifications(allNotifications, isSuperAdmin);
 
         if (!anyFromCache) {
           if (!this._notificationsCache) this._notificationsCache = {};
@@ -11277,7 +11383,8 @@ export const erpService: any = {
         status: notification.status || 'draft'
       });
       await setDoc(ref, data);
-      this._notificationsCache = {};
+      this._clearNotificationsCache();
+      emitNotificationsChanged();
       return data;
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, 'notifications');
@@ -11287,7 +11394,8 @@ export const erpService: any = {
   async updateNotification(id: string, updates: Partial<AppNotification>) {
     try {
       await updateDoc(doc(db, 'notifications', id), updates);
-      this._notificationsCache = {};
+      this._clearNotificationsCache();
+      emitNotificationsChanged();
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `notifications/${id}`);
     }
@@ -11296,7 +11404,8 @@ export const erpService: any = {
   async deleteNotification(id: string) {
     try {
       await deleteDoc(doc(db, 'notifications', id));
-      this._notificationsCache = {};
+      this._clearNotificationsCache();
+      emitNotificationsChanged();
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `notifications/${id}`);
     }
@@ -11307,18 +11416,8 @@ export const erpService: any = {
       await updateDoc(doc(db, 'notifications', id), {
         readBy: arrayUnion(userId)
       });
-      if (this._notificationsCache) {
-        Object.keys(this._notificationsCache).forEach((key) => {
-          const entry = this._notificationsCache[key];
-          if (entry && Array.isArray(entry.data)) {
-            entry.data = entry.data.map((n) =>
-              n.id === id
-                ? { ...n, readBy: Array.from(new Set([...(n.readBy || []), userId])) }
-                : n
-            );
-          }
-        });
-      }
+      this._patchNotificationsReadState(id, userId, true);
+      emitNotificationsChanged();
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `notifications/${id}`);
     }
@@ -11329,18 +11428,8 @@ export const erpService: any = {
       await updateDoc(doc(db, 'notifications', id), {
         readBy: arrayRemove(userId)
       });
-      if (this._notificationsCache) {
-        Object.keys(this._notificationsCache).forEach((key) => {
-          const entry = this._notificationsCache[key];
-          if (entry && Array.isArray(entry.data)) {
-            entry.data = entry.data.map((n) =>
-              n.id === id
-                ? { ...n, readBy: (n.readBy || []).filter((uid) => uid !== userId) }
-                : n
-            );
-          }
-        });
-      }
+      this._patchNotificationsReadState(id, userId, false);
+      emitNotificationsChanged();
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `notifications/${id}`);
     }

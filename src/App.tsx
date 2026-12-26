@@ -5,6 +5,11 @@ import { useSettings, SIDEBAR_BG_OPTIONS, SIDEBAR_TEXT_OPTIONS } from './context
 import { useTheme, Theme } from './contexts/ThemeContext';
 import { LATEST_VERSION } from './data/releaseNotes';
 import { resolveUserAvatar } from './utils/avatarPresets';
+import {
+  NOTIFICATIONS_CHANGED_EVENT,
+  filterVisibleNotifications,
+  getUnreadNotifications,
+} from './utils/notificationUtils';
 import * as LucideIcons from 'lucide-react';
 import { 
   LayoutDashboard, 
@@ -866,19 +871,35 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
   }, [company?.id]);
 
   React.useEffect(() => {
-    if (!user || showTopbarNotifications === false) {
+    if (!user) {
       setUnreadNotificationCount(0);
       setDraftNotificationCount(0);
       return;
     }
+    const companyId = user.companyId || '';
+    const applyNotificationsList = (list: any[]) => {
+      const visible = filterVisibleNotifications(list, isSuperAdmin);
+      setUnreadNotificationCount(getUnreadNotifications(visible, user.uid).length);
+      setDraftNotificationCount(
+        isSuperAdmin ? visible.filter(n => n.status === 'draft').length : 0
+      );
+    };
     const fetchUnreadCount = async () => {
       try {
-        const list = await erpService.getNotifications(user.uid, user.companyId, isSuperAdmin);
-        const unreadList = list.filter(n => n.status !== 'draft' && !n.readBy?.includes(user.uid));
-        setUnreadNotificationCount(unreadList.length);
-        setDraftNotificationCount(
-          isSuperAdmin ? list.filter(n => n.status === 'draft').length : 0
+        const snap = erpService.getCachedNotificationsSnapshot(user.uid, companyId, isSuperAdmin);
+        if (snap.data !== null) {
+          applyNotificationsList(snap.data);
+          if (!snap.isStale) {
+            return;
+          }
+        }
+        const list = await erpService.getNotifications(
+          user.uid,
+          companyId,
+          isSuperAdmin,
+          false
         );
+        applyNotificationsList(list);
       } catch (err) {
         console.error('Error fetching unread count in App layout:', err);
       }
@@ -887,23 +908,44 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
     const handleNotificationsChanged = () => {
       fetchUnreadCount();
     };
-    window.addEventListener('erp_notifications_changed', handleNotificationsChanged);
+    window.addEventListener(NOTIFICATIONS_CHANGED_EVENT, handleNotificationsChanged);
     // Refresh every 10 minutes to preserve free read quota (zero extra onSnapshot listeners)
-    const interval = setInterval(fetchUnreadCount, 600000);
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (erpService.isQuotaCooldownActive()) return;
+      fetchUnreadCount();
+    }, 600000);
     return () => {
       clearInterval(interval);
-      window.removeEventListener('erp_notifications_changed', handleNotificationsChanged);
+      window.removeEventListener(NOTIFICATIONS_CHANGED_EVENT, handleNotificationsChanged);
     };
-  }, [user?.uid, user?.companyId, isSuperAdmin, showTopbarNotifications]);
+  }, [user?.uid, user?.companyId, isSuperAdmin]);
 
   const refreshUnreadNotificationCount = React.useCallback(async () => {
     if (!user) return;
+    const companyId = user.companyId || '';
     try {
-      const list = await erpService.getNotifications(user.uid, user.companyId, isSuperAdmin);
-      const unreadList = list.filter(n => n.status !== 'draft' && !n.readBy?.includes(user.uid));
-      setUnreadNotificationCount(unreadList.length);
+      const snap = erpService.getCachedNotificationsSnapshot(user.uid, companyId, isSuperAdmin);
+      if (snap.data !== null) {
+        const visibleSnap = filterVisibleNotifications(snap.data, isSuperAdmin);
+        setUnreadNotificationCount(getUnreadNotifications(visibleSnap, user.uid).length);
+        setDraftNotificationCount(
+          isSuperAdmin ? visibleSnap.filter(n => n.status === 'draft').length : 0
+        );
+        if (!snap.isStale) {
+          return;
+        }
+      }
+      const list = await erpService.getNotifications(
+        user.uid,
+        companyId,
+        isSuperAdmin,
+        false
+      );
+      const visible = filterVisibleNotifications(list, isSuperAdmin);
+      setUnreadNotificationCount(getUnreadNotifications(visible, user.uid).length);
       setDraftNotificationCount(
-        isSuperAdmin ? list.filter(n => n.status === 'draft').length : 0
+        isSuperAdmin ? visible.filter(n => n.status === 'draft').length : 0
       );
     } catch (err) {
       console.error('Error refreshing unread count:', err);
@@ -2329,7 +2371,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                   referrerPolicy="no-referrer"
                 />
               </div>
-              {showTopbarNotifications && unreadNotificationCount > 0 && (
+              {unreadNotificationCount > 0 && (
                 <span
                   className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 bg-rose-500 rounded-full border-2 border-background shadow-sm z-20"
                   title={`${unreadNotificationCount} unread notifications`}
@@ -2823,7 +2865,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                       referrerPolicy="no-referrer"
                     />
                   </div>
-                  {showTopbarNotifications && unreadNotificationCount > 0 && (
+                  {unreadNotificationCount > 0 && (
                     <span
                       className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 bg-rose-500 rounded-full border-2 border-background shadow-sm z-20"
                       title={`${unreadNotificationCount} unread notifications`}

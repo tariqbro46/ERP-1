@@ -10,6 +10,11 @@ import { AppNotification } from '../types';
 import { format } from 'date-fns';
 import { cn } from '../lib/utils';
 import { EnterpriseModal } from './ui/EnterpriseModal';
+import {
+  NOTIFICATIONS_CHANGED_EVENT,
+  filterVisibleNotifications,
+  getUnreadNotifications,
+} from '../utils/notificationUtils';
 
 const toSafeDate = (val: any): Date | null => {
   if (!val) return null;
@@ -42,7 +47,13 @@ const safeFormatNotificationDate = (primary: any, fallback: any, pattern: string
   }
 };
 
-export default function NotificationCenter({ position = 'top' }: { position?: 'top' | 'bottom' }) {
+export default function NotificationCenter({
+  position = 'top',
+  triggerClassName,
+}: {
+  position?: 'top' | 'bottom';
+  triggerClassName?: string;
+}) {
   const { user } = useAuth();
   const { t } = useLanguage();
   const { showNotification } = useNotification();
@@ -54,37 +65,64 @@ export default function NotificationCenter({ position = 'top' }: { position?: 't
   const [pendingDeleteNotif, setPendingDeleteNotif] = useState<AppNotification | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const triggerBtnRef = useRef<HTMLButtonElement>(null);
-  const isSuperAdmin = user?.role === 'Founder' || user?.email === 'sapientman46@gmail.com';
+  const isSuperAdmin =
+    user?.role === 'Founder' || user?.email?.toLowerCase() === 'sapientman46@gmail.com';
 
-  useEffect(() => {
-    if (!user) return;
-
-    const loadInitial = async () => {
-      setLoading(true);
+  const syncFromCacheAndMaybeRefresh = React.useCallback(
+    async (forceRefresh = false) => {
+      if (!user) return;
+      const companyId = user.companyId || '';
+      const snap = erpService.getCachedNotificationsSnapshot(user.uid, companyId, isSuperAdmin);
+      if (snap.data !== null) {
+        setNotifications(snap.data);
+      }
+      if (!forceRefresh && snap.data !== null && !snap.isStale) {
+        return;
+      }
+      setLoading(snap.data === null || forceRefresh);
       try {
         const data = await erpService.getNotifications(
           user.uid,
-          user.companyId,
-          isSuperAdmin
+          companyId,
+          isSuperAdmin,
+          forceRefresh
         );
-        setNotifications(data);
+        setNotifications(filterVisibleNotifications(data, isSuperAdmin));
       } catch (error) {
         console.error('Error loading notifications:', error);
       } finally {
         setLoading(false);
       }
-    };
+    },
+    [user?.uid, user?.companyId, isSuperAdmin]
+  );
 
-    loadInitial();
+  useEffect(() => {
+    if (!user) return;
+    syncFromCacheAndMaybeRefresh(false);
+
+    const handleChanged = () => {
+      syncFromCacheAndMaybeRefresh(false);
+    };
+    window.addEventListener(NOTIFICATIONS_CHANGED_EVENT, handleChanged);
 
     // Auto-refresh every 10 minutes instead of real-time listener to save quota
     const interval = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
       if (erpService.isQuotaCooldownActive()) return;
-      loadInitial();
+      syncFromCacheAndMaybeRefresh(false);
     }, 600000);
-    return () => clearInterval(interval);
-  }, [user?.uid, user?.companyId, isSuperAdmin]);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener(NOTIFICATIONS_CHANGED_EVENT, handleChanged);
+    };
+  }, [user?.uid, user?.companyId, isSuperAdmin, syncFromCacheAndMaybeRefresh]);
+
+  useEffect(() => {
+    if (isOpen && user) {
+      syncFromCacheAndMaybeRefresh(false);
+    }
+  }, [isOpen, user?.uid, syncFromCacheAndMaybeRefresh]);
 
   useEffect(() => {
     if (!isOpen || selectedNotification || pendingDeleteNotif) return;
@@ -161,11 +199,11 @@ export default function NotificationCenter({ position = 'top' }: { position?: 't
     try {
       const data = await erpService.getNotifications(
         user.uid,
-        user.companyId,
+        user.companyId || '',
         isSuperAdmin,
         forceRefresh
       );
-      setNotifications(data);
+      setNotifications(filterVisibleNotifications(data, isSuperAdmin));
     } catch (error) {
       console.error('Error fetching notifications:', error);
       showNotification(t('notifWb.loadError'), 'error');
@@ -189,7 +227,7 @@ export default function NotificationCenter({ position = 'top' }: { position?: 't
     }
   };
 
-  const unreadCount = notifications.filter((n) => !n.readBy?.includes(user?.uid || '')).length;
+  const unreadCount = getUnreadNotifications(notifications, user?.uid).length;
 
   return (
     <div className="relative">
@@ -202,15 +240,20 @@ export default function NotificationCenter({ position = 'top' }: { position?: 't
         }}
         aria-expanded={isOpen}
         aria-label={t('notifCenter.title')}
-        className="relative p-2 text-muted-foreground hover:text-foreground hover:bg-foreground/5 rounded-lg transition-colors cursor-pointer"
+        className={cn(
+          'relative p-2 text-muted-foreground hover:text-foreground hover:bg-foreground/5 rounded-lg transition-colors cursor-pointer',
+          triggerClassName
+        )}
       >
         <Bell className={cn('w-5 h-5', hasNew && 'text-primary')} />
         {unreadCount > 0 && (
           <span
             className={cn(
-              'absolute top-1.5 right-1.5 w-2 h-2 rounded-full border-2 border-background',
+              'absolute top-1.5 right-1.5 w-2.5 h-2.5 rounded-full border-2 border-background shadow-sm',
               hasNew ? 'bg-primary' : 'bg-rose-500'
             )}
+            title={`${unreadCount} unread notifications`}
+            aria-label={`${unreadCount} unread notifications`}
           />
         )}
       </button>
