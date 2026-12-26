@@ -3,6 +3,7 @@ import {
   Activity,
   AlertCircle,
   ArrowRight,
+  Bell,
   BookOpen,
   Box,
   Building2,
@@ -60,6 +61,8 @@ interface FounderTenantsViewProps {
   onDeleteCompany: (companyId: string) => Promise<void>;
   onRefresh: () => Promise<void>;
   showNotification: (message: string, type?: 'success' | 'error' | 'info' | 'warning') => void;
+  draftNotificationCount?: number;
+  onOpenNotifications?: () => void;
 }
 
 export const FounderTenantsView: React.FC<FounderTenantsViewProps> = ({
@@ -81,8 +84,11 @@ export const FounderTenantsView: React.FC<FounderTenantsViewProps> = ({
   onDeleteCompany,
   onRefresh,
   showNotification,
+  draftNotificationCount = 0,
+  onOpenNotifications,
 }) => {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
+  const isBn = language === 'bn';
   const { uiStyle, appFeatures } = useSettings();
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'trial' | 'inactive'>('all');
@@ -393,6 +399,60 @@ export const FounderTenantsView: React.FC<FounderTenantsViewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Founder Quick Shortcut: System Notifications & Release Drafts */}
+      {onOpenNotifications && (
+        <button
+          type="button"
+          onClick={onOpenNotifications}
+          className={cn(
+            'w-full flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl border text-left transition-all cursor-pointer group',
+            draftNotificationCount > 0
+              ? 'bg-amber-500/10 border-amber-500/35 hover:bg-amber-500/15'
+              : 'bg-card border-border hover:border-primary/40 hover:bg-muted/40'
+          )}
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div
+              className={cn(
+                'w-9 h-9 rounded-lg flex items-center justify-center shrink-0',
+                draftNotificationCount > 0
+                  ? 'bg-amber-500/20 text-amber-600 dark:text-amber-400'
+                  : 'bg-primary/10 text-primary'
+              )}
+            >
+              <Bell className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-xs font-bold uppercase tracking-wider text-foreground">
+                  {isBn
+                    ? 'রিলিজ ড্রাফট ও সিস্টেম নোটিফিকেশন'
+                    : 'Release Drafts & System Notifications'}
+                </span>
+                {draftNotificationCount > 0 && (
+                  <span className="px-2 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-black leading-none">
+                    {draftNotificationCount} {isBn ? 'ড্রাফট পেন্ডিং' : 'pending'}
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-muted-foreground mt-0.5 truncate">
+                {draftNotificationCount > 0
+                  ? isBn
+                    ? 'রিভিউ ও এডিট করে ব্যবহারকারীদের কাছে Send করুন।'
+                    : 'Review, edit, and publish pending release drafts to users.'
+                  : isBn
+                    ? 'নতুন রিলিজ ড্রাফট সিঙ্ক করুন অথবা সিস্টেম নোটিফিকেশন পাঠান।'
+                    : 'Sync GitHub release drafts or broadcast system announcements.'}
+              </p>
+            </div>
+          </div>
+          <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-primary group-hover:translate-x-0.5 transition-transform shrink-0">
+            {isBn ? 'খুলুন' : 'Open'}
+            <ArrowRight className="w-3.5 h-3.5" />
+          </span>
+        </button>
+      )}
 
       {/* Pending Quota Reset Requests Alert Section */}
       {pendingQuotaRequests.length > 0 && (

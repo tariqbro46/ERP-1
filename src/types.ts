@@ -147,6 +147,8 @@ export interface UserProfile {
   lastActiveAt?: any;
   status?: string;
   emailVerified?: boolean;
+  photoURL?: string;
+  avatarPresetId?: string;
 }
 
 export interface VoucherEntry {
@@ -265,6 +267,11 @@ export interface AppNotification {
   readBy?: string[]; // Array of user IDs who have read this notification
   createdBy: string;
   createdAt: any;
+  updatedAt?: any;
+  releaseKey?: string;
+  releaseVersion?: string;
+  commitSha?: string;
+  source?: string;
 }
 
 export interface Attendance {

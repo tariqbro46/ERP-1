@@ -1,0 +1,12 @@
+{
+  "version": "v1.9.9.54-alpha.4",
+  "commitSha": "initial-alpha4",
+  "title": "Voucher Print/PDF Layout Polish, Ship-To Mill Sync & Widow-Aware Pagination",
+  "highlights": [
+    "Company-scoped Party & Ship to/Delivery to Print/PDF toggles with two-way ledger mill_warehouses sync",
+    "Flow-based additional description pagination with single-item widow pull-up and balanced fallback splits",
+    "Stacked Subtotal/Discount/Tax block directly above Total, multi-unit total line wrapping, ৳ symbol restoration & nowrap cells",
+    "Fixed footerNote TDZ ReferenceError inside buildVoucherPrintHtml"
+  ],
+  "pushedAt": "2026-12-24T00:00:00.000Z"
+}

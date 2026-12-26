@@ -29,12 +29,14 @@ import { format } from 'date-fns';
 import { cn, ensureDate } from '../lib/utils';
 import { ResilientImage } from './ImageNotFoundFrame';
 import { EnterpriseModal } from './ui/EnterpriseModal';
+import { resolveUserAvatar } from '../utils/avatarPresets';
 
 interface FacebookProfileMenuProps {
   isOpen: boolean;
   onClose: () => void;
   uiStyle?: string;
   onNotificationsUpdated?: () => void;
+  draftNotificationCount?: number;
 }
 
 type MenuSection = 'main' | 'help' | 'notifications' | 'theme' | 'cache';
@@ -43,6 +45,7 @@ export default function FacebookProfileMenu({
   isOpen,
   onClose,
   onNotificationsUpdated,
+  draftNotificationCount = 0,
 }: FacebookProfileMenuProps) {
   const { user, logout, isAdmin, isSuperAdmin, isFounder } = useAuth();
   const { theme, setTheme } = useTheme();
@@ -118,12 +121,8 @@ export default function FacebookProfileMenu({
   };
 
   useEffect(() => {
-    if (user?.photoURL) {
-      setProfilePic(user.photoURL);
-    } else {
-      setProfilePic(`https://api.dicebear.com/7.x/pixel-art/svg?seed=${user?.email || 'default'}`);
-    }
-  }, [user?.photoURL, user?.email]);
+    setProfilePic(resolveUserAvatar(user?.photoURL, user?.avatarPresetId));
+  }, [user?.photoURL, user?.avatarPresetId, user?.email]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -176,7 +175,9 @@ export default function FacebookProfileMenu({
     };
   }, [isOpen, user, isSuperAdmin, showTopbarNotifications]);
 
-  const unreadCount = notifications.filter((n) => !n.readBy?.includes(user?.uid || '')).length;
+  const unreadCount = notifications.filter(
+    (n) => n.status !== 'draft' && !n.readBy?.includes(user?.uid || '')
+  ).length;
 
   const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -331,7 +332,7 @@ export default function FacebookProfileMenu({
                           <Loader2 className="w-5 h-5 text-primary animate-spin" />
                         ) : (
                           <ResilientImage
-                            src={profilePic || `https://api.dicebear.com/7.x/pixel-art/svg?seed=${user?.email || 'default'}`}
+                            src={profilePic || resolveUserAvatar(user?.photoURL, user?.avatarPresetId)}
                             alt={t('profileMenu.avatarAlt')}
                             className="w-full h-full object-cover"
                             fallbackClassName="w-full h-full border-0 rounded-none"
@@ -466,26 +467,60 @@ export default function FacebookProfileMenu({
                   </button>
 
                   {isSuperAdmin && (
-                    <Link
-                      to="/founder"
-                      onClick={onClose}
-                      className="w-full flex items-center justify-between p-2 rounded-lg hover:bg-muted/70 transition-colors text-left group"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-8 h-8 rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/15 flex items-center justify-center shrink-0">
-                          <Shield className="w-4 h-4" />
+                    <>
+                      <Link
+                        to="/founder"
+                        onClick={onClose}
+                        className="w-full flex items-center justify-between p-2 rounded-lg hover:bg-muted/70 transition-colors text-left group"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-8 h-8 rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/15 flex items-center justify-center shrink-0">
+                            <Shield className="w-4 h-4" />
+                          </div>
+                          <div className="min-w-0">
+                            <span className="font-semibold text-xs block text-foreground">
+                              {t('profileMenu.founderControl')}
+                            </span>
+                            <span className="text-[10px] text-muted-foreground block truncate">
+                              {t('profileMenu.founderControlDesc')}
+                            </span>
+                          </div>
                         </div>
-                        <div className="min-w-0">
-                          <span className="font-semibold text-xs block text-foreground">
-                            {t('profileMenu.founderControl')}
-                          </span>
-                          <span className="text-[10px] text-muted-foreground block truncate">
-                            {t('profileMenu.founderControlDesc')}
-                          </span>
+                        <ChevronRight className="w-4 h-4 text-muted-foreground group-hover:translate-x-0.5 transition-transform shrink-0" />
+                      </Link>
+
+                      <Link
+                        to="/founder/content/notifications"
+                        onClick={onClose}
+                        className="w-full flex items-center justify-between p-2 rounded-lg hover:bg-muted/70 transition-colors text-left group"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-8 h-8 rounded-lg bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/15 flex items-center justify-center shrink-0">
+                            <Bell className="w-4 h-4" />
+                          </div>
+                          <div className="min-w-0">
+                            <span className="font-semibold text-xs block text-foreground">
+                              {language === 'bn'
+                                ? 'রিলিজ ও সিস্টেম নোটিফিকেশন'
+                                : 'Release & System Alerts'}
+                            </span>
+                            <span className="text-[10px] text-muted-foreground block truncate">
+                              {language === 'bn'
+                                ? 'ড্রাফট রিভিউ, এডিট ও সেন্ড করুন'
+                                : 'Review, edit & publish release drafts'}
+                            </span>
+                          </div>
                         </div>
-                      </div>
-                      <ChevronRight className="w-4 h-4 text-muted-foreground group-hover:translate-x-0.5 transition-transform shrink-0" />
-                    </Link>
+                        <div className="flex items-center gap-2 shrink-0">
+                          {draftNotificationCount > 0 && (
+                            <span className="bg-amber-500 text-white rounded text-[10px] font-bold font-mono tabular-nums px-1.5 py-0.5">
+                              {draftNotificationCount}
+                            </span>
+                          )}
+                          <ChevronRight className="w-4 h-4 text-muted-foreground group-hover:translate-x-0.5 transition-transform" />
+                        </div>
+                      </Link>
+                    </>
                   )}
 
                   {isFounder && (

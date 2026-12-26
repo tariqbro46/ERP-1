@@ -25,6 +25,8 @@ import { erpService } from '../services/erpService';
 import { cn, formatOptionalDate } from '../lib/utils';
 import { ResilientImage } from './ImageNotFoundFrame';
 import { UserProfileWorkbench } from './profile/UserProfileWorkbench';
+import { AvatarPickerPanel } from './profile/AvatarPickerPanel';
+import { STANDARD_DEFAULT_AVATAR_ID, resolveUserAvatar } from '../utils/avatarPresets';
 
 const PROFILE_EXT_TTL = 1800000; // 30 minutes
 
@@ -46,12 +48,14 @@ export default function UserProfile() {
   const [address, setAddress] = useState('');
   const [bio, setBio] = useState('');
   const [profilePic, setProfilePic] = useState('');
+  const [avatarPresetId, setAvatarPresetId] = useState<string>(STANDARD_DEFAULT_AVATAR_ID);
 
   // Status states
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
+  const [savingAvatar, setSavingAvatar] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [dragActive, setDragActive] = useState(false);
@@ -74,6 +78,7 @@ export default function UserProfile() {
       setAddress(merged.address || '');
       setBio(merged.bio || '');
       setProfilePic(merged.photoURL || '');
+      setAvatarPresetId(merged.avatarPresetId || STANDARD_DEFAULT_AVATAR_ID);
     },
     [user]
   );
@@ -99,6 +104,7 @@ export default function UserProfile() {
                 ...parsedAuth,
                 ...(data.displayName !== undefined ? { displayName: data.displayName } : {}),
                 ...(data.photoURL !== undefined ? { photoURL: data.photoURL } : {}),
+                ...(data.avatarPresetId !== undefined ? { avatarPresetId: data.avatarPresetId } : {}),
               })
             );
           }
@@ -272,6 +278,7 @@ export default function UserProfile() {
             address,
             bio,
             photoURL: compressedBase64,
+            avatarPresetId,
           };
           persistExtendedProfileCache(user.uid, cachedPayload);
           erpService._patchUserCache(user.uid, { photoURL: compressedBase64 }, user.companyId);
@@ -314,6 +321,53 @@ export default function UserProfile() {
     }
   };
 
+  const handleSelectAvatarPreset = async (presetId: string) => {
+    if (!user) return;
+    try {
+      setSavingAvatar(true);
+      setErrorMsg('');
+      const patch = { avatarPresetId: presetId, photoURL: '' };
+      const res = await erpService.updateUserProfileFields(user.uid, patch);
+      if (!res.updated) {
+        setErrorMsg(
+          res.reason === 'offline'
+            ? 'You are offline. Avatar preset cannot be updated right now.'
+            : 'Daily usage limit or cooldown active. Please try again later.'
+        );
+        return;
+      }
+      setAvatarPresetId(presetId);
+      setProfilePic('');
+      const cachedPayload = {
+        displayName,
+        phone,
+        secondaryPhone,
+        designation,
+        department,
+        city,
+        state: stateName,
+        country,
+        address,
+        bio,
+        photoURL: '',
+        avatarPresetId: presetId,
+      };
+      persistExtendedProfileCache(user.uid, cachedPayload);
+      erpService._patchUserCache(user.uid, patch, user.companyId);
+      setSuccessMsg(t('profileWb.photoUpdated'));
+      setTimeout(() => setSuccessMsg(''), 4000);
+    } catch (err) {
+      console.error('Failed updating avatar preset:', err);
+      setErrorMsg(t('profileWb.photoError'));
+    } finally {
+      setSavingAvatar(false);
+    }
+  };
+
+  const handleRemoveCustomPhoto = async () => {
+    await handleSelectAvatarPreset(STANDARD_DEFAULT_AVATAR_ID);
+  };
+
   // Save all profile details
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -347,7 +401,7 @@ export default function UserProfile() {
         return;
       }
 
-      persistExtendedProfileCache(user.uid, { ...updates, photoURL: profilePic });
+      persistExtendedProfileCache(user.uid, { ...updates, photoURL: profilePic, avatarPresetId });
       erpService._patchUserCache(user.uid, updates, user.companyId);
 
       setSuccessMsg(t('profileWb.saveSuccess'));
@@ -413,6 +467,10 @@ export default function UserProfile() {
         bio={bio}
         onBioChange={setBio}
         profilePic={profilePic}
+        avatarPresetId={avatarPresetId}
+        savingAvatar={savingAvatar}
+        onSelectAvatarPreset={handleSelectAvatarPreset}
+        onRemoveCustomPhoto={handleRemoveCustomPhoto}
         saving={saving}
         isUploading={isUploading}
         refreshing={refreshing}
@@ -479,10 +537,7 @@ export default function UserProfile() {
                   ) : (
                     <>
                       <ResilientImage
-                        src={
-                          profilePic ||
-                          `https://api.dicebear.com/7.x/pixel-art/svg?seed=${user?.email || 'default'}`
-                        }
+                        src={resolveUserAvatar(profilePic, avatarPresetId)}
                         alt={t('profileWb.avatarAlt')}
                         className="w-full h-full object-cover transition-transform group-hover/avatar:scale-105"
                         fallbackClassName="w-full h-full border-0 rounded-none"
@@ -522,6 +577,16 @@ export default function UserProfile() {
                 </div>
               )}
             </div>
+
+            <AvatarPickerPanel
+              profilePic={profilePic}
+              avatarPresetId={avatarPresetId}
+              isUploading={isUploading}
+              isSavingAvatar={savingAvatar}
+              onUploadClick={() => document.getElementById('profile-file-uploader')?.click()}
+              onRemoveCustomPhoto={handleRemoveCustomPhoto}
+              onSelectPreset={handleSelectAvatarPreset}
+            />
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
               {/* Card Section: Personal Parameters */}

@@ -22,6 +22,8 @@ import {
 import { cn, formatOptionalDate } from '../../lib/utils';
 import { useLanguage } from '../../contexts/LanguageContext';
 import { ResilientImage } from '../ImageNotFoundFrame';
+import { resolveUserAvatar } from '../../utils/avatarPresets';
+import { AvatarPickerPanel } from './AvatarPickerPanel';
 
 interface UserProfileWorkbenchProps {
   userUid: string;
@@ -56,6 +58,10 @@ interface UserProfileWorkbenchProps {
   bio: string;
   onBioChange: (val: string) => void;
   profilePic: string;
+  avatarPresetId?: string;
+  savingAvatar?: boolean;
+  onSelectAvatarPreset?: (presetId: string) => void;
+  onRemoveCustomPhoto?: () => void;
   saving: boolean;
   isUploading: boolean;
   refreshing: boolean;
@@ -102,6 +108,10 @@ export const UserProfileWorkbench: React.FC<UserProfileWorkbenchProps> = ({
   bio,
   onBioChange,
   profilePic,
+  avatarPresetId,
+  savingAvatar = false,
+  onSelectAvatarPreset,
+  onRemoveCustomPhoto,
   saving,
   isUploading,
   refreshing,
@@ -214,10 +224,7 @@ export const UserProfileWorkbench: React.FC<UserProfileWorkbenchProps> = ({
                 ) : (
                   <>
                     <ResilientImage
-                      src={
-                        profilePic ||
-                        `https://api.dicebear.com/7.x/pixel-art/svg?seed=${userEmail || 'default'}`
-                      }
+                      src={resolveUserAvatar(profilePic, avatarPresetId)}
                       alt={t('profileWb.avatarAlt')}
                       className="w-full h-full object-cover transition-transform group-hover/avatar:scale-105"
                       fallbackClassName="w-full h-full border-0 rounded-none"
@@ -262,6 +269,19 @@ export const UserProfileWorkbench: React.FC<UserProfileWorkbenchProps> = ({
               </div>
             )}
           </div>
+
+          {onSelectAvatarPreset && onRemoveCustomPhoto && (
+            <AvatarPickerPanel
+              profilePic={profilePic}
+              avatarPresetId={avatarPresetId}
+              isUploading={isUploading}
+              isSavingAvatar={savingAvatar}
+              onUploadClick={() => document.getElementById('profile-file-uploader-wb')?.click()}
+              onRemoveCustomPhoto={onRemoveCustomPhoto}
+              onSelectPreset={onSelectAvatarPreset}
+              compact
+            />
+          )}
 
           {/* Structured Sections */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

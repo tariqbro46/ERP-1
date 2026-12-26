@@ -20,6 +20,7 @@ export interface Profile {
   target_amount?: number;
   permissions?: string[];
   photoURL?: string;
+  avatarPresetId?: string;
   showSystemGuide?: boolean;
   quotaLimit?: number;
   quotaUsed?: number;

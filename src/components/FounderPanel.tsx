@@ -594,6 +594,30 @@ export default function FounderPanel() {
     [subscriptionOrders]
   );
 
+  const [notifSyncTick, setNotifSyncTick] = useState(0);
+  useEffect(() => {
+    const handleNotifChanged = () => setNotifSyncTick((v) => v + 1);
+    window.addEventListener('erp_notifications_changed', handleNotifChanged);
+    return () => window.removeEventListener('erp_notifications_changed', handleNotifChanged);
+  }, []);
+
+  const draftNotificationCount = useMemo(() => {
+    if (notificationsLoaded) {
+      return notifications.filter((n) => n.status === 'draft').length;
+    }
+    if (!currentUser?.uid) return 0;
+    try {
+      const cacheKey = `cache_notifications_${currentUser.uid}_${currentUser.companyId}_true`;
+      const raw = localStorage.getItem(cacheKey);
+      if (!raw) return 0;
+      const parsed = JSON.parse(raw);
+      const list = Array.isArray(parsed?.data) ? parsed.data : Array.isArray(parsed) ? parsed : [];
+      return list.filter((n: any) => n?.status === 'draft').length;
+    } catch {
+      return 0;
+    }
+  }, [notifications, notificationsLoaded, currentUser?.uid, currentUser?.companyId, notifSyncTick]);
+
   const navTabs: Array<{
     id: FounderMainView;
     label: string;
@@ -622,7 +646,13 @@ export default function FounderPanel() {
       badge: pendingOrderCount > 0 ? pendingOrderCount : undefined,
       badgeTone: 'amber',
     },
-    { id: 'content', label: t('founderPanel.tab.content'), icon: Globe },
+    {
+      id: 'content',
+      label: t('founderPanel.tab.content'),
+      icon: Globe,
+      badge: draftNotificationCount > 0 ? draftNotificationCount : undefined,
+      badgeTone: 'amber',
+    },
     { id: 'users', label: t('founderPanel.tab.users'), icon: Users },
     { id: 'system', label: t('founderPanel.tab.system'), icon: Settings },
     { id: 'voucher', label: t('founderPanel.tab.voucher'), icon: Receipt },
@@ -838,6 +868,8 @@ export default function FounderPanel() {
                 onDeleteCompany={handleDeleteCompany}
                 onRefresh={handleRefreshSection}
                 showNotification={showNotification}
+                draftNotificationCount={draftNotificationCount}
+                onOpenNotifications={() => navigate('/founder/content/notifications')}
               />
             )}
 

@@ -4,6 +4,7 @@ import { HashRouter as Router, Routes, Route, Link, useLocation, Navigate } from
 import { useSettings, SIDEBAR_BG_OPTIONS, SIDEBAR_TEXT_OPTIONS } from './contexts/SettingsContext';
 import { useTheme, Theme } from './contexts/ThemeContext';
 import { LATEST_VERSION } from './data/releaseNotes';
+import { resolveUserAvatar } from './utils/avatarPresets';
 import * as LucideIcons from 'lucide-react';
 import { 
   LayoutDashboard, 
@@ -762,6 +763,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
   const [isSidebarCollapsed, setIsSidebarCollapsed] = React.useState(false);
   const [isProfileDropdownOpen, setIsProfileDropdownOpen] = React.useState(false);
   const [unreadNotificationCount, setUnreadNotificationCount] = React.useState(0);
+  const [draftNotificationCount, setDraftNotificationCount] = React.useState(0);
   const [isQuotaDashboardOpen, setIsQuotaDashboardOpen] = React.useState(false);
   const [isQuotaModalOpen, setIsQuotaModalOpen] = React.useState(false);
   const [isOffline, setIsOffline] = React.useState(!navigator.onLine);
@@ -866,29 +868,43 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
   React.useEffect(() => {
     if (!user || showTopbarNotifications === false) {
       setUnreadNotificationCount(0);
+      setDraftNotificationCount(0);
       return;
     }
     const fetchUnreadCount = async () => {
       try {
         const list = await erpService.getNotifications(user.uid, user.companyId, isSuperAdmin);
-        const unreadList = list.filter(n => !n.readBy?.includes(user.uid));
+        const unreadList = list.filter(n => n.status !== 'draft' && !n.readBy?.includes(user.uid));
         setUnreadNotificationCount(unreadList.length);
+        setDraftNotificationCount(
+          isSuperAdmin ? list.filter(n => n.status === 'draft').length : 0
+        );
       } catch (err) {
         console.error('Error fetching unread count in App layout:', err);
       }
     };
     fetchUnreadCount();
-    // Refresh every 10 minutes to preserve free read quota
+    const handleNotificationsChanged = () => {
+      fetchUnreadCount();
+    };
+    window.addEventListener('erp_notifications_changed', handleNotificationsChanged);
+    // Refresh every 10 minutes to preserve free read quota (zero extra onSnapshot listeners)
     const interval = setInterval(fetchUnreadCount, 600000);
-    return () => clearInterval(interval);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('erp_notifications_changed', handleNotificationsChanged);
+    };
   }, [user?.uid, user?.companyId, isSuperAdmin, showTopbarNotifications]);
 
   const refreshUnreadNotificationCount = React.useCallback(async () => {
     if (!user) return;
     try {
       const list = await erpService.getNotifications(user.uid, user.companyId, isSuperAdmin);
-      const unreadList = list.filter(n => !n.readBy?.includes(user.uid));
+      const unreadList = list.filter(n => n.status !== 'draft' && !n.readBy?.includes(user.uid));
       setUnreadNotificationCount(unreadList.length);
+      setDraftNotificationCount(
+        isSuperAdmin ? list.filter(n => n.status === 'draft').length : 0
+      );
     } catch (err) {
       console.error('Error refreshing unread count:', err);
     }
@@ -2307,16 +2323,18 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
             <div className="relative shrink-0">
               <div className="w-8 h-8 rounded-full border border-border overflow-hidden bg-card">
                 <img 
-                  src={user?.photoURL || `https://api.dicebear.com/7.x/pixel-art/svg?seed=${user?.email || 'default'}`} 
+                  src={resolveUserAvatar(user?.photoURL, user?.avatarPresetId)} 
                   alt="Profile"
                   className="w-full h-full object-cover"
                   referrerPolicy="no-referrer"
                 />
               </div>
               {showTopbarNotifications && unreadNotificationCount > 0 && (
-                <span className="absolute -top-1 -right-1 bg-red-500 text-white rounded-full text-[9px] font-black font-mono tabular-nums w-4 h-4 flex items-center justify-center border border-background shadow-sm z-20">
-                  {unreadNotificationCount}
-                </span>
+                <span
+                  className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 bg-rose-500 rounded-full border-2 border-background shadow-sm z-20"
+                  title={`${unreadNotificationCount} unread notifications`}
+                  aria-label={`${unreadNotificationCount} unread notifications`}
+                />
               )}
             </div>
           </button>
@@ -2326,6 +2344,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
             onClose={() => setIsProfileDropdownOpen(false)} 
             uiStyle={uiStyle} 
             onNotificationsUpdated={refreshUnreadNotificationCount}
+            draftNotificationCount={isSuperAdmin ? draftNotificationCount : 0}
           />
         </div>
       </div>
@@ -2436,9 +2455,10 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                   <div className="flex items-center gap-3">
                     <div className="w-8 h-8 rounded-full border border-border overflow-hidden bg-card">
                       <img 
-                        src={`https://api.dicebear.com/7.x/pixel-art/svg?seed=${user?.email || 'default'}`} 
+                        src={resolveUserAvatar(user?.photoURL, user?.avatarPresetId)} 
                         alt="Profile"
                         className="w-full h-full object-cover"
+                        referrerPolicy="no-referrer"
                       />
                     </div>
                     <span className="text-[10px] font-bold uppercase tracking-widest">{user?.displayName || t('common.user')}</span>
@@ -2797,19 +2817,19 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                     uiStyle === 'UI/UX 2' ? "border-white/40 hover:border-white" : "border-border hover:border-foreground relative"
                   )}>
                     <img 
-                      src={user?.photoURL || `https://api.dicebear.com/7.x/pixel-art/svg?seed=${user?.email || 'default'}`} 
+                      src={resolveUserAvatar(user?.photoURL, user?.avatarPresetId)} 
                       alt="Profile"
                       className="w-full h-full object-cover"
                       referrerPolicy="no-referrer"
                     />
                   </div>
                   {showTopbarNotifications && unreadNotificationCount > 0 && (
-                    <span className="absolute -top-1 -right-1 bg-red-500 text-white rounded-full text-[9px] font-black font-mono tabular-nums w-4 h-4 flex items-center justify-center border border-background shadow-sm z-20">
-                      {unreadNotificationCount}
-                    </span>
+                    <span
+                      className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 bg-rose-500 rounded-full border-2 border-background shadow-sm z-20"
+                      title={`${unreadNotificationCount} unread notifications`}
+                      aria-label={`${unreadNotificationCount} unread notifications`}
+                    />
                   )}
-                  {isSuperAdmin && <div className="absolute -top-1 -left-1 w-3 h-3 bg-primary rounded-full border-2 border-background" title="Founder / SuperAdmin" />}
-                  <div className="absolute -bottom-1 -right-1 w-3 h-3 bg-emerald-500 border-2 border-background rounded-full" />
                 </button>
 
                 <FacebookProfileMenu 
@@ -2817,6 +2837,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                   onClose={() => setIsProfileDropdownOpen(false)} 
                   uiStyle={uiStyle} 
                   onNotificationsUpdated={refreshUnreadNotificationCount}
+                  draftNotificationCount={isSuperAdmin ? draftNotificationCount : 0}
                 />
               </div>
             </div>

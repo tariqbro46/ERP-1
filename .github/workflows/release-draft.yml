@@ -1,0 +1,64 @@
+name: Update Release Draft Manifest
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+    paths-ignore:
+      - 'public/release-draft.json'
+
+permissions:
+  contents: write
+
+jobs:
+  update-release-draft:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 10
+
+      - name: Generate public/release-draft.json
+        env:
+          COMMIT_SHA: ${{ github.sha }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const { execSync } = require("child_process");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const version = process.env.REF_TYPE === "tag" && process.env.REF_NAME
+              ? process.env.REF_NAME
+              : (pkg.version?.startsWith("v") ? pkg.version : `v${pkg.version || "0.0.0"}`);
+            const rawLog = execSync("git log -n 5 --no-merges --pretty=format:%s", { encoding: "utf8" })
+              .split(/\r?\n/)
+              .map((line) => line.trim())
+              .filter((line) => line && !line.includes("[skip ci]"));
+            const title = rawLog[0] || `Release ${version}`;
+            const highlights = rawLog.length > 0 ? rawLog.slice(0, 5) : [`Updated ${version}`];
+            const manifest = {
+              version,
+              commitSha: (process.env.COMMIT_SHA || "").slice(0, 12),
+              title,
+              highlights,
+              pushedAt: new Date().toISOString()
+            };
+            fs.mkdirSync("public", { recursive: true });
+            fs.writeFileSync("public/release-draft.json", JSON.stringify(manifest, null, 2) + "\n");
+          '
+
+      - name: Commit updated manifest
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet public/release-draft.json; then
+            echo "No release draft changes to commit."
+            exit 0
+          fi
+          git add public/release-draft.json
+          git commit -m "chore(release): sync release-draft.json [skip ci]"
+          git push origin HEAD:${{ github.ref_name }}

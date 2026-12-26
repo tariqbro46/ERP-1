@@ -7,11 +7,14 @@ import {
   Boxes,
   Check,
   Clock,
+  Edit3,
   Eye,
   FileText,
+  GitBranch,
   Globe,
   Image as ImageIcon,
   LayoutDashboard,
+  Loader2,
   MessageSquare,
   Plus,
   RefreshCw,
@@ -36,6 +39,12 @@ import { SiteContentEditor } from '../SiteContentEditor';
 import { AppNotification, UserProfile } from '../../types';
 import { cn } from '../../lib/utils';
 import { CompanyStats, FounderContentSubTab, safeFormatDate } from './types';
+import {
+  ReleaseDraftManifest,
+  buildReleaseDraftNotificationPayload,
+  fetchReleaseDraftManifest,
+  isReleaseDraftAlreadySynced,
+} from '../../utils/releaseDraft';
 
 interface FounderHeroAndCmsViewProps {
   notifications: AppNotification[];
@@ -118,10 +127,18 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
   const inquiriesLoadedRef = useRef(false);
   const [inquiryToDelete, setInquiryToDelete] = useState<any | null>(null);
 
-  // Notifications modals
+  // Notifications modals & release draft sync
   const [isCreatingNotification, setIsCreatingNotification] = useState(false);
+  const [editingNotifId, setEditingNotifId] = useState<string | null>(null);
+  const [sendingNotifId, setSendingNotifId] = useState<string | null>(null);
   const [notifToDelete, setNotifToDelete] = useState<AppNotification | null>(null);
   const [isSubmittingNotif, setIsSubmittingNotif] = useState(false);
+  const [notifFilter, setNotifFilter] = useState<'all' | 'draft' | 'scheduled' | 'sent'>('all');
+  const [releaseManifest, setReleaseManifest] = useState<ReleaseDraftManifest | null>(null);
+  const [releaseDraftState, setReleaseDraftState] = useState<
+    'idle' | 'checking' | 'syncing' | 'synced' | 'missing' | 'cooldown'
+  >('idle');
+  const releaseAutoSyncAttemptedRef = useRef(false);
   const [newNotification, setNewNotification] = useState<Partial<AppNotification>>({
     title: '',
     message: '',
@@ -130,6 +147,38 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
     status: 'sent',
     scheduledAt: Timestamp.now(),
   });
+
+  const emitNotificationsChanged = useCallback(() => {
+    try {
+      window.dispatchEvent(new CustomEvent('erp_notifications_changed'));
+    } catch {}
+  }, []);
+
+  const refreshNotificationsList = useCallback(async () => {
+    if (onEnsureNotifications) {
+      await onEnsureNotifications(true);
+    } else {
+      await onRefresh();
+    }
+    emitNotificationsChanged();
+  }, [onEnsureNotifications, onRefresh, emitNotificationsChanged]);
+
+  const toDatetimeLocalValue = (val: any): string => {
+    try {
+      const d = val?.toDate
+        ? val.toDate()
+        : val instanceof Date
+          ? val
+          : val?.seconds
+            ? new Date(val.seconds * 1000)
+            : null;
+      if (!d || Number.isNaN(d.getTime())) return '';
+      const pad = (num: number) => String(num).padStart(2, '0');
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    } catch {
+      return '';
+    }
+  };
 
   // Hero Engine draft state (read authoritatively from systemConfig first, fallback to resolved context)
   const rawSavedHeroStyle = systemConfig?.heroDesignStyle ?? heroDesignStyle;
@@ -230,6 +279,86 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
     }
   }, [subTab, notificationsLoaded, onEnsureNotifications]);
 
+  const syncReleaseDraft = useCallback(
+    async (manual = false) => {
+      if (!currentUser?.uid) return;
+      setReleaseDraftState('checking');
+      const manifest = await fetchReleaseDraftManifest();
+      if (!manifest) {
+        setReleaseManifest(null);
+        setReleaseDraftState('missing');
+        if (manual) {
+          showNotification(
+            isBn
+              ? 'release-draft.json ম্যানিফেস্ট পাওয়া যায়নি।'
+              : 'No release-draft.json manifest found.',
+            'info'
+          );
+        }
+        return;
+      }
+
+      setReleaseManifest(manifest);
+      if (isReleaseDraftAlreadySynced(manifest, notifications)) {
+        setReleaseDraftState('synced');
+        if (manual) {
+          showNotification(
+            isBn
+              ? `${manifest.version} রিলিজ ড্রাফট আগেই সিঙ্ক করা আছে।`
+              : `Release draft ${manifest.version} is already synced.`,
+            'info'
+          );
+        }
+        return;
+      }
+
+      if (!erpService.canQueryNetwork()) {
+        setReleaseDraftState('cooldown');
+        if (manual) {
+          showNotification(
+            isBn
+              ? 'কোটা কুলডাউন বা অফলাইনের কারণে ড্রাফট সিঙ্ক বন্ধ আছে।'
+              : 'Release draft sync paused (quota cooldown or offline).',
+            'warning'
+          );
+        }
+        return;
+      }
+
+      try {
+        setReleaseDraftState('syncing');
+        const payload = buildReleaseDraftNotificationPayload(manifest, currentUser.uid);
+        await erpService.createNotification(payload);
+        await refreshNotificationsList();
+        setReleaseDraftState('synced');
+        showNotification(
+          isBn
+            ? `${manifest.version} রিলিজ ড্রাফট তৈরি হয়েছে। রিভিউ করে Send করুন।`
+            : `Created draft notification for ${manifest.version}. Review and click Send.`,
+          'success'
+        );
+      } catch (err) {
+        console.error('Failed syncing release draft:', err);
+        setReleaseDraftState('idle');
+        if (manual) {
+          showNotification(
+            isBn ? 'রিলিজ ড্রাফট সিঙ্ক ব্যর্থ হয়েছে।' : 'Failed to sync release draft.',
+            'error'
+          );
+        }
+      }
+    },
+    [currentUser?.uid, notifications, refreshNotificationsList, showNotification, isBn]
+  );
+
+  // Idempotent one-shot auto-sync when founder opens System Notifications
+  useEffect(() => {
+    if (subTab !== 'notifications' || !notificationsLoaded || !currentUser?.uid) return;
+    if (releaseAutoSyncAttemptedRef.current) return;
+    releaseAutoSyncAttemptedRef.current = true;
+    syncReleaseDraft(false);
+  }, [subTab, notificationsLoaded, currentUser?.uid, syncReleaseDraft]);
+
   // On-demand targeting directory load only when notification modal targets company or user
   useEffect(() => {
     if (!isCreatingNotification) return;
@@ -283,34 +412,142 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
     }
   };
 
-  const handleCreateNotification = async () => {
+  const resetNotificationModal = () => {
+    setIsCreatingNotification(false);
+    setEditingNotifId(null);
+    setNewNotification({
+      title: '',
+      message: '',
+      type: 'info',
+      targetType: 'all',
+      status: 'sent',
+      scheduledAt: Timestamp.now(),
+    });
+  };
+
+  const openNewNotificationModal = () => {
+    setEditingNotifId(null);
+    setNewNotification({
+      title: '',
+      message: '',
+      type: 'info',
+      targetType: 'all',
+      status: 'sent',
+      scheduledAt: Timestamp.now(),
+    });
+    setIsCreatingNotification(true);
+  };
+
+  const openEditNotificationModal = (n: AppNotification) => {
+    setEditingNotifId(n.id);
+    setNewNotification({
+      title: n.title,
+      message: n.message,
+      type: n.type,
+      targetType: n.targetType,
+      targetId: n.targetId || '',
+      status: n.status,
+      scheduledAt: n.scheduledAt || Timestamp.now(),
+    });
+    setIsCreatingNotification(true);
+  };
+
+  const handleSaveNotification = async () => {
     if (!newNotification.title || !newNotification.message) return;
     setIsSubmittingNotif(true);
     try {
-      const data: any = {
-        ...newNotification,
-        createdBy: currentUser?.uid,
+      const baseData: any = {
+        title: newNotification.title,
+        message: newNotification.message,
+        type: newNotification.type || 'info',
+        targetType: newNotification.targetType || 'all',
+        targetId: newNotification.targetType === 'all' ? '' : newNotification.targetId || '',
+        status: newNotification.status || 'draft',
+        updatedAt: new Date(),
       };
-      if (newNotification.status === 'sent') {
-        data.sentAt = new Date();
+      if (baseData.status === 'scheduled' && newNotification.scheduledAt) {
+        baseData.scheduledAt = newNotification.scheduledAt;
       }
-      await erpService.createNotification(data);
-      setIsCreatingNotification(false);
-      setNewNotification({
-        title: '',
-        message: '',
-        type: 'info',
-        targetType: 'all',
-        status: 'sent',
-      });
-      showNotification('Notification saved.', 'success');
-      await onRefresh();
+      if (baseData.status === 'sent') {
+        baseData.sentAt = new Date();
+      }
+
+      if (editingNotifId) {
+        await erpService.updateNotification(editingNotifId, baseData);
+        showNotification(
+          baseData.status === 'sent'
+            ? isBn
+              ? 'নোটিফিকেশন আপডেট ও পাঠানো হয়েছে।'
+              : 'Notification updated and sent.'
+            : isBn
+              ? 'নোটিফিকেশন আপডেট হয়েছে।'
+              : 'Notification updated.',
+          'success'
+        );
+      } else {
+        await erpService.createNotification({
+          ...baseData,
+          createdBy: currentUser?.uid,
+        });
+        showNotification(
+          isBn ? 'নোটিফিকেশন সংরক্ষণ হয়েছে।' : 'Notification saved.',
+          'success'
+        );
+      }
+
+      resetNotificationModal();
+      await refreshNotificationsList();
     } catch {
-      showNotification('Failed to create notification.', 'error');
+      showNotification(
+        editingNotifId ? 'Failed to update notification.' : 'Failed to create notification.',
+        'error'
+      );
     } finally {
       setIsSubmittingNotif(false);
     }
   };
+
+  const handleSendNotificationNow = async (n: AppNotification) => {
+    setSendingNotifId(n.id);
+    try {
+      await erpService.updateNotification(n.id, {
+        status: 'sent',
+        sentAt: new Date(),
+        updatedAt: new Date(),
+      });
+      showNotification(
+        isBn ? `"${n.title}" পাঠানো হয়েছে।` : `Sent "${n.title}".`,
+        'success'
+      );
+      await refreshNotificationsList();
+    } catch {
+      showNotification(
+        isBn ? 'নোটিফিকেশন পাঠাতে সমস্যা হয়েছে।' : 'Failed to send notification.',
+        'error'
+      );
+    } finally {
+      setSendingNotifId(null);
+    }
+  };
+
+  const notifCounts = useMemo(() => {
+    return {
+      all: notifications.length,
+      draft: notifications.filter((n) => n.status === 'draft').length,
+      scheduled: notifications.filter((n) => n.status === 'scheduled').length,
+      sent: notifications.filter((n) => n.status === 'sent').length,
+    };
+  }, [notifications]);
+
+  const filteredNotifications = useMemo(() => {
+    if (notifFilter === 'all') return notifications;
+    return notifications.filter((n) => n.status === notifFilter);
+  }, [notifications, notifFilter]);
+
+  const isManifestSynced = useMemo(
+    () => (releaseManifest ? isReleaseDraftAlreadySynced(releaseManifest, notifications) : false),
+    [releaseManifest, notifications]
+  );
 
   return (
     <div className="space-y-6">
@@ -356,6 +593,11 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
           >
             <Bell className="w-3.5 h-3.5" />
             System Notifications{notificationsLoaded ? ` (${notifications.length})` : ''}
+            {notificationsLoaded && notifCounts.draft > 0 && (
+              <span className="px-1.5 py-0.5 rounded-full bg-amber-500 text-white text-[9px] font-black leading-none">
+                {notifCounts.draft}
+              </span>
+            )}
           </button>
           <button
             type="button"
@@ -937,8 +1179,8 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
 
       {/* Sub-tab 3: System Notifications */}
       {subTab === 'notifications' && (
-        <div className="space-y-6">
-          <div className="flex justify-between items-center">
+        <div className="space-y-5">
+          <div className="flex flex-wrap justify-between items-center gap-3">
             <h2
               className={cn(
                 'text-lg font-bold uppercase tracking-widest',
@@ -947,92 +1189,269 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
             >
               System Notifications
             </h2>
-            <button
-              type="button"
-              onClick={() => setIsCreatingNotification(true)}
-              className="flex items-center gap-2 px-4 py-2 text-xs font-bold uppercase tracking-widest rounded-lg transition-all shadow-md bg-primary text-primary-foreground hover:bg-primary/90"
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={() => syncReleaseDraft(true)}
+                disabled={releaseDraftState === 'checking' || releaseDraftState === 'syncing'}
+                className="flex items-center gap-2 px-3.5 py-2 text-xs font-bold uppercase tracking-widest rounded-lg border border-border bg-card text-foreground hover:bg-muted transition-all disabled:opacity-50"
+              >
+                {releaseDraftState === 'checking' || releaseDraftState === 'syncing' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" />
+                ) : (
+                  <GitBranch className="w-3.5 h-3.5 text-primary" />
+                )}
+                {isBn ? 'রিলিজ ড্রাফট সিঙ্ক' : 'Sync Release Draft'}
+              </button>
+              <button
+                type="button"
+                onClick={openNewNotificationModal}
+                className="flex items-center gap-2 px-4 py-2 text-xs font-bold uppercase tracking-widest rounded-lg transition-all shadow-md bg-primary text-primary-foreground hover:bg-primary/90"
+              >
+                <Plus className="w-4 h-4" />
+                New Notification
+              </button>
+            </div>
+          </div>
+
+          {/* GitHub Release Draft Manifest Strip */}
+          {releaseManifest && (
+            <div
+              className={cn(
+                'rounded-xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3',
+                isManifestSynced
+                  ? 'bg-emerald-500/5 border-emerald-500/25'
+                  : 'bg-amber-500/10 border-amber-500/35'
+              )}
             >
-              <Plus className="w-4 h-4" />
-              New Notification
-            </button>
+              <div className="flex items-start gap-3 min-w-0">
+                <div
+                  className={cn(
+                    'p-2 rounded-lg shrink-0',
+                    isManifestSynced
+                      ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                      : 'bg-amber-500/20 text-amber-600 dark:text-amber-400'
+                  )}
+                >
+                  <GitBranch className="w-4 h-4" />
+                </div>
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs font-bold text-foreground">
+                      {releaseManifest.version}
+                    </span>
+                    <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-muted text-muted-foreground border border-border">
+                      {releaseManifest.commitSha.slice(0, 7)}
+                    </span>
+                    <span
+                      className={cn(
+                        'text-[9px] uppercase font-bold px-1.5 py-0.5 rounded',
+                        isManifestSynced
+                          ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                          : releaseDraftState === 'cooldown'
+                            ? 'bg-rose-500/15 text-rose-500'
+                            : 'bg-amber-500/20 text-amber-600 dark:text-amber-400'
+                      )}
+                    >
+                      {isManifestSynced
+                        ? isBn
+                          ? 'সিঙ্ক সম্পন্ন'
+                          : 'Synced'
+                        : releaseDraftState === 'cooldown'
+                          ? isBn
+                            ? 'কুলডাউন / অফলাইন'
+                            : 'Cooldown / Offline'
+                          : isBn
+                            ? 'ড্রাফট পেন্ডিং'
+                            : 'Pending Sync'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-muted-foreground truncate">
+                    {releaseManifest.title}
+                  </p>
+                </div>
+              </div>
+              <span className="text-[10px] font-mono text-muted-foreground shrink-0">
+                /release-draft.json
+              </span>
+            </div>
+          )}
+
+          {/* Status Filter Pills */}
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {(
+              [
+                { id: 'all', label: isBn ? 'সব' : 'All', count: notifCounts.all },
+                { id: 'draft', label: isBn ? 'ড্রাফট' : 'Drafts', count: notifCounts.draft },
+                {
+                  id: 'scheduled',
+                  label: isBn ? 'শিডিউলড' : 'Scheduled',
+                  count: notifCounts.scheduled,
+                },
+                { id: 'sent', label: isBn ? 'পাঠানো হয়েছে' : 'Sent', count: notifCounts.sent },
+              ] as const
+            ).map((pill) => (
+              <button
+                key={pill.id}
+                type="button"
+                onClick={() => setNotifFilter(pill.id)}
+                className={cn(
+                  'px-3 py-1.5 rounded-lg text-[10px] font-bold uppercase tracking-widest border transition-all inline-flex items-center gap-1.5',
+                  notifFilter === pill.id
+                    ? pill.id === 'draft'
+                      ? 'bg-amber-500 text-white border-amber-500'
+                      : 'bg-primary text-primary-foreground border-primary'
+                    : 'bg-card text-muted-foreground border-border hover:text-foreground hover:bg-muted/60'
+                )}
+              >
+                <span>{pill.label}</span>
+                <span
+                  className={cn(
+                    'px-1.5 py-0.5 rounded text-[9px] font-mono leading-none',
+                    notifFilter === pill.id
+                      ? 'bg-white/20 text-white'
+                      : pill.id === 'draft' && pill.count > 0
+                        ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                        : 'bg-muted text-muted-foreground'
+                  )}
+                >
+                  {pill.count}
+                </span>
+              </button>
+            ))}
           </div>
 
           <div className="grid grid-cols-1 gap-4">
-            {notifications.length > 0 ? (
-              notifications.map((n) => (
-                <div
-                  key={n.id}
-                  className={cn(
-                    'bg-card border border-border rounded-xl p-4 flex items-start justify-between gap-4 transition-all',
-                    uiStyle === 'UI/UX 2' && 'border-primary/20 shadow-md'
-                  )}
-                >
-                  <div className="flex items-start gap-4">
-                    <div
-                      className={cn(
-                        'p-2 rounded-lg',
-                        n.type === 'info'
-                          ? 'bg-blue-500/10 text-blue-500'
-                          : n.type === 'warning'
-                          ? 'bg-amber-500/10 text-amber-500'
-                          : n.type === 'success'
-                          ? 'bg-emerald-500/10 text-emerald-500'
-                          : n.type === 'system_update'
-                          ? 'bg-purple-500/10 text-purple-500'
-                          : 'bg-rose-500/10 text-rose-500'
-                      )}
-                    >
-                      {n.type === 'system_update' ? (
-                        <Activity className="w-5 h-5" />
-                      ) : (
-                        <Bell className="w-5 h-5" />
-                      )}
+            {filteredNotifications.length > 0 ? (
+              filteredNotifications.map((n) => {
+                const isDraftOrScheduled = n.status === 'draft' || n.status === 'scheduled';
+                const isReleaseDraft =
+                  n.source === 'github_release_draft' || Boolean(n.releaseVersion);
+                return (
+                  <div
+                    key={n.id}
+                    className={cn(
+                      'bg-card border rounded-xl p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-4 transition-all',
+                      n.status === 'draft'
+                        ? 'border-amber-500/40 bg-amber-500/[0.03]'
+                        : 'border-border',
+                      uiStyle === 'UI/UX 2' && 'shadow-md'
+                    )}
+                  >
+                    <div className="flex items-start gap-4 min-w-0 flex-1">
+                      <div
+                        className={cn(
+                          'p-2 rounded-lg shrink-0',
+                          n.type === 'info'
+                            ? 'bg-blue-500/10 text-blue-500'
+                            : n.type === 'warning'
+                            ? 'bg-amber-500/10 text-amber-500'
+                            : n.type === 'success'
+                            ? 'bg-emerald-500/10 text-emerald-500'
+                            : n.type === 'system_update'
+                            ? 'bg-purple-500/10 text-purple-500'
+                            : 'bg-rose-500/10 text-rose-500'
+                        )}
+                      >
+                        {n.type === 'system_update' ? (
+                          <Activity className="w-5 h-5" />
+                        ) : (
+                          <Bell className="w-5 h-5" />
+                        )}
+                      </div>
+                      <div className="space-y-1 min-w-0 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h3
+                            className={cn(
+                              'font-bold',
+                              uiStyle === 'UI/UX 2' ? 'text-primary' : 'text-foreground'
+                            )}
+                          >
+                            {n.title}
+                          </h3>
+                          <span
+                            className={cn(
+                              'text-[8px] uppercase font-bold px-1.5 py-0.5 rounded',
+                              n.status === 'sent'
+                                ? 'bg-emerald-500/10 text-emerald-500'
+                                : n.status === 'scheduled'
+                                ? 'bg-blue-500/10 text-blue-500'
+                                : 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                            )}
+                          >
+                            {n.status}
+                          </span>
+                          {isReleaseDraft && (
+                            <span className="inline-flex items-center gap-1 text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20">
+                              <GitBranch className="w-2.5 h-2.5" />
+                              {n.releaseVersion || 'Release Draft'}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-sm text-muted-foreground leading-relaxed whitespace-pre-line">
+                          {n.message}
+                        </p>
+                        <div className="flex items-center gap-4 pt-2 flex-wrap">
+                          <span className="text-[10px] text-muted-foreground flex items-center gap-1">
+                            <Users className="w-3 h-3" />
+                            Target: {n.targetType.toUpperCase()} {n.targetId ? `(${n.targetId})` : ''}
+                          </span>
+                          <span className="text-[10px] text-muted-foreground flex items-center gap-1">
+                            <Clock className="w-3 h-3" />
+                            {n.status === 'scheduled'
+                              ? `Scheduled: ${safeFormatDate(n.scheduledAt, 'dd MMM, HH:mm')}`
+                              : n.status === 'draft'
+                                ? `Drafted: ${safeFormatDate(n.updatedAt || n.createdAt, 'dd MMM, HH:mm')}`
+                                : `Sent: ${safeFormatDate(n.sentAt || n.createdAt, 'dd MMM, HH:mm')}`}
+                          </span>
+                        </div>
+                      </div>
                     </div>
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
-                        <h3 className={cn('font-bold', uiStyle === 'UI/UX 2' ? 'text-primary' : 'text-foreground')}>
-                          {n.title}
-                        </h3>
-                        <span
-                          className={`text-[8px] uppercase font-bold px-1.5 py-0.5 rounded ${
-                            n.status === 'sent'
-                              ? 'bg-emerald-500/10 text-emerald-500'
-                              : n.status === 'scheduled'
-                              ? 'bg-blue-500/10 text-blue-500'
-                              : 'bg-muted text-muted-foreground'
-                          }`}
+                    <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-start">
+                      {isDraftOrScheduled && (
+                        <button
+                          type="button"
+                          disabled={sendingNotifId === n.id}
+                          onClick={() => handleSendNotificationNow(n)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold uppercase tracking-wider transition-colors disabled:opacity-50"
+                          title={isBn ? 'এখনই পাঠান' : 'Send Now'}
                         >
-                          {n.status}
-                        </span>
-                      </div>
-                      <p className="text-sm text-muted-foreground leading-relaxed">{n.message}</p>
-                      <div className="flex items-center gap-4 pt-2 flex-wrap">
-                        <span className="text-[10px] text-muted-foreground flex items-center gap-1">
-                          <Users className="w-3 h-3" />
-                          Target: {n.targetType.toUpperCase()} {n.targetId ? `(${n.targetId})` : ''}
-                        </span>
-                        <span className="text-[10px] text-muted-foreground flex items-center gap-1">
-                          <Clock className="w-3 h-3" />
-                          {n.status === 'scheduled'
-                            ? `Scheduled: ${safeFormatDate(n.scheduledAt, 'dd MMM, HH:mm')}`
-                            : `Sent: ${safeFormatDate(n.sentAt || n.createdAt, 'dd MMM, HH:mm')}`}
-                        </span>
-                      </div>
+                          {sendingNotifId === n.id ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Send className="w-3.5 h-3.5" />
+                          )}
+                          <span>{isBn ? 'Send' : 'Send'}</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => openEditNotificationModal(n)}
+                        className="p-2 text-muted-foreground hover:text-primary hover:bg-primary/10 rounded-lg transition-colors"
+                        title={isBn ? 'এডিট করুন' : 'Edit'}
+                      >
+                        <Edit3 className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setNotifToDelete(n)}
+                        className="p-2 text-rose-500 hover:bg-rose-500/10 rounded-lg transition-colors"
+                        title={isBn ? 'মুছুন' : 'Delete'}
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setNotifToDelete(n)}
-                    className="p-2 text-rose-500 hover:bg-rose-500/10 rounded-lg transition-colors"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              ))
+                );
+              })
             ) : (
               <div className="bg-card border border-border rounded-xl p-12 text-center">
                 <Bell className="w-12 h-12 text-muted-foreground mx-auto mb-4 opacity-20" />
-                <p className="text-sm text-muted-foreground italic">No notifications sent yet.</p>
+                <p className="text-sm text-muted-foreground italic">
+                  {notifFilter === 'all'
+                    ? 'No notifications sent yet.'
+                    : `No ${notifFilter} notifications found.`}
+                </p>
               </div>
             )}
           </div>
@@ -1152,10 +1571,12 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
               className="bg-card border border-border rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden"
             >
               <div className="p-6 border-b border-border flex items-center justify-between">
-                <h2 className="text-xl font-bold text-foreground">New System Notification</h2>
+                <h2 className="text-xl font-bold text-foreground">
+                  {editingNotifId ? 'Edit System Notification' : 'New System Notification'}
+                </h2>
                 <button
                   type="button"
-                  onClick={() => setIsCreatingNotification(false)}
+                  onClick={resetNotificationModal}
                   className="p-2 hover:bg-foreground/5 rounded-lg transition-colors"
                 >
                   <XCircle className="w-5 h-5" />
@@ -1274,6 +1695,7 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
                     </label>
                     <input
                       type="datetime-local"
+                      value={toDatetimeLocalValue(newNotification.scheduledAt)}
                       onChange={(e) => {
                         if (e.target.value) {
                           setNewNotification({
@@ -1290,19 +1712,23 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
                 <div className="pt-4 flex gap-3">
                   <button
                     type="button"
-                    onClick={() => setIsCreatingNotification(false)}
+                    onClick={resetNotificationModal}
                     className="flex-1 py-2 border border-border text-foreground rounded-lg font-bold uppercase tracking-widest text-[10px] hover:bg-muted transition-all"
                   >
                     Cancel
                   </button>
                   <button
                     type="button"
-                    onClick={handleCreateNotification}
+                    onClick={handleSaveNotification}
                     disabled={isSubmittingNotif || !newNotification.title || !newNotification.message}
                     className="flex-1 py-2 bg-primary text-primary-foreground rounded-lg font-bold uppercase tracking-widest text-[10px] hover:opacity-90 transition-all disabled:opacity-50 flex items-center justify-center gap-2"
                   >
                     <Send className="w-4 h-4" />
-                    {newNotification.status === 'sent' ? 'Send Now' : 'Save Notification'}
+                    {newNotification.status === 'sent'
+                      ? 'Send Now'
+                      : editingNotifId
+                        ? 'Save Changes'
+                        : 'Save Notification'}
                   </button>
                 </div>
               </div>
@@ -1343,7 +1769,7 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
                       await erpService.deleteNotification(notifToDelete.id);
                       setNotifToDelete(null);
                       showNotification('Notification deleted.', 'success');
-                      await onRefresh();
+                      await refreshNotificationsList();
                     } catch {
                       showNotification('Failed to delete notification.', 'error');
                     }
