@@ -29,7 +29,9 @@ jobs:
 
       - name: 2. Guardrail — Check onSnapshot Listener Count
         run: |
-          grep -rn "onSnapshot(" src/ | grep -vE "erpService\.onSnapshot\(|src/services/erpService\.ts:" > /tmp/snapshots.txt || true
+          grep -rnE "(^|[^a-zA-Z0-9_])onSnapshot\(" src/ \
+            | grep -vE "src/services/errorService\.ts:|src/services/erpService\.ts:|getCachedCollectionSnapshot|: *//|\* " \
+            > /tmp/snapshots.txt || true
           COUNT=$(wc -l < /tmp/snapshots.txt | tr -d ' ')
           echo "Found $COUNT real Firestore onSnapshot( call-sites in src/"
           if [ "$COUNT" -gt 10 ]; then
