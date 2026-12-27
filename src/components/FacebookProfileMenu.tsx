@@ -41,6 +41,7 @@ interface FacebookProfileMenuProps {
   onClose: () => void;
   uiStyle?: string;
   onNotificationsUpdated?: () => void;
+  unreadNotificationCount?: number;
   draftNotificationCount?: number;
 }
 
@@ -50,6 +51,7 @@ export default function FacebookProfileMenu({
   isOpen,
   onClose,
   onNotificationsUpdated,
+  unreadNotificationCount,
   draftNotificationCount = 0,
 }: FacebookProfileMenuProps) {
   const { user, logout, isAdmin, isSuperAdmin, isFounder } = useAuth();
@@ -201,6 +203,10 @@ export default function FacebookProfileMenu({
   }, [isOpen, activeMenu, user?.uid, showTopbarNotifications, syncMenuNotifications]);
 
   const unreadCount = getUnreadNotifications(notifications, user?.uid).length;
+  const effectiveUnreadCount =
+    typeof unreadNotificationCount === 'number' ? unreadNotificationCount : unreadCount;
+  const hasUnreadNotifications = effectiveUnreadCount > 0;
+  const hasPrivilegedItems = isSuperAdmin || isFounder || isAdmin;
 
   const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -251,6 +257,39 @@ export default function FacebookProfileMenu({
           });
           if (result.updated) {
             setProfilePic(compressedBase64);
+            try {
+              const extKey = `user_profile_ext_${user.uid}`;
+              const rawExt = localStorage.getItem(extKey);
+              const parsedExt = rawExt ? JSON.parse(rawExt) : null;
+              const existingExtData =
+                parsedExt && typeof parsedExt.data === 'object' && parsedExt.data
+                  ? parsedExt.data
+                  : {};
+              localStorage.setItem(
+                extKey,
+                JSON.stringify({
+                  data: { ...existingExtData, photoURL: compressedBase64 },
+                  timestamp: Date.now(),
+                })
+              );
+            } catch {
+              // Ignore storage errors
+            }
+            try {
+              const rawAuth = localStorage.getItem('cached_auth_profile');
+              if (rawAuth) {
+                const parsedAuth = JSON.parse(rawAuth);
+                if (parsedAuth && parsedAuth.uid === user.uid) {
+                  localStorage.setItem(
+                    'cached_auth_profile',
+                    JSON.stringify({ ...parsedAuth, photoURL: compressedBase64 })
+                  );
+                }
+              }
+            } catch {
+              // Ignore storage errors
+            }
+            erpService._patchUserCache(user.uid, { photoURL: compressedBase64 }, user.companyId);
           } else {
             showNotification(
               language === 'bn'
@@ -328,7 +367,7 @@ export default function FacebookProfileMenu({
                 animate={{ opacity: 1, x: 0 }}
                 exit={{ opacity: 0, x: -12 }}
                 transition={{ duration: 0.14 }}
-                className="p-3.5 space-y-3"
+                className="p-3.5 flex flex-col max-h-[85vh]"
               >
                 {/* Workbench Profile Summary Card */}
                 <div
@@ -345,7 +384,7 @@ export default function FacebookProfileMenu({
                       onClose();
                     }
                   }}
-                  className="group/card bg-muted/35 border border-border hover:bg-muted/60 rounded-lg p-3 transition-colors cursor-pointer"
+                  className="group/card bg-muted/35 border border-border hover:bg-muted/60 rounded-lg p-3 transition-colors cursor-pointer shrink-0"
                   title={t('profileMenu.openProfileTitle')}
                 >
                   <div className="flex items-center gap-3">
@@ -393,221 +432,247 @@ export default function FacebookProfileMenu({
                   </div>
                 </div>
 
-                <div className="h-px bg-border" />
+                <div className="h-px bg-border my-2.5 shrink-0" />
 
-                <div className="space-y-1">
-                  <button
-                    type="button"
-                    onClick={() => setActiveMenu('notifications')}
-                    className="w-full flex items-center justify-between p-2 rounded-lg hover:bg-muted/70 transition-colors text-left group cursor-pointer"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-8 h-8 rounded-lg bg-primary/10 text-primary border border-primary/15 flex items-center justify-center shrink-0">
-                        <Bell className="w-4 h-4" />
-                      </div>
-                      <div className="min-w-0">
-                        <span className="font-semibold text-xs block text-foreground">
-                          {t('profileMenu.notifications')}
-                        </span>
-                        <span className="text-[10px] text-muted-foreground block truncate">
-                          {t('profileMenu.notificationsDesc')}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      {unreadCount > 0 && (
-                        <span className="bg-rose-600 text-white rounded text-[10px] font-bold font-mono tabular-nums px-1.5 py-0.5">
-                          {unreadCount}
-                        </span>
-                      )}
-                      <ChevronRight className="w-4 h-4 text-muted-foreground group-hover:translate-x-0.5 transition-transform" />
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setActiveMenu('help')}
-                    className="w-full flex items-center justify-between p-2 rounded-lg hover:bg-muted/70 transition-colors text-left group cursor-pointer"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-8 h-8 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/15 flex items-center justify-center shrink-0">
-                        <HelpCircle className="w-4 h-4" />
-                      </div>
-                      <div className="min-w-0">
-                        <span className="font-semibold text-xs block text-foreground">
-                          {t('profileMenu.helpSupport')}
-                        </span>
-                        <span className="text-[10px] text-muted-foreground block truncate">
-                          {t('profileMenu.helpSupportDesc')}
-                        </span>
-                      </div>
-                    </div>
-                    <ChevronRight className="w-4 h-4 text-muted-foreground group-hover:translate-x-0.5 transition-transform shrink-0" />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setActiveMenu('theme')}
-                    className="w-full flex items-center justify-between p-2 rounded-lg hover:bg-muted/70 transition-colors text-left group cursor-pointer"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-8 h-8 rounded-lg bg-primary/10 text-primary border border-primary/15 flex items-center justify-center shrink-0">
-                        <Moon className="w-4 h-4" />
-                      </div>
-                      <div className="min-w-0">
-                        <span className="font-semibold text-xs block text-foreground">
-                          {t('profileMenu.displayOptions')}
-                        </span>
-                        <span className="text-[10px] text-muted-foreground block truncate">
-                          {t('profileMenu.displayOptionsDesc')}
-                        </span>
-                      </div>
-                    </div>
-                    <ChevronRight className="w-4 h-4 text-muted-foreground group-hover:translate-x-0.5 transition-transform shrink-0" />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setActiveMenu('cache')}
-                    className="w-full flex items-center justify-between p-2 rounded-lg hover:bg-muted/70 transition-colors text-left group cursor-pointer"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-8 h-8 rounded-lg bg-sky-500/10 text-sky-600 dark:text-sky-400 border border-sky-500/15 flex items-center justify-center shrink-0">
-                        <RefreshCw className="w-4 h-4" />
-                      </div>
-                      <div className="min-w-0">
-                        <span className="font-semibold text-xs block text-foreground">
-                          {language === 'bn' ? 'ডেটা ও ক্যাশ' : 'Data & Cache'}
-                        </span>
-                        <span className="text-[10px] text-muted-foreground block truncate">
-                          {language === 'bn'
-                            ? 'রিফ্রেশ, সিঙ্ক ও UI রিসেট'
-                            : 'Refresh, sync & reset UI'}
-                        </span>
-                      </div>
-                    </div>
-                    <ChevronRight className="w-4 h-4 text-muted-foreground group-hover:translate-x-0.5 transition-transform shrink-0" />
-                  </button>
-
-                  {isSuperAdmin && (
-                    <>
-                      <Link
-                        to="/founder"
-                        onClick={onClose}
-                        className="w-full flex items-center justify-between p-2 rounded-lg hover:bg-muted/70 transition-colors text-left group"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div className="w-8 h-8 rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/15 flex items-center justify-center shrink-0">
-                            <Shield className="w-4 h-4" />
-                          </div>
-                          <div className="min-w-0">
-                            <span className="font-semibold text-xs block text-foreground">
-                              {t('profileMenu.founderControl')}
-                            </span>
-                            <span className="text-[10px] text-muted-foreground block truncate">
-                              {t('profileMenu.founderControlDesc')}
-                            </span>
-                          </div>
-                        </div>
-                        <ChevronRight className="w-4 h-4 text-muted-foreground group-hover:translate-x-0.5 transition-transform shrink-0" />
-                      </Link>
-
-                      <Link
-                        to="/founder/content/notifications"
-                        onClick={onClose}
-                        className="w-full flex items-center justify-between p-2 rounded-lg hover:bg-muted/70 transition-colors text-left group"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div className="w-8 h-8 rounded-lg bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/15 flex items-center justify-center shrink-0">
-                            <Bell className="w-4 h-4" />
-                          </div>
-                          <div className="min-w-0">
-                            <span className="font-semibold text-xs block text-foreground">
-                              {language === 'bn'
-                                ? 'রিলিজ ও সিস্টেম নোটিফিকেশন'
-                                : 'Release & System Alerts'}
-                            </span>
-                            <span className="text-[10px] text-muted-foreground block truncate">
-                              {language === 'bn'
-                                ? 'ড্রাফট রিভিউ, এডিট ও সেন্ড করুন'
-                                : 'Review, edit & publish release drafts'}
-                            </span>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                          {draftNotificationCount > 0 && (
-                            <span className="bg-amber-500 text-white rounded text-[10px] font-bold font-mono tabular-nums px-1.5 py-0.5">
-                              {draftNotificationCount}
-                            </span>
-                          )}
-                          <ChevronRight className="w-4 h-4 text-muted-foreground group-hover:translate-x-0.5 transition-transform" />
-                        </div>
-                      </Link>
-                    </>
-                  )}
-
-                  {isFounder && (
-                    <Link
-                      to="/founder-desk"
-                      onClick={onClose}
-                      className="w-full flex items-center justify-between p-2 rounded-lg hover:bg-muted/70 transition-colors text-left group"
+                <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar">
+                  <div className="space-y-1">
+                    <button
+                      type="button"
+                      onClick={() => setActiveMenu('notifications')}
+                      className="w-full flex items-center justify-between p-2 rounded-lg hover:bg-muted/70 transition-colors text-left group cursor-pointer"
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         <div className="w-8 h-8 rounded-lg bg-primary/10 text-primary border border-primary/15 flex items-center justify-center shrink-0">
-                          <Link2 className="w-4 h-4" />
+                          <Bell className="w-4 h-4" />
                         </div>
                         <div className="min-w-0">
-                          <span className="font-semibold text-xs block text-foreground">
-                            {t('profileMenu.founderDocsDesk')}
+                          <span className="font-semibold text-xs block text-foreground truncate">
+                            {t('profileMenu.notifications')}
                           </span>
                           <span className="text-[10px] text-muted-foreground block truncate">
-                            {t('profileMenu.founderDocsDeskDesc')}
+                            {t('profileMenu.notificationsDesc')}
                           </span>
                         </div>
                       </div>
-                      <ChevronRight className="w-4 h-4 text-muted-foreground group-hover:translate-x-0.5 transition-transform shrink-0" />
-                    </Link>
-                  )}
+                      <div className="flex items-center gap-2 shrink-0 pl-2">
+                        {hasUnreadNotifications && (
+                          <span
+                            className="w-2 h-2 rounded-full bg-rose-500 ring-2 ring-card shrink-0"
+                            title={
+                              language === 'bn'
+                                ? `${effectiveUnreadCount}টি অপঠিত নোটিফিকেশন`
+                                : `${effectiveUnreadCount} unread notifications`
+                            }
+                            aria-label={
+                              language === 'bn'
+                                ? `${effectiveUnreadCount}টি অপঠিত নোটিফিকেশন`
+                                : `${effectiveUnreadCount} unread notifications`
+                            }
+                          />
+                        )}
+                        <ChevronRight className="w-4 h-4 text-muted-foreground group-hover:translate-x-0.5 transition-transform" />
+                      </div>
+                    </button>
 
-                  {isAdmin && (
-                    <Link
-                      to="/users"
-                      onClick={onClose}
-                      className="w-full flex items-center justify-between p-2 rounded-lg hover:bg-muted/70 transition-colors text-left group"
+                    <button
+                      type="button"
+                      onClick={() => setActiveMenu('help')}
+                      className="w-full flex items-center justify-between p-2 rounded-lg hover:bg-muted/70 transition-colors text-left group cursor-pointer"
                     >
                       <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-8 h-8 rounded-lg bg-teal-500/10 text-teal-600 dark:text-teal-400 border border-teal-500/15 flex items-center justify-center shrink-0">
-                          <User className="w-4 h-4" />
+                        <div className="w-8 h-8 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/15 flex items-center justify-center shrink-0">
+                          <HelpCircle className="w-4 h-4" />
                         </div>
                         <div className="min-w-0">
-                          <span className="font-semibold text-xs block text-foreground">
-                            {t('profileMenu.userManagement')}
+                          <span className="font-semibold text-xs block text-foreground truncate">
+                            {t('profileMenu.helpSupport')}
                           </span>
                           <span className="text-[10px] text-muted-foreground block truncate">
-                            {t('profileMenu.userManagementDesc')}
+                            {t('profileMenu.helpSupportDesc')}
                           </span>
                         </div>
                       </div>
                       <ChevronRight className="w-4 h-4 text-muted-foreground group-hover:translate-x-0.5 transition-transform shrink-0" />
-                    </Link>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setActiveMenu('theme')}
+                      className="w-full flex items-center justify-between p-2 rounded-lg hover:bg-muted/70 transition-colors text-left group cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-8 h-8 rounded-lg bg-primary/10 text-primary border border-primary/15 flex items-center justify-center shrink-0">
+                          <Moon className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <span className="font-semibold text-xs block text-foreground truncate">
+                            {t('profileMenu.displayOptions')}
+                          </span>
+                          <span className="text-[10px] text-muted-foreground block truncate">
+                            {t('profileMenu.displayOptionsDesc')}
+                          </span>
+                        </div>
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-muted-foreground group-hover:translate-x-0.5 transition-transform shrink-0" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setActiveMenu('cache')}
+                      className="w-full flex items-center justify-between p-2 rounded-lg hover:bg-muted/70 transition-colors text-left group cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-8 h-8 rounded-lg bg-sky-500/10 text-sky-600 dark:text-sky-400 border border-sky-500/15 flex items-center justify-center shrink-0">
+                          <RefreshCw className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <span className="font-semibold text-xs block text-foreground truncate">
+                            {language === 'bn' ? 'ডেটা ও ক্যাশ' : 'Data & Cache'}
+                          </span>
+                          <span className="text-[10px] text-muted-foreground block truncate">
+                            {language === 'bn'
+                              ? 'রিফ্রেশ, সিঙ্ক ও UI রিসেট'
+                              : 'Refresh, sync & reset UI'}
+                          </span>
+                        </div>
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-muted-foreground group-hover:translate-x-0.5 transition-transform shrink-0" />
+                    </button>
+                  </div>
+
+                  {hasPrivilegedItems && (
+                    <div className="mt-2.5 pt-2.5 border-t border-border/70 space-y-1">
+                      <p className="px-2 pb-0.5 text-[9px] font-mono font-semibold uppercase tracking-wider text-muted-foreground truncate">
+                        {isSuperAdmin || isFounder
+                          ? language === 'bn'
+                            ? 'ফাউন্ডার ও অ্যাডমিন'
+                            : 'Founder & Admin'
+                          : language === 'bn'
+                          ? 'অ্যাডমিন'
+                          : 'Admin'}
+                      </p>
+
+                      {isSuperAdmin && (
+                        <>
+                          <Link
+                            to="/founder"
+                            onClick={onClose}
+                            className="w-full flex items-center justify-between p-2 rounded-lg hover:bg-muted/70 transition-colors text-left group"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div className="w-8 h-8 rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/15 flex items-center justify-center shrink-0">
+                                <Shield className="w-4 h-4" />
+                              </div>
+                              <div className="min-w-0">
+                                <span className="font-semibold text-xs block text-foreground truncate">
+                                  {t('profileMenu.founderControl')}
+                                </span>
+                                <span className="text-[10px] text-muted-foreground block truncate">
+                                  {t('profileMenu.founderControlDesc')}
+                                </span>
+                              </div>
+                            </div>
+                            <ChevronRight className="w-4 h-4 text-muted-foreground group-hover:translate-x-0.5 transition-transform shrink-0" />
+                          </Link>
+
+                          <Link
+                            to="/founder/content/notifications"
+                            onClick={onClose}
+                            className="w-full flex items-center justify-between p-2 rounded-lg hover:bg-muted/70 transition-colors text-left group"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div className="w-8 h-8 rounded-lg bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/15 flex items-center justify-center shrink-0">
+                                <Bell className="w-4 h-4" />
+                              </div>
+                              <div className="min-w-0">
+                                <span className="font-semibold text-xs block text-foreground truncate">
+                                  {language === 'bn'
+                                    ? 'রিলিজ ও সিস্টেম নোটিফিকেশন'
+                                    : 'Release & System Alerts'}
+                                </span>
+                                <span className="text-[10px] text-muted-foreground block truncate">
+                                  {language === 'bn'
+                                    ? 'ড্রাফট রিভিউ, এডিট ও সেন্ড করুন'
+                                    : 'Review, edit & publish release drafts'}
+                                </span>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0 pl-2">
+                              {draftNotificationCount > 0 && (
+                                <span className="bg-amber-500 text-white rounded text-[10px] font-bold font-mono tabular-nums px-1.5 py-0.5">
+                                  {draftNotificationCount}
+                                </span>
+                              )}
+                              <ChevronRight className="w-4 h-4 text-muted-foreground group-hover:translate-x-0.5 transition-transform" />
+                            </div>
+                          </Link>
+                        </>
+                      )}
+
+                      {isFounder && (
+                        <Link
+                          to="/founder-desk"
+                          onClick={onClose}
+                          className="w-full flex items-center justify-between p-2 rounded-lg hover:bg-muted/70 transition-colors text-left group"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="w-8 h-8 rounded-lg bg-primary/10 text-primary border border-primary/15 flex items-center justify-center shrink-0">
+                              <Link2 className="w-4 h-4" />
+                            </div>
+                            <div className="min-w-0">
+                              <span className="font-semibold text-xs block text-foreground truncate">
+                                {t('profileMenu.founderDocsDesk')}
+                              </span>
+                              <span className="text-[10px] text-muted-foreground block truncate">
+                                {t('profileMenu.founderDocsDeskDesc')}
+                              </span>
+                            </div>
+                          </div>
+                          <ChevronRight className="w-4 h-4 text-muted-foreground group-hover:translate-x-0.5 transition-transform shrink-0" />
+                        </Link>
+                      )}
+
+                      {isAdmin && (
+                        <Link
+                          to="/users"
+                          onClick={onClose}
+                          className="w-full flex items-center justify-between p-2 rounded-lg hover:bg-muted/70 transition-colors text-left group"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="w-8 h-8 rounded-lg bg-teal-500/10 text-teal-600 dark:text-teal-400 border border-teal-500/15 flex items-center justify-center shrink-0">
+                              <User className="w-4 h-4" />
+                            </div>
+                            <div className="min-w-0">
+                              <span className="font-semibold text-xs block text-foreground truncate">
+                                {t('profileMenu.userManagement')}
+                              </span>
+                              <span className="text-[10px] text-muted-foreground block truncate">
+                                {t('profileMenu.userManagementDesc')}
+                              </span>
+                            </div>
+                          </div>
+                          <ChevronRight className="w-4 h-4 text-muted-foreground group-hover:translate-x-0.5 transition-transform shrink-0" />
+                        </Link>
+                      )}
+                    </div>
                   )}
                 </div>
 
-                <div className="h-px bg-border" />
-
-                <button
-                  type="button"
-                  onClick={async () => {
-                    onClose();
-                    await logout();
-                  }}
-                  className="w-full flex items-center gap-3 p-2 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors text-left font-bold text-xs uppercase tracking-wider cursor-pointer"
-                >
-                  <div className="w-8 h-8 rounded-lg bg-rose-500/10 border border-rose-500/15 text-rose-500 flex items-center justify-center shrink-0">
-                    <LogOut className="w-4 h-4" />
-                  </div>
-                  <span>{t('profileMenu.signOut')}</span>
-                </button>
+                <div className="pt-2.5 mt-2.5 border-t border-border shrink-0">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      onClose();
+                      await logout();
+                    }}
+                    className="w-full flex items-center gap-3 p-2 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors text-left font-bold text-xs uppercase tracking-wider cursor-pointer"
+                  >
+                    <div className="w-8 h-8 rounded-lg bg-rose-500/10 border border-rose-500/15 text-rose-500 flex items-center justify-center shrink-0">
+                      <LogOut className="w-4 h-4" />
+                    </div>
+                    <span className="truncate">{t('profileMenu.signOut')}</span>
+                  </button>
+                </div>
               </motion.div>
             )}
 
@@ -956,10 +1021,10 @@ export default function FacebookProfileMenu({
                             'p-3 rounded-lg border text-left transition-colors relative group cursor-pointer',
                             isRead
                               ? 'bg-card hover:bg-muted/50 border-border opacity-85'
-                              : 'bg-primary/5 hover:bg-primary/10 border-primary/20'
+                              : 'bg-rose-500/5 hover:bg-rose-500/10 border-rose-500/20'
                           )}
                         >
-                          {!isRead && <span className="absolute top-3 right-3 w-2 h-2 rounded-full bg-primary" />}
+                          {!isRead && <span className="absolute top-3 right-3 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-card" />}
 
                           <div className="space-y-1 pr-4">
                             <h4

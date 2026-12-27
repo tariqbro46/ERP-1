@@ -19,42 +19,36 @@
   "prefer_related_applications": false,
   "icons": [
     {
-      "src": "https://cdn.pixabay.com/photo/2017/01/31/13/14/animal-2023924_1280.png",
+      "src": "/icon-192.svg",
       "sizes": "192x192",
-      "type": "image/png",
+      "type": "image/svg+xml",
       "purpose": "any"
     },
     {
-      "src": "https://cdn.pixabay.com/photo/2017/01/31/13/14/animal-2023924_1280.png",
+      "src": "/icon-512.svg",
       "sizes": "512x512",
-      "type": "image/png",
+      "type": "image/svg+xml",
       "purpose": "any"
     },
     {
-      "src": "https://cdn.pixabay.com/photo/2017/01/31/13/14/animal-2023924_1280.png",
-      "sizes": "192x192",
-      "type": "image/png",
-      "purpose": "maskable"
-    },
-    {
-      "src": "https://cdn.pixabay.com/photo/2017/01/31/13/14/animal-2023924_1280.png",
+      "src": "/icon-maskable.svg",
       "sizes": "512x512",
-      "type": "image/png",
+      "type": "image/svg+xml",
       "purpose": "maskable"
     }
   ],
   "screenshots": [
     {
-      "src": "https://picsum.photos/seed/tallyflow1/1280/720",
+      "src": "/screenshot-wide.svg",
       "sizes": "1280x720",
-      "type": "image/png",
+      "type": "image/svg+xml",
       "form_factor": "wide",
       "label": "Desktop Dashboard View"
     },
     {
-      "src": "https://picsum.photos/seed/tallyflow2/720/1280",
+      "src": "/screenshot-narrow.svg",
       "sizes": "720x1280",
-      "type": "image/png",
+      "type": "image/svg+xml",
       "form_factor": "narrow",
       "label": "Mobile Dashboard View"
     }
@@ -66,8 +60,9 @@
       "description": "View your ERP dashboard",
       "icons": [
         {
-          "src": "https://cdn.pixabay.com/photo/2017/01/31/13/14/animal-2023924_1280.png",
-          "sizes": "192x192"
+          "src": "/icon-192.svg",
+          "sizes": "192x192",
+          "type": "image/svg+xml"
         }
       ]
     }

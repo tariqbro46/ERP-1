@@ -151,3 +151,21 @@ export function resolveUserAvatar(
     getAvatarPresetById(inlinePresetId || avatarPresetId) || AVATAR_PRESETS[0];
   return preset.dataUri;
 }
+
+/**
+ * Storage migration helpers (non-blocking):
+ * Existing base64 `data:image/*` values in `users/{uid}.photoURL` continue rendering cleanly.
+ * When Firebase Storage is enabled for uploads, store compressed images at
+ * `avatars/{uid}/profile.jpg` and write the resulting HTTPS download URL to `users/{uid}.photoURL`
+ * to eliminate Firestore document bloat on user reads and snapshot updates.
+ */
+export function isInlineBase64Avatar(photoURL?: string | null): boolean {
+  const cleaned = String(photoURL || '').trim().toLowerCase();
+  return cleaned.startsWith('data:image/') && cleaned.includes(';base64,');
+}
+
+export function getAvatarStorageMigrationPath(uid: string): string {
+  const safeUid = String(uid || '').trim().replace(/[^a-zA-Z0-9_-]/g, '');
+  return safeUid ? `avatars/${safeUid}/profile.jpg` : '';
+}
+

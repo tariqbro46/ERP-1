@@ -9,6 +9,7 @@ import {
   Trash2,
   Activity,
   Check,
+  Megaphone,
   X,
   Loader2,
 } from 'lucide-react';
@@ -33,7 +34,7 @@ import {
 } from '../utils/notificationUtils';
 
 export default function NotificationPage() {
-  const { user } = useAuth();
+  const { user, isSuperAdmin } = useAuth();
   const { t } = useLanguage();
   const settings = useSettings();
   const { showNotification } = useNotification();
@@ -48,9 +49,6 @@ export default function NotificationPage() {
   const [readFilter, setReadFilter] = useState<NotificationReadFilter>('all');
   const [typeFilter, setTypeFilter] = useState<NotificationTypeFilter>('all');
   const deleteConfirmBtnRef = useRef<HTMLButtonElement | null>(null);
-
-  const isSuperAdmin =
-    user?.role === 'Founder' || user?.email?.toLowerCase() === 'sapientman46@gmail.com';
 
   const loadNotifications = useCallback(
     async (forceRefresh = false) => {
@@ -211,6 +209,8 @@ export default function NotificationPage() {
         return <AlertCircle className="w-5 h-5 text-rose-500" />;
       case 'system_update':
         return <Activity className="w-5 h-5 text-indigo-500" />;
+      case 'announcement':
+        return <Megaphone className="w-5 h-5 text-indigo-500" />;
       default:
         return <Info className="w-5 h-5 text-blue-500" />;
     }

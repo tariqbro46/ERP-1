@@ -47,13 +47,69 @@ export async function fetchReleaseDraftManifest(): Promise<ReleaseDraftManifest 
   }
 }
 
+const DISMISSED_RELEASE_KEYS_STORAGE = 'founder_dismissed_release_drafts_v1';
+
+export function getDismissedReleaseKeys(): string[] {
+  if (typeof window === 'undefined' || !window.localStorage) return [];
+  try {
+    const raw = localStorage.getItem(DISMISSED_RELEASE_KEYS_STORAGE);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed)
+      ? parsed.map((k) => String(k || '').trim().toLowerCase()).filter(Boolean)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function dismissReleaseKey(releaseKey?: string, releaseVersion?: string): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    const next = new Set(getDismissedReleaseKeys());
+    const cleanKey = String(releaseKey || '').trim().toLowerCase();
+    const cleanVersion = String(releaseVersion || '').trim().toLowerCase();
+    if (cleanKey) next.add(cleanKey);
+    if (cleanVersion) next.add(`version::${cleanVersion}`);
+    const bounded = Array.from(next).slice(-100);
+    localStorage.setItem(DISMISSED_RELEASE_KEYS_STORAGE, JSON.stringify(bounded));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function clearDismissedReleaseKey(manifest: Pick<ReleaseDraftManifest, 'version' | 'commitSha'>): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    const targetKey = buildReleaseKey(manifest);
+    const versionToken = `version::${String(manifest.version || '').trim().toLowerCase()}`;
+    const filtered = getDismissedReleaseKeys().filter(
+      (entry) => entry !== targetKey && entry !== versionToken
+    );
+    localStorage.setItem(DISMISSED_RELEASE_KEYS_STORAGE, JSON.stringify(filtered));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function isReleaseDraftDismissed(
+  manifest: Pick<ReleaseDraftManifest, 'version' | 'commitSha'>
+): boolean {
+  const dismissed = getDismissedReleaseKeys();
+  if (dismissed.length === 0) return false;
+  const targetKey = buildReleaseKey(manifest);
+  const versionToken = `version::${String(manifest.version || '').trim().toLowerCase()}`;
+  return dismissed.includes(targetKey) || dismissed.includes(versionToken);
+}
+
 export function isReleaseDraftAlreadySynced(
   manifest: ReleaseDraftManifest,
-  notifications: AppNotification[]
+  notifications: AppNotification[],
+  options?: { matchVersionOnly?: boolean }
 ): boolean {
   const targetKey = buildReleaseKey(manifest);
   const targetVersion = manifest.version.trim().toLowerCase();
   const targetShaShort = manifest.commitSha.trim().toLowerCase().slice(0, 12);
+  const matchVersionOnly = Boolean(options?.matchVersionOnly);
 
   return notifications.some((n) => {
     if (n.releaseKey && n.releaseKey.trim().toLowerCase() === targetKey) {
@@ -62,6 +118,9 @@ export function isReleaseDraftAlreadySynced(
     const existingVersion = String(n.releaseVersion || '').trim().toLowerCase();
     const existingSha = String(n.commitSha || '').trim().toLowerCase().slice(0, 12);
     if (existingVersion && existingVersion === targetVersion) {
+      if (matchVersionOnly) {
+        return true;
+      }
       if (!existingSha || !targetShaShort || existingSha === targetShaShort) {
         return true;
       }

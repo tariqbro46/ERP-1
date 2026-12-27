@@ -1,0 +1,56 @@
+name: TallyFlow Auto-Audit
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps || npm install --legacy-peer-deps
+
+      - name: 1. TypeScript Typecheck (tsc --noEmit)
+        run: npx tsc --noEmit
+
+      - name: 2. Guardrail — Check onSnapshot Listener Count
+        run: |
+          COUNT=$(grep -rn "onSnapshot(" src/ | grep -v "erpService\.onSnapshot(" | wc -l | tr -d ' ')
+          echo "Found $COUNT real Firestore onSnapshot( call-sites in src/"
+          if [ "$COUNT" -gt 10 ]; then
+            echo "::error::Extra onSnapshot listener detected! Expected <= 10, found $COUNT."
+            grep -rn "onSnapshot(" src/ | grep -v "erpService\.onSnapshot("
+            exit 1
+          fi
+
+      - name: 3. Guardrail — Core Protected Files & Toast Check
+        run: |
+          test -f src/utils/pdfExportService.ts || (echo "::error::pdfExportService.ts is missing!" && exit 1)
+          test -f src/contexts/LanguageContext.tsx || (echo "::error::LanguageContext.tsx is missing!" && exit 1)
+          grep -q "quota-exceeded-toast" src/App.tsx || (echo "::error::#quota-exceeded-toast missing in src/App.tsx!" && exit 1)
+          echo "Protected files and toast guardrail passed."
+
+      - name: 4. Guardrail — Case-Sensitive Admin Role Check
+        run: |
+          if grep -rn "role === 'Admin'" src/contexts/AuthContext.tsx; then
+            echo "::warning::Found case-sensitive role === 'Admin' in AuthContext.tsx. Prefer isAdminRole(role)."
+          else
+            echo "AuthContext Admin role check looks case-safe."
+          fi
+
+      - name: 5. Production Build Check (vite build)
+        run: npx vite build

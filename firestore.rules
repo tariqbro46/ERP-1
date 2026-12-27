@@ -482,7 +482,7 @@ service cloud.firestore {
       let affected = newD.diff(oldD).affectedKeys();
       let safeProfileAndTelemetry = affected.hasOnly([
         'displayName', 'phone', 'secondaryPhone', 'designation', 'department',
-        'city', 'state', 'country', 'address', 'bio', 'photoURL',
+        'city', 'state', 'country', 'address', 'bio', 'photoURL', 'avatarPresetId',
         'showSystemGuide', 'updatedAt', 'quotaUsed'
       ]) && (
         !('quotaUsed' in affected) ||
@@ -564,7 +564,7 @@ service cloud.firestore {
       allow create: if canCreatePermissionedDoc(['acc_masters_create', 'pay_masters', 'pay_transactions']);
       allow update: if canUpdatePermissionedDoc(['acc_masters_alter']) || (
         canUpdatePermissionedDoc(['acc_vouchers_create', 'acc_vouchers_alter', 'inv_vouchers_create', 'pay_transactions']) &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['current_balance', 'updatedAt'])
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['current_balance', 'mill_warehouses', 'updatedAt'])
       );
       allow delete: if canDeletePermissionedDoc(['acc_masters_alter']);
     }
@@ -928,7 +928,9 @@ service cloud.firestore {
     match /notifications/{id} {
       allow read: if isAuthenticated() && (
         isFounder() ||
-        (resource != null && isNotificationRecipient(resource.data))
+        (resource != null &&
+          resource.data.get('status', 'sent') == 'sent' &&
+          isNotificationRecipient(resource.data))
       );
       allow create, delete: if isFounder();
       allow update: if isFounder() || (

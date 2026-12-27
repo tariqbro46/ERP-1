@@ -98,7 +98,7 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
     dashboardDesign,
     globalDashboardDesign,
     uiStyle,
-    colourSystemMode = 'current',
+    colourSystemMode = 'tallyflow_enterprise',
     glassBackground,
     customControlCenterTheme,
     splashSubDesign,
@@ -153,7 +153,7 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
   } = settingsContext;
   const { showNotification } = useNotification();
   const canAccessSettings = Boolean(
-    isFounder || isSuperAdmin || isAdmin || user?.role === 'Admin' || user?.role === 'Manager'
+    isFounder || isSuperAdmin || isAdmin || user?.role === 'Admin'
   );
   const [activeTab, setActiveTab] = useState(initialTab || 'company');
   const [pendingLanguage, setPendingLanguage] = useState<'en' | 'bn' | null>(null);
@@ -187,7 +187,7 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
   const [localCompanyLogo, setLocalCompanyLogo] = useState(companyLogo || '');
   const [localCompanyAddress, setLocalCompanyAddress] = useState(companyAddress || '');
   const [localSlogan, setLocalSlogan] = useState(slogan || '');
-  const [localMenuBarStyle, setLocalMenuBarStyle] = useState(menuBarStyle || 'classic');
+  const [localMenuBarStyle, setLocalMenuBarStyle] = useState(menuBarStyle || 'workbench');
   const [localSidebarBgColor, setLocalSidebarBgColor] = useState(sidebarBgColor || 'default');
   const [localSidebarTextColor, setLocalSidebarTextColor] = useState(sidebarTextColor || 'default');
   const [localLayoutWidth, setLocalLayoutWidth] = useState(layoutWidth || 'constrained');
@@ -238,7 +238,7 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
   const [localReportLayout, setLocalReportLayout] = useState(reportLayout || 'Layout 2');
   const [localDashboardDesign, setLocalDashboardDesign] = useState(globalDashboardDesign || dashboardDesign || 'workbench');
   const [localUIStyle, setLocalUIStyle] = useState(uiStyle || 'UI/UX 1');
-  const [localGlassBackground, setLocalGlassBackground] = useState(glassBackground || 'default');
+  const [localGlassBackground, setLocalGlassBackground] = useState(glassBackground || 'aurora');
   const [localCustomControlCenterTheme, setLocalCustomControlCenterTheme] = useState<'emerald' | 'indigo' | 'slate' | 'cyber'>(customControlCenterTheme || 'emerald');
   const [localSplashSubDesign, setLocalSplashSubDesign] = useState<'grid' | 'neon' | 'editorial'>(splashSubDesign || 'grid');
   const [localSidebarDefaultExpanded, setLocalSidebarDefaultExpanded] = useState(sidebarDefaultExpanded ?? true);
@@ -438,7 +438,7 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
     setLocalReportLayout(reportLayout || 'Layout 2');
     setLocalDashboardDesign(globalDashboardDesign || dashboardDesign || 'workbench');
     setLocalUIStyle(uiStyle || 'UI/UX 1');
-    setLocalGlassBackground(glassBackground || 'default');
+    setLocalGlassBackground(glassBackground || 'aurora');
     setLocalCustomControlCenterTheme(customControlCenterTheme || 'emerald');
     setLocalSplashSubDesign(splashSubDesign || 'grid');
     setLocalSidebarDefaultExpanded(sidebarDefaultExpanded ?? true);
@@ -448,7 +448,7 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
     setLocalDashboardCards(dashboardCards || ['revenue', 'profit', 'ledgers', 'stock']);
     setLocalEnglishFont(englishFont || 'Inter');
     setLocalBanglaFont(banglaFont || 'Hind Siliguri');
-    setLocalMenuBarStyle(menuBarStyle || 'classic');
+    setLocalMenuBarStyle(menuBarStyle || 'workbench');
     setLocalSidebarBgColor(sidebarBgColor || 'default');
     setLocalSidebarTextColor(sidebarTextColor || 'default');
     setLocalLayoutWidth(layoutWidth || 'constrained');
@@ -4188,7 +4188,7 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
             : (language === 'bn' ? 'অ্যাপের ভাষা ইংরেজিতে পরিবর্তন করা হবে' : 'Switch application language to English')
         }
         icon={<Globe className="w-4 h-4 text-primary" />}
-        size="sm"
+        size="md"
         className="max-w-md"
         footer={
           <div className="flex items-center justify-end gap-2 w-full">

@@ -62,7 +62,7 @@ export const DASHBOARD_ITEM: NavItem = {
   iconName: 'LayoutDashboard',
   label: 'Dashboard', 
   labelKey: 'nav.dashboard', 
-  permission: 'Dashboard' 
+  permission: 'ana_dashboard' 
 };
 
 export const NAV_ITEMS: NavGroup[] = [
@@ -76,7 +76,7 @@ export const NAV_ITEMS: NavGroup[] = [
       { id: 'godowns', to: '/inventory/godowns', icon: MapPin, iconName: 'MapPin', label: 'Godowns', labelKey: 'nav.godowns', feature: 'inv', permission: 'inv_masters_create' },
       { id: 'employees', to: '/employees', icon: Users, iconName: 'Users', label: 'Employee Master', labelKey: 'nav.employeeMaster', permission: 'pay_masters' },
       { id: 'accounts', to: '/accounts', icon: Database, iconName: 'Database', label: 'Chart of Accounts', labelKey: 'nav.chartOfAccounts', permission: 'acc_masters_create' },
-      { id: 'items', to: '/inventory/items', icon: Package, iconName: 'Package', label: 'Item Master', labelKey: 'nav.itemMaster', feature: 'inv', permission: 'inv_masters_create' },
+      { id: 'items', to: '/inventory/items', icon: Package, iconName: 'Package', label: 'Item Master', labelKey: 'nav.itemMaster', feature: 'inv', permission: 'inv_masters_view' },
       { id: 'alter', to: '/alter', icon: SettingsIcon, iconName: 'Settings', label: 'Alter', labelKey: 'nav.alter', permission: 'acc_masters_alter' },
     ]
   },
@@ -147,16 +147,16 @@ export const NAV_ITEMS: NavGroup[] = [
     groupKey: 'nav.accountBooks',
     hidden: true,
     items: [
-      { id: 'rep-cash-bank-sub', to: '/reports/cash-bank', icon: BookOpen, iconName: 'BookOpen', label: 'Cash/Bank Books', labelKey: 'nav.cashBankBooks', permission: 'Ledgers' },
-      { id: 'rep-ledger-sub', to: '/reports/ledger', icon: ClipboardList, iconName: 'ClipboardList', label: 'Ledger', labelKey: 'nav.ledger', permission: 'Ledgers' },
-      { id: 'rep-group-summary-sub', to: '/reports/group-summary', icon: BookOpen, iconName: 'BookOpen', label: 'Group Summary', labelKey: 'nav.groupSummary', permission: 'Ledgers' },
-      { id: 'rep-group-voucher-sub', to: '/reports/group-voucher', icon: BookOpen, iconName: 'BookOpen', label: 'Group Voucher', labelKey: 'nav.groupVoucher', permission: 'Vouchers' },
-      { id: 'rep-contra-register-sub', to: '/reports/contra-register', icon: BookOpen, iconName: 'BookOpen', label: 'Contra Register', labelKey: 'nav.contraRegister', permission: 'Vouchers' },
-      { id: 'rep-payment-register-sub', to: '/reports/payment-register', icon: BookOpen, iconName: 'BookOpen', label: 'Payment Register', labelKey: 'nav.paymentRegister', permission: 'Vouchers' },
-      { id: 'rep-receipt-register-sub', to: '/reports/receipt-register', icon: BookOpen, iconName: 'BookOpen', label: 'Receipt Register', labelKey: 'nav.receiptRegister', permission: 'Vouchers' },
-      { id: 'rep-sales-register-sub', to: '/reports/sales-register', icon: BookOpen, iconName: 'BookOpen', label: 'Sales Register', labelKey: 'nav.salesRegister', permission: 'Vouchers' },
-      { id: 'rep-purchase-register-sub', to: '/reports/purchase-register', icon: BookOpen, iconName: 'BookOpen', label: 'Purchase Register', labelKey: 'nav.purchaseRegister', permission: 'Vouchers' },
-      { id: 'rep-journal-register-sub', to: '/reports/journal-register', icon: BookOpen, iconName: 'BookOpen', label: 'Journal Register', labelKey: 'nav.journalRegister', permission: 'Vouchers' },
+      { id: 'rep-cash-bank-sub', to: '/reports/cash-bank', icon: BookOpen, iconName: 'BookOpen', label: 'Cash/Bank Books', labelKey: 'nav.cashBankBooks', permission: 'acc_reports_view' },
+      { id: 'rep-ledger-sub', to: '/reports/ledger', icon: ClipboardList, iconName: 'ClipboardList', label: 'Ledger', labelKey: 'nav.ledger', permission: 'acc_reports_view' },
+      { id: 'rep-group-summary-sub', to: '/reports/group-summary', icon: BookOpen, iconName: 'BookOpen', label: 'Group Summary', labelKey: 'nav.groupSummary', permission: 'acc_reports_view' },
+      { id: 'rep-group-voucher-sub', to: '/reports/group-voucher', icon: BookOpen, iconName: 'BookOpen', label: 'Group Voucher', labelKey: 'nav.groupVoucher', permission: 'acc_reports_view' },
+      { id: 'rep-contra-register-sub', to: '/reports/contra-register', icon: BookOpen, iconName: 'BookOpen', label: 'Contra Register', labelKey: 'nav.contraRegister', permission: 'acc_reports_view' },
+      { id: 'rep-payment-register-sub', to: '/reports/payment-register', icon: BookOpen, iconName: 'BookOpen', label: 'Payment Register', labelKey: 'nav.paymentRegister', permission: 'acc_reports_view' },
+      { id: 'rep-receipt-register-sub', to: '/reports/receipt-register', icon: BookOpen, iconName: 'BookOpen', label: 'Receipt Register', labelKey: 'nav.receiptRegister', permission: 'acc_reports_view' },
+      { id: 'rep-sales-register-sub', to: '/reports/sales-register', icon: BookOpen, iconName: 'BookOpen', label: 'Sales Register', labelKey: 'nav.salesRegister', permission: 'acc_reports_view' },
+      { id: 'rep-purchase-register-sub', to: '/reports/purchase-register', icon: BookOpen, iconName: 'BookOpen', label: 'Purchase Register', labelKey: 'nav.purchaseRegister', permission: 'acc_reports_view' },
+      { id: 'rep-journal-register-sub', to: '/reports/journal-register', icon: BookOpen, iconName: 'BookOpen', label: 'Journal Register', labelKey: 'nav.journalRegister', permission: 'acc_reports_view' },
     ]
   },
   {
@@ -165,9 +165,9 @@ export const NAV_ITEMS: NavGroup[] = [
     groupKey: 'nav.statementOfInventory',
     hidden: true,
     items: [
-      { id: 'rep-stock-query-sub', to: '/reports/stock-query', icon: Package, iconName: 'Package', label: 'Stock Query', labelKey: 'nav.stockQuery', feature: 'inv', permission: 'Items' },
-      { id: 'rep-movement-sub', to: '/reports/movement', icon: Package, iconName: 'Package', label: 'Movement Analysis', labelKey: 'nav.movementAnalysis', feature: 'inv', permission: 'Items' },
-      { id: 'rep-ageing-analysis-sub', to: '/reports/ageing-analysis', icon: Activity, iconName: 'Activity', label: 'Ageing Analysis', labelKey: 'nav.ageingAnalysis', feature: 'inv', permission: 'Items' },
+      { id: 'rep-stock-query-sub', to: '/reports/stock-query', icon: Package, iconName: 'Package', label: 'Stock Query', labelKey: 'nav.stockQuery', feature: 'inv', permission: 'inv_reports_view' },
+      { id: 'rep-movement-sub', to: '/reports/movement', icon: Package, iconName: 'Package', label: 'Movement Analysis', labelKey: 'nav.movementAnalysis', feature: 'inv', permission: 'inv_reports_view' },
+      { id: 'rep-ageing-analysis-sub', to: '/reports/ageing-analysis', icon: Activity, iconName: 'Activity', label: 'Ageing Analysis', labelKey: 'nav.ageingAnalysis', feature: 'inv', permission: 'ana_ageing' },
     ]
   },
   {
@@ -176,7 +176,7 @@ export const NAV_ITEMS: NavGroup[] = [
     groupKey: 'nav.statementOfAccount',
     hidden: true,
     items: [
-      { id: 'rep-statistics-sub', to: '/reports/statistics', icon: Activity, iconName: 'Activity', label: 'Statistics', labelKey: 'nav.statistics', permission: 'Dashboard' },
+      { id: 'rep-statistics-sub', to: '/reports/statistics', icon: Activity, iconName: 'Activity', label: 'Statistics', labelKey: 'nav.statistics', permission: 'ana_dashboard' },
     ]
   },
   {
@@ -185,12 +185,12 @@ export const NAV_ITEMS: NavGroup[] = [
     groupKey: 'nav.inventoryBooks',
     hidden: true,
     items: [
-      { id: 'rep-stock-item-sub', to: '/reports/stock-item', icon: Package, iconName: 'Package', label: 'Stock Item', labelKey: 'nav.stockItem', feature: 'inv', permission: 'Items' },
-      { id: 'rep-location-sub', to: '/reports/location', icon: MapPin, iconName: 'MapPin', label: 'Location', labelKey: 'nav.location', feature: 'inv', permission: 'Items' },
-      { id: 'rep-stock-group-summary-sub', to: '/reports/stock-group-summary', icon: Package, iconName: 'Package', label: 'Stock Group Summary', labelKey: 'nav.stockGroupSummary', feature: 'inv', permission: 'Items' },
-      { id: 'rep-stock-category-summary-sub', to: '/reports/stock-category-summary', icon: Package, iconName: 'Package', label: 'Stock Category Summary', labelKey: 'nav.stockCategorySummary', feature: 'inv', permission: 'Items' },
-      { id: 'rep-stock-transfer-register-sub', to: '/reports/stock-transfer-register', icon: Package, iconName: 'Package', label: 'Stock Transfer & Journal Register', labelKey: 'nav.stockTransferRegister', feature: 'inv', permission: 'Items' },
-      { id: 'rep-physical-stock-register-sub', to: '/reports/physical-stock-register', icon: Package, iconName: 'Package', label: 'Physical Stock Register', labelKey: 'nav.physicalStockRegister', feature: 'inv', permission: 'Items' },
+      { id: 'rep-stock-item-sub', to: '/reports/stock-item', icon: Package, iconName: 'Package', label: 'Stock Item', labelKey: 'nav.stockItem', feature: 'inv', permission: 'inv_reports_view' },
+      { id: 'rep-location-sub', to: '/reports/location', icon: MapPin, iconName: 'MapPin', label: 'Location', labelKey: 'nav.location', feature: 'inv', permission: 'inv_reports_view' },
+      { id: 'rep-stock-group-summary-sub', to: '/reports/stock-group-summary', icon: Package, iconName: 'Package', label: 'Stock Group Summary', labelKey: 'nav.stockGroupSummary', feature: 'inv', permission: 'inv_reports_view' },
+      { id: 'rep-stock-category-summary-sub', to: '/reports/stock-category-summary', icon: Package, iconName: 'Package', label: 'Stock Category Summary', labelKey: 'nav.stockCategorySummary', feature: 'inv', permission: 'inv_reports_view' },
+      { id: 'rep-stock-transfer-register-sub', to: '/reports/stock-transfer-register', icon: Package, iconName: 'Package', label: 'Stock Transfer & Journal Register', labelKey: 'nav.stockTransferRegister', feature: 'inv', permission: 'inv_reports_view' },
+      { id: 'rep-physical-stock-register-sub', to: '/reports/physical-stock-register', icon: Package, iconName: 'Package', label: 'Physical Stock Register', labelKey: 'nav.physicalStockRegister', feature: 'inv', permission: 'inv_reports_view' },
     ]
   },
   {
@@ -199,15 +199,15 @@ export const NAV_ITEMS: NavGroup[] = [
     groupKey: 'nav.payrollReports',
     hidden: true,
     items: [
-      { id: 'rep-pay-slip-sub', to: '/reports/pay-slip', icon: DollarSign, iconName: 'DollarSign', label: 'Pay Slip', labelKey: 'nav.paySlip', permission: 'Salary Sheets' },
-      { id: 'rep-pay-sheet-sub', to: '/reports/pay-sheet', icon: DollarSign, iconName: 'DollarSign', label: 'Pay Sheet', labelKey: 'nav.paySheet', permission: 'Salary Sheets' },
-      { id: 'rep-attendance-sheet-sub', to: '/reports/attendance-sheet', icon: ClipboardList, iconName: 'ClipboardList', label: 'Attendance Sheet', labelKey: 'nav.attendanceSheet', permission: 'Salary Sheets' },
-      { id: 'rep-payment-advice-sub', to: '/reports/payment-advice', icon: DollarSign, iconName: 'DollarSign', label: 'Payment Advice', labelKey: 'nav.paymentAdvice', permission: 'Salary Sheets' },
-      { id: 'rep-payroll-statement-sub', to: '/reports/payroll-statement', icon: DollarSign, iconName: 'DollarSign', label: 'Payroll Statement', labelKey: 'nav.payrollStatement', permission: 'Salary Sheets' },
-      { id: 'rep-payroll-register-sub', to: '/reports/payroll-register', icon: DollarSign, iconName: 'DollarSign', label: 'Payroll Register', labelKey: 'nav.payrollRegister', permission: 'Salary Sheets' },
-      { id: 'rep-attendance-register-sub', to: '/reports/attendance-register', icon: ClipboardList, iconName: 'ClipboardList', label: 'Attendance Register', labelKey: 'nav.attendanceRegister', permission: 'Salary Sheets' },
-      { id: 'rep-employee-profile-sub', to: '/reports/employee-profile', icon: Users, iconName: 'Users', label: 'Employee Profile', labelKey: 'nav.employeeProfile', permission: 'Employees' },
-      { id: 'rep-employee-head-count-sub', to: '/reports/employee-head-count', icon: Users, iconName: 'Users', label: 'Employee Head Count', labelKey: 'nav.employeeHeadCount', permission: 'Employees' },
+      { id: 'rep-pay-slip-sub', to: '/reports/pay-slip', icon: DollarSign, iconName: 'DollarSign', label: 'Pay Slip', labelKey: 'nav.paySlip', permission: 'pay_transactions' },
+      { id: 'rep-pay-sheet-sub', to: '/reports/pay-sheet', icon: DollarSign, iconName: 'DollarSign', label: 'Pay Sheet', labelKey: 'nav.paySheet', permission: 'pay_transactions' },
+      { id: 'rep-attendance-sheet-sub', to: '/reports/attendance-sheet', icon: ClipboardList, iconName: 'ClipboardList', label: 'Attendance Sheet', labelKey: 'nav.attendanceSheet', permission: 'pay_transactions' },
+      { id: 'rep-payment-advice-sub', to: '/reports/payment-advice', icon: DollarSign, iconName: 'DollarSign', label: 'Payment Advice', labelKey: 'nav.paymentAdvice', permission: 'pay_transactions' },
+      { id: 'rep-payroll-statement-sub', to: '/reports/payroll-statement', icon: DollarSign, iconName: 'DollarSign', label: 'Payroll Statement', labelKey: 'nav.payrollStatement', permission: 'pay_transactions' },
+      { id: 'rep-payroll-register-sub', to: '/reports/payroll-register', icon: DollarSign, iconName: 'DollarSign', label: 'Payroll Register', labelKey: 'nav.payrollRegister', permission: 'pay_transactions' },
+      { id: 'rep-attendance-register-sub', to: '/reports/attendance-register', icon: ClipboardList, iconName: 'ClipboardList', label: 'Attendance Register', labelKey: 'nav.attendanceRegister', permission: 'pay_transactions' },
+      { id: 'rep-employee-profile-sub', to: '/reports/employee-profile', icon: Users, iconName: 'Users', label: 'Employee Profile', labelKey: 'nav.employeeProfile', permission: 'pay_masters' },
+      { id: 'rep-employee-head-count-sub', to: '/reports/employee-head-count', icon: Users, iconName: 'Users', label: 'Employee Head Count', labelKey: 'nav.employeeHeadCount', permission: 'pay_masters' },
     ]
   },
   {
@@ -216,8 +216,8 @@ export const NAV_ITEMS: NavGroup[] = [
     groupKey: 'nav.exceptionReports',
     hidden: true,
     items: [
-      { id: 'rep-negative-ledger-sub', to: '/reports/negative-ledger', icon: AlertCircle, iconName: 'AlertCircle', label: 'Negative Ledger', labelKey: 'nav.negativeLedger', permission: 'Ledgers' },
-      { id: 'rep-negative-stock-sub', to: '/reports/negative-stock', icon: AlertCircle, iconName: 'AlertCircle', label: 'Negative Stock', labelKey: 'nav.negativeStock', feature: 'inv', permission: 'Items' },
+      { id: 'rep-negative-ledger-sub', to: '/reports/negative-ledger', icon: AlertCircle, iconName: 'AlertCircle', label: 'Negative Ledger', labelKey: 'nav.negativeLedger', permission: 'acc_reports_view' },
+      { id: 'rep-negative-stock-sub', to: '/reports/negative-stock', icon: AlertCircle, iconName: 'AlertCircle', label: 'Negative Stock', labelKey: 'nav.negativeStock', feature: 'inv', permission: 'inv_reports_view' },
     ]
   },
   {
@@ -273,8 +273,6 @@ export const PAGE_TITLES: Record<string, string> = {
   '/reports/ledger': 'nav.ledgerStatement',
   '/reports/account-books': 'nav.accountBooks',
   '/reports/inventory-books': 'nav.inventoryBooks',
-  '/reports/statement-of-inventory': 'nav.statementOfInventory',
-  '/reports/payroll': 'nav.payrollReports',
   '/reports/negative-ledger': 'nav.negativeLedger',
   '/reports/negative-stock': 'nav.negativeStock',
   '/reports/sales-performance': 'nav.salesPerformance',

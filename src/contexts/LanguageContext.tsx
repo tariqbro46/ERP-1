@@ -5491,6 +5491,16 @@ export const translations: Record<Language, Record<string, string>> = {
     'settingsWb.showPrintItemDescDesc': 'When enabled (and Additional Descriptions is turned ON in Voucher Configuration), prints each item description beneath the item name.',
     'settingsWb.showPrintNarration': 'Show Narration / Remarks on Voucher Print/PDF',
     'settingsWb.showPrintNarrationDesc': 'When disabled, hides the Narration / Remarks row in voucher printouts and PDFs.',
+    'notifWb.typeAnnouncement': 'Announcement',
+    'founderNotif.title': 'System Notifications',
+    'founderNotif.sendBtn': 'Send',
+    'founderNotif.newNotification': 'New Notification',
+    'founderNotif.syncReleaseDraft': 'Sync Release Draft',
+    'founderNotif.filterAll': 'All',
+    'founderNotif.filterDrafts': 'Drafts',
+    'founderNotif.filterScheduled': 'Scheduled',
+    'founderNotif.filterSent': 'Sent',
+    'founderNotif.emptyAll': 'No notifications sent yet.',
   },
   bn: {
     // Navbar
@@ -10973,6 +10983,16 @@ export const translations: Record<Language, Record<string, string>> = {
     'settingsWb.showPrintItemDescDesc': 'চালু থাকলে (এবং ভাউচার কনফিগে অতিরিক্ত বিবরণ চালু থাকলে) প্রিন্ট ও PDF-এ আইটেমের নামের নিচে বিবরণ ছাপা হবে।',
     'settingsWb.showPrintNarration': 'ভাউচার প্রিন্ট/PDF-এ ন্যারেশন / মন্তব্য দেখান',
     'settingsWb.showPrintNarrationDesc': 'বন্ধ থাকলে ভাউচার প্রিন্ট ও PDF-এ Narration / Remarks সারি লুকানো থাকবে।',
+    'notifWb.typeAnnouncement': 'ঘোষণা',
+    'founderNotif.title': 'সিস্টেম নোটিফিকেশন',
+    'founderNotif.sendBtn': 'পাঠান',
+    'founderNotif.newNotification': 'নতুন নোটিফিকেশন',
+    'founderNotif.syncReleaseDraft': 'রিলিজ ড্রাফট সিঙ্ক',
+    'founderNotif.filterAll': 'সব',
+    'founderNotif.filterDrafts': 'ড্রাফট',
+    'founderNotif.filterScheduled': 'শিডিউলড',
+    'founderNotif.filterSent': 'পাঠানো হয়েছে',
+    'founderNotif.emptyAll': 'এখনো কোনো নোটিফিকেশন পাঠানো হয়নি।',
   }
 };
 

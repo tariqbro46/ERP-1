@@ -22,10 +22,71 @@ export interface ReleaseVersion {
   bugFixes: ReleaseNoteItem[];
 }
 
-export const LATEST_VERSION = "v1.9.9.54-alpha.4";
+export const LATEST_VERSION = "v1.9.9.55";
 export const LAST_SEEN_VERSION_KEY = "tallyflow_last_seen_release_version";
 
 export const RELEASE_NOTES: ReleaseVersion[] = [
+  {
+    version: "v1.9.9.55",
+    releaseDate: "December 26, 2026",
+    bnReleaseDate: "২৬ ডিসেম্বর, ২০২৬",
+    title: "Admin Role Normalization, Guard Fallback UI, Quota Backoff & Auto-Audit CI",
+    bnTitle: "অ্যাডমিন রোল নর্মালাইজেশন, গার্ড ফলব্যাক UI, কোটা ব্যাকঅফ ও অটো-অডিট CI",
+    summary: "Fixes lowercase 'admin' access-denied issues, replaces blank FeatureGuard null returns with localized fallback cards, adds 5-minute permission-denied backoff with integer/slot validation on quota flushes, unifies unread rose indicator dots, and adds the TallyFlow Auto-Audit GitHub Actions workflow.",
+    bnSummary: "ছোট হাতের 'admin' রোলের অ্যাক্সেস সমস্যা সমাধান, FeatureGuard-এর ফাঁকা সাদা স্ক্রিনের বদলে বাংলা/ইংরেজি ফলব্যাক কার্ড, কোটা ফ্লাশে পূর্ণসংখ্যা ও স্লট যাচাইসহ ৫ মিনিটের ব্যাকঅফ, ইউনিফায়েড rose আনরিড ডট এবং TallyFlow Auto-Audit GitHub Actions ওয়ার্কফ্লো যুক্ত করা হয়েছে।",
+    isLatest: true,
+    newFeatures: [
+      {
+        id: "feat-19955-auto-audit",
+        title: "TallyFlow Auto-Audit GitHub Actions Workflow",
+        bnTitle: "TallyFlow Auto-Audit GitHub Actions ওয়ার্কফ্লো",
+        description: "Added .github/workflows/tallyflow-auto-audit.yml for automated TypeScript check, guardrail verification, and production build checks.",
+        bnDescription: "স্বয়ংক্রিয় TypeScript চেক, গার্ডরেল যাচাই ও প্রোডাকশন বিল্ড পরীক্ষার জন্য .github/workflows/tallyflow-auto-audit.yml যুক্ত করা হয়েছে।",
+        module: "CI/CD",
+        badge: "New"
+      }
+    ],
+    improvements: [
+      {
+        id: "imp-19955-quota-backoff",
+        title: "Quota Flush Integer/Slot Validation & 5-Minute Permission Backoff",
+        bnTitle: "কোটা ফ্লাশে পূর্ণসংখ্যা/স্লট যাচাই ও ৫ মিনিটের ব্যাকঅফ",
+        description: "Enforced integer rounding, slot_0..slot_11 key filtering, updateDoc for user quotaUsed, and a 5-minute per-company backoff on permission-denied errors.",
+        bnDescription: "কোটা ফ্লাশে Math.floor পূর্ণসংখ্যা রূপান্তর, slot_0..slot_11 স্লট যাচাই, ইউজার আপডেটে updateDoc এবং permission-denied ত্রুটিতে ৫ মিনিটের ব্যাকঅফ যোগ করা হয়েছে।",
+        module: "Quota & Sync",
+        badge: "Improved"
+      },
+      {
+        id: "imp-19955-unread-dot",
+        title: "Unified Rose Unread Indicator & Cleanup",
+        bnTitle: "ইউনিফায়েড Rose আনরিড ইন্ডিকেটর ও ক্লিনআপ",
+        description: "Standardized unread notification dots and card tints to rose-500 across top bars and profile menu, and removed unused NotificationCenter.tsx.",
+        bnDescription: "টপবার ও প্রোফাইল মেনুতে আনরিড ডট ও কার্ড টিন্ট rose-500-এ একীভূত করা হয়েছে এবং অব্যবহৃত NotificationCenter.tsx মুছে ফেলা হয়েছে।",
+        module: "UI/UX",
+        badge: "Improved"
+      }
+    ],
+    bugFixes: [
+      {
+        id: "fix-19955-admin-role-case",
+        title: "Case-Insensitive Admin Role Recognition",
+        bnTitle: "Case-Insensitive অ্যাডমিন রোল শনাক্তকরণ",
+        description: "Added isAdminRole helper in AuthContext so lowercase 'admin' receives default Admin access in isAdmin, canResetCompanyQuota, and hasPermission without broadening Founder privileges.",
+        bnDescription: "AuthContext-এ isAdminRole হেল্পার যোগ করা হয়েছে যাতে ছোট হাতের 'admin' রোলও Founder অধিকার না বাড়িয়েই isAdmin, canResetCompanyQuota ও hasPermission-এ ডিফল্ট অ্যাডমিন অ্যাক্সেস পায়।",
+        module: "Auth & RBAC",
+        badge: "Fix"
+      },
+      {
+        id: "fix-19955-featureguard-fallback",
+        title: "Eliminated White Dashboard on Missing Company or Denied Permission",
+        bnTitle: "কোম্পানি অনুপস্থিত বা অনুমতি না থাকলে সাদা ড্যাশবোর্ড সমাধান",
+        description: "Replaced null returns in FeatureGuard with bilingual loading, company-unavailable, and access-restricted cards with Retry, Back, and Logout actions.",
+        bnDescription: "FeatureGuard-এ return null-এর বদলে বাংলা/ইংরেজি লোডিং, কোম্পানি অনুপলব্ধ ও অ্যাক্সেস রেস্ট্রিক্টেড কার্ডসহ Retry, Back ও Logout বাটন যুক্ত করা হয়েছে।",
+        module: "Dashboard & Guards",
+        badge: "Fix"
+      }
+    ]
+  },
   {
     version: "v1.9.9.54-alpha.4",
     releaseDate: "December 24, 2026",
@@ -34,7 +95,7 @@ export const RELEASE_NOTES: ReleaseVersion[] = [
     bnTitle: "ভাউচার প্রিন্ট/PDF লেআউট পরিমার্জন, Ship-To মিল সিঙ্ক ও উইডো-সচেতন পেজিনেশন",
     summary: "Alpha release refining voucher Print/PDF item row spacing, header/meta grid order, company-scoped party & Ship to/Delivery to display toggles, two-way ledger mill_warehouses sync, multi-unit total line wrapping, ৳/nowrap alignment, footerNote TDZ fix, and height/flow-based pagination with single-item widow pull-up and balanced fallback splits.",
     bnSummary: "আলফা রিলিজ: ভাউচার প্রিন্ট/PDF আইটেম রো স্পেসিং, হেডার/মেটা গ্রিড ক্রম, কোম্পানি-ভিত্তিক পার্টি ও Ship to/Delivery to ডিসপ্লে সেটিংস, লেজার mill_warehouses টু-ওয়ে সিঙ্ক, মাল্টি-ইউনিট টোটাল লাইন র‍্যাপিং, ৳/nowrap অ্যালাইনমেন্ট, footerNote TDZ ফিক্স এবং উইডো পুল-আপ ও ব্যালেন্সড ফলব্যাকসহ হাইট-ভিত্তিক পেজিনেশন যুক্ত করা হয়েছে।",
-    isLatest: true,
+    isLatest: false,
     newFeatures: [
       {
         id: "feat-alpha4-shipto-mill-sync",

@@ -622,15 +622,21 @@ export default function InventoryAdvanced() {
     });
   }, [godownFilter, godownMap, movementRows, searchTerm]);
 
+  const totalStockValuation = useMemo(
+    () =>
+      items.reduce(
+        (sum, it) =>
+          sum +
+          (Number(it.current_stock) || 0) * (Number(it.avg_cost) || Number(it.opening_rate) || 0),
+        0
+      ),
+    [items]
+  );
+
   const filteredValuation =
     activeTab === 'godowns'
       ? filteredGodownsForExport.reduce((sum, g) => sum + (Number(g.totalValue) || 0), 0)
-      : items.reduce(
-          (sum, it) =>
-            sum +
-            (Number(it.current_stock) || 0) * (Number(it.avg_cost) || Number(it.opening_rate) || 0),
-          0
-        );
+      : totalStockValuation;
 
   const formattedStartDate = formatReportDate(dateRange.start, settings.dateFormat);
   const formattedEndDate = formatReportDate(dateRange.end, settings.dateFormat);

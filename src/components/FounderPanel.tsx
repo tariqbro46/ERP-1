@@ -128,15 +128,11 @@ function observabilitySectionSlug(tab: FounderObservabilitySubTab): string {
 
 export default function FounderPanel() {
   const { uiStyle, appIdentity } = useSettings();
-  const { user: currentUser } = useAuth();
+  const { user: currentUser, isSuperAdmin } = useAuth();
   const { t } = useLanguage();
   const { showNotification } = useNotification();
   const navigate = useNavigate();
   const { category, section } = useParams<{ category?: string; section?: string }>();
-
-  const isSuperAdmin =
-    currentUser?.role === 'Founder' ||
-    currentUser?.email?.toLowerCase() === 'sapientman46@gmail.com';
 
   const activeView = useMemo(() => parseCategoryParam(category), [category]);
   const contentSubTab = useMemo(() => parseContentSection(section), [section]);
@@ -607,7 +603,7 @@ export default function FounderPanel() {
     }
     if (!currentUser?.uid) return 0;
     try {
-      const cacheKey = `cache_notifications_${currentUser.uid}_${currentUser.companyId}_true`;
+      const cacheKey = `cache_notifications_${currentUser.uid}_${currentUser.companyId || ''}_true`;
       const raw = localStorage.getItem(cacheKey);
       if (!raw) return 0;
       const parsed = JSON.parse(raw);
@@ -811,7 +807,7 @@ export default function FounderPanel() {
                   {tab.badge !== undefined && (
                     <span
                       className={cn(
-                        'px-1.5 py-0.5 rounded-full text-[9px] font-black leading-none',
+                        'px-1.5 py-0.5 rounded text-[9px] font-black leading-none',
                         tab.badgeTone === 'rose'
                           ? 'bg-rose-500 text-white'
                           : 'bg-amber-500 text-white'

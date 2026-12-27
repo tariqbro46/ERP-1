@@ -645,7 +645,7 @@ export const AuditTrail: React.FC = () => {
     `${t('audWb.totalActivities')}: ${formatNumber(filteredLogs.length)}`,
     actionFilter && actionFilter !== 'all' && actionFilter !== 'ALL' ? `Action: ${actionFilter}` : '',
     entityFilter && entityFilter !== 'all' && entityFilter !== 'ALL' ? `Module: ${entityFilter}` : '',
-    datePreset && datePreset !== 'all' && datePreset !== 'ALL' ? `Range: ${datePreset}` : '',
+    datePreset && datePreset !== 'ALL' ? `Range: ${datePreset}` : '',
     searchTerm.trim() ? `Search: ${searchTerm.trim()}` : '',
   ]
     .filter(Boolean)

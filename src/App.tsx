@@ -921,6 +921,18 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
     };
   }, [user?.uid, user?.companyId, isSuperAdmin]);
 
+  React.useEffect(() => {
+    if (!import.meta.env.DEV || !user) return;
+    console.debug('[TopbarBadge]', {
+      showTopbarNotifications,
+      unreadNotificationCount,
+      draftNotificationCount,
+      menuBarStyle,
+      companyId: user.companyId || '',
+      isSuperAdmin,
+    });
+  }, [showTopbarNotifications, unreadNotificationCount, draftNotificationCount, menuBarStyle, user?.companyId, isSuperAdmin]);
+
   const refreshUnreadNotificationCount = React.useCallback(async () => {
     if (!user) return;
     const companyId = user.companyId || '';
@@ -2357,12 +2369,15 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
         )}
         {showTopbarInstructions && <PageHelp />}
         
-        <div className="relative" ref={dropdownRef}>
+        <div className="relative overflow-visible" ref={dropdownRef}>
           <button 
+            type="button"
             onClick={() => setIsProfileDropdownOpen(!isProfileDropdownOpen)}
-            className="flex items-center hover:bg-foreground/5 p-1 rounded-full transition-colors relative"
+            className="flex items-center hover:bg-foreground/5 p-1 rounded-full transition-colors relative overflow-visible shrink-0 cursor-pointer"
+            data-unread-count={unreadNotificationCount}
+            data-topbar-notifs={String(showTopbarNotifications !== false)}
           >
-            <div className="relative shrink-0">
+            <div className="relative shrink-0 overflow-visible">
               <div className="w-8 h-8 rounded-full border border-border overflow-hidden bg-card">
                 <img 
                   src={resolveUserAvatar(user?.photoURL, user?.avatarPresetId)} 
@@ -2373,7 +2388,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
               </div>
               {unreadNotificationCount > 0 && (
                 <span
-                  className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 bg-rose-500 rounded-full border-2 border-background shadow-sm z-20"
+                  className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-background shadow-sm z-30 pointer-events-none"
                   title={`${unreadNotificationCount} unread notifications`}
                   aria-label={`${unreadNotificationCount} unread notifications`}
                 />
@@ -2386,6 +2401,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
             onClose={() => setIsProfileDropdownOpen(false)} 
             uiStyle={uiStyle} 
             onNotificationsUpdated={refreshUnreadNotificationCount}
+            unreadNotificationCount={unreadNotificationCount}
             draftNotificationCount={isSuperAdmin ? draftNotificationCount : 0}
           />
         </div>
@@ -2849,29 +2865,37 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                   </button>
                 </div>
               )}
-              <div className="flex items-center gap-3 relative" ref={dropdownRef}>
+              <div className="flex items-center gap-3 relative overflow-visible shrink-0" ref={dropdownRef}>
                 <button 
+                  type="button"
                   onClick={() => setIsProfileDropdownOpen(!isProfileDropdownOpen)}
-                  className="relative group"
+                  className="relative group overflow-visible inline-flex items-center justify-center shrink-0 cursor-pointer"
+                  data-unread-count={unreadNotificationCount}
+                  data-topbar-notifs={String(showTopbarNotifications !== false)}
                 >
-                  <div className={cn(
-                    "w-8 h-8 rounded-full border overflow-hidden bg-card transition-all relative",
-                    uiStyle === 'UI/UX 2' ? "border-white/40 hover:border-white" : "border-border hover:border-foreground relative"
-                  )}>
-                    <img 
-                      src={resolveUserAvatar(user?.photoURL, user?.avatarPresetId)} 
-                      alt="Profile"
-                      className="w-full h-full object-cover"
-                      referrerPolicy="no-referrer"
-                    />
+                  <div className="relative shrink-0 overflow-visible">
+                    <div className={cn(
+                      "w-8 h-8 rounded-full border overflow-hidden bg-card transition-all relative",
+                      uiStyle === 'UI/UX 2' ? "border-white/40 hover:border-white" : "border-border hover:border-foreground"
+                    )}>
+                      <img 
+                        src={resolveUserAvatar(user?.photoURL, user?.avatarPresetId)} 
+                        alt="Profile"
+                        className="w-full h-full object-cover"
+                        referrerPolicy="no-referrer"
+                      />
+                    </div>
+                    {unreadNotificationCount > 0 && (
+                      <span
+                        className={cn(
+                          "absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 shadow-sm z-30 pointer-events-none",
+                          uiStyle === 'UI/UX 2' ? "ring-primary" : "ring-background"
+                        )}
+                        title={`${unreadNotificationCount} unread notifications`}
+                        aria-label={`${unreadNotificationCount} unread notifications`}
+                      />
+                    )}
                   </div>
-                  {unreadNotificationCount > 0 && (
-                    <span
-                      className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 bg-rose-500 rounded-full border-2 border-background shadow-sm z-20"
-                      title={`${unreadNotificationCount} unread notifications`}
-                      aria-label={`${unreadNotificationCount} unread notifications`}
-                    />
-                  )}
                 </button>
 
                 <FacebookProfileMenu 
@@ -2879,6 +2903,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
                   onClose={() => setIsProfileDropdownOpen(false)} 
                   uiStyle={uiStyle} 
                   onNotificationsUpdated={refreshUnreadNotificationCount}
+                  unreadNotificationCount={unreadNotificationCount}
                   draftNotificationCount={isSuperAdmin ? draftNotificationCount : 0}
                 />
               </div>
@@ -3294,6 +3319,7 @@ function ProtectedRoute() {
   const { user, isFounder, isSuperAdmin, logout, firebaseUser, loading } = useAuth();
   const { t } = useLanguage();
   const navigate = useNavigate();
+  const location = useLocation();
   const [isSearchOpen, setIsSearchOpen] = React.useState(false);
 
   if (loading) return <RouteGuardFallback fullScreen />;
@@ -3462,7 +3488,7 @@ function ProtectedRoute() {
           <Route path="/settings/notifications" element={<SettingsRouteGuard><Settings activeTab="notifications" /></SettingsRouteGuard>} />
           <Route path="/settings/whatsapp" element={<SettingsRouteGuard><Settings activeTab="whatsapp" /></SettingsRouteGuard>} />
           <Route path="/companies" element={<AdminRouteGuard><CompanyManagement /></AdminRouteGuard>} />
-          <Route path="/users" element={<UserManagement />} />
+          <Route path="/users" element={<AdminRouteGuard><UserManagement /></AdminRouteGuard>} />
           <Route path="/founder" element={isFounder ? <FounderPanel /> : <Navigate to="/" replace />} />
           <Route path="/founder/:category" element={isFounder ? <FounderPanel /> : <Navigate to="/" replace />} />
           <Route path="/founder/:category/:section" element={isFounder ? <FounderPanel /> : <Navigate to="/" replace />} />
@@ -3485,7 +3511,7 @@ function ProtectedRoute() {
                   <p className="text-xs sm:text-sm text-muted-foreground">
                     {t('appShell.notFoundPath')}{' '}
                     <code className="bg-muted border border-border px-2 py-0.5 rounded font-mono text-xs text-foreground">
-                      {window.location.pathname}
+                      {location.pathname}
                     </code>
                   </p>
                 </div>
@@ -3514,7 +3540,7 @@ function SettingsRouteGuard({ children, feature }: { children: React.ReactNode; 
   if (loading) return <RouteGuardFallback />;
 
   const canAccess = Boolean(
-    isFounder || isSuperAdmin || isAdmin || user?.role === 'Admin' || user?.role === 'Manager'
+    isFounder || isSuperAdmin || isAdmin || user?.role === 'Admin'
   );
 
   if (!canAccess) {

@@ -11917,6 +11917,7 @@ export const erpService: any = {
         }
 
         // Write Stock Journal voucher
+        const orderRefNo = order.orderNumber || (order as { orderNo?: string }).orderNo || orderId;
         const sjVoucherBase: any = {
           id: sjRef.id,
           companyId,
@@ -11928,8 +11929,8 @@ export const erpService: any = {
           total_amount: Number(totalJournalAmount.toFixed(2)),
           party_name: order.clientName || '',
           source_order_id: orderId,
-          order_no: order.orderNo || orderId,
-          narration: `Production conversion for Order #${order.orderNo || orderId}`,
+          order_no: orderRefNo,
+          narration: `Production conversion for Order #${orderRefNo}`,
           createdBy: auth.currentUser?.uid || ''
         };
         transaction.set(sjRef, cleanData({ ...sjVoucherBase, createdAt: serverTimestamp() }));
@@ -15869,6 +15870,23 @@ export const erpService: any = {
   _flushingCompanies: {} as Record<string, Promise<boolean> | null>,
   _pendingFlushCompanies: {} as Record<string, boolean>,
   _resettingCompanies: {} as Record<string, boolean>,
+  _quotaPermissionDeniedUntil: {} as Record<string, number>,
+
+  _isQuotaPermissionError(err: any): boolean {
+    if (!err) return false;
+    const code = String(err?.code || '').toLowerCase();
+    const msg = String(err?.message || err || '').toLowerCase();
+    return (
+      code.includes('permission-denied') ||
+      code.includes('permission_denied') ||
+      msg.includes('permission-denied') ||
+      msg.includes('missing or insufficient permissions')
+    );
+  },
+
+  _isValidQuotaSlotKey(slotKey: string): boolean {
+    return /^slot_(?:[0-9]|1[01])$/.test(slotKey);
+  },
 
   _hasPendingQuotaBuffer(companyId: string): boolean {
     const buf = this._quotaBuffer && this._quotaBuffer[companyId];
@@ -15891,9 +15909,9 @@ export const erpService: any = {
       cleanCompanyId === "deletes"
     ) return;
 
-    const safeReads = Number.isFinite(reads) && reads > 0 ? reads : 0;
-    const safeWrites = Number.isFinite(writes) && writes > 0 ? writes : 0;
-    const safeDeletes = Number.isFinite(deletes) && deletes > 0 ? deletes : 0;
+    const safeReads = Number.isFinite(reads) && reads > 0 ? Math.floor(reads) : 0;
+    const safeWrites = Number.isFinite(writes) && writes > 0 ? Math.floor(writes) : 0;
+    const safeDeletes = Number.isFinite(deletes) && deletes > 0 ? Math.floor(deletes) : 0;
     if (safeReads === 0 && safeWrites === 0 && safeDeletes === 0) return;
 
     companyId = cleanCompanyId;
@@ -16020,20 +16038,22 @@ export const erpService: any = {
     if (!companyId || companyId === 'placeholder' || companyId === 'test') return false;
     if (this._resettingCompanies && this._resettingCompanies[companyId]) return false;
     if (isResourceExhaustedCooldownActive()) return false;
+    const deniedUntil = this._quotaPermissionDeniedUntil?.[companyId] || 0;
+    if (deniedUntil > Date.now()) return false;
 
     const buffer = this._quotaBuffer[companyId];
     if (!buffer || (buffer.reads === 0 && buffer.writes === 0 && buffer.deletes === 0)) return true;
 
-    // Keep aligned with firestore.rules (isValidQuotaIncrement & isValidUserSelfUpdate)
+    // Keep aligned with firestore.rules (isValidQuotaIncrement & isValidUserSelfUpdate require non-negative ints)
     const MAX_FLUSH_READS = 1000;
     const MAX_FLUSH_WRITES = 500;
     const MAX_FLUSH_DELETES = 500;
     const MAX_FLUSH_USED = 2000;
 
-    // 1. Calculate clamped chunk for this flush
-    let readsToSave = Math.min(Math.max(0, buffer.reads), MAX_FLUSH_READS);
-    let writesToSave = Math.min(Math.max(0, buffer.writes), MAX_FLUSH_WRITES);
-    let deletesToSave = Math.min(Math.max(0, buffer.deletes), MAX_FLUSH_DELETES);
+    // 1. Calculate integer-clamped chunk for this flush
+    let readsToSave = Math.min(Math.max(0, Math.floor(buffer.reads || 0)), MAX_FLUSH_READS);
+    let writesToSave = Math.min(Math.max(0, Math.floor(buffer.writes || 0)), MAX_FLUSH_WRITES);
+    let deletesToSave = Math.min(Math.max(0, Math.floor(buffer.deletes || 0)), MAX_FLUSH_DELETES);
 
     let addedOps = readsToSave + writesToSave + deletesToSave;
     if (addedOps > MAX_FLUSH_USED) {
@@ -16063,11 +16083,15 @@ export const erpService: any = {
 
     if (buffer.hourly) {
       for (const slotK of Object.keys(buffer.hourly)) {
+        if (!this._isValidQuotaSlotKey(slotK)) {
+          delete buffer.hourly[slotK];
+          continue;
+        }
         const s = buffer.hourly[slotK];
         if (!s) continue;
-        const rChunk = Math.min(Math.max(0, s.reads || 0), remainingHourlyReads);
-        const wChunk = Math.min(Math.max(0, s.writes || 0), remainingHourlyWrites);
-        const dChunk = Math.min(Math.max(0, s.deletes || 0), remainingHourlyDeletes);
+        const rChunk = Math.min(Math.max(0, Math.floor(s.reads || 0)), remainingHourlyReads);
+        const wChunk = Math.min(Math.max(0, Math.floor(s.writes || 0)), remainingHourlyWrites);
+        const dChunk = Math.min(Math.max(0, Math.floor(s.deletes || 0)), remainingHourlyDeletes);
 
         if (rChunk > 0 || wChunk > 0 || dChunk > 0) {
           hourlyToSave[slotK] = { reads: rChunk, writes: wChunk, deletes: dChunk };
@@ -16076,9 +16100,9 @@ export const erpService: any = {
           remainingHourlyDeletes -= dChunk;
 
           // Deduct allocated chunk from buffer.hourly
-          s.reads = Math.max(0, (s.reads || 0) - rChunk);
-          s.writes = Math.max(0, (s.writes || 0) - wChunk);
-          s.deletes = Math.max(0, (s.deletes || 0) - dChunk);
+          s.reads = Math.max(0, Math.floor(s.reads || 0) - rChunk);
+          s.writes = Math.max(0, Math.floor(s.writes || 0) - wChunk);
+          s.deletes = Math.max(0, Math.floor(s.deletes || 0) - dChunk);
         }
       }
     }
@@ -16098,13 +16122,14 @@ export const erpService: any = {
       const companyRef = doc(db, "companies", companyId);
 
       const updatePayload: Record<string, any> = {
-        quotaReads: increment(readsToSave),
-        quotaWrites: increment(writesToSave),
-        quotaDeletes: increment(deletesToSave),
         quotaUsed: increment(addedOps),
       };
+      if (readsToSave > 0) updatePayload.quotaReads = increment(readsToSave);
+      if (writesToSave > 0) updatePayload.quotaWrites = increment(writesToSave);
+      if (deletesToSave > 0) updatePayload.quotaDeletes = increment(deletesToSave);
 
       Object.keys(hourlyToSave).forEach(slotK => {
+        if (!this._isValidQuotaSlotKey(slotK)) return;
         const s = hourlyToSave[slotK];
         if (s.reads > 0) updatePayload[`quotaHourly.${slotK}.reads`] = increment(s.reads);
         if (s.writes > 0) updatePayload[`quotaHourly.${slotK}.writes`] = increment(s.writes);
@@ -16112,6 +16137,9 @@ export const erpService: any = {
       });
 
       await this._performDocUpdate(companyRef, updatePayload);
+      if (this._quotaPermissionDeniedUntil?.[companyId]) {
+        delete this._quotaPermissionDeniedUntil[companyId];
+      }
 
       // Keep active user's Firestore usage in sync without extra collection queries
       try {
@@ -16134,9 +16162,9 @@ export const erpService: any = {
 
         if (addedOps > 0) {
           if (targetUid && (addedOps >= 5 || writesToSave > 0 || deletesToSave > 0)) {
-            await setDoc(doc(db, 'users', targetUid), {
+            await updateDoc(doc(db, 'users', targetUid), {
               quotaUsed: increment(addedOps)
-            }, { merge: true });
+            });
           }
 
           if (this._usersCache && this._usersCache[companyId]?.data) {
@@ -16152,7 +16180,9 @@ export const erpService: any = {
           }
         }
       } catch (uErr) {
-        console.warn('[QUOTA] Failed to update user quotaUsed:', uErr);
+        if (!this._isQuotaPermissionError(uErr)) {
+          console.warn('[QUOTA] Failed to update user quotaUsed:', uErr);
+        }
       }
 
       // Success! Clean up successfully persisted chunk from localStorage backup
@@ -16193,8 +16223,14 @@ export const erpService: any = {
       if (isQuotaErrorLike(e)) {
         activateResourceExhaustedCooldown('quota_flush');
       }
+      if (this._isQuotaPermissionError(e)) {
+        // Pause remote quota flush for this company for 5 minutes to prevent infinite permission-denied retry spam
+        this._quotaPermissionDeniedUntil[companyId] = Date.now() + 5 * 60 * 1000;
+        console.warn(`[QUOTA] Quota flush paused for ${companyId} (5m backoff due to missing permissions):`, e);
+        return false;
+      }
       console.warn(`[QUOTA] Failed to flush quota buffer for ${companyId}:`, e);
-      // Put back in buffer on failure to retry next time
+      // Put back in buffer on transient failure to retry next time
       if (!this._quotaBuffer[companyId]) {
         this._quotaBuffer[companyId] = { reads: 0, writes: 0, deletes: 0, hourly: {} };
       }
@@ -16297,9 +16333,9 @@ export const erpService: any = {
             if (raw) {
               try {
                 const data = JSON.parse(raw);
-                const r = Number.isFinite(data?.reads) && data.reads > 0 ? data.reads : 0;
-                const w = Number.isFinite(data?.writes) && data.writes > 0 ? data.writes : 0;
-                const d = Number.isFinite(data?.deletes) && data.deletes > 0 ? data.deletes : 0;
+                const r = Number.isFinite(data?.reads) && data.reads > 0 ? Math.floor(data.reads) : 0;
+                const w = Number.isFinite(data?.writes) && data.writes > 0 ? Math.floor(data.writes) : 0;
+                const d = Number.isFinite(data?.deletes) && data.deletes > 0 ? Math.floor(data.deletes) : 0;
                 if (r > 0 || w > 0 || d > 0) {
                   if (!this._quotaBuffer[companyId]) {
                     this._quotaBuffer[companyId] = { reads: 0, writes: 0, deletes: 0, hourly: {} };
@@ -16310,10 +16346,11 @@ export const erpService: any = {
                   if (data.hourly && typeof data.hourly === 'object') {
                     if (!this._quotaBuffer[companyId].hourly) this._quotaBuffer[companyId].hourly = {};
                     Object.keys(data.hourly).forEach(sK => {
+                      if (!this._isValidQuotaSlotKey(sK)) return;
                       const slot = data.hourly[sK];
-                      const sr = Number.isFinite(slot?.reads) && slot.reads > 0 ? slot.reads : 0;
-                      const sw = Number.isFinite(slot?.writes) && slot.writes > 0 ? slot.writes : 0;
-                      const sd = Number.isFinite(slot?.deletes) && slot.deletes > 0 ? slot.deletes : 0;
+                      const sr = Number.isFinite(slot?.reads) && slot.reads > 0 ? Math.floor(slot.reads) : 0;
+                      const sw = Number.isFinite(slot?.writes) && slot.writes > 0 ? Math.floor(slot.writes) : 0;
+                      const sd = Number.isFinite(slot?.deletes) && slot.deletes > 0 ? Math.floor(slot.deletes) : 0;
                       if (sr === 0 && sw === 0 && sd === 0) return;
                       if (!this._quotaBuffer[companyId].hourly![sK]) {
                         this._quotaBuffer[companyId].hourly![sK] = { reads: 0, writes: 0, deletes: 0 };

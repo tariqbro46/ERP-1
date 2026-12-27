@@ -119,7 +119,10 @@ export const UserManagement: React.FC = () => {
 
   const fetchProfiles = useCallback(
     async (forceRefresh = false) => {
-      if (!user?.companyId) return;
+      if (!isAdmin || !user?.companyId) {
+        setLoading(false);
+        return;
+      }
       setLoading(true);
       try {
         const data = await erpService.getCompanyUsers(user.companyId, forceRefresh);
@@ -131,14 +134,16 @@ export const UserManagement: React.FC = () => {
         setLoading(false);
       }
     },
-    [user?.companyId]
+    [isAdmin, user?.companyId]
   );
 
   useEffect(() => {
-    if (user?.companyId) {
+    if (isAdmin && user?.companyId) {
       fetchProfiles(false);
+    } else {
+      setLoading(false);
     }
-  }, [user?.companyId, fetchProfiles]);
+  }, [isAdmin, user?.companyId, fetchProfiles]);
 
   const updateRole = async (uid: string, newRole: UserRole) => {
     if (uid === user?.uid) {

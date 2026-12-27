@@ -15,6 +15,7 @@ import {
   Image as ImageIcon,
   LayoutDashboard,
   Loader2,
+  Megaphone,
   MessageSquare,
   Plus,
   RefreshCw,
@@ -42,8 +43,11 @@ import { CompanyStats, FounderContentSubTab, safeFormatDate } from './types';
 import {
   ReleaseDraftManifest,
   buildReleaseDraftNotificationPayload,
+  clearDismissedReleaseKey,
+  dismissReleaseKey,
   fetchReleaseDraftManifest,
   isReleaseDraftAlreadySynced,
+  isReleaseDraftDismissed,
 } from '../../utils/releaseDraft';
 
 interface FounderHeroAndCmsViewProps {
@@ -75,7 +79,7 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
   onDirtyChange,
   showNotification,
 }) => {
-  const { language } = useLanguage();
+  const { language, t } = useLanguage();
   const isBn = language === 'bn';
   const {
     uiStyle,
@@ -299,7 +303,11 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
       }
 
       setReleaseManifest(manifest);
-      if (isReleaseDraftAlreadySynced(manifest, notifications)) {
+      if (!manual && isReleaseDraftDismissed(manifest)) {
+        setReleaseDraftState('synced');
+        return;
+      }
+      if (isReleaseDraftAlreadySynced(manifest, notifications, { matchVersionOnly: !manual })) {
         setReleaseDraftState('synced');
         if (manual) {
           showNotification(
@@ -329,6 +337,9 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
         setReleaseDraftState('syncing');
         const payload = buildReleaseDraftNotificationPayload(manifest, currentUser.uid);
         await erpService.createNotification(payload);
+        if (manual) {
+          clearDismissedReleaseKey(manifest);
+        }
         await refreshNotificationsList();
         setReleaseDraftState('synced');
         showNotification(
@@ -545,7 +556,11 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
   }, [notifications, notifFilter]);
 
   const isManifestSynced = useMemo(
-    () => (releaseManifest ? isReleaseDraftAlreadySynced(releaseManifest, notifications) : false),
+    () =>
+      releaseManifest
+        ? isReleaseDraftDismissed(releaseManifest) ||
+          isReleaseDraftAlreadySynced(releaseManifest, notifications, { matchVersionOnly: true })
+        : false,
     [releaseManifest, notifications]
   );
 
@@ -1201,7 +1216,7 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
                 ) : (
                   <GitBranch className="w-3.5 h-3.5 text-primary" />
                 )}
-                {isBn ? 'রিলিজ ড্রাফট সিঙ্ক' : 'Sync Release Draft'}
+                {t('founderNotif.syncReleaseDraft')}
               </button>
               <button
                 type="button"
@@ -1209,7 +1224,7 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
                 className="flex items-center gap-2 px-4 py-2 text-xs font-bold uppercase tracking-widest rounded-lg transition-all shadow-md bg-primary text-primary-foreground hover:bg-primary/90"
               >
                 <Plus className="w-4 h-4" />
-                New Notification
+                {t('founderNotif.newNotification')}
               </button>
             </div>
           </div>
@@ -1281,14 +1296,14 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
           <div className="flex items-center gap-1.5 flex-wrap">
             {(
               [
-                { id: 'all', label: isBn ? 'সব' : 'All', count: notifCounts.all },
-                { id: 'draft', label: isBn ? 'ড্রাফট' : 'Drafts', count: notifCounts.draft },
+                { id: 'all', label: t('founderNotif.filterAll'), count: notifCounts.all },
+                { id: 'draft', label: t('founderNotif.filterDrafts'), count: notifCounts.draft },
                 {
                   id: 'scheduled',
-                  label: isBn ? 'শিডিউলড' : 'Scheduled',
+                  label: t('founderNotif.filterScheduled'),
                   count: notifCounts.scheduled,
                 },
-                { id: 'sent', label: isBn ? 'পাঠানো হয়েছে' : 'Sent', count: notifCounts.sent },
+                { id: 'sent', label: t('founderNotif.filterSent'), count: notifCounts.sent },
               ] as const
             ).map((pill) => (
               <button
@@ -1350,11 +1365,15 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
                             ? 'bg-emerald-500/10 text-emerald-500'
                             : n.type === 'system_update'
                             ? 'bg-purple-500/10 text-purple-500'
+                            : n.type === 'announcement'
+                            ? 'bg-indigo-500/10 text-indigo-500'
                             : 'bg-rose-500/10 text-rose-500'
                         )}
                       >
                         {n.type === 'system_update' ? (
                           <Activity className="w-5 h-5" />
+                        ) : n.type === 'announcement' ? (
+                          <Megaphone className="w-5 h-5" />
                         ) : (
                           <Bell className="w-5 h-5" />
                         )}
@@ -1405,6 +1424,13 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
                                 : `Sent: ${safeFormatDate(n.sentAt || n.createdAt, 'dd MMM, HH:mm')}`}
                           </span>
                         </div>
+                        {n.status === 'scheduled' && (
+                          <p className="text-[10px] font-semibold text-amber-600 dark:text-amber-400 pt-1">
+                            {isBn
+                              ? 'ম্যানুয়াল সেন্ড প্রয়োজন / শিডিউলার পেন্ডিং — ব্যবহারকারীদের কাছে পাঠাতে এখনই Send চাপুন।'
+                              : 'Manual Send Required / Pending Scheduler — click Send to deliver to users.'}
+                          </p>
+                        )}
                       </div>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-start">
@@ -1421,7 +1447,7 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
                           ) : (
                             <Send className="w-3.5 h-3.5" />
                           )}
-                          <span>{isBn ? 'Send' : 'Send'}</span>
+                          <span>{t('founderNotif.sendBtn')}</span>
                         </button>
                       )}
                       <button
@@ -1449,7 +1475,7 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
                 <Bell className="w-12 h-12 text-muted-foreground mx-auto mb-4 opacity-20" />
                 <p className="text-sm text-muted-foreground italic">
                   {notifFilter === 'all'
-                    ? 'No notifications sent yet.'
+                    ? t('founderNotif.emptyAll')
                     : `No ${notifFilter} notifications found.`}
                 </p>
               </div>
@@ -1619,6 +1645,7 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
                       <option value="warning">Warning</option>
                       <option value="error">Error</option>
                       <option value="system_update">System Update</option>
+                      <option value="announcement">{t('notifWb.typeAnnouncement')}</option>
                     </select>
                   </div>
                   <div className="space-y-1">
@@ -1706,6 +1733,11 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
                       }}
                       className="w-full bg-background border border-border rounded-lg p-2 text-sm"
                     />
+                    <p className="text-[11px] font-medium text-amber-600 dark:text-amber-400 bg-amber-500/10 border border-amber-500/25 rounded-lg px-3 py-2 leading-relaxed">
+                      {isBn
+                        ? 'ম্যানুয়াল সেন্ড প্রয়োজন / শিডিউলার পেন্ডিং: স্বয়ংক্রিয় ব্যাকগ্রাউন্ড ডেলিভারি এখনো সক্রিয় নয়। নির্ধারিত সময়ে তালিকা থেকে Send বোতামে ক্লিক করে পাঠাতে হবে।'
+                        : 'Manual Send Required / Pending Scheduler: automatic background delivery is not enabled yet. Click Send from the list when you want to publish it.'}
+                    </p>
                   </div>
                 )}
 
@@ -1767,6 +1799,13 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
                   onClick={async () => {
                     try {
                       await erpService.deleteNotification(notifToDelete.id);
+                      if (
+                        notifToDelete.source === 'github_release_draft' ||
+                        notifToDelete.releaseKey ||
+                        notifToDelete.releaseVersion
+                      ) {
+                        dismissReleaseKey(notifToDelete.releaseKey, notifToDelete.releaseVersion);
+                      }
                       setNotifToDelete(null);
                       showNotification('Notification deleted.', 'success');
                       await refreshNotificationsList();

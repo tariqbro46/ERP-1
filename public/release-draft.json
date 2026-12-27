@@ -1,12 +1,13 @@
 {
-  "version": "v1.9.9.54-alpha.4",
-  "commitSha": "f0a2c774559e",
-  "title": "refactor(notifications): optimize notification loading and sync with caching",
+  "version": "v1.9.9.55",
+  "commitSha": "pending-push",
+  "title": "release: v1.9.9.55 - case-insensitive admin role, FeatureGuard fallback, quota backoff & auto-audit CI",
   "highlights": [
-    "refactor(notifications): optimize notification loading and sync with caching",
-    "feat(profile): add avatar presets and track draft notification count",
-    "release: v1.9.9.54-alpha.4 - voucher print/PDF spacing, header/meta order, ship-to mill sync & pagination",
-    "refactor(daybook): improve party and voucher particulars resolution"
+    "fix(auth): add case-insensitive isAdminRole helper in AuthContext",
+    "fix(guard): render localized fallback cards instead of null in FeatureGuard",
+    "fix(quota): enforce integer/slot validation and 5m permission-denied backoff",
+    "chore(ci): add .github/workflows/tallyflow-auto-audit.yml",
+    "fix(ui): unify rose-500 unread notification indicators and remove unused NotificationCenter"
   ],
-  "pushedAt": "2026-12-26T03:15:47.049Z"
+  "pushedAt": "2026-12-26T22:04:11.000Z"
 }

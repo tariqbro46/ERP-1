@@ -10,6 +10,7 @@ import {
   Clock,
   Filter,
   Info,
+  Megaphone,
   RefreshCw,
   RotateCcw,
   Search,
@@ -26,7 +27,7 @@ import { advanceToolbarFocus, containVoucherTab } from '../voucher/types';
 import { getUnreadNotifications } from '../../utils/notificationUtils';
 
 export type NotificationReadFilter = 'all' | 'unread' | 'read';
-export type NotificationTypeFilter = 'all' | 'info' | 'success' | 'warning' | 'error' | 'system_update';
+export type NotificationTypeFilter = 'all' | 'info' | 'success' | 'warning' | 'error' | 'system_update' | 'announcement';
 
 interface NotificationWorkbenchProps {
   notifications: AppNotification[];
@@ -114,6 +115,8 @@ export const NotificationWorkbench: React.FC<NotificationWorkbenchProps> = ({
         return <AlertCircle className="w-4 h-4 text-rose-500 shrink-0" />;
       case 'system_update':
         return <Activity className="w-4 h-4 text-secondary shrink-0" />;
+      case 'announcement':
+        return <Megaphone className="w-4 h-4 text-indigo-500 shrink-0" />;
       default:
         return <Info className="w-4 h-4 text-primary shrink-0" />;
     }
@@ -129,6 +132,8 @@ export const NotificationWorkbench: React.FC<NotificationWorkbenchProps> = ({
         return t('notifWb.typeError');
       case 'system_update':
         return t('notifWb.typeSystemUpdate');
+      case 'announcement':
+        return t('notifWb.typeAnnouncement');
       default:
         return t('notifWb.typeInfo');
     }
@@ -144,6 +149,8 @@ export const NotificationWorkbench: React.FC<NotificationWorkbenchProps> = ({
         return 'bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/20';
       case 'system_update':
         return 'bg-secondary/10 text-secondary border-secondary/20';
+      case 'announcement':
+        return 'bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border-indigo-500/20';
       default:
         return 'bg-primary/10 text-primary border-primary/20';
     }
@@ -502,8 +509,10 @@ export const NotificationWorkbench: React.FC<NotificationWorkbenchProps> = ({
           <>
             {/* Desktop High-Density Table */}
             <div className="hidden md:flex flex-col flex-1 min-h-0 bg-card border border-border rounded-xl overflow-hidden shadow-xs">
-              <div className="flex-1 min-h-0 overflow-auto">
-                <table className="w-full text-left border-collapse table-fixed">
+              <div className="flex-1 min-h-0 flex flex-col overflow-x-auto overflow-y-hidden">
+                <div className="flex-1 min-h-0 flex flex-col min-w-[760px]">
+                  <div className="flex-1 min-h-0 overflow-y-auto">
+                    <table className="w-full text-left border-collapse table-fixed">
                   <thead className="bg-muted/95 backdrop-blur-xs border-b border-border sticky top-0 z-10">
                     <tr>
                       <th className="px-3 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground text-center w-12 align-middle">
@@ -641,35 +650,37 @@ export const NotificationWorkbench: React.FC<NotificationWorkbenchProps> = ({
                         </tr>
                       );
                     })}
-                  </tbody>
-                </table>
-              </div>
-              <div className="mt-auto shrink-0 bg-muted/95 backdrop-blur-xs border-t border-border z-10">
-                <table className="w-full text-left border-collapse table-fixed">
-                  <tbody>
-                    <tr>
-                      <td className="px-3 py-2.5 text-center text-[11px] font-bold text-muted-foreground w-12 align-middle">
-                        Σ
-                      </td>
-                      <td className="px-3 py-2.5 text-xs font-bold uppercase tracking-wider text-foreground w-36 align-middle whitespace-nowrap">
-                        {t('notifWb.summaryLabel')}
-                      </td>
-                      <td className="px-3 py-2.5 text-xs font-medium text-muted-foreground align-middle truncate">
-                        {t('notifWb.summaryShowing', {
-                          shown: filteredNotifications.length,
-                          total: notifications.length,
-                        })}
-                      </td>
-                      <td className="px-3 py-2.5 text-xs font-semibold text-primary tabular-nums w-48 align-middle whitespace-nowrap">
-                        {t('notifWb.unreadBadge', { count: unreadFilteredCount })}
-                      </td>
-                      <td className="px-3 py-2.5 text-center text-xs font-semibold text-muted-foreground tabular-nums w-28 align-middle whitespace-nowrap">
-                        {t('notifWb.readBadge', { count: readFilteredCount })}
-                      </td>
-                      <td className="px-3 py-2.5 w-28 align-middle" />
-                    </tr>
-                  </tbody>
-                </table>
+                    </tbody>
+                    </table>
+                  </div>
+                  <div className="mt-auto shrink-0 bg-muted/95 backdrop-blur-xs border-t border-border z-10">
+                    <table className="w-full text-left border-collapse table-fixed">
+                      <tbody>
+                        <tr>
+                          <td className="px-3 py-2.5 text-center text-[11px] font-bold text-muted-foreground w-12 align-middle">
+                            Σ
+                          </td>
+                          <td className="px-3 py-2.5 text-xs font-bold uppercase tracking-wider text-foreground w-36 align-middle whitespace-nowrap">
+                            {t('notifWb.summaryLabel')}
+                          </td>
+                          <td className="px-3 py-2.5 text-xs font-medium text-muted-foreground align-middle truncate">
+                            {t('notifWb.summaryShowing', {
+                              shown: filteredNotifications.length,
+                              total: notifications.length,
+                            })}
+                          </td>
+                          <td className="px-3 py-2.5 text-xs font-semibold text-primary tabular-nums w-48 align-middle whitespace-nowrap">
+                            {t('notifWb.unreadBadge', { count: unreadFilteredCount })}
+                          </td>
+                          <td className="px-3 py-2.5 text-center text-xs font-semibold text-muted-foreground tabular-nums w-28 align-middle whitespace-nowrap">
+                            {t('notifWb.readBadge', { count: readFilteredCount })}
+                          </td>
+                          <td className="px-3 py-2.5 w-28 align-middle" />
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
               </div>
             </div>
 

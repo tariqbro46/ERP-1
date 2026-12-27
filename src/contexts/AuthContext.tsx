@@ -9,7 +9,28 @@ import {
   activateResourceExhaustedCooldown,
 } from '../services/erpService';
 
-export type UserRole = 'Founder' | 'Marketing Manager' | 'Admin' | 'Manager' | 'Staff';
+export type UserRole = 'Founder' | 'Marketing Manager' | 'Marketing' | 'Admin' | 'Manager' | 'Staff' | 'Viewer';
+
+export const FOUNDER_EMAIL = 'sapientman46@gmail.com';
+
+export function isVerifiedFounderIdentity(
+  firebaseUser?: Pick<FirebaseUser, 'email' | 'emailVerified'> | null,
+  profile?: Pick<Profile, 'email' | 'emailVerified'> | null
+): boolean {
+  if (firebaseUser) {
+    return (
+      firebaseUser.email?.toLowerCase() === FOUNDER_EMAIL &&
+      firebaseUser.emailVerified === true
+    );
+  }
+  return (
+    profile?.email?.toLowerCase() === FOUNDER_EMAIL &&
+    profile?.emailVerified === true
+  );
+}
+
+const isAdminRole = (role?: string): boolean =>
+  String(role || '').trim().toLowerCase() === 'admin';
 
 export interface Profile {
   uid: string;
@@ -183,14 +204,36 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   });
 
-  const isFounder = firebaseUser?.email?.toLowerCase() === 'sapientman46@gmail.com' ||
-                    user?.email?.toLowerCase() === 'sapientman46@gmail.com' ||
-                    (user?.role === 'Founder' && user?.email?.toLowerCase() === 'sapientman46@gmail.com');
+  const isFounder = isVerifiedFounderIdentity(firebaseUser, user);
   const isMarketingManager = user?.role === 'Marketing Manager';
   const isSuperAdmin = isFounder;
-  const isAdmin = user?.role === 'Admin' || isSuperAdmin;
+  const isAdmin = isAdminRole(user?.role) || isSuperAdmin;
 
   const autoResetTriggeredCycleRef = React.useRef<Record<string, number>>({});
+  const [pendingAutoQuotaReset, setPendingAutoQuotaReset] = useState<{
+    companyId: string;
+    resetTime: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!pendingAutoQuotaReset) return;
+    const { companyId, resetTime } = pendingAutoQuotaReset;
+    if (autoResetTriggeredCycleRef.current[companyId] === resetTime) {
+      setPendingAutoQuotaReset(null);
+      return;
+    }
+    autoResetTriggeredCycleRef.current[companyId] = resetTime;
+    setPendingAutoQuotaReset(null);
+    erpService
+      .resetCompanyQuota(companyId, resetTime, {
+        isAutoReset: true,
+        syncUsersFirestore: false,
+      })
+      .catch(err => {
+        if (isQuotaErrorLike(err)) activateResourceExhaustedCooldown(`companies/${companyId}`);
+        warnAuthGuardOnce('background quota reset skipped', err);
+      });
+  }, [pendingAutoQuotaReset]);
 
   useEffect(() => {
     const handleQuotaResetSuccess = (e: Event) => {
@@ -332,6 +375,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         // Listen to user profile changes
         const userRef = doc(db, 'users', fUser.uid);
         unsubProfile = onSnapshot(userRef, async (docSnap) => {
+          const isDocFromCache = Boolean(docSnap.metadata?.fromCache);
           try {
             if (docSnap.exists()) {
               const rawUserData = docSnap.data() as Profile;
@@ -394,6 +438,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
                   const companyRef = doc(db, 'companies', nextCompanyId);
                   unsubCompany = onSnapshot(companyRef, (compSnap) => {
+                    const isCompFromCache = Boolean(compSnap.metadata?.fromCache);
                     const activeUser = latestProfile || userData;
                     if (compSnap.exists()) {
                       const rawCompData = compSnap.data() as CompanyData;
@@ -415,11 +460,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
                       const mostRecentResetTime = erpService.getQuotaResetWindow(new Date()).mostRecentReset.getTime();
                       const lastReset = compData.quotaLastReset || 0;
-                      const isAuthoritativeServerSnap = !compSnap.metadata?.fromCache && !isOfflineOrQuotaCooldown();
+                      const isAuthoritativeServerSnap = !isCompFromCache && !isOfflineOrQuotaCooldown();
                       const activeEmail = activeUser.email?.toLowerCase() || fUser.email?.toLowerCase() || '';
                       const canResetCompanyQuota =
                         activeUser.role === 'Founder' ||
-                        activeUser.role === 'Admin' ||
+                        isAdminRole(activeUser.role) ||
                         activeEmail === 'sapientman46@gmail.com';
                       if (lastReset < mostRecentResetTime) {
                         const updatedComp = {
@@ -438,16 +483,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                             localStorage.removeItem('company_quota_exceeded');
                           } catch (e) {}
                           if (autoResetTriggeredCycleRef.current[nextCompanyId] !== mostRecentResetTime) {
-                            autoResetTriggeredCycleRef.current[nextCompanyId] = mostRecentResetTime;
-                            erpService
-                              .resetCompanyQuota(nextCompanyId, mostRecentResetTime, {
-                                isAutoReset: true,
-                                syncUsersFirestore: false,
-                              })
-                              .catch(err => {
-                                if (isQuotaErrorLike(err)) activateResourceExhaustedCooldown(`companies/${nextCompanyId}`);
-                                warnAuthGuardOnce('background quota reset skipped', err);
-                              });
+                            setPendingAutoQuotaReset({
+                              companyId: nextCompanyId,
+                              resetTime: mostRecentResetTime,
+                            });
                           }
                         } else {
                           // Do NOT wipe quota locks or trigger remote resets from cached/offline/non-admin snapshots
@@ -478,7 +517,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                           localStorage.removeItem('company_quota_exceeded');
                         }
                       }
-                    } else if (!compSnap.metadata?.fromCache && !isOfflineOrQuotaCooldown()) {
+                    } else if (!isCompFromCache && !isOfflineOrQuotaCooldown()) {
                       setCompany(null);
                       if (!erpService.isQuotaCooldownActive()) {
                         localStorage.removeItem('company_quota_exceeded');
@@ -502,6 +541,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                   // Listen to role permissions
                   const permsRef = doc(db, 'settings', nextCompanyId, 'config', 'role_permissions');
                   unsubPermissions = onSnapshot(permsRef, (permsSnap) => {
+                    const isPermsFromCache = Boolean(permsSnap.metadata?.fromCache);
                     if (permsSnap.exists()) {
                       const perms = permsSnap.data() as Record<string, string[]>;
                       setRolePermissions(perms);
@@ -509,7 +549,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                         localStorage.setItem('cached_role_permissions', JSON.stringify(perms));
                         localStorage.setItem('cached_role_permissions_company_id', nextCompanyId);
                       } catch (e) {}
-                    } else if (!permsSnap.metadata?.fromCache && !isOfflineOrQuotaCooldown()) {
+                    } else if (!isPermsFromCache && !isOfflineOrQuotaCooldown()) {
                       setRolePermissions(null);
                       try {
                         localStorage.removeItem('cached_role_permissions');
@@ -536,7 +576,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 }
               }
 
-            } else if (!docSnap.metadata?.fromCache && !isOfflineOrQuotaCooldown()) {
+            } else if (!isDocFromCache && !isOfflineOrQuotaCooldown()) {
               cleanupCompanyListeners();
               latestProfile = null;
               // PROFILE RECOVERY: If the user profile is missing, attempt to find their company.
@@ -567,7 +607,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
                 if (!companyId) {
                   // 1. Try to find a company where this user is the owner
-                  const ownerQuery = query(collection(db, 'companies'), where('ownerId', '==', fUser.uid));
+                  const ownerQuery = query(collection(db, 'companies'), where('ownerId', '==', fUser.uid), limit(1));
                   const ownerSnap = await getDocs(ownerQuery);
                   
                   if (!ownerSnap.empty) {
@@ -575,7 +615,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                     console.log("Found company by ownerId:", companyId);
                   } else {
                     // 2. Try by createdBy
-                    const creatorQuery = query(collection(db, 'companies'), where('createdBy', '==', fUser.uid));
+                    const creatorQuery = query(collection(db, 'companies'), where('createdBy', '==', fUser.uid), limit(1));
                     const creatorSnap = await getDocs(creatorQuery);
                     if (!creatorSnap.empty) {
                       companyId = creatorSnap.docs[0].id;
