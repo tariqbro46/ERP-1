@@ -1,11 +1,11 @@
 {
   "version": "v1.9.9.55",
-  "commitSha": "bbee5189ecdc",
-  "title": "release: bump version to 1.9.9.55 and update assets and rules",
+  "commitSha": "fa2494675349",
+  "title": "fix(config): enforce strict type for allowedHosts in Vite configuration",
   "highlights": [
+    "fix(config): enforce strict type for allowedHosts in Vite configuration",
     "release: bump version to 1.9.9.55 and update assets and rules",
-    "refactor(notifications): optimize notification loading and sync with caching",
-    "feat(profile): add avatar presets and track draft notification count"
+    "refactor(notifications): optimize notification loading and sync with caching"
   ],
-  "pushedAt": "2026-12-27T06:11:21.157Z"
+  "pushedAt": "2026-12-27T06:22:40.423Z"
 }
