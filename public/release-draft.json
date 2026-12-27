@@ -1,13 +1,11 @@
 {
   "version": "v1.9.9.55",
-  "commitSha": "pending-push",
-  "title": "release: v1.9.9.55 - case-insensitive admin role, FeatureGuard fallback, quota backoff & auto-audit CI",
+  "commitSha": "bbee5189ecdc",
+  "title": "release: bump version to 1.9.9.55 and update assets and rules",
   "highlights": [
-    "fix(auth): add case-insensitive isAdminRole helper in AuthContext",
-    "fix(guard): render localized fallback cards instead of null in FeatureGuard",
-    "fix(quota): enforce integer/slot validation and 5m permission-denied backoff",
-    "chore(ci): add .github/workflows/tallyflow-auto-audit.yml",
-    "fix(ui): unify rose-500 unread notification indicators and remove unused NotificationCenter"
+    "release: bump version to 1.9.9.55 and update assets and rules",
+    "refactor(notifications): optimize notification loading and sync with caching",
+    "feat(profile): add avatar presets and track draft notification count"
   ],
-  "pushedAt": "2026-12-26T22:04:11.000Z"
+  "pushedAt": "2026-12-27T06:11:21.157Z"
 }
