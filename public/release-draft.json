@@ -1,11 +1,11 @@
 {
   "version": "v1.9.9.55",
-  "commitSha": "57fd283a91ad",
-  "title": "ci: exclude erpService.ts from onSnapshot guardrail check",
+  "commitSha": "0b1524d60e5c",
+  "title": "ci: refine onSnapshot guardrail pattern matching",
   "highlights": [
+    "ci: refine onSnapshot guardrail pattern matching",
     "ci: exclude erpService.ts from onSnapshot guardrail check",
-    "fix(config): enforce strict type for allowedHosts in Vite configuration",
-    "release: bump version to 1.9.9.55 and update assets and rules"
+    "fix(config): enforce strict type for allowedHosts in Vite configuration"
   ],
-  "pushedAt": "2026-12-27T06:27:49.188Z"
+  "pushedAt": "2026-12-27T06:32:01.794Z"
 }
