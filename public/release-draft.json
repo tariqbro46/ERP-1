@@ -1,11 +1,11 @@
 {
   "version": "v1.9.9.56",
-  "commitSha": "pending-github-push",
-  "title": "chore(release): v1.9.9.56",
+  "commitSha": "bc744e49c98d",
+  "title": "chore(release): bump version to v1.9.9.56 and update dependencies",
   "highlights": [
-    "feat(ux): add 20-item UX/Motion system and mandatory Founder UX Matrix (/founder/ux-matrix)",
-    "fix(audit): resolve all Critical, High, Medium, and Low findings (F-01 through F-21)",
-    "ui(founder): compact single-row headers across all Founder Control Panel views"
+    "chore(release): bump version to v1.9.9.56 and update dependencies",
+    "ci: refine onSnapshot guardrail pattern matching",
+    "ci: exclude erpService.ts from onSnapshot guardrail check"
   ],
-  "pushedAt": "2026-12-28T18:34:00.000Z"
+  "pushedAt": "2026-12-29T02:40:21.157Z"
 }
