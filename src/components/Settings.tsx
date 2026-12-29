@@ -15,6 +15,7 @@ import { MenuConfig, SubscriptionPlan } from '../types';
 import { useTheme, Theme } from '../contexts/ThemeContext';
 import { useLanguage } from '../contexts/LanguageContext';
 import { soundService } from '../services/soundService';
+import { desktopService } from '../services/desktopService';
 import { ResilientImage } from './ImageNotFoundFrame';
 import { DateInput } from './DateInput';
 import { EnterpriseModal } from './ui/EnterpriseModal';
@@ -312,14 +313,18 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
     try {
       const saved = localStorage.getItem(SETTINGS_UI_STORAGE_KEY);
       if (saved) return { ...DEFAULT_SETTINGS_UI_CONFIG, ...JSON.parse(saved) };
-    } catch {}
+    } catch (err) {
+      console.debug('[Settings] failed to load UI config from storage:', err);
+    }
     return DEFAULT_SETTINGS_UI_CONFIG;
   });
   const handleSaveSettingsUiConfig = (next: SettingsUiConfig) => {
     setSettingsUiConfig(next);
     try {
       localStorage.setItem(SETTINGS_UI_STORAGE_KEY, JSON.stringify(next));
-    } catch {}
+    } catch (err) {
+      console.debug('[Settings] failed to save UI config to storage:', err);
+    }
   };
 
   React.useEffect(() => {
@@ -770,12 +775,14 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
       const next = [nextEntry, ...prev].slice(0, 25);
       try {
         localStorage.setItem(backupHistoryKey, JSON.stringify(next));
-      } catch {}
+      } catch (err) {
+        console.debug('[Settings] failed to persist backup history:', err);
+      }
       return next;
     });
   };
 
-  const handleDownloadJsonBackup = () => {
+  const handleDownloadJsonBackup = async () => {
     try {
       const companyId = user?.companyId || '';
       const readLocalCache = (col: string) => {
@@ -785,7 +792,8 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
           if (!raw) return [];
           const parsed = JSON.parse(raw);
           return Array.isArray(parsed?.data) ? parsed.data : (Array.isArray(parsed) ? parsed : []);
-        } catch {
+        } catch (err) {
+          console.debug(`[Settings:backup] cache read skipped for ${col}:`, err);
           return [];
         }
       };
@@ -876,24 +884,20 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
       };
 
       const jsonString = JSON.stringify(archive, null, 2);
-      const blob = new Blob([jsonString], { type: 'application/json;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
       const safeName = (localCompanyName || 'Company').replace(/[^a-zA-Z0-9_-]/g, '_');
       const dateStr = new Date().toISOString().slice(0, 10);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `TallyFlow_Backup_${safeName}_${dateStr}.json`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
+      const backupFileName = `TallyFlow_Backup_${safeName}_${dateStr}.json`;
+      const exportResult = await desktopService.exportLocalBackup(backupFileName, jsonString);
+      if (!exportResult.success) {
+        throw new Error(exportResult.error || 'Failed to save backup file');
+      }
 
       const sizeKb = Math.max(1, Math.round(jsonString.length / 1024));
       appendBackupHistory({
         type: 'JSON Settings & Cache Snapshot',
         format: 'JSON',
         status: 'Success',
-        detail: `${sizeKb} KB`,
+        detail: `${sizeKb} KB (${exportResult.filePath || desktopService.getPlatform()})`,
       });
       showNotification(t('settingsWb.backupDownloaded'), 'success');
     } catch (err) {
@@ -1028,7 +1032,9 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
     setBackupHistory([]);
     try {
       localStorage.removeItem(backupHistoryKey);
-    } catch {}
+    } catch (err) {
+      console.debug('[Settings] failed to clear backup history:', err);
+    }
   };
 
   const handleToggleTallyVault = async () => {

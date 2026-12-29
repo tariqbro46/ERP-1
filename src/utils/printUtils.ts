@@ -4486,6 +4486,30 @@ export function printElement(
       el.remove();
     }
   });
+  clone
+    .querySelectorAll('script, iframe, object, embed, link, meta, base, form, style')
+    .forEach((el) => el.remove());
+  clone.querySelectorAll('*').forEach((el) => {
+    Array.from(el.attributes).forEach((attr) => {
+      const attrName = attr.name.toLowerCase();
+      const attrValue = (attr.value || '').trim().toLowerCase();
+      if (attrName.startsWith('on')) {
+        el.removeAttribute(attr.name);
+        return;
+      }
+      if (
+        (attrName === 'href' ||
+          attrName === 'src' ||
+          attrName === 'xlink:href' ||
+          attrName === 'formaction') &&
+        (attrValue.startsWith('javascript:') ||
+          attrValue.startsWith('vbscript:') ||
+          attrValue.startsWith('data:text/html'))
+      ) {
+        el.removeAttribute(attr.name);
+      }
+    });
+  });
 
   const isLayout2 = settings?.reportLayout === 'Layout 2';
   const fontStack = isLayout2

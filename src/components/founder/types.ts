@@ -10,7 +10,8 @@ export type FounderMainView =
   | 'users'
   | 'voucher'
   | 'system'
-  | 'observability';
+  | 'observability'
+  | 'uxMatrix';
 
 export type FounderContentSubTab = 'siteContent' | 'hero' | 'notifications' | 'inquiries';
 export type FounderSystemSubTab = 'global' | 'menu' | 'features';

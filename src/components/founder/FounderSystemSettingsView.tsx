@@ -220,7 +220,7 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
         statusOnlineText: sc.statusOnlineText || statusOnlineText || 'Status: Online',
         statusOfflineText: sc.statusOfflineText || statusOfflineText || 'Status: Offline',
         statusErrorText: sc.statusErrorText || statusErrorText || 'Database Error',
-        appVersion: sc.appVersion || appVersion || LATEST_VERSION || 'v1.9.9.53',
+        appVersion: sc.appVersion || appVersion || LATEST_VERSION,
         developerContactText: sc.developerContactText || developerContactText || appIdentity.softwareFooterText || DEFAULT_APP_BRANDING.softwareFooterText,
         developerContactAlignment: (sc.developerContactAlignment || developerContactAlignment || appIdentity.softwareFooterAlignment || 'center') as 'left' | 'center' | 'right',
         uiStyle: 'UI/UX 1',
@@ -767,15 +767,15 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       {/* Sub-navigation bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5 bg-muted/60 p-1 rounded-xl border border-border w-fit flex-wrap">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1 bg-muted/60 p-0.5 rounded-lg border border-border w-fit flex-wrap">
           <button
             type="button"
             onClick={() => setSubTab('global')}
             className={cn(
-              'px-3.5 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest transition-all flex items-center gap-2',
+              'px-3 py-1.5 rounded-md text-[10px] font-bold uppercase tracking-widest transition-all flex items-center gap-1.5',
               subTab === 'global' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
             )}
           >
@@ -787,7 +787,7 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
             type="button"
             onClick={() => setSubTab('menu')}
             className={cn(
-              'px-3.5 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest transition-all flex items-center gap-2',
+              'px-3 py-1.5 rounded-md text-[10px] font-bold uppercase tracking-widest transition-all flex items-center gap-1.5',
               subTab === 'menu' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
             )}
           >
@@ -798,7 +798,7 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
             type="button"
             onClick={() => setSubTab('features')}
             className={cn(
-              'px-3.5 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest transition-all flex items-center gap-2',
+              'px-3 py-1.5 rounded-md text-[10px] font-bold uppercase tracking-widest transition-all flex items-center gap-1.5',
               subTab === 'features' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
             )}
           >
@@ -814,7 +814,7 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
               <button
                 type="button"
                 onClick={onNavigateAppBranding}
-                className="px-3.5 py-2 rounded-xl border border-border bg-card hover:bg-muted text-[10px] font-bold uppercase tracking-widest flex items-center gap-1.5"
+                className="px-3 py-1.5 rounded-lg border border-border bg-card hover:bg-muted text-[10px] font-bold uppercase tracking-widest flex items-center gap-1.5"
               >
                 <FileImage className="w-3.5 h-3.5 text-primary" />
                 Open App Identity & Branding
@@ -824,7 +824,7 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
               <button
                 type="button"
                 onClick={() => setDraft(initialGlobalSnapshot)}
-                className="px-3.5 py-2 rounded-xl border border-border text-[10px] font-bold uppercase tracking-widest text-muted-foreground hover:text-foreground flex items-center gap-1.5"
+                className="px-3 py-1.5 rounded-lg border border-border text-[10px] font-bold uppercase tracking-widest text-muted-foreground hover:text-foreground flex items-center gap-1.5"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 Discard
@@ -834,7 +834,7 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
               type="button"
               disabled={isSavingGlobal || !isGlobalDirty}
               onClick={handleSaveGlobalConfig}
-              className="px-4 py-2 bg-primary text-primary-foreground rounded-xl text-[10px] font-bold uppercase tracking-widest shadow-md hover:opacity-90 flex items-center gap-1.5 disabled:opacity-50"
+              className="px-3.5 py-1.5 bg-primary text-primary-foreground rounded-lg text-[10px] font-bold uppercase tracking-widest shadow-sm hover:opacity-90 flex items-center gap-1.5 disabled:opacity-50"
             >
               <Save className="w-3.5 h-3.5" />
               {isSavingGlobal ? 'Saving...' : 'Save Global Configuration'}
@@ -2160,12 +2160,9 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
 
       {/* Sub-tab 2: Dynamic Menu Management */}
       {subTab === 'menu' && (
-        <div className="space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-border">
-            <div>
-              <h2 className="text-xl font-bold text-foreground">Dynamic Menu Management</h2>
-              <p className="text-sm text-muted-foreground">Control the sidebar navigation structure and items.</p>
-            </div>
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-border">
+            <h2 className="text-sm font-black uppercase tracking-wider text-foreground">Dynamic Menu Management</h2>
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
@@ -2476,14 +2473,9 @@ export const FounderSystemSettingsView: React.FC<FounderSystemSettingsViewProps>
 
       {/* Sub-tab 3: Features Management */}
       {subTab === 'features' && (
-        <div className="space-y-6">
-          <div className="flex justify-between items-center">
-            <div>
-              <h2 className="text-lg font-bold uppercase tracking-widest text-foreground">Features Management</h2>
-              <p className="text-[10px] text-muted-foreground uppercase font-bold tracking-widest">
-                Group and describe application features
-              </p>
-            </div>
+        <div className="space-y-3">
+          <div className="flex justify-between items-center gap-2 pb-2 border-b border-border">
+            <h2 className="text-sm font-black uppercase tracking-wider text-foreground">Features Management</h2>
             <button
               type="button"
               disabled={isSavingFeatures || !isFeaturesDirty}

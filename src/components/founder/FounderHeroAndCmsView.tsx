@@ -565,15 +565,15 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
   );
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       {/* Sub-navigation bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5 bg-muted/60 p-1 rounded-xl border border-border w-fit flex-wrap">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1 bg-muted/60 p-0.5 rounded-lg border border-border w-fit flex-wrap">
           <button
             type="button"
             onClick={() => setSubTab('siteContent')}
             className={cn(
-              'px-3.5 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest transition-all flex items-center gap-2',
+              'px-3 py-1.5 rounded-md text-[10px] font-bold uppercase tracking-widest transition-all flex items-center gap-1.5',
               subTab === 'siteContent'
                 ? 'bg-background text-foreground shadow-sm'
                 : 'text-muted-foreground hover:text-foreground'
@@ -586,7 +586,7 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
             type="button"
             onClick={() => setSubTab('hero')}
             className={cn(
-              'px-3.5 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest transition-all flex items-center gap-2',
+              'px-3 py-1.5 rounded-md text-[10px] font-bold uppercase tracking-widest transition-all flex items-center gap-1.5',
               subTab === 'hero'
                 ? 'bg-background text-foreground shadow-sm'
                 : 'text-muted-foreground hover:text-foreground'
@@ -600,7 +600,7 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
             type="button"
             onClick={() => setSubTab('notifications')}
             className={cn(
-              'px-3.5 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest transition-all flex items-center gap-2',
+              'px-3 py-1.5 rounded-md text-[10px] font-bold uppercase tracking-widest transition-all flex items-center gap-1.5',
               subTab === 'notifications'
                 ? 'bg-background text-foreground shadow-sm'
                 : 'text-muted-foreground hover:text-foreground'
@@ -618,7 +618,7 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
             type="button"
             onClick={() => setSubTab('inquiries')}
             className={cn(
-              'px-3.5 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest transition-all flex items-center gap-2',
+              'px-3 py-1.5 rounded-md text-[10px] font-bold uppercase tracking-widest transition-all flex items-center gap-1.5',
               subTab === 'inquiries'
                 ? 'bg-background text-foreground shadow-sm'
                 : 'text-muted-foreground hover:text-foreground'
@@ -629,7 +629,7 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
           </button>
           <Link
             to="/founder-desk"
-            className="px-3.5 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest transition-all flex items-center gap-1.5 text-primary hover:bg-background/80"
+            className="px-3 py-1.5 rounded-md text-[10px] font-bold uppercase tracking-widest transition-all flex items-center gap-1.5 text-primary hover:bg-background/80"
           >
             <ImageIcon className="w-3.5 h-3.5" />
             <span>{isBn ? 'ডকস ও স্ক্রিনশট ডেস্ক' : 'Docs & Screenshot Desk'}</span>
@@ -642,7 +642,7 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
               <button
                 type="button"
                 onClick={() => setHeroDraft(initialHeroSnapshot)}
-                className="px-3.5 py-2 border border-border rounded-xl text-[10px] font-bold uppercase tracking-widest text-muted-foreground hover:text-foreground flex items-center gap-1.5"
+                className="px-3 py-1.5 border border-border rounded-lg text-[10px] font-bold uppercase tracking-widest text-muted-foreground hover:text-foreground flex items-center gap-1.5"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 Discard
@@ -652,7 +652,7 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
               type="button"
               disabled={isSavingHero || !isHeroDirty}
               onClick={handleSaveHero}
-              className="px-4 py-2 bg-primary text-primary-foreground rounded-xl text-[10px] font-bold uppercase tracking-widest shadow-md hover:opacity-90 flex items-center gap-1.5 disabled:opacity-50"
+              className="px-3.5 py-1.5 bg-primary text-primary-foreground rounded-lg text-[10px] font-bold uppercase tracking-widest shadow-sm hover:opacity-90 flex items-center gap-1.5 disabled:opacity-50"
             >
               <Save className="w-3.5 h-3.5" />
               {isSavingHero ? 'Saving...' : 'Save Hero Configuration'}
@@ -666,23 +666,18 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
 
       {/* Sub-tab 2: Hero Engine */}
       {subTab === 'hero' && (
-        <div className="space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 bg-gradient-to-r from-primary/10 via-secondary/10 to-highlight/10 border border-primary/20 rounded-2xl">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-primary text-primary-foreground flex items-center justify-center shadow-lg shadow-primary/20 shrink-0">
-                <Boxes className="w-5 h-5" />
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 bg-gradient-to-r from-primary/10 via-secondary/10 to-highlight/10 border border-primary/20 rounded-xl">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-primary text-primary-foreground flex items-center justify-center shadow-sm shrink-0">
+                <Boxes className="w-4 h-4" />
               </div>
-              <div>
-                <h3 className="text-sm font-extrabold text-foreground tracking-tight flex items-center gap-2">
-                  Landing Page Hero Engine
-                  <span className="text-[9px] uppercase px-2 py-0.5 rounded-full font-mono font-bold bg-primary/15 text-primary border border-primary/25">
-                    ThreeUI Integrated
-                  </span>
-                </h3>
-                <p className="text-xs text-muted-foreground mt-0.5">
-                  Configure landing page visibility, hero architecture, copy, metrics, and ThreeUI 3D tilt presets.
-                </p>
-              </div>
+              <h3 className="text-xs sm:text-sm font-black uppercase tracking-wider text-foreground flex items-center gap-2 flex-wrap">
+                Landing Page Hero Engine
+                <span className="text-[9px] uppercase px-1.5 py-0.5 rounded font-mono font-bold bg-primary/15 text-primary border border-primary/25">
+                  ThreeUI
+                </span>
+              </h3>
             </div>
             <a
               href="/#/"
@@ -1194,11 +1189,11 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
 
       {/* Sub-tab 3: System Notifications */}
       {subTab === 'notifications' && (
-        <div className="space-y-5">
-          <div className="flex flex-wrap justify-between items-center gap-3">
+        <div className="space-y-3">
+          <div className="flex flex-wrap justify-between items-center gap-2">
             <h2
               className={cn(
-                'text-lg font-bold uppercase tracking-widest',
+                'text-sm font-black uppercase tracking-widest',
                 uiStyle === 'UI/UX 2' ? 'text-primary' : 'text-foreground'
               )}
             >
@@ -1486,11 +1481,11 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
 
       {/* Sub-tab 4: Visitor Inquiries */}
       {subTab === 'inquiries' && (
-        <div className="space-y-6">
-          <div className="flex justify-between items-center gap-3 flex-wrap">
+        <div className="space-y-3">
+          <div className="flex justify-between items-center gap-2 flex-wrap">
             <h2
               className={cn(
-                'text-lg font-bold uppercase tracking-widest',
+                'text-sm font-black uppercase tracking-widest',
                 uiStyle === 'UI/UX 2' ? 'text-primary' : 'text-foreground'
               )}
             >

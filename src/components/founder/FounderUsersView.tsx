@@ -215,25 +215,25 @@ export const FounderUsersView: React.FC<FounderUsersViewProps> = ({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       {/* Filter & Action Toolbar */}
-      <div className="bg-card border border-border rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 flex-1">
+      <div className="bg-card border border-border rounded-xl p-2.5 flex flex-col lg:flex-row lg:items-center justify-between gap-2">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 flex-1">
           <div className="relative flex-1 max-w-sm">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
             <input
               type="text"
               placeholder="Search users by name, email, or UID..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full pl-9 pr-4 py-2 bg-background border border-border rounded-lg text-xs focus:ring-2 focus:ring-primary outline-none"
+              className="w-full pl-8 pr-3 py-1.5 bg-background border border-border rounded-lg text-xs focus:ring-2 focus:ring-primary outline-none"
             />
           </div>
 
           <select
             value={roleFilter}
             onChange={(e) => setRoleFilter(e.target.value)}
-            className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium outline-none focus:ring-2 focus:ring-primary"
+            className="bg-background border border-border rounded-lg px-2.5 py-1.5 text-xs font-medium outline-none focus:ring-2 focus:ring-primary"
           >
             {ROLE_OPTIONS.map((r) => (
               <option key={r} value={r}>
@@ -245,7 +245,7 @@ export const FounderUsersView: React.FC<FounderUsersViewProps> = ({
           <select
             value={tenantFilter}
             onChange={(e) => setTenantFilter(e.target.value)}
-            className="bg-background border border-border rounded-lg px-3 py-2 text-xs font-medium outline-none focus:ring-2 focus:ring-primary max-w-[220px]"
+            className="bg-background border border-border rounded-lg px-2.5 py-1.5 text-xs font-medium outline-none focus:ring-2 focus:ring-primary max-w-[220px]"
           >
             <option value="ALL">All Tenants ({companies.length})</option>
             {companies.map((c) => (
@@ -258,9 +258,9 @@ export const FounderUsersView: React.FC<FounderUsersViewProps> = ({
 
         <button
           onClick={() => setCreateUserOpen(true)}
-          className="px-4 py-2 bg-primary text-primary-foreground rounded-lg text-[10px] font-bold uppercase tracking-widest flex items-center gap-1.5 hover:opacity-90 transition-all shadow-sm shrink-0"
+          className="px-3 py-1.5 bg-primary text-primary-foreground rounded-lg text-[10px] font-bold uppercase tracking-widest flex items-center gap-1.5 hover:opacity-90 transition-all shadow-sm shrink-0"
         >
-          <UserPlus className="w-4 h-4" />
+          <UserPlus className="w-3.5 h-3.5" />
           <span>Create User</span>
         </button>
       </div>

@@ -13,6 +13,7 @@ import {
   RefreshCw,
   Settings,
   Shield,
+  SlidersHorizontal,
   Users,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
@@ -33,6 +34,7 @@ import { FounderObservabilityView } from './founder/FounderObservabilityView';
 import { FounderSystemSettingsView } from './founder/FounderSystemSettingsView';
 import { FounderTenantsView } from './founder/FounderTenantsView';
 import { FounderUsersView } from './founder/FounderUsersView';
+import { FounderUXMatrixView } from './founder/FounderUXMatrixView';
 import { FounderVoucherSettingsView } from './founder/FounderVoucherSettingsView';
 import {
   CompanyStats,
@@ -71,6 +73,10 @@ function parseCategoryParam(param?: string): FounderMainView {
     case 'telemetry':
     case 'logs':
       return 'observability';
+    case 'uxmatrix':
+    case 'ux-matrix':
+    case 'motion':
+      return 'uxMatrix';
     case 'overview':
     case 'tenants':
     default:
@@ -653,6 +659,7 @@ export default function FounderPanel() {
     { id: 'system', label: t('founderPanel.tab.system'), icon: Settings },
     { id: 'voucher', label: t('founderPanel.tab.voucher'), icon: Receipt },
     { id: 'observability', label: t('founderPanel.tab.observability'), icon: Activity },
+    { id: 'uxMatrix', label: 'UX Matrix', icon: SlidersHorizontal, accent: true },
   ];
 
   if (initialOverviewLoading && !loadedRef.current.companies) {
@@ -697,35 +704,30 @@ export default function FounderPanel() {
       {/* Fixed / Sticky Header Bar */}
       <div
         className={cn(
-          'sticky top-0 bg-background/95 backdrop-blur-xl border-b border-border shadow-sm px-4 lg:px-6 py-3.5 z-40',
+          'sticky top-0 bg-background/95 backdrop-blur-xl border-b border-border shadow-sm px-4 lg:px-6 py-2 z-40',
           uiStyle === 'UI/UX 2' && 'bg-white/95 border-blue-100 shadow-blue-500/5'
         )}
       >
-        <div className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
+        <div className="flex flex-col gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
               <div
                 className={cn(
-                  'w-9 h-9 rounded-xl flex items-center justify-center border',
+                  'w-7 h-7 rounded-lg flex items-center justify-center border shrink-0',
                   uiStyle === 'UI/UX 2'
                     ? 'bg-blue-600 text-white border-blue-500 shadow-sm'
                     : 'bg-primary/10 text-primary border-primary/20'
                 )}
               >
-                <Shield className="w-4 h-4" />
+                <Shield className="w-3.5 h-3.5" />
               </div>
-              <div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <h1 className="text-sm font-black uppercase tracking-widest text-foreground">
-                    {t('founderPanel.title')}
-                  </h1>
-                  <span className="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-500 border border-emerald-500/20 text-[9px] font-bold uppercase tracking-widest">
-                    {appIdentity.appName}
-                  </span>
-                </div>
-                <p className="text-[10px] text-muted-foreground font-medium">
-                  {t('founderPanel.subtitle')}
-                </p>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h1 className="text-xs font-black uppercase tracking-widest text-foreground">
+                  {t('founderPanel.title')}
+                </h1>
+                <span className="px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-500 border border-emerald-500/20 text-[9px] font-bold uppercase tracking-widest">
+                  {appIdentity.appName}
+                </span>
               </div>
             </div>
 
@@ -739,7 +741,7 @@ export default function FounderPanel() {
               <Link
                 to="/founder-desk"
                 className={cn(
-                  'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-[10px] font-bold uppercase tracking-widest transition-all',
+                  'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[10px] font-bold uppercase tracking-widest transition-all',
                   uiStyle === 'UI/UX 2'
                     ? 'bg-blue-50 border-blue-200 text-blue-700 hover:bg-blue-100'
                     : 'bg-card border-border text-foreground hover:bg-muted'
@@ -753,7 +755,7 @@ export default function FounderPanel() {
                 onClick={handleRefreshSection}
                 disabled={refreshing}
                 className={cn(
-                  'inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-[10px] font-bold uppercase tracking-widest transition-all',
+                  'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[10px] font-bold uppercase tracking-widest transition-all',
                   uiStyle === 'UI/UX 2'
                     ? 'bg-white border-blue-200 text-blue-700 hover:bg-blue-50'
                     : 'bg-card border-border text-foreground hover:bg-muted',
@@ -770,7 +772,7 @@ export default function FounderPanel() {
           <nav
             aria-label="Founder Panel Categories"
             className={cn(
-              'flex flex-wrap items-center gap-1.5 p-1 rounded-xl border',
+              'flex flex-wrap items-center gap-1 p-0.5 rounded-lg border',
               uiStyle === 'UI/UX 2' ? 'bg-blue-50/80 border-blue-100' : 'bg-muted/60 border-border'
             )}
           >
@@ -784,7 +786,7 @@ export default function FounderPanel() {
                   key={tab.id}
                   onClick={() => requestCategorySwitch(tab.id)}
                   className={cn(
-                    'relative inline-flex items-center gap-2 px-3 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest transition-all whitespace-nowrap',
+                    'relative inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[10px] font-bold uppercase tracking-widest transition-all whitespace-nowrap',
                     isActive
                       ? uiStyle === 'UI/UX 2'
                         ? 'bg-blue-600 text-white shadow-sm'
@@ -820,21 +822,11 @@ export default function FounderPanel() {
               );
             })}
           </nav>
-
-          {/* Active Category Context Strip */}
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground px-0.5">
-            <span className="font-medium text-foreground/80">
-              {t(`founderPanel.desc.${activeView}`)}
-            </span>
-            <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400">
-              {t('founderPanel.scopedNotice')}
-            </span>
-          </div>
         </div>
       </div>
 
       {/* Scrollable Active Category Content */}
-      <div className="flex-1 p-4 lg:p-6">
+      <div className="flex-1 p-3 lg:p-4">
         {categoryLoading ? (
           <div className="flex flex-col items-center justify-center py-20 gap-3 text-muted-foreground">
             <Loader2 className="w-8 h-8 animate-spin text-primary" />
@@ -956,6 +948,10 @@ export default function FounderPanel() {
                 onOpenQuotaModal={handleOpenQuotaModalFromTelemetry}
                 showNotification={showNotification}
               />
+            )}
+
+            {activeView === 'uxMatrix' && (
+              <FounderUXMatrixView showNotification={showNotification} />
             )}
           </>
         )}

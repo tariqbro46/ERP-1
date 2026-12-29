@@ -1684,6 +1684,16 @@ export function BusinessIntelligence() {
         // Print mode: invoke native print directly on the identical PDF blob
         const pdfBlob = pdf.output('blob');
         const blobUrl = URL.createObjectURL(pdfBlob);
+        let blobRevoked = false;
+        const cleanupPrintResources = (frame?: HTMLIFrameElement) => {
+          if (frame && document.body.contains(frame)) {
+            document.body.removeChild(frame);
+          }
+          if (!blobRevoked) {
+            blobRevoked = true;
+            URL.revokeObjectURL(blobUrl);
+          }
+        };
 
         const printIframe = document.createElement('iframe');
         printIframe.style.position = 'fixed';
@@ -1695,17 +1705,19 @@ export function BusinessIntelligence() {
         printIframe.src = blobUrl;
         document.body.appendChild(printIframe);
 
+        const fallbackTimer = window.setTimeout(() => cleanupPrintResources(printIframe), 15000);
+
         printIframe.onload = () => {
           try {
             printIframe.contentWindow?.focus();
             printIframe.contentWindow?.print();
           } catch (e) {
-            window.open(blobUrl, '_blank');
+            console.warn('Direct iframe print unavailable; falling back to PDF download:', e);
+            pdf.save(fileName);
           }
-          setTimeout(() => {
-            if (document.body.contains(printIframe)) {
-              document.body.removeChild(printIframe);
-            }
+          window.setTimeout(() => {
+            window.clearTimeout(fallbackTimer);
+            cleanupPrintResources(printIframe);
           }, 3500);
         };
       }
@@ -2153,6 +2165,16 @@ export function BusinessIntelligence() {
       } else {
         const pdfBlob = pdf.output('blob');
         const blobUrl = URL.createObjectURL(pdfBlob);
+        let blobRevoked = false;
+        const cleanupPrintResources = (frame?: HTMLIFrameElement) => {
+          if (frame && document.body.contains(frame)) {
+            document.body.removeChild(frame);
+          }
+          if (!blobRevoked) {
+            blobRevoked = true;
+            URL.revokeObjectURL(blobUrl);
+          }
+        };
 
         const printIframe = document.createElement('iframe');
         printIframe.style.position = 'fixed';
@@ -2164,17 +2186,19 @@ export function BusinessIntelligence() {
         printIframe.src = blobUrl;
         document.body.appendChild(printIframe);
 
+        const fallbackTimer = window.setTimeout(() => cleanupPrintResources(printIframe), 15000);
+
         printIframe.onload = () => {
           try {
             printIframe.contentWindow?.focus();
             printIframe.contentWindow?.print();
           } catch (e) {
-            window.open(blobUrl, '_blank');
+            console.warn('Direct iframe print unavailable; falling back to PDF download:', e);
+            pdf.save(fileName);
           }
-          setTimeout(() => {
-            if (document.body.contains(printIframe)) {
-              document.body.removeChild(printIframe);
-            }
+          window.setTimeout(() => {
+            window.clearTimeout(fallbackTimer);
+            cleanupPrintResources(printIframe);
           }, 3500);
         };
       }

@@ -116,19 +116,25 @@ export function useSubscription() {
       const featureProfile = allFeatures.find(f => f.id === featureId);
       if (featureProfile?.subscriptionFeatureId && planFeatures.includes(featureProfile.subscriptionFeatureId)) return true;
   
-      // 4. Special case: If it's a Gold or Platinum plan, grant broad access to modules if they aren't explicitly excluded
+      // 4. Special case: If it's a Gold or Platinum plan, grant broad access to major modules
+      // using both broad module IDs and granular IDs mapped in src/constants/features.ts
       if (activePlan.tier >= 3) {
-        const payrollFeatures = ['pay', 'pay_masters', 'pay_transactions', 'pay_reports'];
-        if (payrollFeatures.includes(featureId)) return true;
-  
-        const orderFeatures = ['ord', 'ord_create', 'ord_process', 'ord_reports'];
-        if (orderFeatures.includes(featureId)) return true;
-  
-        const machineFeatures = ['mac', 'mac_manage', 'mac_production'];
-        if (machineFeatures.includes(featureId)) return true;
-  
-        const analyticsFeatures = ['adv_reports', 'ana_ratio', 'ana_cashflow', 'ana_ageing', 'insights'];
-        if (analyticsFeatures.includes(featureId)) return true;
+        const goldBroadModuleIds = ['pay', 'ord', 'mac', 'adv_reports', 'insights'];
+        const goldGranularFallbackIds = [
+          'pay_masters', 'pay_transactions', 'pay_reports',
+          'ord_create', 'ord_process', 'ord_reports',
+          'mac_manage', 'mac_production',
+          'ana_ratio', 'ana_cashflow', 'ana_ageing', 'ana_insights',
+        ];
+        if (goldBroadModuleIds.includes(featureId) || goldGranularFallbackIds.includes(featureId)) {
+          return true;
+        }
+        if (featureProfile?.subscriptionFeatureId && goldBroadModuleIds.includes(featureProfile.subscriptionFeatureId)) {
+          return true;
+        }
+        if (granularIdsForBroadId.some(gid => goldGranularFallbackIds.includes(gid))) {
+          return true;
+        }
       }
   
       return false;

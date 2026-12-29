@@ -133,27 +133,22 @@ export const FounderAppBrandingView: React.FC<FounderAppBrandingViewProps> = ({
   );
 
   return (
-    <div className="space-y-6">
-      {/* Header Banner */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-border">
-        <div>
-          <div className="flex items-center gap-2">
-            <h2 className="text-xl font-bold tracking-tight text-foreground">App Identity &amp; Branding</h2>
-            <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 border border-emerald-500/20 font-bold inline-flex items-center gap-1">
-              <ShieldCheck className="w-3 h-3" />
-              Isolated from Company Legal Identity
-            </span>
-          </div>
-          <p className="text-xs text-muted-foreground mt-1">
-            Controls software brand name, favicon, sidebar shell emblem, login header, and software attribution footer (/system/app_identity). Never overwrites tenant Legal Name, VAT/TIN, or print headers.
-          </p>
+    <div className="space-y-3">
+      {/* Compact Header Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-border">
+        <div className="flex items-center gap-2 flex-wrap">
+          <h2 className="text-sm font-black uppercase tracking-wider text-foreground">App Identity &amp; Branding</h2>
+          <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-600 border border-emerald-500/20 font-bold inline-flex items-center gap-1">
+            <ShieldCheck className="w-3 h-3" />
+            Isolated
+          </span>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap shrink-0">
           <button
             type="button"
             onClick={() => setDraft({ ...DEFAULT_APP_BRANDING })}
-            className="px-3.5 py-2 border border-border rounded-xl text-[10px] font-bold uppercase tracking-widest text-muted-foreground hover:text-foreground hover:bg-muted flex items-center gap-1.5"
+            className="px-3 py-1.5 border border-border rounded-lg text-[10px] font-bold uppercase tracking-widest text-muted-foreground hover:text-foreground hover:bg-muted flex items-center gap-1.5"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             Restore Defaults
@@ -162,7 +157,7 @@ export const FounderAppBrandingView: React.FC<FounderAppBrandingViewProps> = ({
             <button
               type="button"
               onClick={() => setDraft(appIdentity)}
-              className="px-3.5 py-2 border border-border rounded-xl text-[10px] font-bold uppercase tracking-widest text-foreground hover:bg-muted"
+              className="px-3 py-1.5 border border-border rounded-lg text-[10px] font-bold uppercase tracking-widest text-foreground hover:bg-muted"
             >
               Cancel Changes
             </button>
@@ -171,7 +166,7 @@ export const FounderAppBrandingView: React.FC<FounderAppBrandingViewProps> = ({
             type="button"
             disabled={isSaving || (!isDirty && JSON.stringify(draft) === JSON.stringify(appIdentity))}
             onClick={handleSave}
-            className="px-5 py-2 bg-primary text-primary-foreground rounded-xl text-[10px] font-bold uppercase tracking-widest shadow-md hover:opacity-90 disabled:opacity-50 flex items-center gap-1.5"
+            className="px-4 py-1.5 bg-primary text-primary-foreground rounded-lg text-[10px] font-bold uppercase tracking-widest shadow-sm hover:opacity-90 disabled:opacity-50 flex items-center gap-1.5"
           >
             <Save className="w-3.5 h-3.5" />
             {isSaving ? 'Saving...' : 'Save App Identity'}

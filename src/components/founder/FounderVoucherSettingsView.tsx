@@ -161,25 +161,18 @@ export const FounderVoucherSettingsView: React.FC<
   };
 
   return (
-    <div className="space-y-6 max-w-5xl">
-      {/* Header & Save Bar */}
-      <div className="bg-card border border-border rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs">
-        <div className="flex items-start gap-3">
-          <div className="w-10 h-10 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary shrink-0">
-            <Receipt className="w-5 h-5" />
+    <div className="space-y-3 max-w-5xl">
+      {/* Compact Header & Save Bar */}
+      <div className="bg-card border border-border rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-xs">
+        <div className="flex items-center gap-2.5">
+          <div className="w-8 h-8 rounded-lg bg-primary/10 border border-primary/20 flex items-center justify-center text-primary shrink-0">
+            <Receipt className="w-4 h-4" />
           </div>
-          <div>
-            <h2 className="text-sm font-black uppercase tracking-widest text-foreground">
-              {language === 'bn'
-                ? 'ভাউচার এন্ট্রি সেটিংস'
-                : 'Voucher Entry Settings'}
-            </h2>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              {language === 'bn'
-                ? 'সকল ইউজারের জন্য ডিফল্ট ভাউচার UI, লেআউট, অন-ডিমান্ড ব্যালেন্স/স্টক এবং ন্যারেশন ব্যাজ নিয়ন্ত্রণ করুন।'
-                : 'Configure the global default Voucher Entry UI, dimensions, on-demand balance/quantity checks, and narration status badge.'}
-            </p>
-          </div>
+          <h2 className="text-xs sm:text-sm font-black uppercase tracking-widest text-foreground">
+            {language === 'bn'
+              ? 'ভাউচার এন্ট্রি সেটিংস'
+              : 'Voucher Entry Settings'}
+          </h2>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap shrink-0">
@@ -187,7 +180,7 @@ export const FounderVoucherSettingsView: React.FC<
             <button
               type="button"
               onClick={() => setDraft(initialSnapshot)}
-              className="px-3.5 py-2 rounded-xl border border-border text-[10px] font-bold uppercase tracking-widest text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 cursor-pointer"
+              className="px-3 py-1.5 rounded-lg border border-border text-[10px] font-bold uppercase tracking-widest text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               {language === 'bn' ? 'বাতিল' : 'Discard'}
@@ -197,7 +190,7 @@ export const FounderVoucherSettingsView: React.FC<
             type="button"
             disabled={isSaving || !isDirty}
             onClick={handleSave}
-            className="px-4 py-2 bg-primary text-primary-foreground rounded-xl text-[10px] font-bold uppercase tracking-widest shadow-sm hover:opacity-90 inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+            className="px-3.5 py-1.5 bg-primary text-primary-foreground rounded-lg text-[10px] font-bold uppercase tracking-widest shadow-sm hover:opacity-90 inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
           >
             <Save className="w-3.5 h-3.5" />
             {isSaving

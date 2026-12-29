@@ -352,7 +352,8 @@ export function RatioAnalysis() {
             { name: 'Nett Profit', value: -netProfit },
             {
               name: 'Wkg. Capital Turnover',
-              value: workingCapital !== 0 && salesVal > 0 ? Math.abs(salesVal / workingCapital) : 0,
+              value: workingCapital > 0 && salesVal > 0 ? (salesVal / workingCapital) : null,
+              note: workingCapital < 0 ? 'Negative Working Capital' : (workingCapital === 0 ? 'Zero Working Capital' : undefined),
               formula: '(Sales Accounts / Working Capital)',
               isRatio: true
             },
@@ -378,7 +379,8 @@ export function RatioAnalysis() {
             },
             {
               name: 'Debt/Equity Ratio',
-              value: equityBase > 0 ? (loansLiability / equityBase) : 0,
+              value: equityBase > 0 ? (loansLiability / equityBase) : null,
+              note: equityBase < 0 ? 'Negative Equity' : 'Zero Equity',
               formula: '(Loans (Liability) : Capital Account + Nett Profit)',
               type: 'ratio'
             },
@@ -408,13 +410,15 @@ export function RatioAnalysis() {
             },
             {
               name: 'Return on Investment %',
-              value: equityBase > 0 ? ((netProfit / equityBase) * 100) : 0,
+              value: equityBase > 0 ? ((netProfit / equityBase) * 100) : null,
+              note: equityBase < 0 ? 'Negative Equity' : 'Zero Equity',
               formula: '(Nett Profit / Capital Account + Nett Profit) %',
               type: 'percent'
             },
             {
               name: 'Return on Wkg. Capital %',
-              value: workingCapital > 0 ? ((netProfit / workingCapital) * 100) : 0,
+              value: workingCapital > 0 ? ((netProfit / workingCapital) * 100) : null,
+              note: workingCapital < 0 ? 'Negative Working Capital' : 'Zero Working Capital',
               formula: '(Nett Profit / Working Capital) %',
               type: 'percent'
             },
@@ -445,17 +449,25 @@ export function RatioAnalysis() {
   const reportCurrency = resolveReportCurrency(settings, company);
   const asOnSubtitle = `As on ${formatStatementDate(asOnDate, settings.dateFormat)}`;
 
-  const formatGroupDisplay = (group: any) =>
-    group.isRatio
-      ? Number(group.value || 0).toFixed(2)
-      : formatDrCrAmount(Number(group.value || 0));
+  const formatGroupDisplay = (group: any) => {
+    if (group.value === null || group.value === undefined || Number.isNaN(Number(group.value))) {
+      return group.note ? `N/A (${group.note})` : 'N/A';
+    }
+    return group.isRatio
+      ? Number(group.value).toFixed(2)
+      : formatDrCrAmount(Number(group.value));
+  };
 
-  const formatRatioDisplay = (ratio: any) =>
-    ratio.type === 'ratio'
-      ? `${Number(ratio.value || 0).toFixed(2)} : 1`
+  const formatRatioDisplay = (ratio: any) => {
+    if (ratio.value === null || ratio.value === undefined || Number.isNaN(Number(ratio.value))) {
+      return ratio.note ? `N/A (${ratio.note})` : 'N/A';
+    }
+    return ratio.type === 'ratio'
+      ? `${Number(ratio.value).toFixed(2)} : 1`
       : ratio.type === 'percent'
-        ? `${Number(ratio.value || 0).toFixed(2)} %`
-        : `${Number(ratio.value || 0).toFixed(2)} days`;
+        ? `${Number(ratio.value).toFixed(2)} %`
+        : `${Number(ratio.value).toFixed(2)} days`;
+  };
 
   const buildRatioAnalysisPrintHtml = () => {
     const groups = data?.groups || [];
@@ -494,7 +506,7 @@ export function RatioAnalysis() {
           ],
           rows: groups.map((g: any) => ({
             cells: [g.name, showExplanation && g.formula ? g.formula : '—', formatGroupDisplay(g)],
-            tone: g.isRatio ? 'neutral' : (g.value >= 0 ? 'positive' : 'negative')
+            tone: g.value === null || g.value === undefined ? 'negative' : (g.isRatio ? 'neutral' : (g.value >= 0 ? 'positive' : 'negative'))
           })),
           emptyMessage: 'No group data available'
         },
@@ -507,7 +519,7 @@ export function RatioAnalysis() {
           ],
           rows: ratios.map((r: any) => ({
             cells: [r.name, showExplanation && r.formula ? r.formula : '—', formatRatioDisplay(r)],
-            tone: r.value >= 0 ? 'positive' : 'negative'
+            tone: r.value === null || r.value === undefined ? 'negative' : (r.value >= 0 ? 'positive' : 'negative')
           })),
           emptyMessage: 'No ratio data available'
         }
@@ -541,15 +553,15 @@ export function RatioAnalysis() {
         section: 'Principal Groups',
         particulars: g.name,
         formula: g.formula || '',
-        value: Number(Math.abs(g.value || 0).toFixed(2)),
-        unit_sign: g.isRatio ? 'Ratio' : (g.value >= 0 ? 'Dr' : 'Cr')
+        value: g.value === null || g.value === undefined ? 'N/A' : Number(Math.abs(g.value).toFixed(2)),
+        unit_sign: g.value === null || g.value === undefined ? (g.note || 'N/A') : (g.isRatio ? 'Ratio' : (g.value >= 0 ? 'Dr' : 'Cr'))
       })),
       ...data.ratios.map((r: any) => ({
         section: 'Principal Ratios',
         particulars: r.name,
         formula: r.formula || '',
-        value: Number((r.value || 0).toFixed(2)),
-        unit_sign: r.type === 'ratio' ? ': 1' : r.type === 'percent' ? '%' : 'days'
+        value: r.value === null || r.value === undefined ? 'N/A' : Number(r.value.toFixed(2)),
+        unit_sign: r.value === null || r.value === undefined ? (r.note || 'N/A') : (r.type === 'ratio' ? ': 1' : r.type === 'percent' ? '%' : 'days')
       }))
     ];
 
@@ -690,14 +702,22 @@ export function RatioAnalysis() {
                   <span className="text-[11px] italic text-muted-foreground leading-tight mt-0.5">{group.formula}</span>
                 )}
               </div>
-              <div className="flex items-center gap-1 shrink-0">
-                <span className="text-[13px] font-bold text-foreground tabular-nums">
-                  {group.isRatio ? group.value.toFixed(2) : formatNumber(Math.abs(group.value))}
-                </span>
-                {!group.isRatio && (
-                  <span className="text-[11px] font-semibold text-muted-foreground min-w-[20px]">
-                    {group.value >= 0 ? 'Dr' : 'Cr'}
+              <div className="flex items-center gap-1.5 shrink-0">
+                {group.value === null || group.value === undefined ? (
+                  <span className="text-[11px] font-bold text-rose-600 dark:text-rose-400">
+                    N/A{group.note ? ` · ${group.note}` : ''}
                   </span>
+                ) : (
+                  <>
+                    <span className="text-[13px] font-bold text-foreground tabular-nums">
+                      {group.isRatio ? group.value.toFixed(2) : formatNumber(Math.abs(group.value))}
+                    </span>
+                    {!group.isRatio && (
+                      <span className="text-[11px] font-semibold text-muted-foreground min-w-[20px]">
+                        {group.value >= 0 ? 'Dr' : 'Cr'}
+                      </span>
+                    )}
+                  </>
                 )}
               </div>
             </div>
@@ -724,11 +744,17 @@ export function RatioAnalysis() {
                   <span className="text-[11px] italic text-muted-foreground leading-tight mt-0.5">{ratio.formula}</span>
                 )}
               </div>
-              <span className="text-[13px] font-bold text-foreground tabular-nums shrink-0">
-                {ratio.type === 'ratio' ? `${ratio.value.toFixed(2)} : 1` : 
-                 ratio.type === 'percent' ? `${ratio.value.toFixed(2)} %` : 
-                 `${ratio.value.toFixed(2)} ${t('repWb.daysUnit')}`}
-              </span>
+              {ratio.value === null || ratio.value === undefined ? (
+                <span className="text-[11px] font-bold text-rose-600 dark:text-rose-400 shrink-0">
+                  N/A{ratio.note ? ` · ${ratio.note}` : ''}
+                </span>
+              ) : (
+                <span className="text-[13px] font-bold text-foreground tabular-nums shrink-0">
+                  {ratio.type === 'ratio' ? `${ratio.value.toFixed(2)} : 1` : 
+                   ratio.type === 'percent' ? `${ratio.value.toFixed(2)} %` : 
+                   `${ratio.value.toFixed(2)} ${t('repWb.daysUnit')}`}
+                </span>
+              )}
             </div>
           </div>
         ))}

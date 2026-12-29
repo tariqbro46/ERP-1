@@ -541,6 +541,63 @@
     }
   }
 
+  /* #4 Organic multi-stop feathered shimmer wave */
+  .ux-organic-shimmer.erp-skeleton-item::after {
+    background-image: linear-gradient(
+      105deg,
+      transparent 0%,
+      color-mix(in srgb, var(--primary) 6%, transparent) 28%,
+      color-mix(in srgb, var(--primary) 18%, transparent) 48%,
+      color-mix(in srgb, var(--foreground) 9%, transparent) 55%,
+      color-mix(in srgb, var(--primary) 6%, transparent) 72%,
+      transparent 100%
+    );
+    animation-duration: calc(var(--skeleton-duration, 1.65s) * 1.15);
+  }
+  [data-ux-organic-shimmer="false"] .erp-skeleton-item::after {
+    animation: none;
+    display: none;
+  }
+
+  /* #3 Shimmer Text (GPU background-position sweep) */
+  @keyframes ux-text-shimmer {
+    0% { background-position: 180% 50%; }
+    100% { background-position: -80% 50%; }
+  }
+  .ux-shimmer-text {
+    background-image: linear-gradient(
+      110deg,
+      currentColor 32%,
+      color-mix(in srgb, var(--foreground) 25%, white) 48%,
+      currentColor 64%
+    );
+    background-size: 240% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: ux-text-shimmer 2.4s linear infinite;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ux-shimmer-text {
+      background-image: none;
+      color: inherit;
+      animation: none;
+    }
+  }
+
+  /* #18 Fitts's Law invisible expanded hit area (zero layout shift) */
+  .ux-fitts-target {
+    position: relative;
+  }
+  .ux-fitts-target::after {
+    content: "";
+    position: absolute;
+    inset: -6px;
+  }
+  [data-ux-fitts-law="false"] .ux-fitts-target::after {
+    display: none;
+  }
+
   /* ==========================================================================
      UI/UX 1: Crisp Enterprise Ledger (Clean hairline surfaces & high legibility)
      ========================================================================== */
@@ -1089,6 +1146,20 @@ body.erp-modal-open [data-enterprise-modal="true"] {
     print-color-adjust: exact !important;
     margin: 0 !important;
     padding: 0 !important;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    filter: none !important;
+  }
+  .ux-shimmer-text {
+    background-image: none !important;
+    color: #111827 !important;
   }
 
   .print\:hidden,

@@ -1,11 +1,13 @@
-import React, { createContext, useContext, useState } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { 
   CheckCircle2, AlertCircle, Info, X, Bell, Sparkles, Check, 
   Terminal, ShieldCheck, Zap, Layers, Globe, Monitor
 } from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
+import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
 import { cn } from '../lib/utils';
 import { useSettings, NotificationStyle, NotificationPosition } from './SettingsContext';
+import { useUXFeature } from './UXMatrixContext';
+import { SuccessCheck } from '../components/ui/uxMotion';
 import { DEFAULT_APP_BRANDING } from '../constants/appIdentity';
 import { soundService } from '../services/soundService';
 
@@ -26,6 +28,25 @@ const NotificationContext = createContext<NotificationContextType>({
 
 export function NotificationProvider({ children }: { children: React.ReactNode }) {
   const [notifications, setNotifications] = useState<Notification[]>([]);
+  const timersRef = useRef<Map<string, number>>(new Map());
+  const remainingRef = useRef<Map<string, number>>(new Map());
+  const startedAtRef = useRef<Map<string, number>>(new Map());
+  const prefersReduced = useReducedMotion();
+  const toastMotionEnabled = useUXFeature('toastMotion');
+  const animateToast = !prefersReduced && toastMotionEnabled;
+
+  useEffect(() => {
+    const timers = timersRef.current;
+    const remaining = remainingRef.current;
+    const startedAt = startedAtRef.current;
+    return () => {
+      timers.forEach((timerId) => window.clearTimeout(timerId));
+      timers.clear();
+      remaining.clear();
+      startedAt.clear();
+    };
+  }, []);
+
   const { 
     notificationDuration = 5000, 
     notificationAnimationStyle = 'default',
@@ -37,6 +58,36 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
   const appDisplayName = appIdentity?.appName || DEFAULT_APP_BRANDING.appName;
   const appShortLabel = appIdentity?.appShortName || DEFAULT_APP_BRANDING.appShortName;
   const appMonogram = (appShortLabel || appDisplayName || 'E').trim().slice(0, 2).toUpperCase();
+
+  const scheduleRemoval = (id: string, delayMs: number) => {
+    const existing = timersRef.current.get(id);
+    if (existing) window.clearTimeout(existing);
+    remainingRef.current.set(id, delayMs);
+    startedAtRef.current.set(id, Date.now());
+    const timer = window.setTimeout(() => {
+      timersRef.current.delete(id);
+      remainingRef.current.delete(id);
+      startedAtRef.current.delete(id);
+      setNotifications(prev => prev.filter(n => n.id !== id));
+    }, Math.max(400, delayMs));
+    timersRef.current.set(id, timer);
+  };
+
+  const pauseRemoval = (id: string) => {
+    const existing = timersRef.current.get(id);
+    if (!existing) return;
+    window.clearTimeout(existing);
+    timersRef.current.delete(id);
+    const started = startedAtRef.current.get(id) ?? Date.now();
+    const prevRem = remainingRef.current.get(id) ?? (notificationDuration || 5000);
+    remainingRef.current.set(id, Math.max(600, prevRem - (Date.now() - started)));
+  };
+
+  const resumeRemoval = (id: string) => {
+    const rem = remainingRef.current.get(id);
+    if (rem === undefined) return;
+    scheduleRemoval(id, rem);
+  };
 
   const showNotification = (message: React.ReactNode, type: 'success' | 'error' | 'info' | 'warning' = 'success') => {
     const id = Math.random().toString(36).substring(2, 9);
@@ -55,12 +106,15 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
       soundService.play('warning');
     }
     
-    setTimeout(() => {
-      setNotifications(prev => prev.filter(n => n.id !== id));
-    }, notificationDuration || 5000);
+    scheduleRemoval(id, notificationDuration || 5000);
   };
 
   const removeNotification = (id: string) => {
+    const existing = timersRef.current.get(id);
+    if (existing) window.clearTimeout(existing);
+    timersRef.current.delete(id);
+    remainingRef.current.delete(id);
+    startedAtRef.current.delete(id);
     setNotifications(prev => prev.filter(n => n.id !== id));
   };
 
@@ -528,7 +582,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
           >
             <div className="flex items-center gap-3 px-4 py-3 relative z-10">
               {n.type === 'success' ? (
-                <CheckCircle2 className="w-5 h-5 text-emerald-500 shrink-0" />
+                <SuccessCheck size={20} className="text-emerald-500 shrink-0" />
               ) : (
                 <AlertCircle className="w-5 h-5 text-rose-500 shrink-0" />
               )}
@@ -580,16 +634,31 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
   return (
     <NotificationContext.Provider value={{ showNotification }}>
       {children}
-      <div className={cn("fixed z-[99999] flex flex-col gap-3 pointer-events-none", getPositionClasses(notificationPosition))}>
+      <div
+        role="region"
+        aria-live="polite"
+        aria-label="Notifications"
+        className={cn("fixed z-[99999] flex flex-col gap-3 pointer-events-none", getPositionClasses(notificationPosition))}
+      >
         <AnimatePresence mode="popLayout">
           {notifications.map(n => (
             <motion.div
               key={n.id}
-              layout
-              initial={{ opacity: 0, y: notificationPosition.startsWith('top') ? -25 : 25, scale: 0.92 }}
+              layout={animateToast}
+              initial={
+                animateToast
+                  ? { opacity: 0, y: notificationPosition.startsWith('top') ? -20 : 20, scale: 0.94 }
+                  : false
+              }
               animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.88, transition: { duration: 0.2 } }}
-              transition={{ type: "spring", stiffness: 450, damping: 30 }}
+              exit={animateToast ? { opacity: 0, scale: 0.9, transition: { duration: 0.16 } } : undefined}
+              transition={
+                animateToast
+                  ? { type: "spring", stiffness: 460, damping: 32 }
+                  : { duration: 0 }
+              }
+              onMouseEnter={() => pauseRemoval(n.id)}
+              onMouseLeave={() => resumeRemoval(n.id)}
               className="pointer-events-auto"
             >
               {renderNotificationCard(n)}

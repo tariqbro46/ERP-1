@@ -274,15 +274,15 @@ ${log.metadata ? `\n### Metadata:\n\`\`\`json\n${JSON.stringify(log.metadata, nu
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       {/* Sub-navigation bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5 bg-muted/60 p-1 rounded-xl border border-border w-fit flex-wrap">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1 bg-muted/60 p-0.5 rounded-lg border border-border w-fit flex-wrap">
           <button
             type="button"
             onClick={() => setSubTab('activity')}
             className={cn(
-              'px-3.5 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest transition-all flex items-center gap-2',
+              'px-3 py-1.5 rounded-md text-[10px] font-bold uppercase tracking-widest transition-all flex items-center gap-1.5',
               subTab === 'activity'
                 ? 'bg-background text-foreground shadow-sm'
                 : 'text-muted-foreground hover:text-foreground'
@@ -295,7 +295,7 @@ ${log.metadata ? `\n### Metadata:\n\`\`\`json\n${JSON.stringify(log.metadata, nu
             type="button"
             onClick={() => setSubTab('telemetry')}
             className={cn(
-              'px-3.5 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest transition-all flex items-center gap-2',
+              'px-3 py-1.5 rounded-md text-[10px] font-bold uppercase tracking-widest transition-all flex items-center gap-1.5',
               subTab === 'telemetry'
                 ? 'bg-background text-foreground shadow-sm'
                 : 'text-muted-foreground hover:text-foreground'
@@ -313,7 +313,7 @@ ${log.metadata ? `\n### Metadata:\n\`\`\`json\n${JSON.stringify(log.metadata, nu
             type="button"
             onClick={() => setSubTab('errorLogs')}
             className={cn(
-              'px-3.5 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest transition-all flex items-center gap-2',
+              'px-3 py-1.5 rounded-md text-[10px] font-bold uppercase tracking-widest transition-all flex items-center gap-1.5',
               subTab === 'errorLogs'
                 ? 'bg-background text-foreground shadow-sm'
                 : 'text-muted-foreground hover:text-foreground'
@@ -327,10 +327,10 @@ ${log.metadata ? `\n### Metadata:\n\`\`\`json\n${JSON.stringify(log.metadata, nu
         <button
           type="button"
           onClick={onOpenAuditTrail}
-          className="px-3.5 py-2 bg-primary hover:bg-primary/90 text-primary-foreground rounded-lg text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 shadow-sm transition-all w-fit"
+          className="px-3 py-1.5 bg-primary hover:bg-primary/90 text-primary-foreground rounded-lg text-[10px] font-bold uppercase tracking-widest flex items-center gap-1.5 shadow-sm transition-all w-fit"
         >
           <Eye className="w-3.5 h-3.5" />
-          Launch Audit Trail Detail View
+          Audit Trail Detail View
         </button>
       </div>
 
@@ -345,18 +345,13 @@ ${log.metadata ? `\n### Metadata:\n\`\`\`json\n${JSON.stringify(log.metadata, nu
           <div className="min-w-[680px] lg:min-w-0">
             <div
               className={cn(
-                'p-4 border-b border-border flex flex-col sm:flex-row sm:items-center justify-between gap-3',
+                'px-4 py-2.5 border-b border-border flex flex-wrap items-center justify-between gap-2',
                 uiStyle === 'UI/UX 2' ? 'bg-primary text-primary-foreground' : 'bg-muted/30'
               )}
             >
-              <div className="flex items-center gap-3">
-                <ShieldAlert className={cn('w-5 h-5', uiStyle === 'UI/UX 2' ? 'text-primary-foreground' : 'text-primary')} />
-                <div>
-                  <h2 className="text-xs font-bold uppercase tracking-widest">Global Activity &amp; System Audit Trail</h2>
-                  <p className={cn('text-[11px]', uiStyle === 'UI/UX 2' ? 'text-primary-foreground/80' : 'text-muted-foreground')}>
-                    Granular IP tracking, User-Agent forensics, and database change history.
-                  </p>
-                </div>
+              <div className="flex items-center gap-2">
+                <ShieldAlert className={cn('w-4 h-4', uiStyle === 'UI/UX 2' ? 'text-primary-foreground' : 'text-primary')} />
+                <h2 className="text-xs font-bold uppercase tracking-widest">Global Activity &amp; System Audit Trail</h2>
               </div>
               <div className="flex items-center gap-3">
                 <span className="text-[10px] font-mono font-bold uppercase tracking-wider opacity-80">
@@ -496,16 +491,13 @@ ${log.metadata ? `\n### Metadata:\n\`\`\`json\n${JSON.stringify(log.metadata, nu
           </div>
 
           <div className="bg-card border border-border rounded-xl overflow-hidden shadow-sm">
-            <div className="p-4 bg-muted/30 border-b border-border flex items-center justify-between">
+            <div className="px-4 py-2.5 bg-muted/30 border-b border-border flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Database className="w-4 h-4 text-primary" />
                 <h3 className="text-xs font-bold uppercase tracking-widest text-foreground">
                   Tenant Firestore Quota Telemetry
                 </h3>
               </div>
-              <span className="text-[10px] font-mono text-muted-foreground uppercase">
-                Zero-Read Cached Directory Snapshot
-              </span>
             </div>
             <div className="overflow-x-auto max-h-[520px] overflow-y-auto">
               <table className="w-full text-left border-collapse">
@@ -597,21 +589,16 @@ ${log.metadata ? `\n### Metadata:\n\`\`\`json\n${JSON.stringify(log.metadata, nu
 
       {/* Sub-tab 3: System Error Logs & Proposal-First 6-Step 1-CLICK AI FIX */}
       {subTab === 'errorLogs' && (
-        <div className="space-y-4">
-          <div className="flex justify-between items-center">
-            <div>
-              <h2
-                className={cn(
-                  'text-lg font-bold uppercase tracking-widest',
-                  uiStyle === 'UI/UX 2' ? 'text-primary' : 'text-foreground'
-                )}
-              >
-                System Error Logs
-              </h2>
-              <p className="text-[11px] text-muted-foreground">
-                Proposal-First diagnostic workflow (non-autonomous; review before applying any code or DB change).
-              </p>
-            </div>
+        <div className="space-y-3">
+          <div className="flex justify-between items-center gap-2">
+            <h2
+              className={cn(
+                'text-sm font-black uppercase tracking-widest',
+                uiStyle === 'UI/UX 2' ? 'text-primary' : 'text-foreground'
+              )}
+            >
+              System Error Logs
+            </h2>
             <div className="flex items-center gap-3">
               <span className="text-[10px] text-muted-foreground uppercase font-bold tracking-widest">
                 Total Logs: {errorLogs.length}

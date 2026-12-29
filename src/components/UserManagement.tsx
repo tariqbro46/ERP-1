@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useAuth, Profile, UserRole } from '../contexts/AuthContext';
+import { useAuth, Profile, UserRole, isAdminRole } from '../contexts/AuthContext';
 import { useSettings } from '../contexts/SettingsContext';
 import { useLanguage } from '../contexts/LanguageContext';
 import { Shield, ShieldCheck, ShieldAlert, Loader2, Search, UserPlus, Trash2, Key } from 'lucide-react';
@@ -701,7 +701,7 @@ export const UserManagement: React.FC = () => {
                                 <div
                                   className={cn(
                                     'inline-flex items-center gap-1.5 px-2 py-1 rounded text-[9px] uppercase font-bold tracking-wider',
-                                    profile.role === 'Admin'
+                                    isAdminRole(profile.role)
                                       ? 'bg-amber-500/10 text-amber-500'
                                       : profile.role === 'Manager'
                                         ? 'bg-emerald-500/10 text-emerald-500'
@@ -710,7 +710,7 @@ export const UserManagement: React.FC = () => {
                                           : 'bg-gray-500/10 text-gray-500'
                                   )}
                                 >
-                                  {profile.role === 'Admin' ? (
+                                  {isAdminRole(profile.role) ? (
                                     <ShieldAlert className="w-3 h-3" />
                                   ) : profile.role === 'Manager' ? (
                                     <ShieldCheck className="w-3 h-3" />
@@ -895,9 +895,9 @@ export const UserManagement: React.FC = () => {
                                       <td key={role} className="px-6 py-4 text-center" style={{ verticalAlign: 'middle' }}>
                                         <input
                                           type="checkbox"
-                                          checked={localRolePermissions[role]?.includes(feature.id) || role === 'Admin'}
+                                          checked={localRolePermissions[role]?.includes(feature.id) || isAdminRole(role)}
                                           onChange={() => isSubscribed && togglePermission(role, feature.id)}
-                                          disabled={!isSubscribed || role === 'Admin'}
+                                          disabled={!isSubscribed || isAdminRole(role)}
                                           className="w-4 h-4 rounded border-border text-primary accent-primary focus:ring-primary disabled:opacity-30 cursor-pointer"
                                         />
                                       </td>

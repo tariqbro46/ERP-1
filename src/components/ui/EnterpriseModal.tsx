@@ -1,7 +1,9 @@
 import React, { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { X } from 'lucide-react';
 import { cn } from '../../lib/utils';
+import { useUXFeature } from '../../contexts/UXMatrixContext';
 import { getVisibleTabbableElements } from '../voucher/types';
 
 export type EnterpriseModalSize = 'md' | 'lg' | 'xl' | '2xl' | 'full';
@@ -60,6 +62,9 @@ export function EnterpriseModal({
 }: EnterpriseModalProps) {
   const overlayRef = useRef<HTMLDivElement>(null);
   const modalRef = useRef<HTMLDivElement>(null);
+  const prefersReduced = useReducedMotion();
+  const stageFocusEnabled = useUXFeature('stageFocus');
+  const animateStage = !prefersReduced && stageFocusEnabled;
 
   useEffect(() => {
     if (!isOpen) return;
@@ -154,35 +159,50 @@ export function EnterpriseModal({
     visibleTabbables[nextIdx].focus();
   };
 
-  if (!isOpen || typeof document === 'undefined') return null;
+  if (typeof document === 'undefined') return null;
 
   return createPortal(
-    <div
-      ref={overlayRef}
-      id={id}
-      data-enterprise-modal="true"
-      role="dialog"
-      aria-modal="true"
-      onClick={(e) => {
-        if (closeOnBackdropClick && e.target === e.currentTarget) {
-          onClose();
-        }
-      }}
-      className={cn(
-        'fixed inset-0 z-[99990] flex items-center justify-center p-3 sm:p-5 md:p-6 bg-slate-950/60 backdrop-blur-md animate-in fade-in duration-150',
-        overlayClassName
-      )}
-    >
-      <div
-        ref={modalRef}
-        onKeyDown={handleModalKeyDown}
-        onClick={(e) => e.stopPropagation()}
-        className={cn(
-          'relative z-10 w-full bg-card text-card-foreground border border-border rounded-2xl shadow-[var(--shadow-modal)] flex flex-col max-h-[92vh] overflow-hidden animate-in zoom-in-95 duration-150',
-          SIZE_CLASSES[size],
-          className
-        )}
-      >
+    <AnimatePresence>
+      {isOpen && (
+        <motion.div
+          key={id || 'enterprise-modal-overlay'}
+          ref={overlayRef}
+          id={id}
+          data-enterprise-modal="true"
+          role="dialog"
+          aria-modal="true"
+          initial={animateStage ? { opacity: 0 } : false}
+          animate={{ opacity: 1 }}
+          exit={animateStage ? { opacity: 0 } : undefined}
+          transition={{ duration: animateStage ? 0.18 : 0, ease: 'easeOut' }}
+          onClick={(e) => {
+            if (closeOnBackdropClick && e.target === e.currentTarget) {
+              onClose();
+            }
+          }}
+          className={cn(
+            'fixed inset-0 z-[9500] flex items-center justify-center p-3 sm:p-5 md:p-6 bg-slate-950/60 backdrop-blur-md',
+            overlayClassName
+          )}
+        >
+          <motion.div
+            ref={modalRef}
+            onKeyDown={handleModalKeyDown}
+            onClick={(e) => e.stopPropagation()}
+            initial={animateStage ? { opacity: 0, scale: 0.96, y: 10 } : false}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={animateStage ? { opacity: 0, scale: 0.97, y: 6 } : undefined}
+            transition={
+              animateStage
+                ? { type: 'spring', stiffness: 420, damping: 32, mass: 0.8 }
+                : { duration: 0 }
+            }
+            className={cn(
+              'relative z-10 w-full bg-card text-card-foreground border border-border rounded-2xl shadow-[var(--shadow-modal)] flex flex-col max-h-[92vh] overflow-hidden',
+              SIZE_CLASSES[size],
+              className
+            )}
+          >
         {(title || icon || headerExtra || !hideCloseButton) && (
           <div
             className={cn(
@@ -240,8 +260,10 @@ export function EnterpriseModal({
             {footer}
           </div>
         )}
-      </div>
-    </div>,
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>,
     document.body
   );
 }

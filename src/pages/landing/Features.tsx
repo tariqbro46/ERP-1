@@ -243,9 +243,9 @@ export const Features = () => {
   const isBn = language === 'bn';
 
   const appName = appIdentity?.appName || 'TallyFlow ERP';
-  const resolvedVersion = (appVersion || LATEST_VERSION || 'v1.9.9.54-alpha.1').startsWith('v')
-    ? appVersion || LATEST_VERSION || 'v1.9.9.54-alpha.1'
-    : `v${appVersion || LATEST_VERSION || '1.9.9.54-alpha.1'}`;
+  const resolvedVersion = (appVersion || LATEST_VERSION).startsWith('v')
+    ? appVersion || LATEST_VERSION
+    : `v${appVersion || LATEST_VERSION}`;
 
   const [activeTab, setActiveTab] = useState<ModuleTab>('vouchers');
   const [storedScreenshots, setStoredScreenshots] = useState<Record<string, string>>(() =>

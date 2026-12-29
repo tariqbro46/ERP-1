@@ -16,7 +16,9 @@ import {
   Plus,
   LucideIcon
 } from 'lucide-react';
+import { motion, useReducedMotion } from 'motion/react';
 import { useLanguage } from '../contexts/LanguageContext';
+import { useUXFeature } from '../contexts/UXMatrixContext';
 import { cn } from '../lib/utils';
 
 export type EmptyStateVariant = 
@@ -253,8 +255,15 @@ export function EmptyState({
     }
   }[size];
 
+  const prefersReduced = useReducedMotion();
+  const emptyMotionEnabled = useUXFeature('emptyState');
+  const animateEmpty = !prefersReduced && emptyMotionEnabled;
+
   const content = (
-    <div
+    <motion.div
+      initial={animateEmpty ? { opacity: 0, y: 8 } : false}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
       className={cn(
         'flex flex-col items-center justify-center text-center select-none transition-all',
         sizeClasses.wrapper,
@@ -272,8 +281,13 @@ export function EmptyState({
           )}
         />
 
-        {/* Outer concentric subtle ring */}
-        <div className="absolute inset-1 rounded-full border border-dashed border-border/80 dark:border-border/40 animate-[spin_60s_linear_infinite]" />
+        {/* Outer concentric subtle ring (respects reduced motion & UX matrix) */}
+        <div
+          className={cn(
+            'absolute inset-1 rounded-full border border-dashed border-border/80 dark:border-border/40',
+            animateEmpty && 'motion-safe:animate-[spin_60s_linear_infinite]'
+          )}
+        />
 
         {/* Central Icon Badge */}
         <div
@@ -358,7 +372,7 @@ export function EmptyState({
           {customAction}
         </div>
       )}
-    </div>
+    </motion.div>
   );
 
   // If used inside a table, wrap in <tr><td colSpan={...}>

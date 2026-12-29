@@ -409,7 +409,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
     reportsPageUiStyle: rawReportsPageUiStyle = 'workbench',
     glassBackground: rawGlassBackground = 'aurora',
     colourSystemMode: rawColourSystemMode = 'tallyflow_enterprise',
-    appVersion = LATEST_VERSION || 'v1.9.9.50',
+    appVersion = LATEST_VERSION,
     statusOnlineText = 'Status: Online',
     showGoToShortcut = true,
     showTopbarSearch = true,

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
-import { motion, useMotionValue, useSpring, useTransform } from 'motion/react';
+import { motion, useMotionValue, useReducedMotion, useSpring, useTransform } from 'motion/react';
 import { 
   Activity, 
   TrendingUp, 
@@ -41,6 +41,7 @@ import {
 import { useLanguage } from '../../contexts/LanguageContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { useSettings } from '../../contexts/SettingsContext';
+import { useUXFeature } from '../../contexts/UXMatrixContext';
 import { cn } from '../../lib/utils';
 import { LATEST_VERSION } from '../../data/releaseNotes';
 import { ResilientImage } from '../ImageNotFoundFrame';
@@ -176,6 +177,10 @@ export const ThreeUiHeroDashboard: React.FC<ThreeUiHeroDashboardProps> = ({
   const springConfig = { damping: 25, stiffness: 180, mass: 0.5 };
   const smoothMouseX = useSpring(mouseX, springConfig);
   const smoothMouseY = useSpring(mouseY, springConfig);
+
+  const prefersReduced = useReducedMotion();
+  const velocityTiltEnabled = useUXFeature('velocityTilt', 'landing');
+  const allowTilt = is3DOrbitActive && velocityTiltEnabled && !prefersReduced;
 
   const rotMultiplier = perspectiveLevel === 'subtle' ? 6 : perspectiveLevel === 'extreme' ? 16 : 10;
   const rotateX = useTransform(smoothMouseY, [-0.5, 0.5], [rotMultiplier, -rotMultiplier]);
@@ -601,8 +606,8 @@ export const ThreeUiHeroDashboard: React.FC<ThreeUiHeroDashboardProps> = ({
           {/* Main 3D Tilted Card Stage */}
           <motion.div
             style={{
-              rotateX: is3DOrbitActive ? rotateX : 0,
-              rotateY: is3DOrbitActive ? rotateY : 0,
+              rotateX: allowTilt ? rotateX : 0,
+              rotateY: allowTilt ? rotateY : 0,
               transformStyle: 'preserve-3d',
             }}
             id="telemetry"

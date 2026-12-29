@@ -17,7 +17,7 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import { Profile, UserRole } from '../../contexts/AuthContext';
+import { Profile, UserRole, isAdminRole } from '../../contexts/AuthContext';
 import { useLanguage } from '../../contexts/LanguageContext';
 import { FeatureCategory } from '../../constants/features';
 import { cn, formatNumber } from '../../lib/utils';
@@ -535,7 +535,7 @@ export const UsersWorkbench: React.FC<UsersWorkbenchProps> = ({
                           <div
                             className={cn(
                               'inline-flex items-center gap-1.5 px-2 py-1 rounded text-[10px] uppercase font-bold tracking-wider',
-                              profile.role === 'Admin'
+                              isAdminRole(profile.role)
                                 ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
                                 : profile.role === 'Manager'
                                   ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
@@ -544,7 +544,7 @@ export const UsersWorkbench: React.FC<UsersWorkbenchProps> = ({
                                     : 'bg-muted text-muted-foreground'
                             )}
                           >
-                            {profile.role === 'Admin' ? (
+                            {isAdminRole(profile.role) ? (
                               <ShieldAlert className="w-3 h-3" />
                             ) : profile.role === 'Manager' ? (
                               <ShieldCheck className="w-3 h-3" />
@@ -782,9 +782,9 @@ export const UsersWorkbench: React.FC<UsersWorkbenchProps> = ({
                               <td key={role} className={cn(rowPad, 'px-4 text-center')} style={{ verticalAlign: 'middle' }}>
                                 <input
                                   type="checkbox"
-                                  checked={localRolePermissions[role]?.includes(feature.id) || role === 'Admin'}
+                                  checked={localRolePermissions[role]?.includes(feature.id) || isAdminRole(role)}
                                   onChange={() => isSubscribed && onTogglePermission(role, feature.id)}
-                                  disabled={!isSubscribed || role === 'Admin'}
+                                  disabled={!isSubscribed || isAdminRole(role)}
                                   className="w-4 h-4 rounded border-border text-primary focus:ring-primary disabled:opacity-30 cursor-pointer"
                                 />
                               </td>

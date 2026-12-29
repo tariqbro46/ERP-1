@@ -22,10 +22,53 @@ export interface ReleaseVersion {
   bugFixes: ReleaseNoteItem[];
 }
 
-export const LATEST_VERSION = "v1.9.9.55";
+export const LATEST_VERSION = "v1.9.9.56";
 export const LAST_SEEN_VERSION_KEY = "tallyflow_last_seen_release_version";
 
 export const RELEASE_NOTES: ReleaseVersion[] = [
+  {
+    version: "v1.9.9.56",
+    releaseDate: "December 28, 2026",
+    bnReleaseDate: "২৮ ডিসেম্বর, ২০২৬",
+    title: "UX/Motion Matrix, Full-App Audit Fixes (F-01–F-21) & Compact Founder Headers",
+    bnTitle: "UX/মোশন ম্যাট্রিক্স, পূর্ণাঙ্গ অডিট সমাধান (F-01–F-21) ও কম্প্যাক্ট ফাউন্ডার হেডার",
+    summary: "Adds the 20-item UX/Motion system with mandatory Founder UX Matrix (/founder/ux-matrix, zero-Firestore localStorage fallback), resolves all Critical, High, Medium, and Low audit findings (F-01 through F-21), and compacts headers across all Founder Control Panel views.",
+    bnSummary: "জিরো-ফায়ারস্টোর localStorage ফলব্যাকসহ ২০-আইটেম UX/মোশন সিস্টেম ও বাধ্যতামূলক Founder UX Matrix (/founder/ux-matrix) যুক্ত করা হয়েছে, সব Critical, High, Medium ও Low অডিট সমস্যা (F-01–F-21) সমাধান করা হয়েছে এবং সকল Founder Control Panel পেজের হেডার সংক্ষিপ্ত ও একক-সারির করা হয়েছে।",
+    isLatest: true,
+    newFeatures: [
+      {
+        id: "feat-19956-ux-matrix",
+        title: "20-Item UX/Motion System & Mandatory Founder UX Matrix",
+        bnTitle: "২০-আইটেম UX/মোশন সিস্টেম ও বাধ্যতামূলক Founder UX Matrix",
+        description: "Introduced /founder/ux-matrix with global and per-page motion controls stored locally (zero Firestore reads/writes), bundled defaults export snippet, prefers-reduced-motion compliance, and @media print motion suppression.",
+        bnDescription: "জিরো-ফায়ারস্টোর রিড/রাইটসহ লোকালি সংরক্ষিত গ্লোবাল ও পেজ-ভিত্তিক ২০টি UX/মোশন কন্ট্রোল (/founder/ux-matrix), ডিফল্ট এক্সপোর্ট স্নিপেট, prefers-reduced-motion ও @media print সাপোর্ট যুক্ত করা হয়েছে।",
+        module: "UI/UX & Founder Panel",
+        badge: "New"
+      }
+    ],
+    improvements: [
+      {
+        id: "imp-19956-founder-headers",
+        title: "Single-Row Compact Headers Across All Founder Views",
+        bnTitle: "সব Founder পেজে একক-সারির কম্প্যাক্ট হেডার",
+        description: "Removed explanatory subtitles, helper text, and notice strips below the category tab bar and tightened vertical padding across FounderPanel and all sub-views to maximize viewport height.",
+        bnDescription: "ডেটা টেবিল ও সেটিংস অংশে বেশি জায়গা দিতে FounderPanel ও সকল সাব-ভিউ থেকে সাবটাইটেল, সহায়ক লেখা ও ট্যাব বারের নিচের নোটিস স্ট্রিপ সরিয়ে উল্লম্ব প্যাডিং কমানো হয়েছে।",
+        module: "Founder Panel",
+        badge: "Improved"
+      }
+    ],
+    bugFixes: [
+      {
+        id: "fix-19956-audit-f01-f21",
+        title: "Full-App Audit Hardening (F-01 through F-21)",
+        bnTitle: "পূর্ণাঙ্গ অ্যাপ অডিট সমাধান (F-01 থেকে F-21)",
+        description: "Resolved all Critical, High, Medium, and Low audit findings: notification listener throttling & status filtering, case-insensitive Admin checks, safe React logo fallback, html2canvas/package.json & tsconfig alignment, hardened Auth.tsx calls, print HTML sanitization, PDF blob revocation, modal/toast z-index stacking, Gold Plan broad module IDs, paginated 450-doc tenant quota resets, desktopService backup wiring, Ratio Analysis N/A handling for negative bases, and LATEST_VERSION fallback sync.",
+        bnDescription: "নোটিফিকেশন লিসেনার থ্রটল ও status ফিল্টার, case-insensitive Admin চেক, নিরাপদ React লোগো ফলব্যাক, package.json ও tsconfig ফিক্স, Auth.tsx হার্ডেনিং, প্রিন্ট HTML স্যানিটাইজেশন, PDF blob ক্লিনআপ, মডাল/টোস্ট z-index সমন্বয়, Gold Plan ব্রড মডিউল ID, ৪৫০-ডক ব্যাচ কোটা রিসেট, desktopService ব্যাকআপ ওয়্যারিং, Ratio Analysis-এ N/A প্রদর্শন এবং LATEST_VERSION সিঙ্কসহ F-01–F-21 সমাধান করা হয়েছে।",
+        module: "Security, Quota & Core",
+        badge: "Fix"
+      }
+    ]
+  },
   {
     version: "v1.9.9.55",
     releaseDate: "December 26, 2026",
@@ -34,7 +77,6 @@ export const RELEASE_NOTES: ReleaseVersion[] = [
     bnTitle: "অ্যাডমিন রোল নর্মালাইজেশন, গার্ড ফলব্যাক UI, কোটা ব্যাকঅফ ও অটো-অডিট CI",
     summary: "Fixes lowercase 'admin' access-denied issues, replaces blank FeatureGuard null returns with localized fallback cards, adds 5-minute permission-denied backoff with integer/slot validation on quota flushes, unifies unread rose indicator dots, and adds the TallyFlow Auto-Audit GitHub Actions workflow.",
     bnSummary: "ছোট হাতের 'admin' রোলের অ্যাক্সেস সমস্যা সমাধান, FeatureGuard-এর ফাঁকা সাদা স্ক্রিনের বদলে বাংলা/ইংরেজি ফলব্যাক কার্ড, কোটা ফ্লাশে পূর্ণসংখ্যা ও স্লট যাচাইসহ ৫ মিনিটের ব্যাকঅফ, ইউনিফায়েড rose আনরিড ডট এবং TallyFlow Auto-Audit GitHub Actions ওয়ার্কফ্লো যুক্ত করা হয়েছে।",
-    isLatest: true,
     newFeatures: [
       {
         id: "feat-19955-auto-audit",

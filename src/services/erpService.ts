@@ -21,6 +21,7 @@ import {
   deleteDoc as firestoreDeleteDoc, 
   orderBy, 
   limit, 
+  startAfter,
   setDoc as firestoreSetDoc,
   serverTimestamp,
   increment,
@@ -53,7 +54,9 @@ function getPathFromRef(ref: any): string {
       if (str.includes('"users"') || str.includes('/users')) return "users";
       if (str.includes('"notifications"') || str.includes('/notifications')) return "notifications";
     }
-  } catch (e) {}
+  } catch (e) {
+    console.debug('[erpService:getPathFromRef] serialize skipped:', e);
+  }
   return "";
 }
 
@@ -98,7 +101,9 @@ function getResourceExhaustedCooldownUntil(): number {
       }
       if (storedUntil > until) until = storedUntil;
     }
-  } catch {}
+  } catch (err) {
+    console.debug('[erpService:quotaCooldown] storage read failed:', err);
+  }
   return until;
 }
 
@@ -119,7 +124,9 @@ export function isResourceExhaustedCooldownActive(): boolean {
         }
         localStorage.removeItem('erp_quota_cooldown_reason');
       }
-    } catch {}
+    } catch (err) {
+      console.debug('[erpService:quotaCooldown] expired cleanup failed:', err);
+    }
   }
   return false;
 }
@@ -136,7 +143,9 @@ export function activateResourceExhaustedCooldown(path: string, durationMs: numb
       }
       localStorage.setItem('erp_quota_cooldown_reason', 'resource-exhausted');
     }
-  } catch {}
+  } catch (err) {
+    console.debug('[erpService:quotaCooldown] storage write failed:', err);
+  }
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('erp_quota_cooldown_started', {
       detail: { path, cooldownUntil: _memQuotaCooldownUntil }
@@ -154,7 +163,9 @@ function clearResourceExhaustedCooldown() {
       localStorage.removeItem('erp_quota_cooldown_reason');
       localStorage.removeItem('company_quota_exceeded');
     }
-  } catch {}
+  } catch (err) {
+    console.debug('[erpService:quotaCooldown] storage clear failed:', err);
+  }
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('erp_quota_cooldown_cleared'));
   }
@@ -10037,6 +10048,192 @@ export const erpService: any = {
     this._patchUserCache(uid, { role }, companyId);
   },
 
+  async findVerifiedUserByEmail(
+    email: string,
+    emailVerified: boolean
+  ): Promise<{ companyId: string; safeRole: string } | null> {
+    const cleanEmail = (email || '').trim().toLowerCase();
+    // Never inherit company/role from an unverified email lookup
+    if (!cleanEmail || !emailVerified) return null;
+    try {
+      const q = query(collection(db, 'users'), where('email', '==', cleanEmail), limit(1));
+      const snap = await getDocs(q);
+      if (snap.empty) return null;
+      const oldData = snap.docs[0].data() || {};
+      const cid = String(oldData.companyId || oldData.company_id || '').trim();
+      if (!cid) return null;
+      this.trackQuota(cid, Math.max(1, snap.size), 0, 0);
+      // Harden role inheritance: never blindly inherit Founder/Admin from email match
+      const isVerifiedFounder = cleanEmail === 'sapientman46@gmail.com' && emailVerified;
+      const rawRole = String(oldData.role || '').trim();
+      const allowedInheritedRoles = new Set(['Manager', 'Marketing Manager', 'Marketing', 'Staff', 'Viewer']);
+      const safeRole = isVerifiedFounder
+        ? 'Founder'
+        : allowedInheritedRoles.has(rawRole)
+          ? rawRole
+          : 'Staff';
+      return { companyId: cid, safeRole };
+    } catch (error) {
+      console.warn('Verified email lookup skipped:', error);
+      return null;
+    }
+  },
+
+  async provisionAuthWorkspace(params: {
+    uid: string;
+    email: string;
+    emailVerified: boolean;
+    displayName: string;
+    companyName: string;
+    slogan?: string;
+    address?: string;
+    phone?: string;
+    contactEmail?: string;
+    website?: string;
+    financialYearStart?: string;
+    currencySymbol?: string;
+    timezone?: string;
+    printHeader?: string;
+    printFooter?: string;
+    existingCompanyId?: string;
+    inheritedRole?: string;
+  }): Promise<{ companyId: string; isNewCompany: boolean }> {
+    const cleanEmail = (params.email || '').trim().toLowerCase();
+    const isVerifiedFounder = cleanEmail === 'sapientman46@gmail.com' && params.emailVerified;
+    const userRef = doc(db, 'users', params.uid);
+
+    if (params.existingCompanyId) {
+      const safeJoinedRole = isVerifiedFounder
+        ? 'Founder'
+        : params.inheritedRole && ['Manager', 'Marketing Manager', 'Marketing', 'Staff', 'Viewer'].includes(params.inheritedRole)
+          ? params.inheritedRole
+          : 'Staff';
+      await setDoc(userRef, cleanData({
+        uid: params.uid,
+        email: cleanEmail,
+        displayName: params.displayName || cleanEmail.split('@')[0],
+        companyId: params.existingCompanyId,
+        role: safeJoinedRole,
+        status: 'active',
+        quotaUsed: 0,
+        createdAt: serverTimestamp(),
+      }));
+      this.trackQuota(params.existingCompanyId, 0, 1, 0);
+      return { companyId: params.existingCompanyId, isNewCompany: false };
+    }
+
+    const companyRef = doc(collection(db, 'companies'));
+    const trialExpiry = new Date();
+    trialExpiry.setDate(trialExpiry.getDate() + 14);
+    const compName = params.companyName || 'My Enterprise';
+
+    await setDoc(companyRef, cleanData({
+      id: companyRef.id,
+      name: compName,
+      slogan: params.slogan || 'Enterprise ERP Solution',
+      address: params.address,
+      phone: params.phone,
+      email: params.contactEmail || cleanEmail,
+      website: params.website,
+      ownerId: params.uid,
+      createdBy: params.uid,
+      createdAt: serverTimestamp(),
+      subscriptionStatus: 'trial',
+      planType: 'free',
+      expiryDate: trialExpiry.toISOString(),
+      isAccessEnabled: true,
+    }));
+
+    await setDoc(userRef, cleanData({
+      uid: params.uid,
+      email: cleanEmail,
+      displayName: params.displayName || cleanEmail.split('@')[0],
+      companyId: companyRef.id,
+      role: isVerifiedFounder ? 'Founder' : 'Admin',
+      status: 'active',
+      quotaUsed: 0,
+      createdAt: serverTimestamp(),
+    }));
+
+    await setDoc(doc(db, 'settings', companyRef.id), cleanData({
+      companyId: companyRef.id,
+      companyName: compName,
+      slogan: params.slogan || 'Enterprise ERP Solution',
+      companyAddress: params.address,
+      financialYearStart: params.financialYearStart || '2024-04-01',
+      baseCurrencySymbol: params.currencySymbol || '৳',
+      timezone: params.timezone || 'Asia/Dhaka',
+      printHeader: params.printHeader || compName,
+      printPhone: params.phone,
+      printEmail: params.contactEmail || cleanEmail,
+      printWebsite: params.website,
+      printFooter: params.printFooter,
+      showPrintHeader: true,
+      showPrintPhone: Boolean(params.phone),
+      showPrintEmail: Boolean(params.contactEmail || cleanEmail),
+      showPrintWebsite: Boolean(params.website),
+      showPrintFooter: Boolean(params.printFooter),
+      updatedAt: serverTimestamp(),
+    }));
+
+    this.trackQuota(companyRef.id, 0, 3, 0);
+    return { companyId: companyRef.id, isNewCompany: true };
+  },
+
+  async updateCompanyAdminFields(companyId: string, updates: Record<string, any>): Promise<void> {
+    if (!companyId) return;
+    await updateDoc(doc(db, 'companies', companyId), updates);
+    this.trackQuota(companyId, 0, 1, 0);
+  },
+
+  async resetCompanyUsersQuotaBatch(
+    companyId: string,
+    batchChunkSize: number = 450
+  ): Promise<{ updatedCount: number; skipped?: boolean; reason?: string }> {
+    if (!companyId) return { updatedCount: 0, skipped: true, reason: 'invalid_company' };
+    if (this.isQuotaCooldownActive()) {
+      return { updatedCount: 0, skipped: true, reason: 'cooldown' };
+    }
+    const safeChunkSize = Math.max(1, Math.min(450, Math.floor(batchChunkSize || 450)));
+    let totalUpdated = 0;
+    let totalReads = 0;
+    let lastDoc: DocumentSnapshot | null = null;
+
+    while (true) {
+      const constraints: any[] = [
+        where('companyId', '==', companyId),
+        orderBy(documentId()),
+        limit(safeChunkSize),
+      ];
+      if (lastDoc) {
+        constraints.push(startAfter(lastDoc));
+      }
+      const snap = await firestoreGetDocs(query(collection(db, 'users'), ...constraints));
+      if (snap.empty) break;
+
+      totalReads += snap.docs.length;
+      const batch = firestoreWriteBatch(db);
+      snap.docs.forEach((uDoc) => {
+        batch.update(uDoc.ref, { quotaUsed: 0 });
+      });
+      await batch.commit();
+      totalUpdated += snap.docs.length;
+
+      lastDoc = snap.docs[snap.docs.length - 1];
+      if (snap.docs.length < safeChunkSize) break;
+    }
+
+    if (totalReads > 0 || totalUpdated > 0) {
+      this.trackQuota(companyId, totalReads, totalUpdated, 0);
+    }
+    if (this._usersCache && this._usersCache[companyId]?.data) {
+      this._usersCache[companyId].data.forEach((u: any) => {
+        u.quotaUsed = 0;
+      });
+    }
+    return { updatedCount: totalUpdated };
+  },
+
   async adminAddUser(data: { email: string; password: string; displayName: string; role: string; companyId: string; target_amount?: number; quotaLimit?: number }) {
     if (!data.password || data.password.length < 6) {
       throw new Error('Password must be at least 6 characters long');
@@ -11331,7 +11528,9 @@ export const erpService: any = {
 
     if (isSuperAdmin) {
       const q = query(collection(db, 'notifications'), orderBy('createdAt', 'desc'), limit(50));
-      return onSnapshot(q, (snapshot) => {
+      let detached = false;
+      let unsub: (() => void) | null = null;
+      unsub = onSnapshot(q, (snapshot) => {
         const notifications = snapshot.docs.map(doc => {
           const data = doc.data();
           return {
@@ -11350,26 +11549,76 @@ export const erpService: any = {
           } catch {}
         }
         callback(notifications);
-      }, (error) => {
+      }, (error: any) => {
+        const errCode = String(error?.code || '').toLowerCase();
         if (isQuotaErrorLike(error)) {
           activateResourceExhaustedCooldown('notifications');
+        }
+        if (isQuotaErrorLike(error) || errCode === 'permission-denied') {
+          if (!detached) {
+            detached = true;
+            if (unsub) { try { unsub(); } catch {} unsub = null; }
+          }
         }
         console.warn('Error in superadmin notifications listener:', error);
       });
+      return () => {
+        if (detached) return;
+        detached = true;
+        if (unsub) { try { unsub(); } catch {} unsub = null; }
+      };
     } else {
-      const qAll = query(collection(db, 'notifications'), where('targetType', '==', 'all'), limit(30));
+      const qAll = query(
+        collection(db, 'notifications'),
+        where('targetType', '==', 'all'),
+        where('status', '==', 'sent'),
+        limit(30)
+      );
       let isFirstFire = true;
-      return onSnapshot(qAll, async () => {
-        const shouldRefresh = !isFirstFire && !isResourceExhaustedCooldownActive();
+      let lastRefreshTs = 0;
+      let refreshInFlight = false;
+      let detached = false;
+      let unsub: (() => void) | null = null;
+      const MIN_REFRESH_INTERVAL_MS = 15000;
+      unsub = onSnapshot(qAll, async () => {
+        const now = Date.now();
+        const shouldRefresh =
+          !isFirstFire &&
+          !isResourceExhaustedCooldownActive() &&
+          !refreshInFlight &&
+          now - lastRefreshTs >= MIN_REFRESH_INTERVAL_MS;
         isFirstFire = false;
-        const data = await this.getNotifications(userId, companyId, false, shouldRefresh);
-        callback(data);
-      }, (error) => {
+        if (shouldRefresh) {
+          lastRefreshTs = now;
+          refreshInFlight = true;
+          try {
+            const data = await this.getNotifications(userId, companyId, false, true);
+            if (!detached) callback(data);
+          } finally {
+            refreshInFlight = false;
+          }
+        } else if (!refreshInFlight) {
+          const data = await this.getNotifications(userId, companyId, false, false);
+          if (!detached) callback(data);
+        }
+      }, (error: any) => {
+        const errCode = String(error?.code || '').toLowerCase();
         if (isQuotaErrorLike(error)) {
           activateResourceExhaustedCooldown('notifications');
         }
+        if (isQuotaErrorLike(error) || errCode === 'permission-denied') {
+          if (!detached) {
+            detached = true;
+            if (unsub) { try { unsub(); } catch {} unsub = null; }
+          }
+        }
         console.warn('Error in notifications listener:', error);
       });
+      return () => {
+        if (detached) return;
+        detached = true;
+        if (unsub) { try { unsub(); } catch {} unsub = null; }
+      };
     }
   },
 

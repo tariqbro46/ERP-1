@@ -62,7 +62,8 @@ service cloud.firestore {
     function isActiveCompanyAdminUser(companyId) {
       let u = getUserData();
       return getCompanyId(u) == companyId &&
-             u.get('role', '') == 'Admin' &&
+             u.get('role', '') is string &&
+             u.get('role', '').lower() == 'admin' &&
              u.get('status', 'active') != 'disabled';
     }
 
@@ -545,7 +546,7 @@ service cloud.firestore {
         uid != request.auth.uid &&
         getCompanyId(resource.data) != '' &&
         isCompanyAdmin(getCompanyId(resource.data)) &&
-        !(resource.data.get('role', '') in ['Founder', 'Admin'])
+        !(resource.data.get('role', '') is string && resource.data.get('role', '').lower() in ['founder', 'admin'])
       );
     }
 

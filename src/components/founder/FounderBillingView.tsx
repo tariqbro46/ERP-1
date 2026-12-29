@@ -177,32 +177,32 @@ export const FounderBillingView: React.FC<FounderBillingViewProps> = ({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       {/* Billing Sub-Tabs */}
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-card border border-border rounded-xl p-2">
-        <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-card border border-border rounded-lg p-1">
+        <div className="flex items-center gap-1">
           <button
             onClick={() => setSubTab('plans')}
             className={cn(
-              'px-4 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest flex items-center gap-2 transition-all',
+              'px-3 py-1.5 rounded-md text-[10px] font-bold uppercase tracking-widest flex items-center gap-1.5 transition-all',
               subTab === 'plans'
                 ? 'bg-primary text-primary-foreground shadow-sm'
                 : 'text-muted-foreground hover:text-foreground hover:bg-muted'
             )}
           >
-            <CreditCard className="w-4 h-4" />
+            <CreditCard className="w-3.5 h-3.5" />
             Subscription Plans ({subscriptionPlans.length})
           </button>
           <button
             onClick={() => setSubTab('orders')}
             className={cn(
-              'px-4 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest flex items-center gap-2 transition-all',
+              'px-3 py-1.5 rounded-md text-[10px] font-bold uppercase tracking-widest flex items-center gap-1.5 transition-all',
               subTab === 'orders'
                 ? 'bg-primary text-primary-foreground shadow-sm'
                 : 'text-muted-foreground hover:text-foreground hover:bg-muted'
             )}
           >
-            <ClipboardList className="w-4 h-4" />
+            <ClipboardList className="w-3.5 h-3.5" />
             Orders ({subscriptionOrders.length})
             {pendingOrderCount > 0 && (
               <span className="px-1.5 py-0.5 rounded-full bg-amber-500 text-white text-[9px]">
@@ -218,9 +218,9 @@ export const FounderBillingView: React.FC<FounderBillingViewProps> = ({
               setCurrentPlan(DEFAULT_PLAN_DRAFT);
               setIsEditingPlan(true);
             }}
-            className="flex items-center gap-2 px-4 py-2 text-xs font-bold uppercase tracking-widest rounded-lg transition-all shadow-md bg-primary text-primary-foreground hover:bg-primary/90"
+            className="flex items-center gap-1.5 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest rounded-md transition-all shadow-sm bg-primary text-primary-foreground hover:bg-primary/90"
           >
-            <Plus className="w-4 h-4" />
+            <Plus className="w-3.5 h-3.5" />
             New Plan
           </button>
         )}

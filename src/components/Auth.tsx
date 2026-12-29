@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { auth, db } from '../firebase';
+import { auth } from '../firebase';
 import { 
   signInWithEmailAndPassword, 
   createUserWithEmailAndPassword, 
@@ -8,7 +8,6 @@ import {
   signInWithPopup
 } from 'firebase/auth';
 import { erpService } from '../services/erpService';
-import { doc, setDoc, getDoc, collection, serverTimestamp, query, where, getDocs, limit } from 'firebase/firestore';
 import { Loader2, AlertCircle, Eye, EyeOff, Mail, Lock, Building, MapPin, Globe, Phone, FileText, User } from 'lucide-react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useSiteContent } from '../hooks/useSiteContent';
@@ -202,80 +201,26 @@ export const Login: React.FC<{ onToggle: () => void; overrideTemplate?: AuthTemp
 
       if (gUser) {
         const cleanEmail = gUser.email?.toLowerCase() || '';
-        const userRef = doc(db, 'users', gUser.uid);
-        const userSnap = await getDoc(userRef);
+        const existingProfile = await erpService.getUserProfileDoc(gUser.uid);
 
-        if (!userSnap.exists()) {
-          let existingCompanyId = '';
-          let existingRole: any = cleanEmail === 'sapientman46@gmail.com' ? 'Founder' : 'Admin';
-          
-          try {
-            const q = query(collection(db, 'users'), where('email', '==', cleanEmail), limit(1));
-            const existingDocs = await getDocs(q);
-            if (!existingDocs.empty) {
-              const oldData = existingDocs.docs[0].data();
-              existingCompanyId = oldData.companyId;
-              if (cleanEmail === 'sapientman46@gmail.com') {
-                existingRole = 'Founder';
-              } else {
-                existingRole = oldData.role || 'Admin';
-              }
-            }
-          } catch (e) {
-            console.error("Error querying existing user by email:", e);
-          }
+        if (!existingProfile.exists && !existingProfile.blocked) {
+          const verifiedMatch = await erpService.findVerifiedUserByEmail(
+            cleanEmail,
+            Boolean(gUser.emailVerified)
+          );
+          const compName = gUser.displayName ? `${gUser.displayName}'s Organization` : 'My Enterprise';
+          const { companyId, isNewCompany } = await erpService.provisionAuthWorkspace({
+            uid: gUser.uid,
+            email: cleanEmail,
+            emailVerified: Boolean(gUser.emailVerified),
+            displayName: gUser.displayName || cleanEmail.split('@')[0],
+            companyName: compName,
+            existingCompanyId: verifiedMatch?.companyId,
+            inheritedRole: verifiedMatch?.safeRole,
+          });
 
-          if (existingCompanyId) {
-            await setDoc(userRef, {
-              uid: gUser.uid,
-              email: cleanEmail,
-              displayName: gUser.displayName || cleanEmail.split('@')[0],
-              companyId: existingCompanyId,
-              role: existingRole,
-              createdAt: serverTimestamp()
-            });
-          } else {
-            const companyRef = doc(collection(db, 'companies'));
-            const trialExpiry = new Date();
-            trialExpiry.setDate(trialExpiry.getDate() + 14);
-            const compName = gUser.displayName ? `${gUser.displayName}'s Organization` : 'My Enterprise';
-
-            await setDoc(companyRef, {
-              id: companyRef.id,
-              name: compName,
-              slogan: 'Enterprise ERP Solution',
-              email: cleanEmail,
-              ownerId: gUser.uid,
-              createdBy: gUser.uid,
-              createdAt: serverTimestamp(),
-              subscriptionStatus: 'trial',
-              planType: 'free',
-              expiryDate: trialExpiry.toISOString(),
-              isAccessEnabled: true
-            });
-
-            await setDoc(userRef, {
-              uid: gUser.uid,
-              email: cleanEmail,
-              displayName: gUser.displayName || cleanEmail.split('@')[0],
-              companyId: companyRef.id,
-              role: cleanEmail === 'sapientman46@gmail.com' ? 'Founder' : 'Admin',
-              createdAt: serverTimestamp()
-            });
-
-            await setDoc(doc(db, 'settings', companyRef.id), {
-              companyId: companyRef.id,
-              companyName: compName,
-              slogan: 'Enterprise ERP Solution',
-              financialYearStart: '2024-04-01',
-              baseCurrencySymbol: '৳',
-              timezone: 'Asia/Dhaka',
-              printHeader: compName,
-              showPrintHeader: true,
-              updatedAt: serverTimestamp()
-            });
-
-            const groups = await erpService.seedDefaultGroups(companyRef.id);
+          if (isNewCompany) {
+            const groups = await erpService.seedDefaultGroups(companyId);
             const getGroupId = (name: string) => groups.find(g => g.name === name)?.id;
             const defaultLedgers = [
               { name: 'Sales A/c', group_id: getGroupId('Sales Accounts'), opening_balance: 0 },
@@ -286,7 +231,7 @@ export const Login: React.FC<{ onToggle: () => void; overrideTemplate?: AuthTemp
             ];
             for (const ledger of defaultLedgers) {
               if (ledger.group_id) {
-                await erpService.createLedger(companyRef.id, ledger);
+                await erpService.createLedger(companyId, ledger);
               }
             }
           }
@@ -670,80 +615,26 @@ export const Register: React.FC<{ onToggle: () => void; overrideTemplate?: AuthT
 
       if (gUser) {
         const cleanEmail = gUser.email?.toLowerCase() || '';
-        const userRef = doc(db, 'users', gUser.uid);
-        const userSnap = await getDoc(userRef);
+        const existingProfile = await erpService.getUserProfileDoc(gUser.uid);
 
-        if (!userSnap.exists()) {
-          let existingCompanyId = '';
-          let existingRole: any = cleanEmail === 'sapientman46@gmail.com' ? 'Founder' : 'Admin';
-          
-          try {
-            const q = query(collection(db, 'users'), where('email', '==', cleanEmail), limit(1));
-            const existingDocs = await getDocs(q);
-            if (!existingDocs.empty) {
-              const oldData = existingDocs.docs[0].data();
-              existingCompanyId = oldData.companyId;
-              if (cleanEmail === 'sapientman46@gmail.com') {
-                existingRole = 'Founder';
-              } else {
-                existingRole = oldData.role || 'Admin';
-              }
-            }
-          } catch (e) {
-            console.error("Error querying existing user by email:", e);
-          }
+        if (!existingProfile.exists && !existingProfile.blocked) {
+          const verifiedMatch = await erpService.findVerifiedUserByEmail(
+            cleanEmail,
+            Boolean(gUser.emailVerified)
+          );
+          const compName = gUser.displayName ? `${gUser.displayName}'s Organization` : 'My Enterprise';
+          const { companyId, isNewCompany } = await erpService.provisionAuthWorkspace({
+            uid: gUser.uid,
+            email: cleanEmail,
+            emailVerified: Boolean(gUser.emailVerified),
+            displayName: gUser.displayName || cleanEmail.split('@')[0],
+            companyName: compName,
+            existingCompanyId: verifiedMatch?.companyId,
+            inheritedRole: verifiedMatch?.safeRole,
+          });
 
-          if (existingCompanyId) {
-            await setDoc(userRef, {
-              uid: gUser.uid,
-              email: cleanEmail,
-              displayName: gUser.displayName || cleanEmail.split('@')[0],
-              companyId: existingCompanyId,
-              role: existingRole,
-              createdAt: serverTimestamp()
-            });
-          } else {
-            const companyRef = doc(collection(db, 'companies'));
-            const trialExpiry = new Date();
-            trialExpiry.setDate(trialExpiry.getDate() + 14);
-            const compName = gUser.displayName ? `${gUser.displayName}'s Organization` : 'My Enterprise';
-
-            await setDoc(companyRef, {
-              id: companyRef.id,
-              name: compName,
-              slogan: 'Enterprise ERP Solution',
-              email: cleanEmail,
-              ownerId: gUser.uid,
-              createdBy: gUser.uid,
-              createdAt: serverTimestamp(),
-              subscriptionStatus: 'trial',
-              planType: 'free',
-              expiryDate: trialExpiry.toISOString(),
-              isAccessEnabled: true
-            });
-
-            await setDoc(userRef, {
-              uid: gUser.uid,
-              email: cleanEmail,
-              displayName: gUser.displayName || cleanEmail.split('@')[0],
-              companyId: companyRef.id,
-              role: cleanEmail === 'sapientman46@gmail.com' ? 'Founder' : 'Admin',
-              createdAt: serverTimestamp()
-            });
-
-            await setDoc(doc(db, 'settings', companyRef.id), {
-              companyId: companyRef.id,
-              companyName: compName,
-              slogan: 'Enterprise ERP Solution',
-              financialYearStart: '2024-04-01',
-              baseCurrencySymbol: '৳',
-              timezone: 'Asia/Dhaka',
-              printHeader: compName,
-              showPrintHeader: true,
-              updatedAt: serverTimestamp()
-            });
-
-            const groups = await erpService.seedDefaultGroups(companyRef.id);
+          if (isNewCompany) {
+            const groups = await erpService.seedDefaultGroups(companyId);
             const getGroupId = (name: string) => groups.find(g => g.name === name)?.id;
             const defaultLedgers = [
               { name: 'Sales A/c', group_id: getGroupId('Sales Accounts'), opening_balance: 0 },
@@ -754,7 +645,7 @@ export const Register: React.FC<{ onToggle: () => void; overrideTemplate?: AuthT
             ];
             for (const ledger of defaultLedgers) {
               if (ledger.group_id) {
-                await erpService.createLedger(companyRef.id, ledger);
+                await erpService.createLedger(companyId, ledger);
               }
             }
           }
@@ -788,59 +679,25 @@ export const Register: React.FC<{ onToggle: () => void; overrideTemplate?: AuthT
       const userCredential = await createUserWithEmailAndPassword(auth, email.trim(), password);
       const user = userCredential.user;
 
-      const companyRef = doc(collection(db, 'companies'));
-      const trialExpiry = new Date();
-      trialExpiry.setDate(trialExpiry.getDate() + 14);
-
-      await setDoc(companyRef, {
-        id: companyRef.id,
-        name: companyName,
+      const { companyId } = await erpService.provisionAuthWorkspace({
+        uid: user.uid,
+        email: user.email || email,
+        emailVerified: Boolean(user.emailVerified),
+        displayName: displayName || email.split('@')[0],
+        companyName,
         slogan,
         address,
         phone: contactPhone,
-        email: contactEmail || email,
+        contactEmail: contactEmail || email,
         website: websiteUrl,
-        ownerId: user.uid,
-        createdBy: user.uid,
-        createdAt: serverTimestamp(),
-        subscriptionStatus: 'trial',
-        planType: 'free',
-        expiryDate: trialExpiry.toISOString(),
-        isAccessEnabled: true
-      });
-
-      const isFounder = email.toLowerCase() === 'sapientman46@gmail.com';
-      await setDoc(doc(db, 'users', user.uid), {
-        uid: user.uid,
-        email: user.email,
-        displayName: displayName || email.split('@')[0],
-        companyId: companyRef.id,
-        role: isFounder ? 'Founder' : 'Admin',
-        createdAt: serverTimestamp()
-      });
-
-      await setDoc(doc(db, 'settings', companyRef.id), {
-        companyId: companyRef.id,
-        companyName,
-        slogan: slogan || 'Enterprise ERP Solution',
-        companyAddress: address,
         financialYearStart,
-        baseCurrencySymbol: currencySymbol,
+        currencySymbol,
         timezone,
         printHeader: printHeader || companyName,
-        printPhone: contactPhone,
-        printEmail: contactEmail || email,
-        printWebsite: websiteUrl,
-        printFooter: printFooter,
-        showPrintHeader: true,
-        showPrintPhone: true,
-        showPrintEmail: true,
-        showPrintWebsite: !!websiteUrl,
-        showPrintFooter: true,
-        updatedAt: serverTimestamp()
+        printFooter,
       });
 
-      const groups = await erpService.seedDefaultGroups(companyRef.id);
+      const groups = await erpService.seedDefaultGroups(companyId);
       const getGroupId = (name: string) => groups.find(g => g.name === name)?.id;
 
       const defaultLedgers = [
@@ -856,7 +713,7 @@ export const Register: React.FC<{ onToggle: () => void; overrideTemplate?: AuthT
 
       for (const ledger of defaultLedgers) {
         if (ledger.group_id) {
-          await erpService.createLedger(companyRef.id, ledger);
+          await erpService.createLedger(companyId, ledger);
         }
       }
 

@@ -3,6 +3,8 @@ import { Loader2 } from 'lucide-react';
 import { useSettings, SkeletonPageModuleId } from '../contexts/SettingsContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { useLanguage } from '../contexts/LanguageContext';
+import { useUXFeature } from '../contexts/UXMatrixContext';
+import { SkeletonReveal } from './ui/uxMotion';
 import { cn } from '../lib/utils';
 
 export type SkeletonLayoutType = 'automatic' | 'table' | 'cards' | 'profile' | 'form' | 'workbench';
@@ -284,15 +286,23 @@ export const SkeletonLoader: React.FC<SkeletonLoaderProps> = ({
     '--skeleton-shimmer': shimmerGradient,
   } as React.CSSProperties;
 
+  const organicShimmerEnabled = useUXFeature('organicShimmer');
+
   const boneClass = (extra?: string) =>
-    cn('erp-skeleton-item rounded', itemBgClass, extra);
+    cn(
+      'erp-skeleton-item rounded',
+      organicShimmerEnabled && 'ux-organic-shimmer',
+      itemBgClass,
+      extra
+    );
 
   return (
-    <div
-      style={skeletonStyle}
-      data-skeleton="true"
-      aria-busy="true"
-      aria-label={t('common.loading')}
+    <SkeletonReveal className="w-full">
+      <div
+        style={skeletonStyle}
+        data-skeleton="true"
+        aria-busy="true"
+        aria-label={t('common.loading')}
       className={cn(
         'w-full overflow-hidden transition-opacity duration-200',
         isFullPage && 'p-4 lg:p-6 min-h-[380px] flex flex-col gap-4',
@@ -613,6 +623,7 @@ export const SkeletonLoader: React.FC<SkeletonLoaderProps> = ({
           </div>
         )}
       </div>
-    </div>
+      </div>
+    </SkeletonReveal>
   );
 };

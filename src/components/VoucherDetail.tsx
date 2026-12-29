@@ -44,7 +44,9 @@ function isDailyUsageLimitActive(company: any, user: any, isSuperAdmin: boolean)
     if (typeof erpService.isQuotaCooldownActive === 'function' && erpService.isQuotaCooldownActive()) {
       return true;
     }
-  } catch {}
+  } catch (err) {
+    console.debug('[VoucherDetail:quota] cooldown check failed:', err);
+  }
 
   try {
     if (typeof localStorage !== 'undefined') {
@@ -53,7 +55,9 @@ function isDailyUsageLimitActive(company: any, user: any, isSuperAdmin: boolean)
         return true;
       }
     }
-  } catch {}
+  } catch (err) {
+    console.debug('[VoucherDetail:quota] localStorage cooldown read failed:', err);
+  }
 
   if (isSuperAdmin) return false;
 
@@ -79,13 +83,17 @@ function isDailyUsageLimitActive(company: any, user: any, isSuperAdmin: boolean)
     if (typeof erpService.isQuotaExceeded === 'function' && erpService.isQuotaExceeded(company?.id)) {
       return true;
     }
-  } catch {}
+  } catch (err) {
+    console.debug('[VoucherDetail:quota] exceeded check failed:', err);
+  }
 
   try {
     if (typeof localStorage !== 'undefined' && localStorage.getItem('company_quota_exceeded') === 'true') {
       return true;
     }
-  } catch {}
+  } catch (err) {
+    console.debug('[VoucherDetail:quota] localStorage exceeded read failed:', err);
+  }
 
   return false;
 }

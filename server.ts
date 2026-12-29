@@ -113,8 +113,8 @@ async function startServer() {
     const companyId = userData ? String(userData.companyId || userData.company_id || "").trim() : "";
     const status = userData ? String(userData.status || "active").toLowerCase() : "active";
 
-    const isFounder = hasFounderClaim || (emailVerified && role === "Founder") || matchesConfiguredFounder;
-    const isCompanyAdmin = !isFounder && status !== "disabled" && role === "Admin" && Boolean(companyId);
+    const isFounder = hasFounderClaim || (emailVerified && role.toLowerCase() === "founder") || matchesConfiguredFounder;
+    const isCompanyAdmin = !isFounder && status !== "disabled" && role.toLowerCase() === "admin" && Boolean(companyId);
 
     return {
       uid,

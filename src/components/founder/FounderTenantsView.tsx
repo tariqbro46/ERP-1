@@ -30,8 +30,6 @@ import {
   XCircle,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { doc, collection, getDocs, query, updateDoc, where, writeBatch } from 'firebase/firestore';
-import { db } from '../../firebase';
 import { erpService } from '../../services/erpService';
 import { soundService } from '../../services/soundService';
 import { useSettings } from '../../contexts/SettingsContext';
@@ -118,8 +116,7 @@ export const FounderTenantsView: React.FC<FounderTenantsViewProps> = ({
 
   const toggleAccess = async (company: CompanyStats) => {
     try {
-      const companyRef = doc(db, 'companies', company.id);
-      await updateDoc(companyRef, {
+      await erpService.updateCompanyAdminFields(company.id, {
         isAccessEnabled: !company.isAccessEnabled,
       });
       setCompanies((prev) =>
@@ -142,7 +139,6 @@ export const FounderTenantsView: React.FC<FounderTenantsViewProps> = ({
 
   const updateSubscription = async (companyId: string, updates: any) => {
     try {
-      const companyRef = doc(db, 'companies', companyId);
       const mostRecentResetTime = erpService.getQuotaResetWindow(new Date()).mostRecentReset.getTime();
       const parsedQuotaLimit =
         updates.quotaLimit !== undefined && updates.quotaLimit !== ''
@@ -180,28 +176,13 @@ export const FounderTenantsView: React.FC<FounderTenantsViewProps> = ({
         finalUpdates.quotaDeletes = 0;
       }
 
-      await updateDoc(companyRef, finalUpdates);
+      await erpService.updateCompanyAdminFields(companyId, finalUpdates);
 
       if (isQuotaReset) {
-        if (!erpService.isQuotaCooldownActive()) {
-          try {
-            const usersQuery = query(collection(db, 'users'), where('companyId', '==', companyId));
-            const usersSnap = await getDocs(usersQuery);
-            if (!usersSnap.empty) {
-              const b = writeBatch(db);
-              usersSnap.docs.forEach((uDoc) => {
-                b.update(uDoc.ref, { quotaUsed: 0 });
-              });
-              await b.commit();
-            }
-          } catch (uErr) {
-            console.warn('[FOUNDER] Could not reset users quotaUsed:', uErr);
-          }
-        }
-        if (erpService._usersCache && erpService._usersCache[companyId]?.data) {
-          erpService._usersCache[companyId].data.forEach((u: any) => {
-            u.quotaUsed = 0;
-          });
+        try {
+          await erpService.resetCompanyUsersQuotaBatch(companyId, 450);
+        } catch (uErr) {
+          console.warn('[FOUNDER] Could not reset users quotaUsed:', uErr);
         }
       }
 
@@ -327,49 +308,49 @@ export const FounderTenantsView: React.FC<FounderTenantsViewProps> = ({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       {/* KPI Overview Strip */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
         <div
           className={cn(
-            'bg-card border border-border rounded-xl p-6 shadow-sm transition-all',
+            'bg-card border border-border rounded-xl px-4 py-3 shadow-sm transition-all',
             uiStyle === 'UI/UX 2' && 'bg-primary border-primary/80 text-primary-foreground shadow-primary/20'
           )}
         >
-          <div className="flex items-center gap-4">
-            <div className={cn('p-3 rounded-lg', uiStyle === 'UI/UX 2' ? 'bg-primary-foreground/20' : 'bg-primary/10')}>
+          <div className="flex items-center gap-3">
+            <div className={cn('p-2 rounded-lg', uiStyle === 'UI/UX 2' ? 'bg-primary-foreground/20' : 'bg-primary/10')}>
               {usersLoaded ? (
-                <Users className={cn('w-6 h-6', uiStyle === 'UI/UX 2' ? 'text-primary-foreground' : 'text-primary')} />
+                <Users className={cn('w-5 h-5', uiStyle === 'UI/UX 2' ? 'text-primary-foreground' : 'text-primary')} />
               ) : (
-                <Building2 className={cn('w-6 h-6', uiStyle === 'UI/UX 2' ? 'text-primary-foreground' : 'text-primary')} />
+                <Building2 className={cn('w-5 h-5', uiStyle === 'UI/UX 2' ? 'text-primary-foreground' : 'text-primary')} />
               )}
             </div>
             <div>
-              <p className={cn('text-sm', uiStyle === 'UI/UX 2' ? 'text-primary-foreground/80' : 'text-muted-foreground')}>
+              <p className={cn('text-xs', uiStyle === 'UI/UX 2' ? 'text-primary-foreground/80' : 'text-muted-foreground')}>
                 {usersLoaded ? 'Total Users' : 'Total Tenants'}
               </p>
-              <p className="text-2xl font-bold">{usersLoaded ? allUsers.length : companies.length}</p>
+              <p className="text-xl font-bold leading-tight">{usersLoaded ? allUsers.length : companies.length}</p>
             </div>
           </div>
         </div>
 
         <div
           className={cn(
-            'bg-card border border-border rounded-xl p-6 shadow-sm transition-all',
+            'bg-card border border-border rounded-xl px-4 py-3 shadow-sm transition-all',
             uiStyle === 'UI/UX 2' && 'bg-emerald-600 border-emerald-700 text-white shadow-emerald-200'
           )}
         >
-          <div className="flex items-center gap-4">
-            <div className={cn('p-3 rounded-lg', uiStyle === 'UI/UX 2' ? 'bg-white/20' : 'bg-emerald-500/10')}>
+          <div className="flex items-center gap-3">
+            <div className={cn('p-2 rounded-lg', uiStyle === 'UI/UX 2' ? 'bg-white/20' : 'bg-emerald-500/10')}>
               <CheckCircle2
-                className={cn('w-6 h-6', uiStyle === 'UI/UX 2' ? 'text-white' : 'text-emerald-500')}
+                className={cn('w-5 h-5', uiStyle === 'UI/UX 2' ? 'text-white' : 'text-emerald-500')}
               />
             </div>
             <div>
-              <p className={cn('text-sm', uiStyle === 'UI/UX 2' ? 'text-emerald-100' : 'text-muted-foreground')}>
+              <p className={cn('text-xs', uiStyle === 'UI/UX 2' ? 'text-emerald-100' : 'text-muted-foreground')}>
                 Active Subscriptions
               </p>
-              <p className="text-2xl font-bold">
+              <p className="text-xl font-bold leading-tight">
                 {companies.filter((c) => c.subscriptionStatus?.toLowerCase() === 'active').length}
               </p>
             </div>
@@ -378,21 +359,21 @@ export const FounderTenantsView: React.FC<FounderTenantsViewProps> = ({
 
         <div
           className={cn(
-            'bg-card border border-border rounded-xl p-6 shadow-sm transition-all',
+            'bg-card border border-border rounded-xl px-4 py-3 shadow-sm transition-all',
             uiStyle === 'UI/UX 2' && 'bg-amber-500 border-amber-600 text-white shadow-amber-200'
           )}
         >
-          <div className="flex items-center gap-4">
-            <div className={cn('p-3 rounded-lg', uiStyle === 'UI/UX 2' ? 'bg-white/20' : 'bg-amber-500/10')}>
+          <div className="flex items-center gap-3">
+            <div className={cn('p-2 rounded-lg', uiStyle === 'UI/UX 2' ? 'bg-white/20' : 'bg-amber-500/10')}>
               <AlertCircle
-                className={cn('w-6 h-6', uiStyle === 'UI/UX 2' ? 'text-white' : 'text-amber-500')}
+                className={cn('w-5 h-5', uiStyle === 'UI/UX 2' ? 'text-white' : 'text-amber-500')}
               />
             </div>
             <div>
-              <p className={cn('text-sm', uiStyle === 'UI/UX 2' ? 'text-amber-100' : 'text-muted-foreground')}>
+              <p className={cn('text-xs', uiStyle === 'UI/UX 2' ? 'text-amber-100' : 'text-muted-foreground')}>
                 Trial Users
               </p>
-              <p className="text-2xl font-bold">
+              <p className="text-xl font-bold leading-tight">
                 {companies.filter((c) => c.subscriptionStatus?.toLowerCase() === 'trial').length}
               </p>
             </div>
@@ -406,45 +387,34 @@ export const FounderTenantsView: React.FC<FounderTenantsViewProps> = ({
           type="button"
           onClick={onOpenNotifications}
           className={cn(
-            'w-full flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl border text-left transition-all cursor-pointer group',
+            'w-full flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-xl border text-left transition-all cursor-pointer group',
             draftNotificationCount > 0
               ? 'bg-amber-500/10 border-amber-500/35 hover:bg-amber-500/15'
               : 'bg-card border-border hover:border-primary/40 hover:bg-muted/40'
           )}
         >
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-2.5 min-w-0">
             <div
               className={cn(
-                'w-9 h-9 rounded-lg flex items-center justify-center shrink-0',
+                'w-7 h-7 rounded-lg flex items-center justify-center shrink-0',
                 draftNotificationCount > 0
                   ? 'bg-amber-500/20 text-amber-600 dark:text-amber-400'
                   : 'bg-primary/10 text-primary'
               )}
             >
-              <Bell className="w-4 h-4" />
+              <Bell className="w-3.5 h-3.5" />
             </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-xs font-bold uppercase tracking-wider text-foreground">
-                  {isBn
-                    ? 'রিলিজ ড্রাফট ও সিস্টেম নোটিফিকেশন'
-                    : 'Release Drafts & System Notifications'}
+            <div className="flex items-center gap-2 flex-wrap min-w-0">
+              <span className="text-xs font-bold uppercase tracking-wider text-foreground">
+                {isBn
+                  ? 'রিলিজ ড্রাফট ও সিস্টেম নোটিফিকেশন'
+                  : 'Release Drafts & System Notifications'}
+              </span>
+              {draftNotificationCount > 0 && (
+                <span className="px-2 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-black leading-none">
+                  {draftNotificationCount} {isBn ? 'ড্রাফট পেন্ডিং' : 'pending'}
                 </span>
-                {draftNotificationCount > 0 && (
-                  <span className="px-2 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-black leading-none">
-                    {draftNotificationCount} {isBn ? 'ড্রাফট পেন্ডিং' : 'pending'}
-                  </span>
-                )}
-              </div>
-              <p className="text-[11px] text-muted-foreground mt-0.5 truncate">
-                {draftNotificationCount > 0
-                  ? isBn
-                    ? 'রিভিউ ও এডিট করে ব্যবহারকারীদের কাছে Send করুন।'
-                    : 'Review, edit, and publish pending release drafts to users.'
-                  : isBn
-                    ? 'নতুন রিলিজ ড্রাফট সিঙ্ক করুন অথবা সিস্টেম নোটিফিকেশন পাঠান।'
-                    : 'Sync GitHub release drafts or broadcast system announcements.'}
-              </p>
+              )}
             </div>
           </div>
           <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-primary group-hover:translate-x-0.5 transition-transform shrink-0">
@@ -1446,7 +1416,7 @@ export const FounderTenantsView: React.FC<FounderTenantsViewProps> = ({
                 : Math.max(0, quotaModalData.newLimit - quotaModalData.currentLimit);
 
             return (
-              <div className="fixed inset-0 z-[999999] flex items-center justify-center p-4 sm:p-6 overflow-y-auto">
+              <div className="fixed inset-0 z-[9600] flex items-center justify-center p-4 sm:p-6 overflow-y-auto">
                 <motion.div
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}

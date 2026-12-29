@@ -29,7 +29,7 @@ export function isVerifiedFounderIdentity(
   );
 }
 
-const isAdminRole = (role?: string): boolean =>
+export const isAdminRole = (role?: string): boolean =>
   String(role || '').trim().toLowerCase() === 'admin';
 
 export interface Profile {

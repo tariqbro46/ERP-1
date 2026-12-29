@@ -260,22 +260,30 @@ export const RatioAnalysisWorkbench: React.FC<RatioAnalysisWorkbenchProps> = ({
                       </div>
                     </td>
                     <td className="px-4 py-2.5 text-right tabular-nums whitespace-nowrap align-middle">
-                      <span className="font-bold text-foreground">
-                        {group.isRatio
-                          ? Number(group.value || 0).toFixed(2)
-                          : formatNumber(Math.abs(group.value || 0))}
-                      </span>
-                      {!group.isRatio && (
-                        <span
-                          className={cn(
-                            'ml-1.5 text-[11px] font-semibold',
-                            group.value >= 0
-                              ? 'text-emerald-600 dark:text-emerald-400'
-                              : 'text-rose-600 dark:text-rose-400'
-                          )}
-                        >
-                          {group.value >= 0 ? 'Dr' : 'Cr'}
+                      {group.value === null || group.value === undefined ? (
+                        <span className="text-[11px] font-bold text-rose-600 dark:text-rose-400">
+                          N/A{group.note ? ` · ${group.note}` : ''}
                         </span>
+                      ) : (
+                        <>
+                          <span className="font-bold text-foreground">
+                            {group.isRatio
+                              ? Number(group.value).toFixed(2)
+                              : formatNumber(Math.abs(group.value))}
+                          </span>
+                          {!group.isRatio && (
+                            <span
+                              className={cn(
+                                'ml-1.5 text-[11px] font-semibold',
+                                group.value >= 0
+                                  ? 'text-emerald-600 dark:text-emerald-400'
+                                  : 'text-rose-600 dark:text-rose-400'
+                              )}
+                            >
+                              {group.value >= 0 ? 'Dr' : 'Cr'}
+                            </span>
+                          )}
+                        </>
                       )}
                     </td>
                   </tr>
@@ -345,11 +353,15 @@ export const RatioAnalysisWorkbench: React.FC<RatioAnalysisWorkbenchProps> = ({
                       </div>
                     </td>
                     <td className="px-4 py-2.5 text-right font-bold text-foreground tabular-nums whitespace-nowrap align-middle">
-                      {ratio.type === 'ratio'
-                        ? `${Number(ratio.value || 0).toFixed(2)} : 1`
+                      {ratio.value === null || ratio.value === undefined ? (
+                        <span className="text-[11px] font-bold text-rose-600 dark:text-rose-400">
+                          N/A{ratio.note ? ` · ${ratio.note}` : ''}
+                        </span>
+                      ) : ratio.type === 'ratio'
+                        ? `${Number(ratio.value).toFixed(2)} : 1`
                         : ratio.type === 'percent'
-                        ? `${Number(ratio.value || 0).toFixed(2)} %`
-                        : `${Number(ratio.value || 0).toFixed(2)} ${t('repWb.daysUnit')}`}
+                        ? `${Number(ratio.value).toFixed(2)} %`
+                        : `${Number(ratio.value).toFixed(2)} ${t('repWb.daysUnit')}`}
                     </td>
                   </tr>
                 );

@@ -325,24 +325,7 @@ export function ClientLogosRow({ clientLogosText }: { clientLogosText?: string }
         const isUrl = isUrlCheck(item);
 
         if (isUrl) {
-          return (
-            <div key={idx} className="flex items-center justify-center max-h-10 sm:max-h-12 max-w-[150px] flex-1 min-w-[70px] transition-all">
-              <img 
-                src={item} 
-                alt={`Client Logo ${idx + 1}`} 
-                className="max-h-8 sm:max-h-10 max-w-full object-contain filter grayscale hover:grayscale-0 opacity-75 hover:opacity-100 transition-all"
-                referrerPolicy="no-referrer"
-                onError={(e) => {
-                  const target = e.currentTarget;
-                  target.style.display = 'none';
-                  if (target.parentElement) {
-                    const fallbackName = item.split('/').pop()?.split('?')[0]?.split('.')[0] || 'Partner';
-                    target.parentElement.innerHTML = `<span class="text-[11px] font-bold text-slate-700 tracking-tight">${fallbackName}</span>`;
-                  }
-                }}
-              />
-            </div>
-          );
+          return <SafeClientLogoItem key={idx} url={item} idx={idx} />;
         }
 
         return (
@@ -351,6 +334,31 @@ export function ClientLogosRow({ clientLogosText }: { clientLogosText?: string }
           </div>
         );
       })}
+    </div>
+  );
+}
+
+function SafeClientLogoItem({ url, idx }: { url: string; idx: number }) {
+  const [failed, setFailed] = React.useState(false);
+  const fallbackName = url.split('/').pop()?.split('?')[0]?.split('.')[0] || 'Partner';
+
+  if (failed) {
+    return (
+      <div className="flex items-center justify-center max-h-10 sm:max-h-12 max-w-[150px] flex-1 min-w-[70px] transition-all">
+        <span className="text-[11px] font-bold text-slate-700 tracking-tight">{fallbackName}</span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex items-center justify-center max-h-10 sm:max-h-12 max-w-[150px] flex-1 min-w-[70px] transition-all">
+      <img
+        src={url}
+        alt={`Client Logo ${idx + 1}`}
+        className="max-h-8 sm:max-h-10 max-w-full object-contain filter grayscale hover:grayscale-0 opacity-75 hover:opacity-100 transition-all"
+        referrerPolicy="no-referrer"
+        onError={() => setFailed(true)}
+      />
     </div>
   );
 }
