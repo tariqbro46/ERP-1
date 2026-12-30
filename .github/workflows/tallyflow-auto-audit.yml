@@ -47,12 +47,12 @@ jobs:
           grep -q "quota-exceeded-toast" src/App.tsx || (echo "::error::#quota-exceeded-toast missing in src/App.tsx!" && exit 1)
           echo "Protected files and toast guardrail passed."
 
-      - name: 4. Guardrail — Case-Sensitive Admin Role Check
+      - name: 4. Guardrail — Case-Sensitive Role Check
         run: |
-          if grep -rn "role === 'Admin'" src/contexts/AuthContext.tsx; then
-            echo "::warning::Found case-sensitive role === 'Admin' in AuthContext.tsx. Prefer isAdminRole(role)."
+          if grep -rnE "role\s*[!=]==\s*['\"](Admin|Founder)['\"]" src/ server.ts; then
+            echo "::warning::Found case-sensitive Admin/Founder role comparison. Prefer isAdminRole(role) / isFounderRole(role) / .toLowerCase()."
           else
-            echo "AuthContext Admin role check looks case-safe."
+            echo "Role checks across src/ and server.ts look case-safe."
           fi
 
       - name: 5. Production Build Check (vite build)

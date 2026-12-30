@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useAuth, Profile, UserRole, isAdminRole } from '../contexts/AuthContext';
+import { useAuth, Profile, UserRole, isAdminRole, isFounderRole, isVerifiedFounderIdentity } from '../contexts/AuthContext';
 import { useSettings } from '../contexts/SettingsContext';
 import { useLanguage } from '../contexts/LanguageContext';
 import { Shield, ShieldCheck, ShieldAlert, Loader2, Search, UserPlus, Trash2, Key } from 'lucide-react';
@@ -21,7 +21,7 @@ import {
 } from './users/UsersConfigModal';
 
 const isFounderAccount = (p: Partial<Profile>) =>
-  p.role === 'Founder' || p.email?.toLowerCase().trim() === 'sapientman46@gmail.com';
+  isFounderRole(p.role) || (p.email ? isVerifiedFounderIdentity(null, { email: p.email, emailVerified: p.emailVerified }) : false);
 
 export const UserManagement: React.FC = () => {
   const { isAdmin, isSuperAdmin, user, company, rolePermissions } = useAuth();

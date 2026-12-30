@@ -32,6 +32,9 @@ export function isVerifiedFounderIdentity(
 export const isAdminRole = (role?: string): boolean =>
   String(role || '').trim().toLowerCase() === 'admin';
 
+export const isFounderRole = (role?: string): boolean =>
+  String(role || '').trim().toLowerCase() === 'founder';
+
 export interface Profile {
   uid: string;
   email: string;
@@ -387,7 +390,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 emailVerified: accountDateInfo.emailVerified,
                 status: accountDateInfo.status,
               };
-              if (userData.role === 'Founder' && userData.email?.toLowerCase() !== 'sapientman46@gmail.com') {
+              if (isFounderRole(userData.role) && !isVerifiedFounderIdentity(fUser, userData)) {
                 // Sanitize locally inside snapshot handler; never perform raw writes inside onSnapshot
                 userData.role = 'Admin';
               }
@@ -461,11 +464,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                       const mostRecentResetTime = erpService.getQuotaResetWindow(new Date()).mostRecentReset.getTime();
                       const lastReset = compData.quotaLastReset || 0;
                       const isAuthoritativeServerSnap = !isCompFromCache && !isOfflineOrQuotaCooldown();
-                      const activeEmail = activeUser.email?.toLowerCase() || fUser.email?.toLowerCase() || '';
                       const canResetCompanyQuota =
-                        activeUser.role === 'Founder' ||
+                        isFounderRole(activeUser.role) ||
                         isAdminRole(activeUser.role) ||
-                        activeEmail === 'sapientman46@gmail.com';
+                        isVerifiedFounderIdentity(fUser, activeUser);
                       if (lastReset < mostRecentResetTime) {
                         const updatedComp = {
                           ...compData,
@@ -507,8 +509,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                         } catch (e) {}
                         const isUserExceeded = !isUnlimited && activeUser.quotaLimit !== undefined && activeUser.quotaLimit !== -1 && activeUser.quotaUsed !== undefined && activeUser.quotaUsed >= activeUser.quotaLimit;
                         const isExceeded = (localStorage.getItem('erp_is_demo_mode') !== 'true') && 
-                          activeUser.role !== 'Founder' &&
-                          activeUser.email?.toLowerCase() !== 'sapientman46@gmail.com' &&
+                          !isFounderRole(activeUser.role) &&
+                          !isVerifiedFounderIdentity(fUser, activeUser) &&
                           !isUnlimited &&
                           ((compData.quotaUsed !== undefined && compData.quotaUsed >= limitVal) || isUserExceeded);
                         if (isExceeded) {

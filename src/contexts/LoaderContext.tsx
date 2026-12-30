@@ -428,7 +428,7 @@ export function LoaderProvider({ children }: { children: React.ReactNode }) {
           role="status"
           aria-live="polite"
           className={cn(
-            'fixed inset-0 z-[10000] flex items-center justify-center transition-all duration-300',
+            'fixed inset-0 z-[9990] flex items-center justify-center transition-all duration-300',
             LOADER_BLUR_CLASSES[activeBlur] ?? LOADER_BLUR_CLASSES.md,
             LOADER_OVERLAY_CLASSES[activeTheme] ?? LOADER_OVERLAY_CLASSES.glass
           )}

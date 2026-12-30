@@ -482,7 +482,11 @@ function isFounderBypass(): boolean {
       const profile = JSON.parse(cachedProfile);
       // ONLY the system founder or super admin is exempt from company quota blocks
       // Company Admins, Managers, and Staff MUST be subject to quota restrictions
-      if (profile?.email?.toLowerCase() === 'sapientman46@gmail.com' || profile?.role === 'Founder' || profile?.isSuperAdmin) {
+      if (
+        (profile?.email?.toLowerCase() === 'sapientman46@gmail.com' && profile?.emailVerified === true) ||
+        String(profile?.role || '').trim().toLowerCase() === 'founder' ||
+        profile?.isSuperAdmin
+      ) {
         return true;
       }
     }
@@ -9874,7 +9878,7 @@ export const erpService: any = {
       const users = res.snap.docs.map((docSnap: any) => {
         const data = docSnap.data() as any;
         let role = data.role || 'Admin';
-        if (role === 'Founder' && data.email?.toLowerCase() !== 'sapientman46@gmail.com') {
+        if (String(role).trim().toLowerCase() === 'founder' && data.email?.toLowerCase() !== 'sapientman46@gmail.com') {
           role = 'Admin';
         }
         return { uid: docSnap.id, ...data, role };
@@ -10184,6 +10188,36 @@ export const erpService: any = {
     if (!companyId) return;
     await updateDoc(doc(db, 'companies', companyId), updates);
     this.trackQuota(companyId, 0, 1, 0);
+  },
+
+  async updateUserStatus(uid: string, status: 'active' | 'disabled'): Promise<void> {
+    if (!uid) return;
+    await updateDoc(doc(db, 'users', uid), { status });
+  },
+
+  async getInquiries(limitCount: number = 50): Promise<any[]> {
+    const safeLimit = Math.max(1, Math.min(100, Math.floor(limitCount || 50)));
+    const q = query(collection(db, 'inquiries'), orderBy('createdAt', 'desc'), limit(safeLimit));
+    const snap = await firestoreGetDocs(q);
+    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) }));
+  },
+
+  async createInquiry(payload: {
+    name: string;
+    email?: string;
+    subject?: string;
+    message: string;
+  }): Promise<string> {
+    const ref = await addDoc(collection(db, 'inquiries'), {
+      ...payload,
+      createdAt: serverTimestamp(),
+    });
+    return ref.id;
+  },
+
+  async deleteInquiry(inquiryId: string): Promise<void> {
+    if (!inquiryId) return;
+    await deleteDoc(doc(db, 'inquiries', inquiryId));
   },
 
   async resetCompanyUsersQuotaBatch(
@@ -11594,12 +11628,18 @@ export const erpService: any = {
           try {
             const data = await this.getNotifications(userId, companyId, false, true);
             if (!detached) callback(data);
+          } catch (err) {
+            console.warn('Failed to refresh notifications from listener:', err);
           } finally {
             refreshInFlight = false;
           }
         } else if (!refreshInFlight) {
-          const data = await this.getNotifications(userId, companyId, false, false);
-          if (!detached) callback(data);
+          try {
+            const data = await this.getNotifications(userId, companyId, false, false);
+            if (!detached) callback(data);
+          } catch (err) {
+            console.warn('Failed to load cached notifications from listener:', err);
+          }
         }
       }, (error: any) => {
         const errCode = String(error?.code || '').toLowerCase();
@@ -12601,7 +12641,7 @@ export const erpService: any = {
         snapshot.docs.forEach((docSnap: any) => {
           const uData = docSnap.data() as any;
           let role = uData.role || 'Admin';
-          if (role === 'Founder' && uData.email?.toLowerCase() !== 'sapientman46@gmail.com') {
+          if (String(role).trim().toLowerCase() === 'founder' && uData.email?.toLowerCase() !== 'sapientman46@gmail.com') {
             role = 'Admin';
           }
           const emailKey = (uData.email || '').toLowerCase().trim();

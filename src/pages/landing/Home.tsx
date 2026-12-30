@@ -1,7 +1,5 @@
 import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { collection, addDoc, serverTimestamp } from 'firebase/firestore';
-import { db } from '../../firebase';
 import { Navbar } from '../../components/landing/Navbar';
 import { Footer } from '../../components/landing/Footer';
 import { 
@@ -172,12 +170,11 @@ export const Home = () => {
     setDemoError('');
 
     try {
-      await addDoc(collection(db, 'inquiries'), {
+      await erpService.createInquiry({
         name: demoForm.name,
         email: demoForm.email,
         subject: "Experience Hub Activation",
         message: `Company Name: ${demoForm.companyName}\nAddress: ${demoForm.address}\nPhone Number: ${demoForm.phone}\nMode: Demo Mode Enabled`,
-        createdAt: serverTimestamp()
       });
 
       localStorage.removeItem('erp_demo_db');

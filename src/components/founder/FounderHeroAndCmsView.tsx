@@ -30,8 +30,7 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Link } from 'react-router-dom';
-import { collection, deleteDoc, doc, getDocs, limit, orderBy, query, Timestamp } from 'firebase/firestore';
-import { db } from '../../firebase';
+import { Timestamp } from 'firebase/firestore';
 import { handleFirestoreError, OperationType } from '../../lib/firestore-errors';
 import { erpService } from '../../services/erpService';
 import { useSettings } from '../../contexts/SettingsContext';
@@ -385,9 +384,8 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
     if (!force && inquiriesLoadedRef.current) return;
     setInquiriesLoading(true);
     try {
-      const q = query(collection(db, 'inquiries'), orderBy('createdAt', 'desc'), limit(50));
-      const snap = await getDocs(q);
-      setInquiries(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      const list = await erpService.getInquiries(50);
+      setInquiries(list);
       inquiriesLoadedRef.current = true;
     } catch (err) {
       handleFirestoreError(err, OperationType.GET, 'inquiries');
@@ -682,7 +680,7 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
             <a
               href="/#/"
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               className="px-3.5 py-2 bg-background border border-border hover:border-primary/50 text-foreground text-xs font-bold rounded-xl transition-all shadow-xs flex items-center gap-1.5 shrink-0 self-start sm:self-auto"
             >
               <Eye className="w-3.5 h-3.5 text-primary" />
@@ -1847,7 +1845,7 @@ export const FounderHeroAndCmsView: React.FC<FounderHeroAndCmsViewProps> = ({
                   type="button"
                   onClick={async () => {
                     try {
-                      await deleteDoc(doc(db, 'inquiries', inquiryToDelete.id));
+                      await erpService.deleteInquiry(inquiryToDelete.id);
                       setInquiries((prev) => prev.filter((item) => item.id !== inquiryToDelete.id));
                       setInquiryToDelete(null);
                       showNotification('Inquiry deleted successfully.', 'success');

@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { 
-  CheckCircle2, AlertCircle, Info, X, Bell, Sparkles, Check, 
+  CheckCircle2, AlertCircle, AlertTriangle, Info, X, Bell, Sparkles, Check, 
   Terminal, ShieldCheck, Zap, Layers, Globe, Monitor
 } from 'lucide-react';
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
@@ -102,8 +102,6 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
       soundService.play('error');
     } else if (type === 'warning') {
       soundService.play('warning');
-    } else {
-      soundService.play('warning');
     }
     
     scheduleRemoval(id, notificationDuration || 5000);
@@ -120,8 +118,23 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
 
   // Border animations for Classic / Default style
   const renderClassicBorderAnimation = (n: Notification) => {
-    const colorClass = n.type === 'success' ? "text-emerald-500" : n.type === 'error' ? "text-rose-500" : "text-primary";
-    const glowColor = n.type === 'success' ? "rgba(16,185,129,0.8)" : n.type === 'error' ? "rgba(244,63,94,0.8)" : "rgba(37,99,235,0.8)";
+    if (!animateToast) return null;
+    const colorClass =
+      n.type === 'success'
+        ? "text-emerald-500"
+        : n.type === 'error'
+          ? "text-rose-500"
+          : n.type === 'warning'
+            ? "text-amber-500"
+            : "text-primary";
+    const glowColor =
+      n.type === 'success'
+        ? "rgba(16,185,129,0.8)"
+        : n.type === 'error'
+          ? "rgba(244,63,94,0.8)"
+          : n.type === 'warning'
+            ? "rgba(245,158,11,0.8)"
+            : "rgba(37,99,235,0.8)";
 
     switch (notificationAnimationStyle) {
       case 'neon':
@@ -129,6 +142,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
           <div className={cn("absolute inset-0 border-2 rounded-sm animate-neon-glow pointer-events-none", 
             n.type === 'success' ? "border-emerald-500 shadow-[0_0_15px_rgba(16,185,129,0.5)]" : 
             n.type === 'error' ? "border-rose-500 shadow-[0_0_15px_rgba(244,63,94,0.5)]" : 
+            n.type === 'warning' ? "border-amber-500 shadow-[0_0_15px_rgba(245,158,11,0.5)]" :
             "border-primary shadow-[0_0_15px_rgba(37,99,235,0.5)]"
           )} />
         );
@@ -152,6 +166,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
             <div className={cn("absolute inset-[-100%] animate-liquid-rotate opacity-30", 
               n.type === 'success' ? "bg-gradient-to-r from-emerald-500 via-teal-500 to-emerald-500" : 
               n.type === 'error' ? "bg-gradient-to-r from-rose-500 via-orange-500 to-rose-500" : 
+              n.type === 'warning' ? "bg-gradient-to-r from-amber-500 via-orange-400 to-amber-500" :
               "bg-gradient-to-r from-primary via-purple-500 to-primary"
             )} />
           </div>
@@ -236,6 +251,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
             </div>
 
             <button
+              aria-label="Close"
               onClick={() => removeNotification(n.id)}
               className="text-xs font-bold uppercase tracking-wider text-[#8ab4f8] hover:text-white px-2 py-1 rounded hover:bg-white/10 transition-colors shrink-0"
             >
@@ -277,6 +293,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
             </div>
 
             <button
+              aria-label="Close"
               onClick={() => removeNotification(n.id)}
               className="absolute top-3 right-3 p-1 rounded-full text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/60 transition-colors"
             >
@@ -313,6 +330,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
             </div>
 
             <button
+              aria-label="Close"
               onClick={() => removeNotification(n.id)}
               className="p-1 text-slate-400 hover:text-white rounded hover:bg-white/10 transition-colors shrink-0"
               title="Close"
@@ -352,6 +370,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
             </div>
 
             <button
+              aria-label="Close"
               onClick={() => removeNotification(n.id)}
               className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-0.5"
             >
@@ -374,10 +393,12 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
               isError ? "border-rose-400 text-rose-400 shadow-[0_0_12px_rgba(251,113,133,0.6)]" :
               "border-sky-400 text-sky-400 shadow-[0_0_12px_rgba(56,189,248,0.6)]"
             )}>
-              <span className={cn(
-                "absolute inset-0 rounded-full animate-ping opacity-30",
-                isSuccess ? "bg-emerald-400" : isError ? "bg-rose-400" : "bg-sky-400"
-              )} />
+              {animateToast && (
+                <span className={cn(
+                  "absolute inset-0 rounded-full animate-ping opacity-30",
+                  isSuccess ? "bg-emerald-400" : isError ? "bg-rose-400" : "bg-sky-400"
+                )} />
+              )}
               {isSuccess ? <Check className="w-3.5 h-3.5 stroke-[3]" /> :
                isError ? <AlertCircle className="w-3.5 h-3.5" /> :
                <Sparkles className="w-3.5 h-3.5" />}
@@ -390,6 +411,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
             </div>
 
             <button
+              aria-label="Close"
               onClick={() => removeNotification(n.id)}
               className="w-5 h-5 rounded-full bg-white/10 hover:bg-white/20 text-white/70 hover:text-white flex items-center justify-center transition-colors shrink-0"
             >
@@ -421,10 +443,12 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
                 isError ? "bg-rose-400 shadow-[0_0_8px_#fb7185]" :
                 "bg-sky-400 shadow-[0_0_8px_#38bdf8]"
               )} />
-              <div className={cn(
-                "absolute -inset-1 rounded-full animate-ping opacity-40",
-                isSuccess ? "bg-emerald-400" : isError ? "bg-rose-400" : "bg-sky-400"
-              )} />
+              {animateToast && (
+                <div className={cn(
+                  "absolute -inset-1 rounded-full animate-ping opacity-40",
+                  isSuccess ? "bg-emerald-400" : isError ? "bg-rose-400" : "bg-sky-400"
+                )} />
+              )}
             </div>
 
             <div className="flex-1 min-w-0">
@@ -437,6 +461,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
             </div>
 
             <button
+              aria-label="Close"
               onClick={() => removeNotification(n.id)}
               className="text-slate-400 hover:text-white p-1 rounded hover:bg-white/5 transition-colors"
             >
@@ -474,6 +499,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
               </div>
 
               <button
+                aria-label="Close"
                 onClick={() => removeNotification(n.id)}
                 className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-0.5"
               >
@@ -482,15 +508,17 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
             </div>
 
             {/* Bottom Progress Bar */}
-            <div className="w-full bg-slate-100 dark:bg-slate-800 h-1 rounded-full overflow-hidden mt-1">
-              <div 
-                className={cn(
-                  "h-full animate-progress-path",
-                  isSuccess ? "bg-[#635bff]" : isError ? "bg-rose-500" : "bg-sky-500"
-                )}
-                style={{ animationDuration: `${notificationDuration || 5000}ms` }}
-              />
-            </div>
+            {animateToast && (
+              <div className="w-full bg-slate-100 dark:bg-slate-800 h-1 rounded-full overflow-hidden mt-1">
+                <div 
+                  className={cn(
+                    "h-full animate-progress-path",
+                    isSuccess ? "bg-[#635bff]" : isError ? "bg-rose-500" : "bg-sky-500"
+                  )}
+                  style={{ animationDuration: `${notificationDuration || 5000}ms` }}
+                />
+              </div>
+            )}
           </div>
         );
       }
@@ -511,6 +539,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
                 <span className="text-[10px] text-slate-400">• now</span>
               </div>
               <button
+                aria-label="Close"
                 onClick={() => removeNotification(n.id)}
                 className="w-5 h-5 rounded hover:bg-slate-200 dark:hover:bg-white/10 flex items-center justify-center text-slate-400 hover:text-slate-800 dark:hover:text-white transition-colors"
               >
@@ -556,6 +585,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
                 <span>// HUD_ALERT [{isSuccess ? '0xOK' : isError ? '0xFAIL' : '0xINFO'}]</span>
               </div>
               <button
+                aria-label="Close"
                 onClick={() => removeNotification(n.id)}
                 className="hover:bg-cyan-500/20 p-0.5 transition-colors text-white"
               >
@@ -577,19 +607,30 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
           <div 
             className={cn(
               "flex flex-col bg-card border border-border shadow-2xl rounded-sm min-w-[300px] max-w-[400px] overflow-hidden relative",
-              n.type === 'success' ? "border-emerald-500/50" : n.type === 'error' ? "border-rose-500/50" : "border-border"
+              n.type === 'success'
+                ? "border-emerald-500/50"
+                : n.type === 'error'
+                  ? "border-rose-500/50"
+                  : n.type === 'warning'
+                    ? "border-amber-500/50"
+                    : "border-primary/40"
             )}
           >
             <div className="flex items-center gap-3 px-4 py-3 relative z-10">
               {n.type === 'success' ? (
                 <SuccessCheck size={20} className="text-emerald-500 shrink-0" />
-              ) : (
+              ) : n.type === 'error' ? (
                 <AlertCircle className="w-5 h-5 text-rose-500 shrink-0" />
+              ) : n.type === 'warning' ? (
+                <AlertTriangle className="w-5 h-5 text-amber-500 shrink-0" />
+              ) : (
+                <Info className="w-5 h-5 text-primary shrink-0" />
               )}
               <div className="text-[11px] font-mono uppercase tracking-widest text-foreground flex-1 leading-snug">
                 {n.message}
               </div>
               <button 
+                aria-label="Close"
                 onClick={() => removeNotification(n.id)}
                 className="p-1 hover:bg-foreground/5 rounded transition-colors shrink-0"
               >
@@ -598,33 +639,6 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
             </div>
 
             {renderClassicBorderAnimation(n)}
-
-            {/* Glowing 4-Side Border Frame Effect */}
-            <svg className="absolute inset-0 w-full h-full pointer-events-none z-20 overflow-visible">
-              <rect
-                x="1.5"
-                y="1.5"
-                width="calc(100% - 3px)"
-                height="calc(100% - 3px)"
-                rx="4"
-                fill="none"
-                stroke={
-                  n.type === 'success' ? "#10b981" : 
-                  n.type === 'error' ? "#f43f5e" : 
-                  "#3b82f6"
-                }
-                strokeWidth="2.5"
-                vectorEffect="non-scaling-stroke"
-                pathLength="100"
-                className="animate-progress-path"
-                style={{
-                  animationDuration: `${notificationDuration || 5000}ms`,
-                  filter: n.type === 'success' ? 'drop-shadow(0 0 8px rgba(16,185,129,0.95)) drop-shadow(0 0 3px rgba(16,185,129,0.7))' :
-                          n.type === 'error' ? 'drop-shadow(0 0 8px rgba(244,63,94,0.95)) drop-shadow(0 0 3px rgba(244,63,94,0.7))' :
-                          'drop-shadow(0 0 8px rgba(59,130,246,0.95)) drop-shadow(0 0 3px rgba(59,130,246,0.7))'
-                }}
-              />
-            </svg>
           </div>
         );
       }

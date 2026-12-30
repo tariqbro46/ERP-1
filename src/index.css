@@ -504,6 +504,18 @@
   .animate-shimmer-sweep {
     animation: shimmer-sweep 2s infinite;
   }
+  @media (prefers-reduced-motion: reduce) {
+    .animate-progress-path,
+    .animate-glowing-line,
+    .animate-neon-glow,
+    .animate-snake-chase,
+    .animate-liquid-rotate,
+    .animate-glitch-1,
+    .animate-glitch-2,
+    .animate-shimmer-sweep {
+      animation: none !important;
+    }
+  }
 
   /* Global Enterprise Skeleton Shimmer (GPU-composited sweep, crisp across all widths) */
   @keyframes erp-skeleton-shimmer {

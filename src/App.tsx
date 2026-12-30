@@ -3539,9 +3539,7 @@ function SettingsRouteGuard({ children, feature }: { children: React.ReactNode; 
 
   if (loading) return <RouteGuardFallback />;
 
-  const canAccess = Boolean(
-    isFounder || isSuperAdmin || isAdmin || user?.role === 'Admin'
-  );
+  const canAccess = Boolean(isFounder || isSuperAdmin || isAdmin);
 
   if (!canAccess) {
     return (

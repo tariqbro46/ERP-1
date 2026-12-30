@@ -42,13 +42,23 @@ service cloud.firestore {
         request.auth.token.email.lower() == "sapientman46@gmail.com";
     }
 
+    function isRole(data, expectedLower) {
+      return data != null &&
+        data.get('role', '') is string &&
+        data.get('role', '').lower() == expectedLower;
+    }
+
+    function isNonViewerRole(role) {
+      return !(role is string && role.lower() == 'viewer');
+    }
+
     // Strict Global Founder check: verified email token + either hardcoded Founder email
-    // OR active /users/{uid} doc with role == 'Founder' (never Admin/Marketing roles).
+    // OR active /users/{uid} doc with role == 'founder' (case-insensitive, never Admin/Marketing roles).
     function isFounder() {
       return isFounderEmail() || (
         isEmailVerified() &&
         userExists() &&
-        getUserData().get('role', '') == 'Founder' &&
+        isRole(getUserData(), 'founder') &&
         getUserData().get('status', 'active') != 'disabled'
       );
     }
@@ -95,7 +105,7 @@ service cloud.firestore {
         isCompanyAdmin(companyId) ||
         (userExists() &&
          getUserData().get('status', 'active') != 'disabled' &&
-         getUserData().get('role', 'Staff') != 'Viewer')
+         isNonViewerRole(getUserData().get('role', 'Staff')))
       );
     }
 
@@ -123,10 +133,10 @@ service cloud.firestore {
       let role = u.get('role', 'Staff');
       let rpPath = /databases/$(database)/documents/settings/$(companyId)/config/role_permissions;
       return u.get('status', 'active') != 'disabled' &&
-        role != 'Viewer' && (
+        isNonViewerRole(role) && (
           u.get('permissions', []).hasAny(perms) ||
           (exists(rpPath) && get(rpPath).data.get(role, []).hasAny(perms)) ||
-          (!exists(rpPath) && role == 'Manager' && perms.hasAny([
+          (!exists(rpPath) && role is string && role.lower() == 'manager' && perms.hasAny([
             'acc_masters_create', 'acc_vouchers_create', 'inv_masters_create', 'inv_vouchers_create'
           ]))
         );
@@ -142,7 +152,7 @@ service cloud.firestore {
       return isFounder() || (
         userExists() &&
         getUserData().get('status', 'active') != 'disabled' &&
-        getUserData().get('role', 'Staff') != 'Viewer' &&
+        isNonViewerRole(getUserData().get('role', 'Staff')) &&
         (
           permission in getUserData().get('permissions', []) ||
           (getUserCompanyId() != '' && hasRolePermissionDoc(getUserCompanyId()) && permission in getRolePermissionList(getUserCompanyId(), getUserData().get('role', 'Staff')))
@@ -280,7 +290,7 @@ service cloud.firestore {
          isOwner(request.resource.data) &&
          userExists() &&
          getUserData().get('status', 'active') != 'disabled' &&
-         getUserData().get('role', 'Staff') != 'Viewer' &&
+         isNonViewerRole(getUserData().get('role', 'Staff')) &&
          (getUserCompanyId() == '' || isWithinCompanyQuota(getUserCompanyId())))
       );
     }
@@ -299,7 +309,7 @@ service cloud.firestore {
          isOwner(request.resource.data) &&
          userExists() &&
          getUserData().get('status', 'active') != 'disabled' &&
-         getUserData().get('role', 'Staff') != 'Viewer' &&
+         isNonViewerRole(getUserData().get('role', 'Staff')) &&
          (getUserCompanyId() == '' || isWithinCompanyQuota(getUserCompanyId())))
       );
     }
@@ -313,7 +323,7 @@ service cloud.firestore {
          isOwner(resource.data) &&
          userExists() &&
          getUserData().get('status', 'active') != 'disabled' &&
-         getUserData().get('role', 'Staff') != 'Viewer')
+         isNonViewerRole(getUserData().get('role', 'Staff')))
       );
     }
 
@@ -390,11 +400,13 @@ service cloud.firestore {
     // Restrict public pre-login /system reads strictly to explicit safe public config docs;
     // require authentication for all other /system docs/subcollections and Founder for writes.
     match /system/{docId} {
-      allow read: if docId in ['global', 'maintenance', 'app_identity', 'theme', 'config', 'features'] || isAuthenticated();
+      allow read: if docId in ['global', 'maintenance', 'app_identity', 'theme', 'config', 'features'] ||
+        (isAuthenticated() && docId in ['menu', 'defaults', 'branding', 'ux_matrix']) ||
+        isFounder();
       allow create, update, delete: if isFounder();
 
       match /{subPath=**} {
-        allow read: if isAuthenticated();
+        allow read: if isFounder();
         allow create, update, delete: if isFounder();
       }
     }
@@ -420,8 +432,13 @@ service cloud.firestore {
         isFounder() ||
         (request.resource.data.get('ownerId', '') == request.auth.uid &&
          request.resource.data.get('createdBy', request.auth.uid) == request.auth.uid &&
+         !('plan' in request.resource.data) &&
          !('quotaLimit' in request.resource.data) &&
          !('customLimits' in request.resource.data) &&
+         !('quotaApprovedBy' in request.resource.data) &&
+         !('quotaApprovedAt' in request.resource.data) &&
+         request.resource.data.get('isAccessEnabled', true) == true &&
+         (!('expiryDate' in request.resource.data) || (request.resource.data.expiryDate is string && request.resource.data.expiryDate.size() <= 40)) &&
          request.resource.data.get('planType', 'free') == 'free' &&
          request.resource.data.get('subscriptionStatus', 'trial') in ['trial', 'Trial'])
       );
@@ -443,7 +460,7 @@ service cloud.firestore {
     }
 
     function isValidNonFounderRole(role) {
-      return role in ['Admin', 'Manager', 'Marketing Manager', 'Marketing', 'Staff', 'Viewer'];
+      return role in ['Admin', 'Manager', 'Marketing Manager', 'Marketing', 'Accountant', 'Sales', 'Staff', 'Viewer'];
     }
 
     function isValidUserSelfCreate(uid) {
@@ -451,7 +468,7 @@ service cloud.firestore {
       let cid = getCompanyId(d);
       return request.auth.uid == uid &&
         d.get('uid', uid) == uid &&
-        d.get('role', 'Staff') != 'Founder' &&
+        !(d.get('role', 'Staff') is string && d.get('role', 'Staff').lower() == 'founder') &&
         d.get('isFounder', false) == false &&
         !('permissions' in d) &&
         !('plan' in d) &&
@@ -509,7 +526,7 @@ service cloud.firestore {
         resource != null &&
         cid != '' &&
         isCompanyAdmin(cid) &&
-        oldD.get('role', '') != 'Founder' &&
+        !(oldD.get('role', '') is string && oldD.get('role', '').lower() == 'founder') &&
         getCompanyId(newD) == cid &&
         newD.get('company_id', '') == oldD.get('company_id', '') &&
         isValidNonFounderRole(newD.get('role', 'Staff')) &&
@@ -937,6 +954,7 @@ service cloud.firestore {
       allow update: if isFounder() || (
         isAuthenticated() &&
         resource != null &&
+        resource.data.get('status', 'sent') == 'sent' &&
         isNotificationRecipient(resource.data) &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readBy']) &&
         isValidNotificationReadByToggle(resource.data, request.resource.data)

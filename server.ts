@@ -85,7 +85,7 @@ async function startServer() {
     const tokenEmail = typeof req.user?.email === "string" ? req.user.email.trim().toLowerCase() : "";
     const emailVerified = req.user?.email_verified === true;
     const configuredFounderEmail = (process.env.FOUNDER_EMAIL || "").trim().toLowerCase();
-    const hasFounderClaim = emailVerified && req.user?.role === "Founder";
+    const hasFounderClaim = emailVerified && String(req.user?.role || "").trim().toLowerCase() === "founder";
     const matchesConfiguredFounder = emailVerified && Boolean(configuredFounderEmail) && tokenEmail === configuredFounderEmail;
 
     let userData: Record<string, any> | null = null;
@@ -156,18 +156,24 @@ async function startServer() {
     }
   };
 
-  const ALLOWED_USER_ROLES = new Set([
-    "Founder",
-    "Admin",
-    "Marketing Manager",
-    "Manager",
-    "Accountant",
-    "Sales",
-    "Staff",
-    "Viewer",
-    "staff",
-    "user",
+  const ALLOWED_USER_ROLES_MAP = new Map<string, string>([
+    ["founder", "Founder"],
+    ["admin", "Admin"],
+    ["marketing manager", "Marketing Manager"],
+    ["marketing", "Marketing"],
+    ["manager", "Manager"],
+    ["accountant", "Accountant"],
+    ["sales", "Sales"],
+    ["staff", "Staff"],
+    ["viewer", "Viewer"],
+    ["user", "Staff"],
   ]);
+
+  const normalizeUserRole = (rawRole: unknown): string | null => {
+    if (typeof rawRole !== "string") return null;
+    const key = rawRole.trim().toLowerCase();
+    return ALLOWED_USER_ROLES_MAP.get(key) || null;
+  };
 
   const isValidDocId = (value: unknown): value is string =>
     typeof value === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(value.trim());
@@ -179,7 +185,9 @@ async function startServer() {
 
     const cleanEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
     const cleanDisplayName = typeof displayName === "string" ? displayName.trim() : "";
-    const requestedRole = typeof role === "string" && role.trim() ? role.trim() : "staff";
+    const requestedRole = normalizeUserRole(
+      typeof role === "string" && role.trim() ? role : "Staff"
+    );
     const requestedCompanyId = typeof companyId === "string" ? companyId.trim() : "";
 
     if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
@@ -191,10 +199,10 @@ async function startServer() {
     if (!cleanDisplayName || cleanDisplayName.length > 120) {
       return res.status(400).json({ error: "Valid displayName is required" });
     }
-    if (!ALLOWED_USER_ROLES.has(requestedRole)) {
+    if (!requestedRole) {
       return res.status(400).json({ error: "Invalid user role" });
     }
-    if (requestedRole === "Founder" && !actor.isFounder) {
+    if (requestedRole.toLowerCase() === "founder" && !actor.isFounder) {
       return res.status(403).json({ error: "Forbidden: Only a Founder can assign the Founder role" });
     }
 
@@ -206,7 +214,7 @@ async function startServer() {
       if (requestedCompanyId && requestedCompanyId !== actor.companyId) {
         return res.status(403).json({ error: "Forbidden: Cannot create users for another company" });
       }
-    } else if (!effectiveCompanyId && requestedRole !== "Founder") {
+    } else if (!effectiveCompanyId && requestedRole.toLowerCase() !== "founder") {
       return res.status(400).json({ error: "companyId is required" });
     }
 
@@ -259,11 +267,11 @@ async function startServer() {
           return res.status(403).json({ error: "Forbidden: Target user outside company scope" });
         }
         const authUser = await admin.auth().getUser(uid).catch(() => null);
-        if (authUser?.customClaims?.role === "Founder") {
+        if (String(authUser?.customClaims?.role || "").trim().toLowerCase() === "founder") {
           return res.status(403).json({ error: "Forbidden: Founder accounts cannot be deleted here" });
         }
       } else {
-        if (String(targetData.role || "") === "Founder") {
+        if (String(targetData.role || "").trim().toLowerCase() === "founder") {
           return res.status(403).json({ error: "Forbidden: Founder accounts cannot be deleted here" });
         }
         const targetCompanyId = String(targetData.companyId || targetData.company_id || "").trim();
@@ -307,7 +315,7 @@ async function startServer() {
           return res.status(403).json({ error: "Forbidden: Target user outside company scope" });
         }
       } else {
-        if (String(targetData.role || "") === "Founder" && !actor.isFounder) {
+        if (String(targetData.role || "").trim().toLowerCase() === "founder" && !actor.isFounder) {
           return res.status(403).json({ error: "Forbidden: Cannot reset Founder account password" });
         }
         const targetCompanyId = String(targetData.companyId || targetData.company_id || "").trim();
@@ -392,20 +400,27 @@ async function startServer() {
     doc.text(`Bill To: ${safePartyName}`);
     doc.moveDown();
 
-    // Table Header
-    const tableTop = 200;
-    doc.font('Helvetica-Bold');
-    doc.text("Description", 50, tableTop);
-    doc.text("Qty", 300, tableTop, { width: 50, align: 'right' });
-    doc.text("Rate", 350, tableTop, { width: 70, align: 'right' });
-    doc.text("Amount", 420, tableTop, { width: 100, align: 'right' });
+    // Table Header helper for page 1 and continuation pages
+    const renderTableHeader = (yPos: number) => {
+      doc.font('Helvetica-Bold').fontSize(10);
+      doc.text("Description", 50, yPos);
+      doc.text("Qty", 300, yPos, { width: 50, align: 'right' });
+      doc.text("Rate", 350, yPos, { width: 70, align: 'right' });
+      doc.text("Amount", 420, yPos, { width: 100, align: 'right' });
+      doc.moveTo(50, yPos + 15).lineTo(550, yPos + 15).stroke();
+      doc.font('Helvetica');
+      return yPos + 25;
+    };
 
-    doc.moveTo(50, tableTop + 15).lineTo(550, tableTop + 15).stroke();
-    doc.font('Helvetica');
+    const pageBottomLimit = doc.page.height - 95;
+    let y = renderTableHeader(200);
 
-    // Table Rows
-    let y = tableTop + 25;
+    // Table Rows with automatic pagination and header re-render
     safeItems.forEach((item: any) => {
+      if (y > pageBottomLimit) {
+        doc.addPage();
+        y = renderTableHeader(50);
+      }
       const qtyNum = Number(item?.qty);
       const rateNum = Number(item?.rate);
       const amtNum = Number(item?.amount);
@@ -413,17 +428,22 @@ async function startServer() {
       const safeRate = Number.isFinite(rateNum) ? rateNum : 0;
       const safeAmt = Number.isFinite(amtNum) ? amtNum : 0;
 
-      doc.text(String(item?.name || 'Item').slice(0, 120), 50, y);
+      doc.text(String(item?.name || 'Item').slice(0, 120), 50, y, { width: 245, ellipsis: true });
       doc.text(safeQty.toString(), 300, y, { width: 50, align: 'right' });
       doc.text(safeRate.toFixed(2), 350, y, { width: 70, align: 'right' });
       doc.text(safeAmt.toFixed(2), 420, y, { width: 100, align: 'right' });
       y += 20;
     });
 
+    if (y > doc.page.height - 110) {
+      doc.addPage();
+      y = 50;
+    }
+
     doc.moveTo(50, y).lineTo(550, y).stroke();
     y += 10;
 
-    doc.font('Helvetica-Bold');
+    doc.font('Helvetica-Bold').fontSize(10);
     doc.text(`Total Amount (${safeCurrency}):`, 280, y);
     doc.text(safeTotalAmount.toFixed(2), 420, y, { width: 100, align: 'right' });
 
@@ -711,7 +731,9 @@ async function startServer() {
           const match = content.match(/export const LATEST_VERSION = ["']([^"']+)["']/);
           if (match && match[1]) releaseNotesLatest = match[1];
         }
-      } catch (e) {}
+      } catch (e) {
+        console.warn("[github/status] Failed to read releaseNotes.ts:", e);
+      }
 
       res.json({
         isGitRepo,
@@ -871,10 +893,15 @@ async function startServer() {
     }
 
     const finalCommitMsg = `Release ${normalizedTag}: ${safeCommitMsg || safeTitle || 'System updates and release notes'}`;
-    const commitRes = runGitArgs(["commit", "-m", finalCommitMsg, "--allow-empty"]);
-    if (!commitRes.success) {
-      console.error("[release] git commit failed:", commitRes.output);
-      throw new HttpError(500, "Failed to commit release changes");
+    const diffCheck = runGitArgs(["diff", "--cached", "--quiet"]);
+    if (diffCheck.success) {
+      logs.push(`No staged file changes detected for ${normalizedTag}; skipping empty commit.`);
+    } else {
+      const commitRes = runGitArgs(["commit", "-m", finalCommitMsg]);
+      if (!commitRes.success) {
+        console.error("[release] git commit failed:", commitRes.output);
+        throw new HttpError(500, "Failed to commit release changes");
+      }
     }
 
     const tagRes = runGitArgs(["tag", "-fa", normalizedTag, "-m", `Release ${normalizedTag}`]);

@@ -25,9 +25,9 @@ import {
   XCircle,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { doc, updateDoc } from 'firebase/firestore';
-import { auth, db } from '../../firebase';
+import { auth } from '../../firebase';
 import { erpService } from '../../services/erpService';
+import { isFounderRole } from '../../contexts/AuthContext';
 import { useSettings } from '../../contexts/SettingsContext';
 import { UserProfile } from '../../types';
 import { cn } from '../../lib/utils';
@@ -200,13 +200,13 @@ export const FounderUsersView: React.FC<FounderUsersViewProps> = ({
   };
 
   const handleToggleUserStatus = async (user: any) => {
-    if (user.uid === currentUser?.uid || user.role === 'Founder') {
+    if (user.uid === currentUser?.uid || isFounderRole(user.role)) {
       showNotification('Founder and self accounts cannot be disabled here.', 'warning');
       return;
     }
     const nextStatus = user.status === 'disabled' ? 'active' : 'disabled';
     try {
-      await updateDoc(doc(db, 'users', user.uid), { status: nextStatus });
+      await erpService.updateUserStatus(user.uid, nextStatus);
       setAllUsers((prev) => prev.map((u) => (u.uid === user.uid ? { ...u, status: nextStatus } : u)));
       showNotification(`User ${user.email} marked ${nextStatus}`, 'info');
     } catch (err: any) {
@@ -277,7 +277,7 @@ export const FounderUsersView: React.FC<FounderUsersViewProps> = ({
             );
             const assignedCompany = companies.find((c) => c.id === user.companyId);
             const isExpanded = expandedUsers.has(user.uid);
-            const isSelfOrFounder = user.uid === currentUser?.uid || user.role === 'Founder';
+            const isSelfOrFounder = user.uid === currentUser?.uid || isFounderRole(user.role);
 
             return (
               <div

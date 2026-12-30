@@ -375,11 +375,10 @@ const getLogHistoryComparison = (log: AuditLogEntry | null, allLogs: AuditLogEnt
 };
 
 export const AuditTrail: React.FC = () => {
-  const { user, company: authCompany } = useAuth();
+  const { user, company: authCompany, isFounder } = useAuth();
   const { language, t } = useLanguage();
   const settings = useSettings();
   const navigate = useNavigate();
-  const isFounder = user?.role === 'Founder' || user?.email?.toLowerCase() === 'sapientman46@gmail.com';
   const isWorkbenchMode =
     settings.reportsPageUiStyle !== 'classic' &&
     settings.reportsPageUiStyle !== 'modern' &&

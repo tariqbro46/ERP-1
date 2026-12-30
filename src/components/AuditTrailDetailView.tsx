@@ -48,17 +48,9 @@ export const AuditTrailDetailView: React.FC<AuditTrailDetailViewProps> = ({
   onClose,
   initialSelectedLogId
 }) => {
-  const { user } = useAuth();
+  const { user, isFounder } = useAuth();
   const { showNotification } = useNotification();
   const { t } = useLanguage();
-
-  // Strict Founder-Only Gate Check
-  const isFounder = useMemo(() => {
-    if (!user) return false;
-    const email = user.email?.toLowerCase();
-    const role = user.role;
-    return role === 'Founder' || email === 'sapientman46@gmail.com';
-  }, [user]);
 
   // State
   const [logs, setLogs] = useState<SystemAuditLog[]>([]);

@@ -101,9 +101,13 @@ export function useSiteContent(pageId: string, defaultContent: any) {
         } else {
           subscribers.forEach(cb => cb({}));
         }
-      }, (error) => {
-        if (isQuotaErrorLike(error)) {
+      }, (error: any) => {
+        const errCode = String(error?.code || '').toLowerCase();
+        const isQuota = isQuotaErrorLike(error);
+        if (isQuota) {
           activateResourceExhaustedCooldown(`site_content/${pageId}`);
+        }
+        if (isQuota || errCode === 'permission-denied') {
           if (!detached) {
             detached = true;
             if (unsub) {
@@ -111,6 +115,9 @@ export function useSiteContent(pageId: string, defaultContent: any) {
               unsub = null;
             }
             delete listeners[pageId];
+          }
+          if (errCode === 'permission-denied') {
+            console.warn(`Site content listener paused (permission-denied) for ${pageId}.`);
           }
         } else {
           console.error(`Error listening to content for ${pageId}:`, error);

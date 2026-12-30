@@ -4497,14 +4497,15 @@ export function printElement(
         el.removeAttribute(attr.name);
         return;
       }
+      const normalizedSchemeVal = attrValue.replace(/[\u0000-\u0020]+/g, '');
       if (
         (attrName === 'href' ||
           attrName === 'src' ||
           attrName === 'xlink:href' ||
           attrName === 'formaction') &&
-        (attrValue.startsWith('javascript:') ||
-          attrValue.startsWith('vbscript:') ||
-          attrValue.startsWith('data:text/html'))
+        (normalizedSchemeVal.startsWith('javascript:') ||
+          normalizedSchemeVal.startsWith('vbscript:') ||
+          normalizedSchemeVal.startsWith('data:text/html'))
       ) {
         el.removeAttribute(attr.name);
       }

@@ -153,9 +153,7 @@ export function Settings({ activeTab: initialTab }: { activeTab?: string }) {
     updateUserSettings
   } = settingsContext;
   const { showNotification } = useNotification();
-  const canAccessSettings = Boolean(
-    isFounder || isSuperAdmin || isAdmin || user?.role === 'Admin'
-  );
+  const canAccessSettings = Boolean(isFounder || isSuperAdmin || isAdmin);
   const [activeTab, setActiveTab] = useState(initialTab || 'company');
   const [pendingLanguage, setPendingLanguage] = useState<'en' | 'bn' | null>(null);
   const [isSavingActive, setIsSavingActive] = useState(false);

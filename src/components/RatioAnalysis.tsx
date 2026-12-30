@@ -359,7 +359,8 @@ export function RatioAnalysis() {
             },
             {
               name: 'Inventory Turnover',
-              value: closingStockValue > 0 && salesVal > 0 ? (salesVal / closingStockValue) : 0,
+              value: closingStockValue > 0 ? (salesVal / closingStockValue) : null,
+              note: closingStockValue < 0 ? 'Negative Closing Stock' : (closingStockValue === 0 ? 'Zero Closing Stock' : undefined),
               formula: '(Sales Accounts / Closing Stock)',
               isRatio: true
             },
@@ -367,13 +368,15 @@ export function RatioAnalysis() {
           ratios: [
             {
               name: 'Current Ratio',
-              value: currentLiabilitiesVal > 0 ? (currentAssetsVal / currentLiabilitiesVal) : 0,
+              value: currentLiabilitiesVal > 0 ? (currentAssetsVal / currentLiabilitiesVal) : null,
+              note: currentLiabilitiesVal < 0 ? 'Negative Current Liabilities' : (currentLiabilitiesVal === 0 ? 'Zero Current Liabilities' : undefined),
               formula: '(Current Assets : Current Liabilities)',
               type: 'ratio'
             },
             {
               name: 'Quick Ratio',
-              value: currentLiabilitiesVal > 0 ? ((currentAssetsVal - closingStockValue) / currentLiabilitiesVal) : 0,
+              value: currentLiabilitiesVal > 0 ? ((currentAssetsVal - closingStockValue) / currentLiabilitiesVal) : null,
+              note: currentLiabilitiesVal < 0 ? 'Negative Current Liabilities' : (currentLiabilitiesVal === 0 ? 'Zero Current Liabilities' : undefined),
               formula: '(Current Assets-Stock-in-Hand : Current Liabilities)',
               type: 'ratio'
             },
@@ -386,25 +389,29 @@ export function RatioAnalysis() {
             },
             {
               name: 'Gross Profit %',
-              value: salesVal > 0 ? ((grossProfit / salesVal) * 100) : 0,
+              value: salesVal > 0 ? ((grossProfit / salesVal) * 100) : null,
+              note: salesVal <= 0 ? 'Zero Sales' : undefined,
               formula: '(Gross Profit / Sales Accounts) %',
               type: 'percent'
             },
             {
               name: 'Nett Profit %',
-              value: salesVal > 0 ? ((netProfit / salesVal) * 100) : 0,
+              value: salesVal > 0 ? ((netProfit / salesVal) * 100) : null,
+              note: salesVal <= 0 ? 'Zero Sales' : undefined,
               formula: '(Nett Profit / Sales Accounts) %',
               type: 'percent'
             },
             {
               name: 'Operating Cost %',
-              value: salesVal > 0 ? (((cogs + indirectExpenseVal) / salesVal) * 100) : 0,
+              value: salesVal > 0 ? (((cogs + indirectExpenseVal) / salesVal) * 100) : null,
+              note: salesVal <= 0 ? 'Zero Sales' : undefined,
               formula: '((COGS + Indirect Expenses) / Sales Accounts) %',
               type: 'percent'
             },
             {
               name: 'Recv. Turnover in days',
-              value: (salesVal > 0 && debtors > 0) ? (debtors / (salesVal / 365)) : 0,
+              value: salesVal > 0 ? (debtors > 0 ? (debtors / (salesVal / 365)) : 0) : null,
+              note: salesVal <= 0 ? 'Zero Sales' : undefined,
               formula: '(payment performance of Debtors)',
               type: 'days'
             },
