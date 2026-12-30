@@ -1,11 +1,11 @@
 {
   "version": "v1.9.9.56",
-  "commitSha": "bc744e49c98d",
-  "title": "chore(release): bump version to v1.9.9.56 and update dependencies",
+  "commitSha": "7e1138e235af",
+  "title": "fix(auth): implement case-insensitive role checks and fix dependency order",
   "highlights": [
+    "fix(auth): implement case-insensitive role checks and fix dependency order",
     "chore(release): bump version to v1.9.9.56 and update dependencies",
-    "ci: refine onSnapshot guardrail pattern matching",
-    "ci: exclude erpService.ts from onSnapshot guardrail check"
+    "ci: refine onSnapshot guardrail pattern matching"
   ],
-  "pushedAt": "2026-12-29T02:40:21.157Z"
+  "pushedAt": "2026-12-30T06:51:44.352Z"
 }
