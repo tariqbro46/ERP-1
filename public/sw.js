@@ -1,35 +1,153 @@
-const CACHE_NAME = 'tallyflow-cache-v4';
+const CACHE_NAME = 'tallyflow-static-v1.9.9.57';
+const MAX_CACHE_ENTRIES = 120;
 
-self.addEventListener('install', (event) => {
-  self.skipWaiting();
+let trimQueue = Promise.resolve();
+
+function trimCacheEntries(cache) {
+  trimQueue = trimQueue
+    .then(async () => {
+      try {
+        const keys = await cache.keys();
+        if (keys.length <= MAX_CACHE_ENTRIES) return;
+        const removeCount = keys.length - MAX_CACHE_ENTRIES;
+        await Promise.all(keys.slice(0, removeCount).map((req) => cache.delete(req)));
+      } catch {}
+    })
+    .catch(() => {});
+  return trimQueue;
+}
+
+const STATIC_ASSET_EXTENSIONS = [
+  '.js',
+  '.mjs',
+  '.css',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.svg',
+  '.webp',
+  '.gif',
+  '.ico',
+  '.woff',
+  '.woff2',
+  '.ttf',
+];
+
+const BLOCKED_PATH_PREFIXES = [
+  '/@',
+  '/src/',
+  '/node_modules/',
+  '/api/',
+  '/__/auth/',
+  '/auth',
+];
+
+const BLOCKED_HOST_SUBSTRINGS = [
+  'localhost',
+  'run.app',
+  'firestore.googleapis.com',
+  'identitytoolkit.googleapis.com',
+  'securetoken.googleapis.com',
+  'firebaseio.com',
+  'firebase.googleapis.com',
+  'googleapis.com',
+  'gstatic.com',
+];
+
+function isDevOrPreviewHost(hostname) {
+  return hostname === 'localhost' || hostname.includes('run.app');
+}
+
+function isSameOriginStaticAsset(request, url) {
+  if (request.method !== 'GET') return false;
+  if (url.origin !== self.location.origin) return false;
+  if (request.mode === 'navigate') return false;
+
+  const lowerHost = url.hostname.toLowerCase();
+  if (BLOCKED_HOST_SUBSTRINGS.some((s) => lowerHost.includes(s))) {
+    return false;
+  }
+
+  const lowerPath = url.pathname.toLowerCase();
+  if (lowerPath.includes('.vite') || lowerPath.includes('firebase-messaging-sw')) {
+    return false;
+  }
+  if (BLOCKED_PATH_PREFIXES.some((prefix) => lowerPath.startsWith(prefix))) {
+    return false;
+  }
+
+  if (lowerPath.startsWith('/assets/')) return true;
+  return STATIC_ASSET_EXTENSIONS.some((ext) => lowerPath.endsWith(ext));
+}
+
+self.addEventListener('install', () => {
+  // Wait for explicit SKIP_WAITING message to avoid disruptive mid-session reloads
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(
+          keys.map((k) => {
+            if (isDevOrPreviewHost(self.location.hostname) || k !== CACHE_NAME) {
+              return caches.delete(k);
+            }
+            return Promise.resolve(false);
+          })
+        )
+      )
       .then(() => self.clients.claim())
       .then(() => {
-        if (self.location.hostname === 'localhost' || self.location.hostname.includes('run.app')) {
+        if (isDevOrPreviewHost(self.location.hostname)) {
           return self.registration.unregister();
         }
+        return undefined;
       })
   );
 });
 
 self.addEventListener('fetch', (event) => {
-  const url = new URL(event.request.url);
-
-  // In development, preview, or for active scripts/modules/APIs: always go directly to network
-  if (
-    url.pathname.startsWith('/@') ||
-    url.pathname.startsWith('/src/') ||
-    url.pathname.startsWith('/node_modules/') ||
-    url.pathname.includes('.vite') ||
-    url.pathname.startsWith('/api/') ||
-    url.hostname === 'localhost' ||
-    url.hostname.includes('run.app') ||
-    event.request.method !== 'GET'
-  ) {
-    return; // Let browser handle naturally
+  let url;
+  try {
+    url = new URL(event.request.url);
+  } catch {
+    return;
   }
+
+  // Strictly skip non-GET, cross-origin, /api, Firestore/Google APIs, Auth, and dev/preview hosts
+  if (
+    event.request.method !== 'GET' ||
+    isDevOrPreviewHost(url.hostname) ||
+    !isSameOriginStaticAsset(event.request, url)
+  ) {
+    return;
+  }
+
+  // Stale-While-Revalidate for safe same-origin static assets only
+  event.respondWith(
+    caches.open(CACHE_NAME).then(async (cache) => {
+      const cachedResponse = await cache.match(event.request);
+      const networkFetch = fetch(event.request)
+        .then((networkResponse) => {
+          if (networkResponse && networkResponse.ok && networkResponse.type === 'basic') {
+            cache
+              .put(event.request, networkResponse.clone())
+              .then(() => trimCacheEntries(cache))
+              .catch(() => {});
+          }
+          return networkResponse;
+        })
+        .catch(() => cachedResponse);
+
+      return cachedResponse || networkFetch;
+    })
+  );
 });

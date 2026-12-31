@@ -1,6 +1,7 @@
 import { db, auth } from '../firebase';
 import { ensureDate, parseOptionalDate, calculateRemainingDays, formatToYMD, parseEntryDate, getMovementType, compareLedgerVouchers, getVoucherTypeSortPriority, compareInventorySequence, calculateBstQuotaSlot, getFirestoreDailyResetWindow } from '../lib/utils';
 import { errorService } from './errorService';
+import { cacheService } from './cacheService';
 import { LATEST_VERSION } from '../data/releaseNotes';
 import {
   NOTIFICATIONS_CACHE_TTL_MS,
@@ -931,7 +932,17 @@ export const erpService: any = {
       } catch (e) {}
     }
     dataObj[colName] = data;
-    localStorage.setItem('erp_demo_db', JSON.stringify(dataObj));
+    try {
+      const serialized = JSON.stringify(dataObj);
+      if (serialized.length > 2_000_000) {
+        console.warn(`[DemoDB] Payload nearing localStorage limit (${Math.round(serialized.length / 1024)} KB).`);
+      }
+      localStorage.setItem('erp_demo_db', serialized);
+      localStorage.setItem('erp_demo_db_initialized', 'true');
+    } catch (err) {
+      console.warn('[DemoDB] Failed to persist demo database (storage full or unavailable):', err);
+      markCacheFallbackUsed('demo_db');
+    }
   },
 
   _demoCreate(colName: string, docData: any) {
@@ -1033,8 +1044,13 @@ export const erpService: any = {
           { id: 't_vat_15', name: 'VAT 15%', rate: 15, companyId: 'demo_company_id' }
         ]
       };
-      localStorage.setItem('erp_demo_db', JSON.stringify(demoDb));
-      localStorage.setItem('erp_demo_db_initialized', 'true');
+      try {
+        localStorage.setItem('erp_demo_db', JSON.stringify(demoDb));
+        localStorage.setItem('erp_demo_db_initialized', 'true');
+      } catch (err) {
+        console.warn('[DemoDB] Failed to initialize demo database (storage full or unavailable):', err);
+        markCacheFallbackUsed('demo_db');
+      }
     }
   },
 
@@ -1136,10 +1152,37 @@ export const erpService: any = {
     return { entries, inventory };
   },
 
+  _cacheSyncChannel: null as BroadcastChannel | null,
+  _cacheSyncUnloadBound: false,
+  _cacheSyncSeq: 0,
+
   _emitCacheUpdated(colName: string, companyId?: string) {
     if (typeof window === 'undefined' || !colName) return;
+    this._cacheSyncSeq += 1;
+    const payload = { colName, companyId: companyId || '', ts: Date.now(), seq: this._cacheSyncSeq };
     try {
-      window.dispatchEvent(new CustomEvent('erp_cache_updated', { detail: { colName, companyId: companyId || '' } }));
+      window.dispatchEvent(new CustomEvent('erp_cache_updated', { detail: payload }));
+    } catch {}
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        if (!this._cacheSyncChannel) {
+          this._cacheSyncChannel = new BroadcastChannel('tallyflow_cache_sync_v1');
+        }
+        if (!this._cacheSyncUnloadBound) {
+          this._cacheSyncUnloadBound = true;
+          const cleanupChannel = () => {
+            try {
+              this._cacheSyncChannel?.close();
+            } catch {}
+            this._cacheSyncChannel = null;
+          };
+          window.addEventListener('pagehide', cleanupChannel);
+          window.addEventListener('beforeunload', cleanupChannel);
+        }
+        this._cacheSyncChannel.postMessage(payload);
+      } else if (window.localStorage) {
+        window.localStorage.setItem('tf_cache_sync_ping', JSON.stringify(payload));
+      }
     } catch {}
   },
 
@@ -1502,6 +1545,7 @@ export const erpService: any = {
     };
 
     clearMapByCompanyPrefix(this._dashboardStatsCache);
+    clearMapByCompanyPrefix(this._recentVouchersCache);
     clearMapByCompanyPrefix(this._groupSummaryCache);
     clearMapByCompanyPrefix(this._cashBankSummaryCache);
     clearMapByCompanyPrefix(this._ledgerBalanceCache);
@@ -1511,6 +1555,9 @@ export const erpService: any = {
     clearMapByCompanyPrefix(this._voucherEntriesByDateCache);
     clearMapByCompanyPrefix(this._voucherEntriesByDateRangeCache);
     clearMapByCompanyPrefix(this._inventoryEntriesByDateCache);
+
+    cacheService.invalidateByPrefix(`dashboard_stats:${companyId}_`);
+    cacheService.invalidateByPrefix(`recent_vouchers:${companyId}_`);
 
     const swrPrefixes = [
       'balancesheet_',
@@ -1550,6 +1597,9 @@ export const erpService: any = {
         }
       }
     } catch {}
+
+    this._emitCacheUpdated('dashboard_stats', companyId);
+    this._emitCacheUpdated('recent_vouchers', companyId);
   },
 
   requestCurrentReportRefresh(companyId?: string) {
@@ -2613,6 +2663,8 @@ export const erpService: any = {
 
       if (count > 0) {
         await batch.commit();
+        this.invalidateReportCaches(companyId);
+        this._emitCacheUpdated('vouchers', companyId);
       }
       return count;
     } catch (err) {
@@ -3401,6 +3453,7 @@ export const erpService: any = {
       }
     });
     await updateDoc(userRef, patch);
+    this._emitCacheUpdated('user_settings');
   },
 
   async getVouchersByType(companyId: string, type: string, from: string, to: string, forceRefresh = false) {
@@ -6868,20 +6921,42 @@ export const erpService: any = {
 
   // Items
   async getItemById(id: string): Promise<Item | null> {
+    if (!id) return null;
+    const ITEM_TTL = 300000; // 5 minutes
     const now = Date.now();
-    if (this._singleItemCache[id] && (now - this._singleItemCache[id].timestamp < 300000)) { // 5-minute single item cache TTL
+    if (this._singleItemCache[id] && (now - this._singleItemCache[id].timestamp < ITEM_TTL)) {
       return this._singleItemCache[id].data;
     }
-    try {
-      const snap = await getDoc(doc(db, 'items', id));
-      if (!snap.exists()) return null;
-      const data = { ...(snap.data() as any), id: snap.id } as Item;
-      this._singleItemCache[id] = { data, timestamp: now };
-      return data;
-    } catch (error) {
-      handleFirestoreError(error, OperationType.GET, `items/${id}`);
-      return null;
+    // Check in-memory items cache first (0 reads, matching getLedgerById)
+    for (const compId of Object.keys(this._itemsCache || {})) {
+      const match = this._itemsCache[compId]?.data?.find((item: any) => item.id === id);
+      if (match) {
+        this._singleItemCache[id] = { data: match, timestamp: now };
+        cacheService.set(`item:${id}`, match, { ttlMs: ITEM_TTL });
+        return match;
+      }
     }
+    const cacheKey = `item:${id}`;
+    const l2Cached = await cacheService.get<Item>(cacheKey, { ttlMs: ITEM_TTL });
+    if (l2Cached) {
+      this._singleItemCache[id] = { data: l2Cached, timestamp: now };
+      return l2Cached;
+    }
+    return cacheService.dedupeInFlight(cacheKey, async () => {
+      try {
+        const snap = await getDoc(doc(db, 'items', id));
+        if (!snap.exists()) return null;
+        const data = { ...(snap.data() as any), id: snap.id } as Item;
+        this._singleItemCache[id] = { data, timestamp: Date.now() };
+        cacheService.set(cacheKey, data, { ttlMs: ITEM_TTL });
+        return data;
+      } catch (error) {
+        const stale = await cacheService.get<Item>(cacheKey, { ttlMs: ITEM_TTL, allowStale: true, trackTelemetry: false });
+        if (stale) return stale;
+        handleFirestoreError(error, OperationType.GET, `items/${id}`);
+        return null;
+      }
+    });
   },
 
   async checkItemTransactions(id: string, companyId: string) {
@@ -7023,6 +7098,8 @@ export const erpService: any = {
     });
     await setDoc(ref, data);
     this._singleItemCache[data.id] = { data: data as Item, timestamp: Date.now() };
+    cacheService.set(`item:${data.id}`, data as Item, { ttlMs: 300000 });
+    cacheService.invalidateByPrefix(`item_barcode:${companyId}:`);
     this._updateCachedCollection('items', companyId, data, 'add');
     this._adjustCollectionCountCache('items', companyId, 1);
     return data;
@@ -7151,7 +7228,9 @@ export const erpService: any = {
       companyId
     } as Item;
     this._singleItemCache[id] = { data: mergedItem, timestamp: Date.now() };
+    cacheService.set(`item:${id}`, mergedItem, { ttlMs: 300000 });
     if (companyId) {
+      cacheService.invalidateByPrefix(`item_barcode:${companyId}:`);
       delete this._itemStatsCache[`${companyId}_${id}`];
       this._updateCachedCollection('items', companyId, {
         id,
@@ -7198,6 +7277,8 @@ export const erpService: any = {
     }
     await deleteDoc(doc(db, 'items', id));
     delete this._singleItemCache[id];
+    cacheService.remove(`item:${id}`);
+    cacheService.invalidateByPrefix(`item_barcode:${companyId}:`);
     delete this._itemStatsCache[`${companyId}_${id}`];
     this._updateCachedCollection('items', companyId, { id }, 'delete');
     this._adjustCollectionCountCache('items', companyId, -1);
@@ -8382,6 +8463,7 @@ export const erpService: any = {
       let hasQueryError = false;
       let anyFromCache = false;
 
+      let usedFallbackLimit = false;
       let vRes = await getDocsWithStatus(query(
         collection(db, 'vouchers'),
         where('companyId', '==', companyId),
@@ -8390,6 +8472,7 @@ export const erpService: any = {
       ));
 
       if (vRes.queryError && !isResourceExhaustedCooldownActive()) {
+        usedFallbackLimit = true;
         vRes = await getDocsWithStatus(query(
           collection(db, 'vouchers'),
           where('companyId', '==', companyId),
@@ -8397,11 +8480,18 @@ export const erpService: any = {
         ));
       }
 
+      const vLimit = usedFallbackLimit ? 500 : 1500;
+      let isTruncated = false;
+
       if (vRes.queryError) {
         hasQueryError = true;
       } else {
         if (vRes.fromCache) anyFromCache = true;
         else this.trackQuota(companyId, vRes.snap.size || 1, 0);
+        isTruncated = vRes.snap.size >= vLimit;
+        if (isTruncated) {
+          console.warn(`[erpService] getVoucherEntriesByDate hit limit(${vLimit}) for ${companyId}; results may be truncated.`);
+        }
         vouchers = vRes.snap.docs
           .map((d: any) => ({ ...(d.data() as any), id: d.id }))
           .filter((v: any) => parseEntryDate(v.v_date, v.createdAt) <= targetDate);
@@ -8448,8 +8538,11 @@ export const erpService: any = {
         ...e,
         v_date: voucherMap[e.voucher_id]?.v_date
       }));
+      if (isTruncated) {
+        Object.defineProperty(result, 'isTruncated', { value: true, enumerable: false, configurable: true });
+      }
 
-      if (!anyFromCache && !isResourceExhaustedCooldownActive()) {
+      if (!anyFromCache && !isTruncated && !isResourceExhaustedCooldownActive()) {
         if (!this._voucherEntriesByDateCache) this._voucherEntriesByDateCache = {};
         this._voucherEntriesByDateCache[cacheKey] = { data: result, timestamp: now };
         try {
@@ -8550,6 +8643,7 @@ export const erpService: any = {
       let hasQueryError = false;
       let anyFromCache = false;
 
+      let usedFallbackLimit = false;
       let vRes = await getDocsWithStatus(query(
         collection(db, 'vouchers'),
         where('companyId', '==', companyId),
@@ -8559,6 +8653,7 @@ export const erpService: any = {
       ));
 
       if (vRes.queryError && !isResourceExhaustedCooldownActive()) {
+        usedFallbackLimit = true;
         vRes = await getDocsWithStatus(query(
           collection(db, 'vouchers'),
           where('companyId', '==', companyId),
@@ -8566,11 +8661,18 @@ export const erpService: any = {
         ));
       }
 
+      const vLimit = usedFallbackLimit ? 500 : 1500;
+      let isTruncated = false;
+
       if (vRes.queryError) {
         hasQueryError = true;
       } else {
         if (vRes.fromCache) anyFromCache = true;
         else this.trackQuota(companyId, vRes.snap.size || 1, 0);
+        isTruncated = vRes.snap.size >= vLimit;
+        if (isTruncated) {
+          console.warn(`[erpService] getVoucherEntriesByDateRange hit limit(${vLimit}) for ${companyId}; results may be truncated.`);
+        }
         vouchers = vRes.snap.docs
           .map((d: any) => ({ ...(d.data() as any), id: d.id }))
           .filter((v: any) => v.v_date >= fromYMD && v.v_date <= toYMD);
@@ -8617,8 +8719,11 @@ export const erpService: any = {
         ...e,
         v_date: voucherMap[e.voucher_id]?.v_date
       }));
+      if (isTruncated) {
+        Object.defineProperty(result, 'isTruncated', { value: true, enumerable: false, configurable: true });
+      }
 
-      if (!anyFromCache && !isResourceExhaustedCooldownActive()) {
+      if (!anyFromCache && !isTruncated && !isResourceExhaustedCooldownActive()) {
         if (!this._voucherEntriesByDateRangeCache) this._voucherEntriesByDateRangeCache = {};
         this._voucherEntriesByDateRangeCache[cacheKey] = { data: result, timestamp: now };
         try {
@@ -8711,6 +8816,7 @@ export const erpService: any = {
     }
 
     try {
+      let usedFallbackLimit = false;
       let res = await getDocsWithStatus(query(
         collection(db, 'inventory_entries'),
         where('companyId', '==', companyId),
@@ -8720,6 +8826,7 @@ export const erpService: any = {
       ));
 
       if (res.queryError && !isResourceExhaustedCooldownActive()) {
+        usedFallbackLimit = true;
         res = await getDocsWithStatus(query(
           collection(db, 'inventory_entries'),
           where('companyId', '==', companyId),
@@ -8740,6 +8847,12 @@ export const erpService: any = {
         return [];
       }
 
+      const invLimit = usedFallbackLimit ? 500 : 1500;
+      const isTruncated = res.snap.size >= invLimit;
+      if (isTruncated) {
+        console.warn(`[erpService] getInventoryEntriesByDate hit limit(${invLimit}) for ${companyId}; results may be truncated.`);
+      }
+
       if (!res.fromCache) {
         this.trackQuota(companyId, res.snap.size || 1, 0);
       }
@@ -8750,6 +8863,9 @@ export const erpService: any = {
           const d = e.date || '';
           return d >= fromYMD && d <= toYMD;
         });
+      if (isTruncated) {
+        Object.defineProperty(result, 'isTruncated', { value: true, enumerable: false, configurable: true });
+      }
 
       if (res.fromCache && result.length === 0) {
         if (staleData) return staleData;
@@ -8757,7 +8873,7 @@ export const erpService: any = {
         if (derived) return derived;
       }
 
-      if (!res.fromCache && !isResourceExhaustedCooldownActive()) {
+      if (!res.fromCache && !isTruncated && !isResourceExhaustedCooldownActive()) {
         if (!this._inventoryEntriesByDateCache) this._inventoryEntriesByDateCache = {};
         this._inventoryEntriesByDateCache[cacheKey] = { data: result, timestamp: now };
         try {
@@ -9338,6 +9454,15 @@ export const erpService: any = {
       }
     } catch (e) {}
 
+    if (!forceRefresh) {
+      const l2 = await cacheService.get<any>(`dashboard_stats:${cacheKey}`, { ttlMs: DASHBOARD_TTL });
+      if (l2) {
+        this._dashboardStatsCache[cacheKey] = { data: l2, timestamp: now };
+        return l2;
+      }
+    }
+
+    return cacheService.dedupeInFlight(`dashboard_stats:${cacheKey}`, async () => {
     try {
       let q;
       // Optimization: For free quota saving, we limit the documents fetched severely
@@ -9457,6 +9582,7 @@ export const erpService: any = {
         data: stats,
         timestamp: now
       };
+      cacheService.set(`dashboard_stats:${cacheKey}`, stats, { ttlMs: DASHBOARD_TTL });
       try {
         localStorage.setItem(`dashboard_stats_${cacheKey}`, JSON.stringify({ data: stats, timestamp: now }));
       } catch (e) {}
@@ -9485,20 +9611,30 @@ export const erpService: any = {
       }
       return { revenue: 0, profit: 0, sales: 0, purchase: 0, payment: 0, receipt: 0, activeLedgers: 0, stockValue: 0, chartData: [], _isErrorFallback: true };
     }
+    });
   },
 
   _recentVouchersCache: {} as Record<string, { data: any[], timestamp: number }>,
 
   async getRecentVouchers(companyId: string, limitCount = 5): Promise<any[]> {
     const cacheKey = `${companyId}_${limitCount}`;
+    const RECENT_VOUCHERS_TTL = 600000; // 10 minutes TTL
     const now = Date.now();
     
-    if (this._recentVouchersCache[cacheKey] && (now - this._recentVouchersCache[cacheKey].timestamp < 600000)) { // 10 minutes TTL (increased from 30s)
+    if (this._recentVouchersCache[cacheKey] && (now - this._recentVouchersCache[cacheKey].timestamp < RECENT_VOUCHERS_TTL)) {
       return this._recentVouchersCache[cacheKey].data;
+    }
+
+    const l2Cached = await cacheService.get<any[]>(`recent_vouchers:${cacheKey}`, { ttlMs: RECENT_VOUCHERS_TTL });
+    if (Array.isArray(l2Cached)) {
+      this._recentVouchersCache[cacheKey] = { data: l2Cached, timestamp: now };
+      return l2Cached;
     }
 
     const getStaleRecentVouchers = () => {
       if (this._recentVouchersCache[cacheKey]?.data) return this._recentVouchersCache[cacheKey].data;
+      const syncStale = cacheService.getSync<any[]>(`recent_vouchers:${cacheKey}`, { allowStale: true, trackTelemetry: false });
+      if (Array.isArray(syncStale) && syncStale.length > 0) return syncStale;
       const swr = this.getCachedData('dashboard_recent_vouchers', companyId);
       if (Array.isArray(swr) && swr.length > 0) return swr;
       const cachedVouchers = this.getCachedCollectionSnapshot('vouchers', companyId);
@@ -9510,100 +9646,103 @@ export const erpService: any = {
       return null;
     };
 
-    try {
-      const q = query(
-        collection(db, 'vouchers'), 
-        where('companyId', '==', companyId),
-        orderBy('v_date', 'desc'),
-        limit(limitCount)
-      );
-      const vRes = await getDocsWithStatus(q);
-      if (vRes.queryError) {
+    return cacheService.dedupeInFlight(`recent_vouchers:${cacheKey}`, async () => {
+      try {
+        const q = query(
+          collection(db, 'vouchers'), 
+          where('companyId', '==', companyId),
+          orderBy('v_date', 'desc'),
+          limit(limitCount)
+        );
+        const vRes = await getDocsWithStatus(q);
+        if (vRes.queryError) {
+          const stale = getStaleRecentVouchers();
+          if (stale) {
+            markCacheFallbackUsed('recent_vouchers');
+            return stale;
+          }
+          return [];
+        }
+
+        const snapshot = vRes.snap;
+        if (!vRes.fromCache) {
+          this.trackQuota(companyId, snapshot.size || 1, 0);
+        }
+        const vouchers = snapshot.docs.map((doc: any) => ({ ...(doc.data() as any), id: doc.id }));
+        
+        if (vouchers.length === 0) return [];
+
+        const vIds = vouchers.map(v => v.id);
+        const allInv: any[] = [];
+        let hasInvQueryError = false;
+        
+        // Only fetch inventory for these specific vouchers (company-scoped for Firestore rules)
+        if (!isResourceExhaustedCooldownActive()) {
+          for (let i = 0; i < vIds.length; i += 30) {
+            const chunk = vIds.slice(i, i + 30);
+            const invRes = await getDocsWithStatus(query(
+              collection(db, 'inventory_entries'),
+              where('companyId', '==', companyId),
+              where('voucher_id', 'in', chunk)
+            ));
+            if (invRes.queryError) {
+              hasInvQueryError = true;
+              console.error('getRecentVouchers inventory_entries query failed:', invRes.queryError);
+            } else {
+              if (!invRes.fromCache) this.trackQuota(companyId, invRes.snap.size || 1, 0);
+              allInv.push(...invRes.snap.docs.map((d: any) => ({ ...(d.data() as any), id: d.id })));
+            }
+          }
+        }
+
+        const staleRecent = (hasInvQueryError || isResourceExhaustedCooldownActive()) ? getStaleRecentVouchers() : null;
+        const staleInvMap = new Map<string, any[]>(
+          Array.isArray(staleRecent) ? staleRecent.map((sv: any) => [sv.id, Array.isArray(sv.inventory) ? sv.inventory : []]) : []
+        );
+        const cachedCollectionInv = (hasInvQueryError || isResourceExhaustedCooldownActive())
+          ? this.getCachedCollectionSnapshot('inventory_entries', companyId)
+          : null;
+
+        const result = vouchers.map(v => {
+          let voucherInv = allInv.filter((i: any) => i.voucher_id === v.id);
+          if (voucherInv.length === 0 && (hasInvQueryError || isResourceExhaustedCooldownActive())) {
+            const embedded = this._extractVoucherArrays(v).inventory;
+            if (embedded.length > 0) {
+              voucherInv = embedded;
+            } else if (this._voucherDetailCache[v.id]?.data?.inventory?.length > 0) {
+              voucherInv = this._voucherDetailCache[v.id].data.inventory;
+            } else if (Array.isArray(cachedCollectionInv)) {
+              voucherInv = cachedCollectionInv.filter((i: any) => i.voucher_id === v.id);
+            } else if ((staleInvMap.get(v.id)?.length || 0) > 0) {
+              voucherInv = staleInvMap.get(v.id)!;
+            }
+          }
+          return {
+            ...v,
+            inventory: voucherInv,
+            item_names: (v as any).item_names || voucherInv.map((i: any) => i.item_name).filter(Boolean).join(', '),
+            ...(hasInvQueryError && voucherInv.length === 0 ? { _inventoryLoadFailed: true } : {})
+          };
+        });
+
+        if (!hasInvQueryError && !isResourceExhaustedCooldownActive()) {
+          this._recentVouchersCache[cacheKey] = { data: result, timestamp: now };
+          cacheService.set(`recent_vouchers:${cacheKey}`, result, { ttlMs: RECENT_VOUCHERS_TTL });
+        }
+        return result;
+      } catch (error) {
+        if (isQuotaErrorLike(error)) {
+          activateResourceExhaustedCooldown('recent_vouchers');
+        }
         const stale = getStaleRecentVouchers();
         if (stale) {
           markCacheFallbackUsed('recent_vouchers');
           return stale;
         }
+        console.warn('Error in getRecentVouchers, returning empty list gracefully:', error);
         return [];
       }
-
-      const snapshot = vRes.snap;
-      if (!vRes.fromCache) {
-        this.trackQuota(companyId, snapshot.size || 1, 0);
-      }
-      const vouchers = snapshot.docs.map((doc: any) => ({ ...(doc.data() as any), id: doc.id }));
-      
-      if (vouchers.length === 0) return [];
-
-      const vIds = vouchers.map(v => v.id);
-      const allInv: any[] = [];
-      let hasInvQueryError = false;
-      
-      // Only fetch inventory for these specific vouchers (company-scoped for Firestore rules)
-      if (!isResourceExhaustedCooldownActive()) {
-        for (let i = 0; i < vIds.length; i += 30) {
-          const chunk = vIds.slice(i, i + 30);
-          const invRes = await getDocsWithStatus(query(
-            collection(db, 'inventory_entries'),
-            where('companyId', '==', companyId),
-            where('voucher_id', 'in', chunk)
-          ));
-          if (invRes.queryError) {
-            hasInvQueryError = true;
-            console.error('getRecentVouchers inventory_entries query failed:', invRes.queryError);
-          } else {
-            if (!invRes.fromCache) this.trackQuota(companyId, invRes.snap.size || 1, 0);
-            allInv.push(...invRes.snap.docs.map((d: any) => ({ ...(d.data() as any), id: d.id })));
-          }
-        }
-      }
-
-      const staleRecent = (hasInvQueryError || isResourceExhaustedCooldownActive()) ? getStaleRecentVouchers() : null;
-      const staleInvMap = new Map<string, any[]>(
-        Array.isArray(staleRecent) ? staleRecent.map((sv: any) => [sv.id, Array.isArray(sv.inventory) ? sv.inventory : []]) : []
-      );
-      const cachedCollectionInv = (hasInvQueryError || isResourceExhaustedCooldownActive())
-        ? this.getCachedCollectionSnapshot('inventory_entries', companyId)
-        : null;
-
-      const result = vouchers.map(v => {
-        let voucherInv = allInv.filter((i: any) => i.voucher_id === v.id);
-        if (voucherInv.length === 0 && (hasInvQueryError || isResourceExhaustedCooldownActive())) {
-          const embedded = this._extractVoucherArrays(v).inventory;
-          if (embedded.length > 0) {
-            voucherInv = embedded;
-          } else if (this._voucherDetailCache[v.id]?.data?.inventory?.length > 0) {
-            voucherInv = this._voucherDetailCache[v.id].data.inventory;
-          } else if (Array.isArray(cachedCollectionInv)) {
-            voucherInv = cachedCollectionInv.filter((i: any) => i.voucher_id === v.id);
-          } else if ((staleInvMap.get(v.id)?.length || 0) > 0) {
-            voucherInv = staleInvMap.get(v.id)!;
-          }
-        }
-        return {
-          ...v,
-          inventory: voucherInv,
-          item_names: (v as any).item_names || voucherInv.map((i: any) => i.item_name).filter(Boolean).join(', '),
-          ...(hasInvQueryError && voucherInv.length === 0 ? { _inventoryLoadFailed: true } : {})
-        };
-      });
-
-      if (!hasInvQueryError && !isResourceExhaustedCooldownActive()) {
-        this._recentVouchersCache[cacheKey] = { data: result, timestamp: now };
-      }
-      return result;
-    } catch (error) {
-      if (isQuotaErrorLike(error)) {
-        activateResourceExhaustedCooldown('recent_vouchers');
-      }
-      const stale = getStaleRecentVouchers();
-      if (stale) {
-        markCacheFallbackUsed('recent_vouchers');
-        return stale;
-      }
-      console.warn('Error in getRecentVouchers, returning empty list gracefully:', error);
-      return [];
-    }
+    });
   },
 
   async getVouchersByDateRange(companyId: string, startDate: string, endDate: string, forceRefresh = false): Promise<any[]> {
@@ -9831,12 +9970,19 @@ export const erpService: any = {
       return this._allUsersCache.data;
     }
     if (!forceRefresh) {
+      const l2 = await cacheService.get<any[]>('all_users', { ttlMs: ALL_USERS_TTL });
+      if (Array.isArray(l2)) {
+        this._allUsersCache = { data: l2, timestamp: now };
+        return l2;
+      }
       try {
         const stored = localStorage.getItem('cache_all_users');
         if (stored) {
           const parsed = JSON.parse(stored);
           if (parsed && Array.isArray(parsed.data) && (now - (parsed.timestamp || 0) < ALL_USERS_TTL)) {
             this._allUsersCache = parsed;
+            cacheService.recordLegacyCacheHit();
+            cacheService.set('all_users', parsed.data, { ttlMs: ALL_USERS_TTL });
             return parsed.data;
           }
         }
@@ -9845,6 +9991,8 @@ export const erpService: any = {
 
     const getStaleAllUsers = (): any[] | null => {
       if (this._allUsersCache?.data) return this._allUsersCache.data;
+      const syncStale = cacheService.getSync<any[]>('all_users', { allowStale: true, trackTelemetry: false });
+      if (Array.isArray(syncStale)) return syncStale;
       try {
         const stored = localStorage.getItem('cache_all_users');
         if (stored) {
@@ -9865,56 +10013,77 @@ export const erpService: any = {
       return [];
     }
 
-    try {
-      const res = await getDocsWithStatus(query(collection(db, 'users'), limit(500)));
-      if (res.queryError) {
+    return cacheService.dedupeInFlight('all_users', async () => {
+      try {
+        const res = await getDocsWithStatus(query(collection(db, 'users'), limit(500)));
+        if (res.queryError) {
+          const stale = getStaleAllUsers();
+          if (stale) {
+            markCacheFallbackUsed('users');
+            return stale;
+          }
+          return [];
+        }
+        const users = res.snap.docs.map((docSnap: any) => {
+          const data = docSnap.data() as any;
+          let role = data.role || 'Admin';
+          if (String(role).trim().toLowerCase() === 'founder' && data.email?.toLowerCase() !== 'sapientman46@gmail.com') {
+            role = 'Admin';
+          }
+          return { uid: docSnap.id, ...data, role };
+        });
+        if (!res.fromCache) {
+          const ts = Date.now();
+          this._allUsersCache = { data: users, timestamp: ts };
+          cacheService.set('all_users', users, { ttlMs: ALL_USERS_TTL });
+          try {
+            localStorage.setItem('cache_all_users', JSON.stringify({ data: users, timestamp: ts }));
+          } catch {}
+        }
+        return users;
+      } catch (error) {
         const stale = getStaleAllUsers();
         if (stale) {
           markCacheFallbackUsed('users');
           return stale;
         }
+        console.warn('Error in getAllUsers:', error);
         return [];
       }
-      const users = res.snap.docs.map((docSnap: any) => {
-        const data = docSnap.data() as any;
-        let role = data.role || 'Admin';
-        if (String(role).trim().toLowerCase() === 'founder' && data.email?.toLowerCase() !== 'sapientman46@gmail.com') {
-          role = 'Admin';
-        }
-        return { uid: docSnap.id, ...data, role };
-      });
-      if (!res.fromCache) {
-        this._allUsersCache = { data: users, timestamp: now };
-        try {
-          localStorage.setItem('cache_all_users', JSON.stringify({ data: users, timestamp: now }));
-        } catch {}
-      }
-      return users;
-    } catch (error) {
-      const stale = getStaleAllUsers();
-      if (stale) {
-        markCacheFallbackUsed('users');
-        return stale;
-      }
-      console.warn('Error in getAllUsers:', error);
-      return [];
-    }
+    });
   },
 
   async getAllCompanies(forceRefresh = false): Promise<any[]> {
+    const ALL_COMPANIES_TTL = 300000; // 5 minutes
+    const cacheKey = 'all_companies';
     const now = Date.now();
-    if (!forceRefresh && this._allCompaniesCache && (now - this._allCompaniesCache.timestamp < 300000)) {
+    if (!forceRefresh && this._allCompaniesCache && (now - this._allCompaniesCache.timestamp < ALL_COMPANIES_TTL)) {
       return this._allCompaniesCache.data;
     }
-    try {
-      const snapshot = await getDocs(query(collection(db, 'companies'), limit(200)));
-      const companies = snapshot.docs.map(doc => ({ ...(doc.data() as any), id: doc.id }));
-      this._allCompaniesCache = { data: companies, timestamp: now };
-      return companies;
-    } catch (error) {
-      handleFirestoreError(error, OperationType.LIST, 'companies');
-      return [];
+    if (!forceRefresh) {
+      const l2 = await cacheService.get<any[]>(cacheKey, { ttlMs: ALL_COMPANIES_TTL });
+      if (Array.isArray(l2)) {
+        this._allCompaniesCache = { data: l2, timestamp: now };
+        return l2;
+      }
     }
+    return cacheService.dedupeInFlight(cacheKey, async () => {
+      try {
+        const snapshot = await getDocs(query(collection(db, 'companies'), limit(200)));
+        const companies = snapshot.docs.map(doc => ({ ...(doc.data() as any), id: doc.id }));
+        this._allCompaniesCache = { data: companies, timestamp: Date.now() };
+        cacheService.set(cacheKey, companies, { ttlMs: ALL_COMPANIES_TTL });
+        return companies;
+      } catch (error) {
+        const stale = this._allCompaniesCache?.data || await cacheService.get<any[]>(cacheKey, { ttlMs: ALL_COMPANIES_TTL, allowStale: true, trackTelemetry: false });
+        if (Array.isArray(stale)) {
+          markCacheFallbackUsed('companies');
+          return stale;
+        }
+        handleFirestoreError(error, OperationType.LIST, 'companies');
+        return [];
+      }
+    });
   },
 
   async getActivityLogs(companyId?: string, limitCount = 50, forceRefresh = false): Promise<any[]> {
@@ -9984,15 +10153,34 @@ export const erpService: any = {
   },
 
   async getItemByBarcode(companyId: string, barcode: string): Promise<any | null> {
-    const q = query(
-      collection(db, 'items'), 
-      where('companyId', '==', companyId),
-      where('barcode', '==', barcode),
-      limit(1)
-    );
-    const snapshot = await getDocs(q);
-    if (snapshot.empty) return null;
-    return { ...snapshot.docs[0].data(), id: snapshot.docs[0].id };
+    const cleanBarcode = String(barcode || '').trim();
+    if (!companyId || !cleanBarcode) return null;
+
+    // Fast in-memory check against loaded company items (0 reads)
+    const memItems = this._itemsCache?.[companyId]?.data;
+    if (Array.isArray(memItems)) {
+      const match = memItems.find((i: any) => String(i.barcode || '').trim() === cleanBarcode);
+      if (match) return match;
+    }
+
+    const BARCODE_TTL = 300000; // 5 minutes
+    const cacheKey = `item_barcode:${companyId}:${cleanBarcode}`;
+    const cached = await cacheService.get<any>(cacheKey, { ttlMs: BARCODE_TTL });
+    if (cached) return cached;
+
+    return cacheService.dedupeInFlight(cacheKey, async () => {
+      const q = query(
+        collection(db, 'items'), 
+        where('companyId', '==', companyId),
+        where('barcode', '==', cleanBarcode),
+        limit(1)
+      );
+      const snapshot = await getDocs(q);
+      if (snapshot.empty) return null;
+      const item = { ...snapshot.docs[0].data(), id: snapshot.docs[0].id };
+      cacheService.set(cacheKey, item, { ttlMs: BARCODE_TTL });
+      return item;
+    });
   },
 
   _patchUserCache(uid: string, patch: Record<string, any> | null, companyId?: string) {
@@ -10032,6 +10220,13 @@ export const erpService: any = {
         } else {
           this._allUsersCache.data = this._allUsersCache.data.map((u: any) => (u.uid === uid || u.id === uid ? { ...u, ...patch } : u));
         }
+        try {
+          localStorage.setItem('cache_all_users', JSON.stringify(this._allUsersCache));
+        } catch {}
+        cacheService.set('all_users', this._allUsersCache.data, { ttlMs: 300000 });
+      } else {
+        cacheService.remove('all_users');
+        try { localStorage.removeItem('cache_all_users'); } catch {}
       }
     } catch {}
   },
@@ -10188,18 +10383,32 @@ export const erpService: any = {
     if (!companyId) return;
     await updateDoc(doc(db, 'companies', companyId), updates);
     this.trackQuota(companyId, 0, 1, 0);
+    cacheService.remove(`company:${companyId}`);
+    cacheService.remove('all_companies');
+    this._allCompaniesCache = null;
+    this._emitCacheUpdated('companies', companyId);
   },
 
   async updateUserStatus(uid: string, status: 'active' | 'disabled'): Promise<void> {
     if (!uid) return;
     await updateDoc(doc(db, 'users', uid), { status });
+    this._patchUserCache(uid, { status });
   },
 
   async getInquiries(limitCount: number = 50): Promise<any[]> {
     const safeLimit = Math.max(1, Math.min(100, Math.floor(limitCount || 50)));
-    const q = query(collection(db, 'inquiries'), orderBy('createdAt', 'desc'), limit(safeLimit));
-    const snap = await firestoreGetDocs(q);
-    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) }));
+    const INQUIRIES_TTL = 300000; // 5 minutes
+    const cacheKey = `inquiries:${safeLimit}`;
+    const cached = await cacheService.get<any[]>(cacheKey, { ttlMs: INQUIRIES_TTL });
+    if (Array.isArray(cached)) return cached;
+
+    return cacheService.dedupeInFlight(cacheKey, async () => {
+      const q = query(collection(db, 'inquiries'), orderBy('createdAt', 'desc'), limit(safeLimit));
+      const snap = await firestoreGetDocs(q);
+      const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) }));
+      cacheService.set(cacheKey, list, { ttlMs: INQUIRIES_TTL });
+      return list;
+    });
   },
 
   async createInquiry(payload: {
@@ -10212,12 +10421,16 @@ export const erpService: any = {
       ...payload,
       createdAt: serverTimestamp(),
     });
+    cacheService.invalidateByPrefix('inquiries:');
+    this._emitCacheUpdated('inquiries');
     return ref.id;
   },
 
   async deleteInquiry(inquiryId: string): Promise<void> {
     if (!inquiryId) return;
     await deleteDoc(doc(db, 'inquiries', inquiryId));
+    cacheService.invalidateByPrefix('inquiries:');
+    this._emitCacheUpdated('inquiries');
   },
 
   async resetCompanyUsersQuotaBatch(
@@ -10264,7 +10477,17 @@ export const erpService: any = {
       this._usersCache[companyId].data.forEach((u: any) => {
         u.quotaUsed = 0;
       });
+      try {
+        localStorage.setItem(`col_cache_users_${companyId}`, JSON.stringify({
+          data: this._usersCache[companyId].data,
+          timestamp: this._usersCache[companyId].timestamp || Date.now(),
+        }));
+      } catch {}
     }
+    this._allUsersCache = null;
+    cacheService.remove('all_users');
+    try { localStorage.removeItem('cache_all_users'); } catch {}
+    this._emitCacheUpdated('users', companyId);
     return { updatedCount: totalUpdated };
   },
 
@@ -10310,13 +10533,24 @@ export const erpService: any = {
         if (!exists) {
           this._usersCache[data.companyId].data = [...this._usersCache[data.companyId].data, createdUser];
           this._usersCache[data.companyId].timestamp = Date.now();
+          try {
+            localStorage.setItem(`col_cache_users_${data.companyId}`, JSON.stringify(this._usersCache[data.companyId]));
+          } catch {}
         }
       }
       if (this._allUsersCache && Array.isArray(this._allUsersCache.data)) {
         const exists = this._allUsersCache.data.some((u: any) => u.uid === uid || u.id === uid);
         if (!exists) {
           this._allUsersCache.data = [...this._allUsersCache.data, createdUser];
+          this._allUsersCache.timestamp = Date.now();
+          try {
+            localStorage.setItem('cache_all_users', JSON.stringify(this._allUsersCache));
+          } catch {}
+          cacheService.set('all_users', this._allUsersCache.data, { ttlMs: 300000 });
         }
+      } else {
+        cacheService.remove('all_users');
+        try { localStorage.removeItem('cache_all_users'); } catch {}
       }
       const countKey = `users_${data.companyId}`;
       if (this._collectionCountCache[countKey]) {
@@ -10331,6 +10565,8 @@ export const erpService: any = {
           }
         }
       } catch {}
+      cacheService.remove(`collection_count:${countKey}`);
+      this._emitCacheUpdated('users', data.companyId);
 
       return { uid, user: createdUser };
     } catch (error: any) {
@@ -10509,7 +10745,8 @@ export const erpService: any = {
     const mapCaches = [
       '_ledgersCache', '_itemsCache', '_godownsCache', '_employeesCache', '_unitsCache',
       '_ledgerGroupsCache', '_voucherTypesCache', '_stockGroupsCache', '_stockCategoriesCache',
-      '_employeeGroupsCache', '_activityLogsCache', '_ordersCache', '_machinesCache'
+      '_employeeGroupsCache', '_employeeCategoriesCache', '_attendanceTypesCache',
+      '_activityLogsCache', '_ordersCache', '_machinesCache'
     ];
     for (const cacheProp of mapCaches) {
       if ((this as any)[cacheProp]) {
@@ -10532,16 +10769,62 @@ export const erpService: any = {
         }
       }
     }
+    cacheService.remove(`company:${companyId}`);
+    cacheService.remove(`settings:${companyId}`);
+    cacheService.remove(`role_permissions:${companyId}`);
+    cacheService.remove(`company_subscription:${companyId}`);
+    cacheService.invalidateByPrefix(`dashboard_stats:${companyId}_`);
+    cacheService.invalidateByPrefix(`recent_vouchers:${companyId}_`);
+    cacheService.invalidateByPrefix(`item_barcode:${companyId}:`);
+    const countedCollections = [
+      'ledgers', 'items', 'godowns', 'employees', 'units', 'ledger_groups', 'voucher_types',
+      'stock_groups', 'stock_categories', 'vouchers', 'users', 'orders', 'machines', 'activity_log', 'notes'
+    ];
+    countedCollections.forEach((col) => cacheService.remove(`collection_count:${col}_${companyId}`));
     try {
+      const companyCachePrefixes = [
+        'col_cache_',
+        'swr_settings_',
+        'cache_orders_',
+        'cache_machines_',
+        'cache_sub_orders_',
+        'cache_sub_history_',
+        'erp_notes_cache_',
+        'vouchers_range_',
+        'vouchers_by_type_',
+        'vouchers_by_group_',
+        'entries_by_date_',
+        'entries_range_',
+        'inv_entries_range_',
+        'item_inv_entries_',
+        'item_stats_',
+        'dashboard_stats_',
+        'recent_vouchers_',
+        'cash_bank_summary_',
+        'group_summary_',
+        'col_count_',
+        'serials_counter_',
+        'serials_cache_',
+        'tf_c2_',
+        'unsaved_quota_',
+      ];
+      const preservedPrefixes = [
+        'tallyflow_pinned_defaults_',
+        'swr_settings_local_',
+        'tallyflow_backup_history_',
+        'wb_',
+      ];
       const keysToRemove: string[] = [];
       for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i);
         if (!key) continue;
-        if (
+        if (preservedPrefixes.some((p) => key.startsWith(p))) continue;
+        const matchesCompany =
           key.endsWith(`_${companyId}`) ||
           key.includes(`_${companyId}_`) ||
-          key.startsWith(`erp_notes_cache_${companyId}_`)
-        ) {
+          key.includes(`:${companyId}_`) ||
+          key.includes(`:${companyId}:`);
+        if (matchesCompany && companyCachePrefixes.some((p) => key.startsWith(p))) {
           keysToRemove.push(key);
         }
       }
@@ -10549,6 +10832,7 @@ export const erpService: any = {
         try { localStorage.removeItem(k); } catch {}
       });
     } catch {}
+    this._emitCacheUpdated('companies', companyId);
   },
 
   // Company Management
@@ -10581,6 +10865,9 @@ export const erpService: any = {
         const list = this._getDemoData('companies');
         list.push(newDemoCompany);
         this._saveDemoData('companies', list);
+        this._allCompaniesCache = null;
+        cacheService.remove('all_companies');
+        this._emitCacheUpdated('companies', newDemoCompany.id);
         return newDemoCompany;
       }
 
@@ -10620,6 +10907,10 @@ export const erpService: any = {
 
       // Seed default groups for the new company
       await this.seedDefaultGroups(ref.id);
+      this._allCompaniesCache = null;
+      cacheService.remove('all_companies');
+      cacheService.remove(`company:${ref.id}`);
+      this._emitCacheUpdated('companies', ref.id);
 
       return data;
     } catch (error) {
@@ -10643,27 +10934,52 @@ export const erpService: any = {
       };
     }
 
-    try {
-      const companyDoc = await getDoc(doc(db, 'companies', companyId));
-      if (companyDoc.exists()) {
-        return { ...(companyDoc.data() as any), id: companyDoc.id };
-      }
-      const cached = localStorage.getItem('cached_auth_company');
-      if (cached) {
-        try {
-          const parsed = JSON.parse(cached);
-          if (parsed && (parsed.id === companyId || !parsed.id)) return parsed;
-        } catch { /* ignore */ }
-      }
-      return null;
-    } catch (error) {
-      console.warn(`[getCompany] Failed to fetch company ${companyId}:`, error);
-      const cached = localStorage.getItem('cached_auth_company');
-      if (cached) {
-        try { return JSON.parse(cached); } catch { /* ignore */ }
-      }
-      return null;
+    const COMPANY_TTL = 600000; // 10 minutes
+    const cacheKey = `company:${companyId}`;
+    const cachedCompany = await cacheService.get<any>(cacheKey, { ttlMs: COMPANY_TTL });
+    if (cachedCompany) {
+      return cachedCompany;
     }
+
+    return cacheService.dedupeInFlight(cacheKey, async () => {
+      try {
+        const companyDoc = await getDoc(doc(db, 'companies', companyId));
+        if (companyDoc.exists()) {
+          const data = { ...(companyDoc.data() as any), id: companyDoc.id };
+          cacheService.set(cacheKey, data, { ttlMs: COMPANY_TTL });
+          try {
+            const rawAuthComp = localStorage.getItem('cached_auth_company');
+            if (rawAuthComp) {
+              const parsedAuthComp = JSON.parse(rawAuthComp);
+              if (!parsedAuthComp?.id || parsedAuthComp.id === companyId) {
+                localStorage.setItem('cached_auth_company', JSON.stringify(data));
+              }
+            }
+          } catch { /* ignore */ }
+          return data;
+        }
+        const cached = localStorage.getItem('cached_auth_company');
+        if (cached) {
+          try {
+            const parsed = JSON.parse(cached);
+            if (parsed && (parsed.id === companyId || !parsed.id)) return parsed;
+          } catch { /* ignore */ }
+        }
+        return null;
+      } catch (error) {
+        console.warn(`[getCompany] Failed to fetch company ${companyId}:`, error);
+        const stale = await cacheService.get<any>(cacheKey, { ttlMs: COMPANY_TTL, allowStale: true, trackTelemetry: false });
+        if (stale) return stale;
+        const cached = localStorage.getItem('cached_auth_company');
+        if (cached) {
+          try {
+            const parsed = JSON.parse(cached);
+            if (parsed && (parsed.id === companyId || !parsed.id)) return parsed;
+          } catch { /* ignore */ }
+        }
+        return null;
+      }
+    });
   },
 
   async updateCompany(companyId: string, data: any) {
@@ -10671,6 +10987,10 @@ export const erpService: any = {
       if (companyId === 'placeholder') return { ...data, id: companyId };
       if (localStorage.getItem('erp_is_demo_mode') === 'true') {
         this._demoUpdate('companies', companyId, data);
+        cacheService.remove(`company:${companyId}`);
+        cacheService.remove('all_companies');
+        this._allCompaniesCache = null;
+        this._emitCacheUpdated('companies', companyId);
         return { ...data, id: companyId };
       }
       
@@ -10679,6 +10999,10 @@ export const erpService: any = {
         ...data,
         updatedAt: serverTimestamp()
       }), { merge: true });
+      cacheService.remove(`company:${companyId}`);
+      cacheService.remove('all_companies');
+      this._allCompaniesCache = null;
+      this._emitCacheUpdated('companies', companyId);
       return { ...data, id: companyId };
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `companies/${companyId}`);
@@ -10692,6 +11016,9 @@ export const erpService: any = {
       if (localStorage.getItem('erp_is_demo_mode') === 'true') {
         this._demoDelete('companies', companyId);
         this.clearCompanyCaches(companyId);
+        this._allCompaniesCache = null;
+        cacheService.remove('all_companies');
+        this._emitCacheUpdated('companies', companyId);
         return { success: true, archived: !options?.isFounder };
       }
 
@@ -10705,6 +11032,9 @@ export const erpService: any = {
           updatedAt: serverTimestamp(),
         });
         this.clearCompanyCaches(companyId);
+        this._allCompaniesCache = null;
+        cacheService.remove('all_companies');
+        this._emitCacheUpdated('companies', companyId);
         return { success: true, archived: true };
       }
 
@@ -10745,6 +11075,9 @@ export const erpService: any = {
       }
 
       this.clearCompanyCaches(companyId);
+      this._allCompaniesCache = null;
+      cacheService.remove('all_companies');
+      this._emitCacheUpdated('companies', companyId);
       return { success: true, archived: false };
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `companies/${companyId}`);
@@ -10772,7 +11105,7 @@ export const erpService: any = {
           const q = query(collection(db, colName), where('companyId', '==', companyId));
           const snap = await getDocs(q);
           snap.docs.forEach((d) => {
-            if (colName === 'users' && d.data().email === 'sapientman46@gmail.com') {
+            if (colName === 'users' && String(d.data()?.email || '').trim().toLowerCase() === 'sapientman46@gmail.com') {
               return;
             }
             refsToDelete.push(d.ref);
@@ -10805,6 +11138,14 @@ export const erpService: any = {
         }
       }
 
+      this._patchUserCache(userId, null);
+      this._allUsersCache = null;
+      cacheService.remove('all_users');
+      try { localStorage.removeItem('cache_all_users'); } catch {}
+      this._allCompaniesCache = null;
+      cacheService.remove('all_companies');
+      this._emitCacheUpdated('users');
+      this._emitCacheUpdated('companies');
       return { success: true };
     } catch (error: any) {
       if (error?.code === 'permission-denied' || String(error?.message || '').toLowerCase().includes('permission')) {
@@ -11135,27 +11476,50 @@ export const erpService: any = {
   // Settings
   async getSettings(companyId: string) {
     if (!companyId) return null;
+    const SETTINGS_TTL = 1800000; // 30 minutes
+    const cacheKey = `settings:${companyId}`;
+    const cached = await cacheService.get<any>(cacheKey, { ttlMs: SETTINGS_TTL });
+    if (cached) {
+      return cached;
+    }
+
+    let staleLsSettings: any = null;
     try {
       const persisted = localStorage.getItem(`swr_settings_${companyId}`);
+      const persistedTs = Number(localStorage.getItem(`swr_settings_ts_${companyId}`) || '0');
       if (persisted) {
-        return JSON.parse(persisted);
+        const parsed = JSON.parse(persisted);
+        staleLsSettings = parsed;
+        if (persistedTs > 0 && (Date.now() - persistedTs < SETTINGS_TTL)) {
+          cacheService.set(cacheKey, parsed, { ttlMs: SETTINGS_TTL });
+          return parsed;
+        }
       }
     } catch (e) {}
 
-    try {
-      const ref = doc(db, 'settings', companyId);
-      const snap = await getDoc(ref);
-      if (snap.exists()) {
-        const data = snap.data();
-        try {
-          localStorage.setItem(`swr_settings_${companyId}`, JSON.stringify(data));
-        } catch (e) {}
-        return data;
+    return cacheService.dedupeInFlight(cacheKey, async () => {
+      try {
+        const ref = doc(db, 'settings', companyId);
+        const snap = await getDoc(ref);
+        if (snap.exists()) {
+          const data = snap.data();
+          cacheService.set(cacheKey, data, { ttlMs: SETTINGS_TTL });
+          try {
+            localStorage.setItem(`swr_settings_${companyId}`, JSON.stringify(data));
+            localStorage.setItem(`swr_settings_ts_${companyId}`, String(Date.now()));
+          } catch (e) {}
+          return data;
+        }
+        return staleLsSettings;
+      } catch (error) {
+        if (staleLsSettings) {
+          markCacheFallbackUsed('settings');
+          return staleLsSettings;
+        }
+        handleFirestoreError(error, OperationType.GET, `settings/${companyId}`);
+        return null;
       }
-      return null;
-    } catch (error) {
-      handleFirestoreError(error, OperationType.GET, `settings/${companyId}`);
-    }
+    });
   },
 
   async updateSettings(companyId: string, settings: any) {
@@ -11164,6 +11528,23 @@ export const erpService: any = {
       const settingsToSave = { ...settings };
       delete settingsToSave.appVersion; // App version is a system config, not company config
       await setDoc(ref, cleanData({ ...settingsToSave, companyId }), { merge: true });
+
+      // Update/refresh cached settings immediately so reads never stay stale
+      try {
+        const raw = localStorage.getItem(`swr_settings_${companyId}`);
+        const prev = raw ? JSON.parse(raw) : {};
+        const merged = { ...(prev && typeof prev === 'object' ? prev : {}), ...settingsToSave, companyId };
+        localStorage.setItem(`swr_settings_${companyId}`, JSON.stringify(merged));
+        localStorage.setItem(`swr_settings_ts_${companyId}`, String(Date.now()));
+        cacheService.set(`settings:${companyId}`, merged, { ttlMs: 1800000 });
+        this._emitCacheUpdated('settings', companyId);
+      } catch {
+        cacheService.remove(`settings:${companyId}`);
+        try {
+          localStorage.removeItem(`swr_settings_${companyId}`);
+          localStorage.removeItem(`swr_settings_ts_${companyId}`);
+        } catch {}
+      }
 
       // If companyName, companyAddress, phone, email, or website is updated, also update the main company document
       if (settings.companyName || settings.companyAddress || settings.printPhone || settings.printEmail || settings.printWebsite) {
@@ -11180,6 +11561,7 @@ export const erpService: any = {
           
           // Use setDoc with merge: true to avoid "No document to update" error if company doc is missing
           await setDoc(companyRef, cleanData(companyUpdates), { merge: true });
+          cacheService.remove(`company:${companyId}`);
         }
       }
     } catch (error) {
@@ -11188,20 +11570,32 @@ export const erpService: any = {
   },
 
   async getRolePermissions(companyId: string): Promise<Record<string, string[]> | null> {
-    try {
-      if (!companyId) return null;
-      const ref = doc(db, 'settings', companyId, 'config', 'role_permissions');
-      const snap = await getDoc(ref);
-      return snap.exists() ? snap.data() as Record<string, string[]> : null;
-    } catch (error) {
-      if (isQuotaErrorLike(error)) {
-        activateResourceExhaustedCooldown(`settings/${companyId}/config/role_permissions`);
-        console.warn('Role permissions read paused due to quota:', companyId);
-      } else {
-        console.warn('Error fetching role permissions:', error);
-      }
-      return null;
+    if (!companyId) return null;
+    const ROLE_PERMS_TTL = 900000; // 15 minutes
+    const cacheKey = `role_permissions:${companyId}`;
+    const cached = await cacheService.get<Record<string, string[]>>(cacheKey, { ttlMs: ROLE_PERMS_TTL });
+    if (cached) {
+      return cached;
     }
+
+    return cacheService.dedupeInFlight(cacheKey, async () => {
+      try {
+        const ref = doc(db, 'settings', companyId, 'config', 'role_permissions');
+        const snap = await getDoc(ref);
+        if (!snap.exists()) return null;
+        const data = snap.data() as Record<string, string[]>;
+        cacheService.set(cacheKey, data, { ttlMs: ROLE_PERMS_TTL });
+        return data;
+      } catch (error) {
+        if (isQuotaErrorLike(error)) {
+          activateResourceExhaustedCooldown(`settings/${companyId}/config/role_permissions`);
+          console.warn('Role permissions read paused due to quota:', companyId);
+        } else {
+          console.warn('Error fetching role permissions:', error);
+        }
+        return await cacheService.get<Record<string, string[]>>(cacheKey, { ttlMs: ROLE_PERMS_TTL, allowStale: true, trackTelemetry: false });
+      }
+    });
   },
 
   async updateRolePermissions(companyId: string, permissions: Record<string, string[]>) {
@@ -11209,6 +11603,8 @@ export const erpService: any = {
       if (!companyId) return;
       const ref = doc(db, 'settings', companyId, 'config', 'role_permissions');
       await setDoc(ref, cleanData({ ...permissions, updatedAt: serverTimestamp() }));
+      cacheService.set(`role_permissions:${companyId}`, permissions, { ttlMs: 900000 });
+      this._emitCacheUpdated('role_permissions', companyId);
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, `settings/${companyId}/config/role_permissions`);
     }
@@ -11216,34 +11612,48 @@ export const erpService: any = {
 
   // System Configuration
   async getSystemConfig() {
-    try {
-      const snap = await getDoc(doc(db, 'system', 'config'));
-      if (snap.exists()) return snap.data();
-      return {
-        statusOnlineText: 'Status: Online',
-        statusOfflineText: 'Status: Offline',
-        statusErrorText: 'Database Error',
-        appVersion: LATEST_VERSION || 'v1.8.5'
-      };
-    } catch (error) {
-      if (isQuotaErrorLike(error)) {
-        activateResourceExhaustedCooldown('system/config');
-        console.warn('System config read paused due to quota; using defaults/cache.');
-      } else {
-        console.warn('Error getting system config:', error);
-      }
-      return {
-        statusOnlineText: 'Status: Online',
-        statusOfflineText: 'Status: Offline',
-        statusErrorText: 'Database Error',
-        appVersion: LATEST_VERSION || 'v1.8.5'
-      };
+    const SYSTEM_CONFIG_TTL = 900000; // 15 minutes
+    const cacheKey = 'system:config';
+    const cached = await cacheService.get<any>(cacheKey, { ttlMs: SYSTEM_CONFIG_TTL });
+    if (cached) {
+      return cached;
     }
+
+    const defaults = {
+      statusOnlineText: 'Status: Online',
+      statusOfflineText: 'Status: Offline',
+      statusErrorText: 'Database Error',
+      appVersion: LATEST_VERSION || 'v1.8.5'
+    };
+
+    return cacheService.dedupeInFlight(cacheKey, async () => {
+      try {
+        const snap = await getDoc(doc(db, 'system', 'config'));
+        if (snap.exists()) {
+          const data = snap.data();
+          cacheService.set(cacheKey, data, { ttlMs: SYSTEM_CONFIG_TTL });
+          return data;
+        }
+        return defaults;
+      } catch (error) {
+        if (isQuotaErrorLike(error)) {
+          activateResourceExhaustedCooldown('system/config');
+          console.warn('System config read paused due to quota; using defaults/cache.');
+        } else {
+          console.warn('Error getting system config:', error);
+        }
+        const stale = await cacheService.get<any>(cacheKey, { ttlMs: SYSTEM_CONFIG_TTL, allowStale: true, trackTelemetry: false });
+        return stale || defaults;
+      }
+    });
   },
 
   async updateSystemConfig(config: any) {
     try {
       await setDoc(doc(db, 'system', 'config'), cleanData(config), { merge: true });
+      const prev = cacheService.getSync<any>('system:config', { allowStale: true, trackTelemetry: false });
+      cacheService.set('system:config', { ...(prev && typeof prev === 'object' ? prev : {}), ...config }, { ttlMs: 900000 });
+      this._emitCacheUpdated('system_config');
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, 'system/config');
     }
@@ -11458,12 +11868,13 @@ export const erpService: any = {
             } as AppNotification;
           });
         } else {
-          const qAll = query(collection(db, 'notifications'), where('targetType', '==', 'all'), limit(20));
+          // Enforce status == 'sent' on all non-founder queries so draft docs never trigger rules permission-denied
+          const qAll = query(collection(db, 'notifications'), where('targetType', '==', 'all'), where('status', '==', 'sent'), limit(20));
           const qCompany = companyId
-            ? query(collection(db, 'notifications'), where('targetType', '==', 'company'), where('targetId', '==', companyId), limit(20))
+            ? query(collection(db, 'notifications'), where('targetType', '==', 'company'), where('targetId', '==', companyId), where('status', '==', 'sent'), limit(20))
             : null;
           const qUser = userId
-            ? query(collection(db, 'notifications'), where('targetType', '==', 'user'), where('targetId', '==', userId), limit(20))
+            ? query(collection(db, 'notifications'), where('targetType', '==', 'user'), where('targetId', '==', userId), where('status', '==', 'sent'), limit(20))
             : null;
 
           const [resAll, resCompany, resUser] = await Promise.all([
@@ -11602,6 +12013,8 @@ export const erpService: any = {
         if (unsub) { try { unsub(); } catch {} unsub = null; }
       };
     } else {
+      // Note: Adding orderBy('createdAt', 'desc') here requires a composite Firestore index:
+      // Collection: notifications | Fields: targetType (ASC), status (ASC), createdAt (DESC)
       const qAll = query(
         collection(db, 'notifications'),
         where('targetType', '==', 'all'),
@@ -11939,6 +12352,7 @@ export const erpService: any = {
           createdAt: nowIso,
           updatedAt: nowIso
         }, 'add');
+        this._emitCacheUpdated('orders', order.companyId);
       }
       return data;
     } catch (error) {
@@ -12345,6 +12759,7 @@ export const erpService: any = {
         ...plainUpdates,
         updatedAt: new Date().toISOString()
       }, 'update');
+      this._emitCacheUpdated('orders', companyId || updates.companyId);
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `orders/${id}`);
     }
@@ -12366,6 +12781,8 @@ export const erpService: any = {
         this._demoUpdate('machines', machineId, updates);
         this._patchMachinesCache(companyId, { id: machineId, ...updates }, 'update');
       });
+      this._emitCacheUpdated('orders', companyId);
+      if (machineUpdates.length > 0) this._emitCacheUpdated('machines', companyId);
       return;
     }
 
@@ -12396,6 +12813,8 @@ export const erpService: any = {
       dedupedMachines.forEach((updates, machineId) => {
         this._patchMachinesCache(companyId, { id: machineId, ...updates }, 'update');
       });
+      this._emitCacheUpdated('orders', companyId);
+      if (dedupedMachines.size > 0) this._emitCacheUpdated('machines', companyId);
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `orders/${orderId}`);
     }
@@ -12405,6 +12824,7 @@ export const erpService: any = {
     try {
       await deleteDoc(doc(db, 'orders', id));
       this._patchOrdersCache(companyId, { id }, 'delete');
+      this._emitCacheUpdated('orders', companyId);
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `orders/${id}`);
     }
@@ -12528,6 +12948,7 @@ export const erpService: any = {
           id: ref.id,
           createdAt: new Date().toISOString()
         }, 'add');
+        this._emitCacheUpdated('machines', machine.companyId);
       }
       return data;
     } catch (error) {
@@ -12543,6 +12964,7 @@ export const erpService: any = {
         id,
         ...updates
       }, 'update');
+      this._emitCacheUpdated('machines', companyId || updates.companyId);
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `machines/${id}`);
     }
@@ -12552,14 +12974,22 @@ export const erpService: any = {
     try {
       await deleteDoc(doc(db, 'machines', id));
       this._patchMachinesCache(companyId, { id }, 'delete');
+      this._emitCacheUpdated('machines', companyId);
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `machines/${id}`);
     }
   },
 
-  async updateUserPermissions(userId: string, permissions: string[]) {
+  async updateUserPermissions(userId: string, permissions: string[], companyId?: string) {
     try {
       await updateDoc(doc(db, 'users', userId), { permissions });
+      this._patchUserCache(userId, { permissions }, companyId);
+      if (companyId) {
+        cacheService.remove(`role_permissions:${companyId}`);
+      } else {
+        cacheService.invalidateByPrefix('role_permissions:');
+      }
+      this._emitCacheUpdated('users', companyId);
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `users/${userId}`);
     }
@@ -12831,23 +13261,26 @@ export const erpService: any = {
       return cachedMenu;
     }
 
-    try {
-      const menuDoc = await getDoc(doc(db, 'system', 'menu'));
-      if (menuDoc.exists()) {
-        const data = menuDoc.data() as MenuConfig;
-        const cleaned = deduplicateMenuConfig(data);
-        // Never let an empty remote snapshot wipe an existing pinned/master sidebar menu
-        if (!cleaned || !Array.isArray(cleaned.groups) || cleaned.groups.length === 0) {
-          return cachedMenu || null;
+    return cacheService.dedupeInFlight('system:menu', async () => {
+      try {
+        const menuDoc = await getDoc(doc(db, 'system', 'menu'));
+        if (menuDoc.exists()) {
+          const data = menuDoc.data() as MenuConfig;
+          const cleaned = deduplicateMenuConfig(data);
+          // Never let an empty remote snapshot wipe an existing pinned/master sidebar menu
+          if (!cleaned || !Array.isArray(cleaned.groups) || cleaned.groups.length === 0) {
+            return cachedMenu || null;
+          }
+          // Only backfill anchors if empty (preserve user/founder pinned customization on quota recovery)
+          this._persistPinnedMenuConfig(cleaned, now, true, !forceRefresh);
+          cacheService.set('system:menu', cleaned, { ttlMs: MENU_TTL });
+          return cleaned;
         }
-        // Only backfill anchors if empty (preserve user/founder pinned customization on quota recovery)
-        this._persistPinnedMenuConfig(cleaned, now, true, !forceRefresh);
-        return cleaned;
+      } catch (error) {
+        handleFirestoreError(error, OperationType.GET, 'system/menu');
       }
-    } catch (error) {
-      handleFirestoreError(error, OperationType.GET, 'system/menu');
-    }
-    return cachedMenu || this._menuConfigCache;
+      return cachedMenu || this._menuConfigCache;
+    });
   },
 
   async updateMenuConfig(config: MenuConfig): Promise<void> {
@@ -12855,6 +13288,8 @@ export const erpService: any = {
     const now = Date.now();
     // Always persist locally into SWR cache + scoped system pinned + non-expiring Founder master anchor first
     this._persistPinnedMenuConfig(cleaned, now, true, false);
+    cacheService.set('system:menu', cleaned, { ttlMs: 1800000 });
+    this._emitCacheUpdated('system_menu');
 
     if (shouldUseCacheOnlyRead('system/menu') || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
       markCacheFallbackUsed('system/menu');
@@ -12924,6 +13359,7 @@ export const erpService: any = {
       };
       await setDoc(ref, data);
       this._subscriptionPlansCache = null;
+      this._emitCacheUpdated('subscription_plans');
       return data;
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, 'subscription_plans');
@@ -12937,6 +13373,7 @@ export const erpService: any = {
         updatedAt: serverTimestamp()
       });
       this._subscriptionPlansCache = null;
+      this._emitCacheUpdated('subscription_plans');
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `subscription_plans/${id}`);
     }
@@ -12946,24 +13383,37 @@ export const erpService: any = {
     try {
       await deleteDoc(doc(db, 'subscription_plans', id));
       this._subscriptionPlansCache = null;
+      this._emitCacheUpdated('subscription_plans');
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `subscription_plans/${id}`);
     }
   },
 
   async getCompanySubscription(companyId: string): Promise<SubscriptionPlan | null> {
-    try {
-      const companyDoc = await getDoc(doc(db, 'companies', companyId));
-      if (!companyDoc.exists()) return null;
-      const planId = companyDoc.data().subscriptionPlanId;
-      if (!planId) return null;
-      const planDoc = await getDoc(doc(db, 'subscription_plans', planId));
-      if (!planDoc.exists()) return null;
-      return { ...(planDoc.data() as any), id: planDoc.id } as SubscriptionPlan;
-    } catch (error) {
-      console.error('Error fetching company subscription:', error);
-      return null;
+    if (!companyId) return null;
+    const SUB_TTL = 900000; // 15 minutes
+    const cacheKey = `company_subscription:${companyId}`;
+    const cached = await cacheService.get<SubscriptionPlan>(cacheKey, { ttlMs: SUB_TTL });
+    if (cached) {
+      return cached;
     }
+
+    return cacheService.dedupeInFlight(cacheKey, async () => {
+      try {
+        const companyDoc = await getDoc(doc(db, 'companies', companyId));
+        if (!companyDoc.exists()) return null;
+        const planId = companyDoc.data().subscriptionPlanId;
+        if (!planId) return null;
+        const planDoc = await getDoc(doc(db, 'subscription_plans', planId));
+        if (!planDoc.exists()) return null;
+        const plan = { ...(planDoc.data() as any), id: planDoc.id } as SubscriptionPlan;
+        cacheService.set(cacheKey, plan, { ttlMs: SUB_TTL });
+        return plan;
+      } catch (error) {
+        console.error('Error fetching company subscription:', error);
+        return await cacheService.get<SubscriptionPlan>(cacheKey, { ttlMs: SUB_TTL, allowStale: true, trackTelemetry: false });
+      }
+    });
   },
 
   async getCollectionCount(colName: string, companyId: string): Promise<number> {
@@ -12999,27 +13449,38 @@ export const erpService: any = {
         const parsed = JSON.parse(persisted);
         if (parsed && typeof parsed.count === 'number' && (now - (parsed.timestamp || 0) < COUNT_TTL)) {
           this._collectionCountCache[countKey] = parsed;
+          cacheService.recordLegacyCacheHit();
           return parsed.count;
         }
       }
     } catch (e) {}
 
-    try {
-      const q = query(collection(db, colName), where('companyId', '==', companyId));
-      const snapshot = await getCountFromServer(q);
-      const count = snapshot.data().count;
-
-      this._collectionCountCache[countKey] = { count, timestamp: now };
-      try {
-        localStorage.setItem(`cache_count_${countKey}`, JSON.stringify({ count, timestamp: now }));
-      } catch (e) {}
-
-      return count;
-    } catch (error) {
-      console.warn(`Error getting server count for ${colName}:`, error);
-      // Fallback: If quota has been exceeded or database is offline, catch silently and return 0
-      return 0;
+    const l2Count = await cacheService.get<number>(`collection_count:${countKey}`, { ttlMs: COUNT_TTL });
+    if (typeof l2Count === 'number') {
+      this._collectionCountCache[countKey] = { count: l2Count, timestamp: now };
+      return l2Count;
     }
+
+    return cacheService.dedupeInFlight(`collection_count:${countKey}`, async () => {
+      try {
+        const q = query(collection(db, colName), where('companyId', '==', companyId));
+        const snapshot = await getCountFromServer(q);
+        const count = snapshot.data().count;
+
+        const ts = Date.now();
+        this._collectionCountCache[countKey] = { count, timestamp: ts };
+        cacheService.set(`collection_count:${countKey}`, count, { ttlMs: COUNT_TTL });
+        try {
+          localStorage.setItem(`cache_count_${countKey}`, JSON.stringify({ count, timestamp: ts }));
+        } catch (e) {}
+
+        return count;
+      } catch (error) {
+        console.warn(`Error getting server count for ${colName}:`, error);
+        // Fallback: If quota has been exceeded or database is offline, catch silently and return 0
+        return 0;
+      }
+    });
   },
 
   async updateCompanySubscription(companyId: string, updates: any) {
@@ -13031,6 +13492,11 @@ export const erpService: any = {
       if (this._subscriptionHistoryCache) {
         delete this._subscriptionHistoryCache[companyId];
       }
+      cacheService.remove(`company_subscription:${companyId}`);
+      cacheService.remove(`company:${companyId}`);
+      cacheService.remove('all_companies');
+      this._allCompaniesCache = null;
+      this._emitCacheUpdated('companies', companyId);
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `companies/${companyId}`);
     }
@@ -13049,6 +13515,7 @@ export const erpService: any = {
       this._saveDemoData('subscription_orders', [created, ...existing]);
       this._subscriptionOrdersCache = {};
       this._subscriptionHistoryCache = {};
+      this._emitCacheUpdated('subscription_orders', order?.companyId);
       return created;
     }
     try {
@@ -13067,6 +13534,7 @@ export const erpService: any = {
           localStorage.removeItem(`cache_sub_orders_${order.companyId}`);
         }
       } catch {}
+      this._emitCacheUpdated('subscription_orders', order?.companyId);
       return data;
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, 'subscription_orders');
@@ -13170,6 +13638,7 @@ export const erpService: any = {
           }
         }
       } catch {}
+      this._emitCacheUpdated('subscription_orders');
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `subscription_orders/${id}`);
     }
@@ -13181,6 +13650,7 @@ export const erpService: any = {
       this._saveDemoData('subscription_orders', remaining);
       this._subscriptionOrdersCache = {};
       this._subscriptionHistoryCache = {};
+      this._emitCacheUpdated('subscription_orders');
       return;
     }
     try {
@@ -13195,6 +13665,7 @@ export const erpService: any = {
           }
         }
       } catch {}
+      this._emitCacheUpdated('subscription_orders');
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `subscription_orders/${id}`);
     }
@@ -14750,54 +15221,63 @@ export const erpService: any = {
     if (localStorage.getItem('erp_is_demo_mode') === 'true') {
       return this._getDemoData(colName);
     }
+    const now = Date.now();
+    const collectionTTL = (this as any)._collectionTTL || 7200000;
+    const emptyTTL = 300000;
+    const allowStale =
+      shouldUseCacheOnlyRead(colName) ||
+      (typeof navigator !== 'undefined' && navigator.onLine === false);
+    const isFresh = (data: any[], ts: number, ttlOverride?: number) => {
+      if (allowStale) return true;
+      if (!ts || ts <= 0) return false;
+      const effectiveTtl = ttlOverride ?? (data.length === 0 ? emptyTTL : collectionTTL);
+      return (now - ts) < effectiveTtl;
+    };
+
     try {
       if (colName === 'orders') {
         const memOrders = this._ordersCache[companyId];
-        if (memOrders && (memOrders.timestamp || 0) > 0 && Array.isArray(memOrders.data)) {
+        if (memOrders && Array.isArray(memOrders.data) && isFresh(memOrders.data, Number(memOrders.timestamp || 0), 600000)) {
           return memOrders.data;
         }
         const rawOrders = localStorage.getItem(`cache_orders_${companyId}`);
         if (rawOrders) {
           const parsed = JSON.parse(rawOrders);
-          if (parsed && Array.isArray(parsed.data)) {
+          if (parsed && Array.isArray(parsed.data) && isFresh(parsed.data, Number(parsed.timestamp || 0), 600000)) {
+            this._ordersCache[companyId] = parsed;
             return parsed.data;
           }
         }
+        return null;
       } else if (colName === 'machines') {
         const memMachines = this._machinesCache[companyId];
-        if (memMachines && (memMachines.timestamp || 0) > 0 && Array.isArray(memMachines.data)) {
+        if (memMachines && Array.isArray(memMachines.data) && isFresh(memMachines.data, Number(memMachines.timestamp || 0), 600000)) {
           return memMachines.data;
         }
         const rawMachines = localStorage.getItem(`cache_machines_${companyId}`);
         if (rawMachines) {
           const parsed = JSON.parse(rawMachines);
-          if (parsed && Array.isArray(parsed.data)) {
+          if (parsed && Array.isArray(parsed.data) && isFresh(parsed.data, Number(parsed.timestamp || 0), 600000)) {
+            this._machinesCache[companyId] = parsed;
             return parsed.data;
           }
         }
+        return null;
       }
 
-      let cache: { data: any[]; timestamp: number } | undefined;
-      if (colName === 'ledgers') cache = this._ledgersCache[companyId];
-      else if (colName === 'items') cache = this._itemsCache[companyId];
-      else if (colName === 'godowns') cache = this._godownsCache[companyId];
-      else if (colName === 'employees') cache = this._employeesCache[companyId];
-      else if (colName === 'units') cache = this._unitsCache[companyId];
-      else if (colName === 'ledger_groups') cache = this._ledgerGroupsCache[companyId];
-      else if (colName === 'voucher_types') cache = this._voucherTypesCache[companyId];
-      else if (colName === 'stock_groups') cache = this._stockGroupsCache[companyId];
-      else if (colName === 'stock_categories') cache = this._stockCategoriesCache[companyId];
-      else if (colName === 'employee_groups') cache = this._employeeGroupsCache[companyId];
-      else cache = this._genericCollectionsCache[`${colName}_${companyId}`];
-
-      if (cache && (cache.timestamp || 0) > 0 && Array.isArray(cache.data)) {
+      const cache = (this as any)._getInMemoryCollectionCache(colName, companyId);
+      if (cache && Array.isArray(cache.data) && isFresh(cache.data, Number(cache.timestamp || 0))) {
         return cache.data;
       }
 
       const raw = localStorage.getItem(`col_cache_${colName}_${companyId}`);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (parsed && Array.isArray(parsed.data)) {
+        if (parsed && Array.isArray(parsed.data) && isFresh(parsed.data, Number(parsed.timestamp || 0))) {
+          (this as any)._setInMemoryCollectionCache(colName, companyId, {
+            data: parsed.data,
+            timestamp: Number(parsed.timestamp || 0),
+          });
           return parsed.data;
         }
       }
@@ -16113,6 +16593,10 @@ export const erpService: any = {
           }
         }
       } catch (e) {}
+      cacheService.remove(`company:${companyId}`);
+      cacheService.remove('all_companies');
+      this._allCompaniesCache = null;
+      this._emitCacheUpdated('companies', companyId);
       console.log(`[QUOTA] Successfully updated quota limit for company ${companyId} to ${quotaLimit}`);
     } catch (err) {
       console.error("[QUOTA] Error updating company quota limit:", err);
@@ -16769,7 +17253,8 @@ export const erpService: any = {
     }
   },
 
-  clearAllCaches: function() {
+  clearAllCaches: function(options?: { includeSessionAndSystem?: boolean }) {
+    const includeSessionAndSystem = Boolean(options?.includeSessionAndSystem);
     // 1. Reset all in-memory caches (never reset _memQuotaCooldownUntil)
     this._serialsCache = {};
     this._serialsCounterCache = {};
@@ -16830,34 +17315,47 @@ export const erpService: any = {
       this._quotaTimer = null;
     }
 
-    // 2. Clear relevant localStorage caches without logging out or wiping cooldown/unsaved quota/pinned/master defaults
-    const preserveKeys = [
+    // 1b. Clear unified L1/L2 cacheService store
+    try {
+      cacheService.clear();
+    } catch {}
+
+    // 2. Clear relevant localStorage caches without logging out or wiping cooldown/unsaved quota/pinned/master defaults/protected UI keys
+    const basePreserveKeys = [
       'theme',
       'app_language',
       'erp_is_demo_mode',
       'erp_demo_visitor',
       'erp_demo_db',
       'erp_demo_db_initialized',
-      'cached_auth_profile',
-      'cached_auth_company',
-      'cached_role_permissions',
-      'cached_role_permissions_company_id',
+      'erp_remembered_email',
       'erp_quota_cooldown_until',
       'erp_quota_cooldown_started_at',
       'erp_quota_cooldown_reason',
       'company_quota_exceeded',
       'tallyflow_founder_master_defaults_v1',
+      'tallyflow_ux_matrix_v1',
+      'founder_dismissed_release_drafts_v1',
+    ];
+    const sessionAndSystemKeys = [
+      'cached_auth_profile',
+      'cached_auth_company',
+      'cached_role_permissions',
+      'cached_role_permissions_company_id',
       'swr_system_menu',
       'swr_system_menu_ts',
       'swr_system_config',
     ];
+    const preserveKeys = includeSessionAndSystem
+      ? basePreserveKeys
+      : [...basePreserveKeys, ...sessionAndSystemKeys];
     const keysToRemove: string[] = [];
     
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
       if (!key) continue;
       
-      // Preserve auth, theme, language, demo, quota cooldown, unsaved quota buffer, and pinned/master UI defaults
+      // Preserve auth, theme, language, demo, quota cooldown, unsaved quota buffer, pinned/master defaults, and protected UI preferences
       if (
         key.startsWith('firebase:') || 
         key.startsWith('firebaseui::') ||
@@ -16865,6 +17363,9 @@ export const erpService: any = {
         key.startsWith('unsaved_quota_') ||
         key.startsWith('tallyflow_pinned_defaults_') ||
         key.startsWith('swr_settings_local_') ||
+        key.startsWith('tallyflow_backup_history_') ||
+        key.startsWith('wb_') ||
+        key.startsWith('erp_demo_notes_') ||
         preserveKeys.includes(key)
       ) {
         continue;
@@ -16873,7 +17374,7 @@ export const erpService: any = {
     }
     
     keysToRemove.forEach(key => localStorage.removeItem(key));
-    console.log('App caches cleared safely (cooldown & pinned defaults preserved).');
+    console.log('App caches cleared safely (cooldown, pinned defaults, and protected UI keys preserved).');
   },
 
   // --- DATA EXPORT ---

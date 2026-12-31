@@ -79,6 +79,7 @@ const getSignatureHtml = (settings: any = {}) => {
 export const executePrint = (html: string) => {
   const isLandscape = /@page[\s\S]*?size\s*:[^;}]*landscape/i.test(String(html || ''));
   const iframe = document.createElement('iframe');
+  iframe.setAttribute('sandbox', 'allow-modals allow-same-origin');
   iframe.style.position = 'fixed';
   iframe.style.left = '-9999px';
   iframe.style.top = '0';
@@ -4487,27 +4488,71 @@ export function printElement(
     }
   });
   clone
-    .querySelectorAll('script, iframe, object, embed, link, meta, base, form, style')
+    .querySelectorAll('script, iframe, object, embed, link, meta, base, form, style, foreignObject, animate, set, animateTransform, animateMotion, use, feImage, mpath, discard')
     .forEach((el) => el.remove());
+  const isUnsafeUrl = (rawVal: string): boolean => {
+    const normalized = rawVal.replace(/[\u0000-\u0020]+/g, '').toLowerCase();
+    if (!normalized) return false;
+    if (
+      normalized.startsWith('javascript:') ||
+      normalized.startsWith('vbscript:') ||
+      normalized.startsWith('data:text/html') ||
+      normalized.startsWith('data:image/svg')
+    ) {
+      return true;
+    }
+    if (normalized.startsWith('data:')) {
+      return !/^data:image\/(png|jpeg|jpg|webp|gif);/.test(normalized);
+    }
+    return false;
+  };
   clone.querySelectorAll('*').forEach((el) => {
     Array.from(el.attributes).forEach((attr) => {
       const attrName = attr.name.toLowerCase();
-      const attrValue = (attr.value || '').trim().toLowerCase();
+      const attrValue = (attr.value || '').trim();
       if (attrName.startsWith('on')) {
         el.removeAttribute(attr.name);
         return;
       }
-      const normalizedSchemeVal = attrValue.replace(/[\u0000-\u0020]+/g, '');
+      if (attrName === 'style') {
+        const decommented = attrValue
+          .replace(/\/\*[\s\S]*?\*\//g, '')
+          .replace(/\\([0-9a-fA-F]{1,6})\s?/g, (_m, hex) => {
+            const code = parseInt(hex, 16);
+            return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+          })
+          .replace(/\\([^\n])/g, '$1');
+        if (/url\s*\(|image-set\s*\(|expression\s*\(|@import/i.test(decommented)) {
+          const cleanedStyle = decommented
+            .replace(/(?:url|image-set|expression)\s*\([^)]*\)/gi, 'none')
+            .replace(/@import[^;]*;?/gi, '');
+          el.setAttribute(attr.name, cleanedStyle);
+          return;
+        }
+      }
       if (
-        (attrName === 'href' ||
-          attrName === 'src' ||
-          attrName === 'xlink:href' ||
-          attrName === 'formaction') &&
-        (normalizedSchemeVal.startsWith('javascript:') ||
-          normalizedSchemeVal.startsWith('vbscript:') ||
-          normalizedSchemeVal.startsWith('data:text/html'))
+        attrName === 'href' ||
+        attrName === 'src' ||
+        attrName === 'xlink:href' ||
+        attrName === 'formaction' ||
+        attrName === 'action' ||
+        attrName === 'poster' ||
+        attrName === 'data' ||
+        attrName === 'background'
       ) {
-        el.removeAttribute(attr.name);
+        if (isUnsafeUrl(attrValue)) {
+          el.removeAttribute(attr.name);
+        }
+        return;
+      }
+      if (attrName === 'srcset') {
+        const candidates = attrValue.split(',').map((part) => part.trim()).filter(Boolean);
+        const safeCandidates = candidates.filter((part) => !isUnsafeUrl(part.split(/\s+/)[0] || ''));
+        if (safeCandidates.length === 0) {
+          el.removeAttribute(attr.name);
+        } else {
+          el.setAttribute(attr.name, safeCandidates.join(', '));
+        }
       }
     });
   });

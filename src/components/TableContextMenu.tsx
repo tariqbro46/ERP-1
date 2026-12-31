@@ -129,7 +129,7 @@ export function TableContextMenu({
         position: 'fixed',
         left: `${coords.x}px`,
         top: `${coords.y}px`,
-        zIndex: 9999,
+        zIndex: 9700,
       }}
       className="bg-card border border-border shadow-[var(--shadow-modal)] rounded-xl py-1 min-w-[232px] max-w-[290px] text-xs font-sans text-card-foreground animate-in fade-in zoom-in-95 duration-100 select-none ring-1 ring-black/5 dark:ring-white/5"
       onClick={(e) => e.stopPropagation()}

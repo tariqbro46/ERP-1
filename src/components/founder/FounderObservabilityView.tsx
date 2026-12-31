@@ -11,6 +11,7 @@ import {
   Eye,
   FileWarning,
   RefreshCw,
+  RotateCcw,
   ShieldAlert,
   Sliders,
   Sparkles,
@@ -19,6 +20,7 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { errorService } from '../../services/errorService';
+import { getCacheTelemetry, resetCacheTelemetry, CacheTelemetrySnapshot } from '../../services/cacheService';
 import { useSettings } from '../../contexts/SettingsContext';
 import { cn } from '../../lib/utils';
 import {
@@ -131,6 +133,24 @@ export const FounderObservabilityView: React.FC<FounderObservabilityViewProps> =
   const logsLoadedRef = useRef(false);
   const [logToDelete, setLogToDelete] = useState<any | null>(null);
   const [proposalModal, setProposalModal] = useState<ProposalFixModalState | null>(null);
+  const [cacheTelemetry, setCacheTelemetry] = useState<CacheTelemetrySnapshot>(() => getCacheTelemetry());
+  const [telemetryRefreshedAt, setTelemetryRefreshedAt] = useState<string>(() => new Date().toLocaleTimeString());
+
+  const refreshCacheTelemetry = useCallback(() => {
+    setCacheTelemetry(getCacheTelemetry());
+    setTelemetryRefreshedAt(new Date().toLocaleTimeString());
+  }, []);
+
+  const handleResetCacheTelemetry = useCallback(() => {
+    resetCacheTelemetry();
+    setCacheTelemetry(getCacheTelemetry());
+    setTelemetryRefreshedAt(new Date().toLocaleTimeString());
+    showNotification('Cache telemetry counters reset.', 'info');
+  }, [showNotification]);
+
+  useEffect(() => {
+    refreshCacheTelemetry();
+  }, [subTab, refreshCacheTelemetry]);
 
   // Lazy load activity or telemetry only when that specific sub-tab is opened
   useEffect(() => {
@@ -277,9 +297,15 @@ ${log.metadata ? `\n### Metadata:\n\`\`\`json\n${JSON.stringify(log.metadata, nu
     <div className="space-y-3">
       {/* Sub-navigation bar */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1 bg-muted/60 p-0.5 rounded-lg border border-border w-fit flex-wrap">
+        <div
+          role="tablist"
+          aria-label="Observability Sections"
+          className="flex items-center gap-1 bg-muted/60 p-0.5 rounded-lg border border-border w-fit flex-wrap"
+        >
           <button
             type="button"
+            role="tab"
+            aria-selected={subTab === 'activity'}
             onClick={() => setSubTab('activity')}
             className={cn(
               'px-3 py-1.5 rounded-md text-[10px] font-bold uppercase tracking-widest transition-all flex items-center gap-1.5',
@@ -293,6 +319,8 @@ ${log.metadata ? `\n### Metadata:\n\`\`\`json\n${JSON.stringify(log.metadata, nu
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={subTab === 'telemetry'}
             onClick={() => setSubTab('telemetry')}
             className={cn(
               'px-3 py-1.5 rounded-md text-[10px] font-bold uppercase tracking-widest transition-all flex items-center gap-1.5',
@@ -311,6 +339,8 @@ ${log.metadata ? `\n### Metadata:\n\`\`\`json\n${JSON.stringify(log.metadata, nu
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={subTab === 'errorLogs'}
             onClick={() => setSubTab('errorLogs')}
             className={cn(
               'px-3 py-1.5 rounded-md text-[10px] font-bold uppercase tracking-widest transition-all flex items-center gap-1.5',
@@ -332,6 +362,68 @@ ${log.metadata ? `\n### Metadata:\n\`\`\`json\n${JSON.stringify(log.metadata, nu
           <Eye className="w-3.5 h-3.5" />
           Audit Trail Detail View
         </button>
+      </div>
+
+      {/* Compact single-row Cache Engine Telemetry strip (zero Firestore cost) */}
+      <div className="bg-card border border-border rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[10px]">
+        <div className="flex flex-wrap items-center gap-3 font-mono">
+          <span className="font-sans font-bold uppercase tracking-widest text-foreground flex items-center gap-1.5">
+            <Database className="w-3.5 h-3.5 text-primary" />
+            Cache Engine Telemetry
+          </span>
+          <span className="px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-bold">
+            Hit {cacheTelemetry.hitRatePct.toFixed(1)}%
+          </span>
+          <span className="text-muted-foreground">
+            L1: <strong className="text-foreground">{cacheTelemetry.l1Hits}</strong>
+          </span>
+          <span className="text-muted-foreground">
+            L2: <strong className="text-foreground">{cacheTelemetry.l2Hits}</strong>
+          </span>
+          <span className="text-muted-foreground">
+            Miss: <strong className="text-foreground">{cacheTelemetry.misses}</strong>
+          </span>
+          <span className="text-muted-foreground">
+            Dedup: <strong className="text-foreground">{cacheTelemetry.deduped}</strong>
+          </span>
+          <span className="text-muted-foreground">
+            Evict: <strong className="text-foreground">{cacheTelemetry.evictions}</strong>
+          </span>
+          <span className="text-muted-foreground">
+            Stale: <strong className="text-foreground">{cacheTelemetry.staleFallbacks}</strong>
+          </span>
+          <span className="text-muted-foreground">
+            Mem: <strong className="text-foreground">{cacheTelemetry.memoryEntries}</strong>
+          </span>
+          {cacheTelemetry.legacyHits > 0 && (
+            <span className="text-muted-foreground">
+              Legacy: <strong className="text-foreground">{cacheTelemetry.legacyHits}</strong>
+            </span>
+          )}
+          <span className="text-[9px] text-muted-foreground">
+            @ {telemetryRefreshedAt}
+          </span>
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={refreshCacheTelemetry}
+            className="px-2 py-1 rounded border border-border bg-background hover:bg-muted text-[9px] font-bold uppercase tracking-wider inline-flex items-center gap-1 transition-colors"
+            title="Refresh in-memory cache counters"
+          >
+            <RefreshCw className="w-3 h-3" />
+            Refresh
+          </button>
+          <button
+            type="button"
+            onClick={handleResetCacheTelemetry}
+            className="px-2 py-1 rounded border border-border bg-background hover:bg-rose-500/10 hover:text-rose-500 hover:border-rose-500/30 text-[9px] font-bold uppercase tracking-wider inline-flex items-center gap-1 transition-colors"
+            title="Reset cache telemetry counters"
+          >
+            <RotateCcw className="w-3 h-3" />
+            Reset
+          </button>
+        </div>
       </div>
 
       {/* Sub-tab 1: Global Activity & Audit Trail */}
@@ -694,6 +786,7 @@ ${log.metadata ? `\n### Metadata:\n\`\`\`json\n${JSON.stringify(log.metadata, nu
                         </td>
                         <td className="p-4 align-middle">
                           <select
+                            aria-label={`Status for error log ${log.componentName || log.id}`}
                             value={log.status}
                             onChange={async (e) => {
                               const nextStatus = e.target.value as any;
@@ -775,7 +868,7 @@ ${log.metadata ? `\n### Metadata:\n\`\`\`json\n${JSON.stringify(log.metadata, nu
         {proposalModal && proposalModal.isOpen && (() => {
           const diag = deriveRootCauseHypothesis(proposalModal);
           return (
-            <div className="fixed inset-0 z-[90] flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
+            <div className="fixed inset-0 z-[9500] flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
               <motion.div
                 initial={{ opacity: 0, scale: 0.96, y: 12 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -798,6 +891,7 @@ ${log.metadata ? `\n### Metadata:\n\`\`\`json\n${JSON.stringify(log.metadata, nu
                   </div>
                   <button
                     type="button"
+                    aria-label="Close diagnostic proposal modal"
                     onClick={() => setProposalModal(null)}
                     className="p-2 hover:bg-muted rounded-lg text-muted-foreground hover:text-foreground transition-colors"
                   >

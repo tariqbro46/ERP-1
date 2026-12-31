@@ -1,3 +1,5 @@
+import { cacheService } from '../services/cacheService';
+
 export interface HelpSection {
   en: string;
   bn: string;
@@ -362,30 +364,100 @@ export function resolveShowcaseScreenshot(
 
 export const DOCS_SCREENSHOTS_STORAGE_KEY = 'erp_help_docs_screenshots';
 export const DOCS_SCREENSHOTS_UPDATED_EVENT = 'erp_docs_screenshots_updated';
+const DOCS_SCREENSHOTS_IDB_KEY = 'docs_screenshots_map';
+const DOCS_SCREENSHOTS_TTL_MS = 365 * 24 * 60 * 60 * 1000; // 1 year
+const DOCS_SCREENSHOTS_LS_MAX_BYTES = 64 * 1024; // 64 KB hard ceiling for localStorage URL mirror
 
-export function readStoredScreenshots(): Record<string, string> {
+let docsScreenshotsMemCache: Record<string, string> | null = null;
+let docsScreenshotsHydrating = false;
+
+function cleanScreenshotMap(raw: Record<string, string> | null | undefined): Record<string, string> {
+  if (!raw || typeof raw !== 'object') return {};
+  const cleaned: Record<string, string> = {};
+  Object.entries(raw).forEach(([key, value]) => {
+    const normalized = normalizeScreenshotUrl(value);
+    if (normalized) cleaned[key] = normalized;
+  });
+  return cleaned;
+}
+
+function readLegacyLocalScreenshots(): Record<string, string> {
+  if (typeof window === 'undefined' || !window.localStorage) return {};
   try {
-    const raw = localStorage.getItem(DOCS_SCREENSHOTS_STORAGE_KEY);
+    const raw = window.localStorage.getItem(DOCS_SCREENSHOTS_STORAGE_KEY);
     if (!raw) return {};
-    const parsed = JSON.parse(raw) as Record<string, string>;
-    const cleaned: Record<string, string> = {};
-    Object.entries(parsed).forEach(([key, value]) => {
-      const normalized = normalizeScreenshotUrl(value);
-      if (normalized) cleaned[key] = normalized;
-    });
-    return cleaned;
+    return cleanScreenshotMap(JSON.parse(raw) as Record<string, string>);
   } catch {
     return {};
   }
 }
 
+function hydrateDocsScreenshotsFromIdb(): void {
+  if (typeof window === 'undefined' || docsScreenshotsHydrating) return;
+  docsScreenshotsHydrating = true;
+  void cacheService
+    .get<Record<string, string>>(DOCS_SCREENSHOTS_IDB_KEY, {
+      ttlMs: DOCS_SCREENSHOTS_TTL_MS,
+      allowStale: true,
+      trackTelemetry: false,
+    })
+    .then((persisted) => {
+      if (!persisted || typeof persisted !== 'object') return;
+      const cleanedIdb = cleanScreenshotMap(persisted);
+      const merged = { ...(docsScreenshotsMemCache || {}), ...cleanedIdb };
+      const prevJson = JSON.stringify(docsScreenshotsMemCache || {});
+      const nextJson = JSON.stringify(merged);
+      docsScreenshotsMemCache = merged;
+      if (prevJson !== nextJson) {
+        window.dispatchEvent(new CustomEvent(DOCS_SCREENSHOTS_UPDATED_EVENT));
+      }
+    })
+    .catch(() => {});
+}
+
+export function readStoredScreenshots(): Record<string, string> {
+  if (!docsScreenshotsMemCache) {
+    docsScreenshotsMemCache = readLegacyLocalScreenshots();
+  }
+  hydrateDocsScreenshotsFromIdb();
+  return { ...docsScreenshotsMemCache };
+}
+
 export function writeStoredScreenshots(nextMap: Record<string, string>): Record<string, string> {
-  const cleaned: Record<string, string> = {};
-  Object.entries(nextMap).forEach(([key, value]) => {
-    const normalized = normalizeScreenshotUrl(value);
-    if (normalized) cleaned[key] = normalized;
+  const cleaned = cleanScreenshotMap(nextMap);
+  docsScreenshotsMemCache = cleaned;
+
+  // Always persist the full map (including large/base64 payloads) in L2 IndexedDB only (no localStorage fallback bloat)
+  cacheService.set(DOCS_SCREENSHOTS_IDB_KEY, cleaned, {
+    ttlMs: DOCS_SCREENSHOTS_TTL_MS,
+    persist: true,
+    allowLocalStorageFallback: false,
   });
-  localStorage.setItem(DOCS_SCREENSHOTS_STORAGE_KEY, JSON.stringify(cleaned));
+
+  // Keep only small URL-only entries in localStorage for instant synchronous initial paint without QuotaExceededError
+  if (typeof window !== 'undefined' && window.localStorage) {
+    const smallUrlOnly: Record<string, string> = {};
+    let totalBytes = 2; // "{}"
+    for (const [key, value] of Object.entries(cleaned)) {
+      if (value.startsWith('data:')) continue;
+      const entryBytes = (key.length + value.length + 6) * 2;
+      if (totalBytes + entryBytes > DOCS_SCREENSHOTS_LS_MAX_BYTES) continue;
+      smallUrlOnly[key] = value;
+      totalBytes += entryBytes;
+    }
+    try {
+      if (Object.keys(smallUrlOnly).length > 0) {
+        window.localStorage.setItem(DOCS_SCREENSHOTS_STORAGE_KEY, JSON.stringify(smallUrlOnly));
+      } else {
+        window.localStorage.removeItem(DOCS_SCREENSHOTS_STORAGE_KEY);
+      }
+    } catch {
+      try {
+        window.localStorage.removeItem(DOCS_SCREENSHOTS_STORAGE_KEY);
+      } catch {}
+    }
+  }
+
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(DOCS_SCREENSHOTS_UPDATED_EVENT));
   }

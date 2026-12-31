@@ -22,10 +22,53 @@ export interface ReleaseVersion {
   bugFixes: ReleaseNoteItem[];
 }
 
-export const LATEST_VERSION = "v1.9.9.56";
+export const LATEST_VERSION = "v1.9.9.57";
 export const LAST_SEEN_VERSION_KEY = "tallyflow_last_seen_release_version";
 
 export const RELEASE_NOTES: ReleaseVersion[] = [
+  {
+    version: "v1.9.9.57",
+    releaseDate: "December 31, 2026",
+    bnReleaseDate: "৩১ ডিসেম্বর, ২০২৬",
+    title: "Cache Hardening, RBAC/Rules Parity & Production Hotfixes",
+    bnTitle: "ক্যাশ হার্ডেনিং, RBAC/রুলস প্যারিটি ও প্রোডাকশন হটফিক্স",
+    summary: "Hardens the unified L1/L2 cache and cross-tab sync engine, aligns Firestore production/staging rules with explicit allowlists and emailVerified gates, strengthens admin user provisioning in server.ts, and resolves print, Service Worker, Ratio Analysis, notification, and accessibility issues.",
+    bnSummary: "L1/L2 ক্যাশ ও ক্রস-ট্যাব সিঙ্ক ইঞ্জিন আরও নিরাপদ করা হয়েছে, firestore.rules ও staging-এ allowlist এবং emailVerified চেক সমন্বয় করা হয়েছে, server.ts-এ অ্যাডমিন ইউজার তৈরির নিরাপত্তা বাড়ানো হয়েছে এবং প্রিন্ট, Service Worker, Ratio Analysis, নোটিফিকেশন ও অ্যাক্সেসিবিলিটি সমস্যা সমাধান করা হয়েছে।",
+    isLatest: true,
+    newFeatures: [
+      {
+        id: "feat-19957-cache-engine-telemetry",
+        title: "Hardened L1/L2 Cache Engine & Observability Controls",
+        bnTitle: "হার্ডেনড L1/L2 ক্যাশ ইঞ্জিন ও অবজারভেবিলিটি কন্ট্রোল",
+        description: "Added exponential IndexedDB open backoff, orphan handle cleanup, epoch pruning, protected screenshot namespace guards, monotonic sequence-deduped BroadcastChannel sync, and truncated-query detection.",
+        bnDescription: "IndexedDB এক্সপোনেনশিয়াল ব্যাকঅফ, অরফান হ্যান্ডেল ক্লিনআপ, ইপক প্রুনিং, স্ক্রিনশট নেমস্পেস সুরক্ষা, সিকোয়েন্স-ভিত্তিক BroadcastChannel সিঙ্ক এবং ট্রাঙ্কেটেড কোয়েরি ডিটেকশন যুক্ত করা হয়েছে।",
+        module: "Cache & Sync",
+        badge: "New"
+      }
+    ],
+    improvements: [
+      {
+        id: "imp-19957-sw-print-a11y",
+        title: "Service Worker, Print Security & Accessibility Refinements",
+        bnTitle: "Service Worker, প্রিন্ট নিরাপত্তা ও অ্যাক্সেসিবিলিটি উন্নয়ন",
+        description: "Serialized SW cache trimming, added safe controllerchange reload handoff with mobile banner docking, tightened SVG/CSS print sanitization and iframe sandboxing, added warning styles across all 9 notification themes, improved ARIA labels/roles, and expanded reduced-motion coverage.",
+        bnDescription: "SW ক্যাশ ট্রিমিং সিরিয়ালাইজেশন, নিরাপদ controllerchange রিলোড হ্যান্ডঅফ ও মোবাইল ব্যানার, কঠোর SVG/CSS প্রিন্ট স্যানিটাইজেশন ও iframe স্যান্ডবক্সিং, ৯টি নোটিফিকেশন থিমে warning স্টাইল, ARIA লেবেল/রোল ও reduced-motion সাপোর্ট উন্নত করা হয়েছে।",
+        module: "UI, Print & PWA",
+        badge: "Improved"
+      }
+    ],
+    bugFixes: [
+      {
+        id: "fix-19957-rbac-rules-parity",
+        title: "RBAC, Rules Parity & Admin Provisioning Hotfixes",
+        bnTitle: "RBAC, রুলস প্যারিটি ও অ্যাডমিন প্রভিশনিং হটফিক্স",
+        description: "Blocked non-founder peer-admin creation and founder impersonation in server.ts, returned verificationLink for admin-created users, switched company admin profile updates to an explicit allowlist, protected company ownerId from deletion, synced firestore.rules and firestore.rules.staging, enforced case-insensitive rolePermissions lookup, and added zero/negative base guards in Ratio Analysis.",
+        bnDescription: "server.ts-এ নন-ফাউন্ডার অ্যাডমিন তৈরি ও ফাউন্ডার ইম্পারসনেশন বন্ধ, অ্যাডমিন-তৈরি ইউজারদের জন্য verificationLink রিটার্ন, কোম্পানি অ্যাডমিন আপডেটে allowlist, ownerId ডিলিট সুরক্ষা, firestore.rules ও staging সিঙ্ক, case-insensitive rolePermissions চেক এবং Ratio Analysis-এ জিরো/নেগেটিভ বেস গার্ড যুক্ত করা হয়েছে।",
+        module: "Security & Rules",
+        badge: "Fix"
+      }
+    ]
+  },
   {
     version: "v1.9.9.56",
     releaseDate: "December 28, 2026",
@@ -34,7 +77,6 @@ export const RELEASE_NOTES: ReleaseVersion[] = [
     bnTitle: "UX/মোশন ম্যাট্রিক্স, পূর্ণাঙ্গ অডিট সমাধান (F-01–F-21) ও কম্প্যাক্ট ফাউন্ডার হেডার",
     summary: "Adds the 20-item UX/Motion system with mandatory Founder UX Matrix (/founder/ux-matrix, zero-Firestore localStorage fallback), resolves all Critical, High, Medium, and Low audit findings (F-01 through F-21), and compacts headers across all Founder Control Panel views.",
     bnSummary: "জিরো-ফায়ারস্টোর localStorage ফলব্যাকসহ ২০-আইটেম UX/মোশন সিস্টেম ও বাধ্যতামূলক Founder UX Matrix (/founder/ux-matrix) যুক্ত করা হয়েছে, সব Critical, High, Medium ও Low অডিট সমস্যা (F-01–F-21) সমাধান করা হয়েছে এবং সকল Founder Control Panel পেজের হেডার সংক্ষিপ্ত ও একক-সারির করা হয়েছে।",
-    isLatest: true,
     newFeatures: [
       {
         id: "feat-19956-ux-matrix",

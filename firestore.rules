@@ -124,8 +124,23 @@ service cloud.firestore {
       return exists(/databases/$(database)/documents/settings/$(companyId)/config/role_permissions);
     }
 
+    function getCanonicalRoleKey(role) {
+      let r = role is string ? role.lower() : '';
+      return r == 'admin' ? 'Admin'
+        : r == 'manager' ? 'Manager'
+        : r == 'marketing manager' ? 'Marketing Manager'
+        : r == 'marketing' ? 'Marketing'
+        : r == 'accountant' ? 'Accountant'
+        : r == 'sales' ? 'Sales'
+        : r == 'staff' ? 'Staff'
+        : r == 'viewer' ? 'Viewer'
+        : role;
+    }
+
     function getRolePermissionList(companyId, role) {
-      return get(/databases/$(database)/documents/settings/$(companyId)/config/role_permissions).data.get(role, []);
+      let data = get(/databases/$(database)/documents/settings/$(companyId)/config/role_permissions).data;
+      let canonical = getCanonicalRoleKey(role);
+      return data.get(role, data.get(canonical, data.get(role is string ? role.lower() : '', [])));
     }
 
     function hasUserPermissionOrRoleDefault(companyId, perms) {
@@ -135,7 +150,7 @@ service cloud.firestore {
       return u.get('status', 'active') != 'disabled' &&
         isNonViewerRole(role) && (
           u.get('permissions', []).hasAny(perms) ||
-          (exists(rpPath) && get(rpPath).data.get(role, []).hasAny(perms)) ||
+          (exists(rpPath) && getRolePermissionList(companyId, role).hasAny(perms)) ||
           (!exists(rpPath) && role is string && role.lower() == 'manager' && perms.hasAny([
             'acc_masters_create', 'acc_vouchers_create', 'inv_masters_create', 'inv_vouchers_create'
           ]))
@@ -260,12 +275,17 @@ service cloud.firestore {
 
     function isValidCompanyAdminProfileUpdate(oldData) {
       let affected = request.resource.data.diff(oldData).affectedKeys();
-      return !affected.hasAny([
-        'id', 'ownerId', 'createdBy', 'subscriptionStatus', 'planType', 'plan',
-        'quotaLimit', 'expiryDate', 'isAccessEnabled', 'customLimits',
-        'quotaApprovedAt', 'quotaApprovedBy', 'quotaReads', 'quotaWrites',
-        'quotaDeletes', 'quotaUsed', 'quotaHourly', 'quotaLastReset', 'quotaLastResetDateStr'
-      ]);
+      return affected.hasOnly([
+        'name', 'address', 'phone', 'email', 'logo_url', 'website',
+        'vatNo', 'bin', 'tin', 'vatBinTin',
+        'printHeader', 'printFooter', 'printPhone', 'printEmail', 'printWebsite',
+        'base_currency', 'currency',
+        'financial_year_start', 'financial_year_end', 'booksBeginningFrom',
+        'enableDaybookDateHighlight', 'search_config',
+        'isArchived', 'archivedAt', 'archivedBy',
+        'updatedAt'
+      ]) &&
+      (!('isArchived' in affected) || request.resource.data.get('isArchived', false) is bool);
     }
 
     // ===============================================================
@@ -359,7 +379,8 @@ service cloud.firestore {
     function canCreateCompanyAdminDoc() {
       return isAuthenticated() && (
         isFounder() ||
-        (getCompanyId(request.resource.data) != '' &&
+        (isEmailVerified() &&
+         getCompanyId(request.resource.data) != '' &&
          isCompanyAdmin(getCompanyId(request.resource.data)) &&
          isWithinCompanyQuota(getCompanyId(request.resource.data)))
       );
@@ -368,7 +389,8 @@ service cloud.firestore {
     function canUpdateCompanyAdminDoc() {
       return isAuthenticated() && resource != null && (
         isFounder() ||
-        (getCompanyId(resource.data) != '' &&
+        (isEmailVerified() &&
+         getCompanyId(resource.data) != '' &&
          getCompanyId(request.resource.data) == getCompanyId(resource.data) &&
          isCompanyAdmin(getCompanyId(resource.data)) &&
          isWithinCompanyQuota(getCompanyId(resource.data)))
@@ -378,7 +400,8 @@ service cloud.firestore {
     function canDeleteCompanyAdminDoc() {
       return isAuthenticated() && resource != null && (
         isFounder() ||
-        (getCompanyId(resource.data) != '' &&
+        (isEmailVerified() &&
+         getCompanyId(resource.data) != '' &&
          isCompanyAdmin(getCompanyId(resource.data)) &&
          isWithinCompanyQuota(getCompanyId(resource.data)))
       );
@@ -413,11 +436,11 @@ service cloud.firestore {
 
     match /settings/{companyId} {
       allow read: if isAuthenticated() && (isFounder() || isCompanyMember(companyId));
-      allow create, update, delete: if isAuthenticated() && (isFounder() || isCompanyAdmin(companyId));
+      allow create, update, delete: if isAuthenticated() && (isFounder() || (isEmailVerified() && isCompanyAdmin(companyId)));
 
       match /{configPath=**} {
         allow read: if isAuthenticated() && (isFounder() || isCompanyMember(companyId));
-        allow create, update, delete: if isAuthenticated() && (isFounder() || isCompanyAdmin(companyId));
+        allow create, update, delete: if isAuthenticated() && (isFounder() || (isEmailVerified() && isCompanyAdmin(companyId)));
       }
     }
 
@@ -430,9 +453,13 @@ service cloud.firestore {
       );
       allow create: if isAuthenticated() && (
         isFounder() ||
-        (request.resource.data.get('ownerId', '') == request.auth.uid &&
+        (isEmailVerified() &&
+         request.resource.data.get('ownerId', '') == request.auth.uid &&
          request.resource.data.get('createdBy', request.auth.uid) == request.auth.uid &&
          !('plan' in request.resource.data) &&
+         !('subscriptionPlanId' in request.resource.data) &&
+         !('extraFeatures' in request.resource.data) &&
+         !('forceRefreshAt' in request.resource.data) &&
          !('quotaLimit' in request.resource.data) &&
          !('customLimits' in request.resource.data) &&
          !('quotaApprovedBy' in request.resource.data) &&
@@ -440,11 +467,12 @@ service cloud.firestore {
          request.resource.data.get('isAccessEnabled', true) == true &&
          (!('expiryDate' in request.resource.data) || (request.resource.data.expiryDate is string && request.resource.data.expiryDate.size() <= 40)) &&
          request.resource.data.get('planType', 'free') == 'free' &&
+         request.resource.data.get('planId', 'free') == 'free' &&
          request.resource.data.get('subscriptionStatus', 'trial') in ['trial', 'Trial'])
       );
       allow update: if isAuthenticated() && resource != null && (
         isFounder() ||
-        (isCompanyAdmin(companyId) && (
+        (isEmailVerified() && isCompanyAdmin(companyId) && (
           isValidCompanyAdminProfileUpdate(resource.data) ||
           isValidCompanyDailyQuotaReset(resource.data)
         )) ||
@@ -460,7 +488,8 @@ service cloud.firestore {
     }
 
     function isValidNonFounderRole(role) {
-      return role in ['Admin', 'Manager', 'Marketing Manager', 'Marketing', 'Accountant', 'Sales', 'Staff', 'Viewer'];
+      return role is string &&
+        role.lower() in ['admin', 'manager', 'marketing manager', 'marketing', 'accountant', 'sales', 'staff', 'viewer'];
     }
 
     function isValidUserSelfCreate(uid) {
@@ -478,6 +507,7 @@ service cloud.firestore {
         (
           (cid == '' && d.get('role', 'Staff') == 'Staff') ||
           (cid != '' &&
+           isEmailVerified() &&
            isValidNonFounderRole(d.get('role', 'Admin')) &&
            exists(/databases/$(database)/documents/companies/$(cid)) &&
            get(/databases/$(database)/documents/companies/$(cid)).data.get('ownerId', '') == request.auth.uid)
@@ -487,7 +517,8 @@ service cloud.firestore {
     function isValidCompanyAdminUserCreate(uid) {
       let d = request.resource.data;
       let cid = getCompanyId(d);
-      return cid != '' &&
+      return isEmailVerified() &&
+        cid != '' &&
         isCompanyAdmin(cid) &&
         isValidNonFounderRole(d.get('role', 'Staff')) &&
         d.get('isFounder', false) == false &&
@@ -522,7 +553,8 @@ service cloud.firestore {
       let oldD = resource.data;
       let newD = request.resource.data;
       let cid = getCompanyId(oldD);
-      return uid != request.auth.uid &&
+      return isEmailVerified() &&
+        uid != request.auth.uid &&
         resource != null &&
         cid != '' &&
         isCompanyAdmin(cid) &&
@@ -559,10 +591,13 @@ service cloud.firestore {
         isValidUserSelfUpdate(uid)
       );
       allow delete: if isFounder() || (
+        isEmailVerified() &&
         resource != null &&
         uid != request.auth.uid &&
         getCompanyId(resource.data) != '' &&
         isCompanyAdmin(getCompanyId(resource.data)) &&
+        !(exists(/databases/$(database)/documents/companies/$(getCompanyId(resource.data))) &&
+          get(/databases/$(database)/documents/companies/$(getCompanyId(resource.data))).data.get('ownerId', '') == uid) &&
         !(resource.data.get('role', '') is string && resource.data.get('role', '').lower() in ['founder', 'admin'])
       );
     }

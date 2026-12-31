@@ -353,14 +353,26 @@ export function RatioAnalysis() {
             {
               name: 'Wkg. Capital Turnover',
               value: workingCapital > 0 && salesVal > 0 ? (salesVal / workingCapital) : null,
-              note: workingCapital < 0 ? 'Negative Working Capital' : (workingCapital === 0 ? 'Zero Working Capital' : undefined),
+              note: workingCapital < 0
+                ? 'Negative Working Capital'
+                : workingCapital === 0
+                  ? 'Zero Working Capital'
+                  : salesVal <= 0
+                    ? 'Zero Sales'
+                    : undefined,
               formula: '(Sales Accounts / Working Capital)',
               isRatio: true
             },
             {
               name: 'Inventory Turnover',
-              value: closingStockValue > 0 ? (salesVal / closingStockValue) : null,
-              note: closingStockValue < 0 ? 'Negative Closing Stock' : (closingStockValue === 0 ? 'Zero Closing Stock' : undefined),
+              value: closingStockValue > 0 && salesVal > 0 ? (salesVal / closingStockValue) : null,
+              note: closingStockValue < 0
+                ? 'Negative Closing Stock'
+                : closingStockValue === 0
+                  ? 'Zero Closing Stock'
+                  : salesVal <= 0
+                    ? 'Zero Sales'
+                    : undefined,
               formula: '(Sales Accounts / Closing Stock)',
               isRatio: true
             },
@@ -410,8 +422,8 @@ export function RatioAnalysis() {
             },
             {
               name: 'Recv. Turnover in days',
-              value: salesVal > 0 ? (debtors > 0 ? (debtors / (salesVal / 365)) : 0) : null,
-              note: salesVal <= 0 ? 'Zero Sales' : undefined,
+              value: salesVal > 0 && debtors >= 0 ? (debtors > 0 ? (debtors / (salesVal / 365)) : 0) : null,
+              note: salesVal <= 0 ? 'Zero Sales' : (debtors < 0 ? 'Negative Debtors' : undefined),
               formula: '(payment performance of Debtors)',
               type: 'days'
             },
@@ -500,8 +512,8 @@ export function RatioAnalysis() {
           label: 'Nett Profit',
           value: netProfitGroup ? `${reportCurrency} ${formatGroupDisplay(netProfitGroup)}` : `${reportCurrency} 0.00`
         },
-        { label: 'Current Ratio', value: currentRatio ? formatRatioDisplay(currentRatio) : '0.00 : 1' },
-        { label: 'Gross Profit %', value: gpRatio ? formatRatioDisplay(gpRatio) : '0.00 %' }
+        { label: 'Current Ratio', value: currentRatio ? formatRatioDisplay(currentRatio) : 'N/A' },
+        { label: 'Gross Profit %', value: gpRatio ? formatRatioDisplay(gpRatio) : 'N/A' }
       ],
       sections: [
         {
@@ -683,6 +695,7 @@ export function RatioAnalysis() {
           {fullPageHtml && (
             <iframe
               title="Ratio Analysis Full Page Preview"
+              sandbox="allow-same-origin"
               srcDoc={fullPageHtml}
               className="w-full h-full border-0 bg-white"
             />

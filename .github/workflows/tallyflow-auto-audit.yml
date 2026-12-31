@@ -32,7 +32,7 @@ jobs:
           grep -rnE "(^|[^a-zA-Z0-9_])onSnapshot\(" src/ \
             | grep -vE "erpService\.onSnapshot\(|getCachedCollectionSnapshot|: *//|\* " \
             > /tmp/snapshots.txt || true
-          COUNT=$(wc -l < /tmp/snapshots.txt | tr -d ' ')
+          COUNT=$(grep -oE "(^|[^a-zA-Z0-9_])onSnapshot\(" /tmp/snapshots.txt | wc -l | tr -d ' ')
           echo "Found $COUNT real Firestore onSnapshot( call-sites in src/"
           if [ "$COUNT" -gt 10 ]; then
             echo "::error::Extra onSnapshot listener detected! Expected <= 10, found $COUNT."
@@ -49,8 +49,8 @@ jobs:
 
       - name: 4. Guardrail — Case-Sensitive Role Check
         run: |
-          if grep -rnE "role\s*[!=]==\s*['\"](Admin|Founder)['\"]" src/ server.ts; then
-            echo "::warning::Found case-sensitive Admin/Founder role comparison. Prefer isAdminRole(role) / isFounderRole(role) / .toLowerCase()."
+          if grep -rnE "role\s*[!=]==\s*['\"](Admin|Founder|Manager|Marketing Manager|Marketing|Accountant|Sales|Staff|Viewer)['\"]" src/ server.ts; then
+            echo "::warning::Found case-sensitive role comparison. Prefer isAdminRole(role) / isFounderRole(role) / .toLowerCase()."
           else
             echo "Role checks across src/ and server.ts look case-safe."
           fi

@@ -208,7 +208,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   });
 
   const isFounder = isVerifiedFounderIdentity(firebaseUser, user);
-  const isMarketingManager = user?.role === 'Marketing Manager';
+  const isMarketingManager = String(user?.role || '').trim().toLowerCase() === 'marketing manager';
   const isSuperAdmin = isFounder;
   const isAdmin = isAdminRole(user?.role) || isSuperAdmin;
 
@@ -265,9 +265,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (isSuperAdmin || isAdmin) return true;
     if (!user) return false;
     
-    // Check if role has permission in the company settings
-    if (rolePermissions && rolePermissions[user.role]) {
-      if (rolePermissions[user.role].includes(featureId)) return true;
+    // Check if role has permission in the company settings (case-insensitive lookup)
+    if (rolePermissions) {
+      const exactList = rolePermissions[user.role];
+      if (exactList && exactList.includes(featureId)) return true;
+      const roleLower = String(user.role || '').toLowerCase();
+      if (roleLower) {
+        const matchedKey = Object.keys(rolePermissions).find((k) => k.toLowerCase() === roleLower);
+        if (matchedKey && rolePermissions[matchedKey]?.includes(featureId)) return true;
+      }
     }
     
     // Fallback to explicit user permissions if any
@@ -626,8 +632,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                   }
                 }
 
-                // Special handling for Founder
-                const isFounderEmail = fUser.email?.toLowerCase() === 'sapientman46@gmail.com';
+                // Special handling for verified Founder only
+                const isFounderEmail = isVerifiedFounderIdentity(fUser);
                 if (isFounderEmail) {
                   role = 'Founder';
                   // Use a specific query or limit if searching for a company

@@ -38,6 +38,9 @@ async function startServer() {
   if (process.env.NODE_ENV === "production" && !process.env.JWT_SECRET) {
     console.warn("Notice: JWT_SECRET is not set; legacy JWT authentication remains disabled.");
   }
+  if (!process.env.FOUNDER_EMAIL || !process.env.FOUNDER_EMAIL.trim()) {
+    console.warn("Warning: FOUNDER_EMAIL env var is not set; falling back to default founder identity.");
+  }
 
   app.use(express.json({ limit: "2mb" }));
 
@@ -84,7 +87,7 @@ async function startServer() {
 
     const tokenEmail = typeof req.user?.email === "string" ? req.user.email.trim().toLowerCase() : "";
     const emailVerified = req.user?.email_verified === true;
-    const configuredFounderEmail = (process.env.FOUNDER_EMAIL || "").trim().toLowerCase();
+    const configuredFounderEmail = (process.env.FOUNDER_EMAIL || "sapientman46@gmail.com").trim().toLowerCase();
     const hasFounderClaim = emailVerified && String(req.user?.role || "").trim().toLowerCase() === "founder";
     const matchesConfiguredFounder = emailVerified && Boolean(configuredFounderEmail) && tokenEmail === configuredFounderEmail;
 
@@ -114,7 +117,7 @@ async function startServer() {
     const status = userData ? String(userData.status || "active").toLowerCase() : "active";
 
     const isFounder = hasFounderClaim || (emailVerified && role.toLowerCase() === "founder") || matchesConfiguredFounder;
-    const isCompanyAdmin = !isFounder && status !== "disabled" && role.toLowerCase() === "admin" && Boolean(companyId);
+    const isCompanyAdmin = !isFounder && emailVerified && status !== "disabled" && role.toLowerCase() === "admin" && Boolean(companyId);
 
     return {
       uid,
@@ -205,6 +208,13 @@ async function startServer() {
     if (requestedRole.toLowerCase() === "founder" && !actor.isFounder) {
       return res.status(403).json({ error: "Forbidden: Only a Founder can assign the Founder role" });
     }
+    const configuredFounderEmail = (process.env.FOUNDER_EMAIL || "sapientman46@gmail.com").trim().toLowerCase();
+    if (cleanEmail === configuredFounderEmail && !actor.isFounder) {
+      return res.status(403).json({ error: "Forbidden: Cannot create an account with the Founder email" });
+    }
+    if (requestedRole.toLowerCase() === "admin" && !actor.isFounder) {
+      return res.status(403).json({ error: "Forbidden: Only a Founder can create peer Company Admin accounts" });
+    }
 
     const effectiveCompanyId = actor.isFounder ? requestedCompanyId : actor.companyId;
     if (!actor.isFounder) {
@@ -219,11 +229,12 @@ async function startServer() {
     }
 
     try {
-      // 1. Create User in Firebase Auth
+      // 1. Create User in Firebase Auth (emailVerified starts false until user verifies)
       const userRecord = await admin.auth().createUser({
         email: cleanEmail,
         password,
         displayName: cleanDisplayName,
+        emailVerified: false,
       });
 
       // 2. Create User Profile in Firestore
@@ -233,12 +244,20 @@ async function startServer() {
         displayName: cleanDisplayName,
         role: requestedRole,
         companyId: effectiveCompanyId,
+        emailVerified: false,
         status: 'active',
         createdBy: actor.uid,
         createdAt: admin.firestore.FieldValue.serverTimestamp(),
       });
 
-      res.status(201).json({ uid: userRecord.uid });
+      // 3. Best-effort email verification onboarding link
+      const verificationLink = await admin.auth().generateEmailVerificationLink(cleanEmail).catch(() => null);
+
+      res.status(201).json({
+        uid: userRecord.uid,
+        emailVerificationRequired: true,
+        ...(verificationLink ? { verificationLink } : {}),
+      });
     } catch (error: any) {
       console.error("Error creating user:", error);
       res.status(500).json({ error: "Failed to create user" });
@@ -271,12 +290,23 @@ async function startServer() {
           return res.status(403).json({ error: "Forbidden: Founder accounts cannot be deleted here" });
         }
       } else {
-        if (String(targetData.role || "").trim().toLowerCase() === "founder") {
+        const targetRole = String(targetData.role || "").trim().toLowerCase();
+        if (targetRole === "founder") {
           return res.status(403).json({ error: "Forbidden: Founder accounts cannot be deleted here" });
         }
         const targetCompanyId = String(targetData.companyId || targetData.company_id || "").trim();
-        if (!actor.isFounder && (!targetCompanyId || targetCompanyId !== actor.companyId)) {
-          return res.status(403).json({ error: "Forbidden: Cannot delete users from another company" });
+        if (!actor.isFounder) {
+          if (!targetCompanyId || targetCompanyId !== actor.companyId) {
+            return res.status(403).json({ error: "Forbidden: Cannot delete users from another company" });
+          }
+          if (targetRole === "admin") {
+            return res.status(403).json({ error: "Forbidden: Only a Founder can delete peer Admin accounts" });
+          }
+          const compSnap = await getFirestoreInstance().collection('companies').doc(targetCompanyId).get();
+          const compOwnerId = compSnap.exists ? String(compSnap.data()?.ownerId || "").trim() : "";
+          if (compOwnerId && compOwnerId === uid) {
+            return res.status(403).json({ error: "Forbidden: Cannot delete the company owner account" });
+          }
         }
       }
 
@@ -315,12 +345,23 @@ async function startServer() {
           return res.status(403).json({ error: "Forbidden: Target user outside company scope" });
         }
       } else {
-        if (String(targetData.role || "").trim().toLowerCase() === "founder" && !actor.isFounder) {
+        const targetRole = String(targetData.role || "").trim().toLowerCase();
+        if (targetRole === "founder" && !actor.isFounder) {
           return res.status(403).json({ error: "Forbidden: Cannot reset Founder account password" });
         }
         const targetCompanyId = String(targetData.companyId || targetData.company_id || "").trim();
-        if (!actor.isFounder && (!targetCompanyId || targetCompanyId !== actor.companyId)) {
-          return res.status(403).json({ error: "Forbidden: Cannot reset password for another company user" });
+        if (!actor.isFounder) {
+          if (!targetCompanyId || targetCompanyId !== actor.companyId) {
+            return res.status(403).json({ error: "Forbidden: Cannot reset password for another company user" });
+          }
+          if (targetRole === "admin" && uid !== actor.uid) {
+            return res.status(403).json({ error: "Forbidden: Only a Founder can reset a peer Admin password" });
+          }
+          const compSnap = await getFirestoreInstance().collection('companies').doc(targetCompanyId).get();
+          const compOwnerId = compSnap.exists ? String(compSnap.data()?.ownerId || "").trim() : "";
+          if (compOwnerId && compOwnerId === uid && uid !== actor.uid) {
+            return res.status(403).json({ error: "Forbidden: Cannot reset the company owner password" });
+          }
         }
       }
 

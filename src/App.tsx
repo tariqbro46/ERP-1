@@ -3066,7 +3066,10 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
 
       {/* Subtle non-blocking Cached Mode Toast when serving cached data during cooldown/fallback */}
       {isCacheFallbackMode && !isQuotaExceeded && !isOffline && (
-        <div id="cache-fallback-toast" className="fixed bottom-8 left-1/2 -translate-x-1/2 z-[9997] select-none">
+        <div
+          id="cache-fallback-toast"
+          className="fixed left-1/2 -translate-x-1/2 bottom-8 z-[9995] select-none transition-all duration-200"
+        >
           <div className="bg-slate-900/95 border border-amber-500/40 text-slate-100 pl-3.5 pr-3 py-2 rounded-xl shadow-xl flex items-center gap-3 backdrop-blur-md">
             <LucideIcons.Database className="w-4 h-4 text-amber-400 shrink-0" />
             <div className="text-[11px] font-medium text-amber-100">

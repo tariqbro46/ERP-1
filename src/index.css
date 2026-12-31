@@ -512,8 +512,17 @@
     .animate-liquid-rotate,
     .animate-glitch-1,
     .animate-glitch-2,
-    .animate-shimmer-sweep {
+    .animate-shimmer-sweep,
+    .animate-spin,
+    .animate-pulse,
+    .animate-ping,
+    .animate-bounce,
+    .animate-in,
+    .animate-out,
+    .fade-in,
+    [class*="slide-in-from-"] {
       animation: none !important;
+      transition-duration: 0.01ms !important;
     }
   }
 

@@ -185,7 +185,10 @@ export default function QuotaDashboardModal({
   const isFounderAccount = (u: any) => {
     const email = (u?.email || '').toLowerCase().trim();
     const role = (u?.role || '').toLowerCase().trim();
-    return u?.isFounder || role === 'founder' || email === 'sapientman46@gmail.com';
+    const verified = u?.emailVerified === true;
+    return Boolean(
+      verified && (u?.isFounder === true || role === 'founder' || email === 'sapientman46@gmail.com')
+    );
   };
 
   const visibleUsers = useMemo(() => {
