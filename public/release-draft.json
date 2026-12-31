@@ -1,12 +1,11 @@
 {
   "version": "v1.9.9.57",
-  "commitSha": "pending",
-  "title": "release: v1.9.9.57 — cache hardening, RBAC/rules parity & hotfixes",
+  "commitSha": "1b9e2ff1a780",
+  "title": "refactor(auth): improve case-insensitive role handling and update workflows",
   "highlights": [
-    "release: v1.9.9.57 — cache hardening, RBAC/rules parity & hotfixes",
-    "security: server.ts & firestore.rules/staging allowlist, emailVerified & ownerId delete protection",
-    "cache: L1/L2 race guards, IDB backoff, seq-based cross-tab sync & truncated query warnings",
-    "ui/print/sw: sanitized SVG/CSS printing, sandboxed ratio preview, SW trim queue & a11y fixes"
+    "refactor(auth): improve case-insensitive role handling and update workflows",
+    "fix(auth): implement case-insensitive role checks and fix dependency order",
+    "chore(release): bump version to v1.9.9.56 and update dependencies"
   ],
-  "pushedAt": "2026-12-31T04:39:00.000Z"
+  "pushedAt": "2026-12-31T04:55:38.760Z"
 }
