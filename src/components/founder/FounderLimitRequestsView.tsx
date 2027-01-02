@@ -431,17 +431,74 @@ export const FounderLimitRequestsView: React.FC<FounderLimitRequestsViewProps> =
                       <div className="flex flex-wrap gap-1.5">
                         {(req.items || []).map((it) => {
                           const meta = LIMIT_DIMENSION_META.find((m) => m.key === it.key);
+                          const unitSuffix = meta?.key === 'storageMb' ? ' MB' : '';
+                          const isDecided =
+                            req.status === 'approved' || req.status === 'partially_approved';
+                          const isRejectedReq = req.status === 'rejected';
+                          const hasNegotiated =
+                            isDecided &&
+                            it.approvedLimit !== undefined &&
+                            it.approvedLimit !== it.requestedLimit;
+                          const targetVal =
+                            isDecided && it.approvedLimit !== undefined
+                              ? it.approvedLimit
+                              : it.requestedLimit;
+                          const oldNum = Number(it.currentLimit);
+                          const targetNum = Number(targetVal);
+                          const delta = (() => {
+                            if (!Number.isFinite(oldNum) || !Number.isFinite(targetNum)) return null;
+                            if (oldNum === targetNum) return { text: '0', kind: 'same' as const };
+                            if (targetNum === -1) return { text: '∞', kind: 'inf' as const };
+                            if (oldNum === -1) return { text: 'cap', kind: 'down' as const };
+                            const d = Math.round(targetNum - oldNum);
+                            return d > 0
+                              ? { text: `+${formatNumber(d)}`, kind: 'up' as const }
+                              : { text: `−${formatNumber(Math.abs(d))}`, kind: 'down' as const };
+                          })();
                           return (
                             <span
                               key={it.key}
-                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-muted border border-border text-[10px] font-mono"
+                              className="inline-flex items-center flex-wrap gap-x-1 gap-y-0.5 px-2 py-0.5 rounded bg-muted/50 border border-border/80 text-[10.5px] leading-tight tabular-nums"
                             >
-                              <span className="font-sans font-semibold">{meta?.label || it.key}:</span>
-                              <span className="text-muted-foreground">{formatLimitDisplay(it.currentLimit, meta?.unit)}</span>
-                              <ArrowRight className="w-2.5 h-2.5" />
-                              <span className="text-primary font-bold">
-                                {formatLimitDisplay(it.approvedLimit !== undefined ? it.approvedLimit : it.requestedLimit, meta?.unit)}
+                              <span className="font-sans font-medium text-foreground/90">
+                                {meta?.label || it.key}
                               </span>
+                              <span className="text-muted-foreground">
+                                {formatCellValue(it.currentLimit)}
+                                {it.currentLimit !== -1 ? unitSuffix : ''}
+                              </span>
+                              <ArrowRight className="w-2.5 h-2.5 text-muted-foreground/60 shrink-0" />
+                              {hasNegotiated && (
+                                <span className="text-muted-foreground/70 line-through decoration-muted-foreground/50">
+                                  {formatCellValue(it.requestedLimit)}
+                                  {it.requestedLimit !== -1 ? unitSuffix : ''}
+                                </span>
+                              )}
+                              <span
+                                className={cn(
+                                  'font-semibold',
+                                  isRejectedReq
+                                    ? 'text-muted-foreground line-through decoration-rose-500/60'
+                                    : isDecided
+                                      ? 'text-emerald-700 dark:text-emerald-400'
+                                      : 'text-foreground'
+                                )}
+                              >
+                                {formatCellValue(targetVal)}
+                                {targetVal !== -1 ? unitSuffix : ''}
+                              </span>
+                              {delta && !isRejectedReq && delta.kind !== 'same' && (
+                                <span
+                                  className={cn(
+                                    'px-1 py-px rounded text-[9.5px] font-semibold leading-none',
+                                    delta.kind === 'down'
+                                      ? 'bg-rose-500/10 text-rose-700 dark:text-rose-400'
+                                      : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                                  )}
+                                >
+                                  {delta.text}
+                                </span>
+                              )}
                             </span>
                           );
                         })}
@@ -453,7 +510,7 @@ export const FounderLimitRequestsView: React.FC<FounderLimitRequestsViewProps> =
                     >
                       {req.founderNote || req.reason || req.invitedMessage || '—'}
                     </td>
-                    <td className="py-2 px-3 align-middle font-mono text-[10px] text-muted-foreground whitespace-nowrap">
+                    <td className="py-2 px-3 align-middle font-mono text-[10px] text-muted-foreground whitespace-nowrap tabular-nums">
                       {safeFormatDate(req.reviewedAt || req.updatedAt || req.createdAt, 'dd MMM yyyy HH:mm')}
                     </td>
                     <td className="py-2 px-3 text-right align-middle whitespace-nowrap">
@@ -496,22 +553,81 @@ export const FounderLimitRequestsView: React.FC<FounderLimitRequestsViewProps> =
               </thead>
               <tbody className="divide-y divide-border/50">
                 {history.slice(0, 25).map((h) => (
-                  <tr key={h.id}>
-                    <td className="py-1.5 px-3 align-middle font-mono text-[10px] text-muted-foreground whitespace-nowrap">
+                  <tr key={h.id} className="hover:bg-muted/15 transition-colors">
+                    <td className="py-2 px-3 align-middle font-mono text-[10px] text-muted-foreground whitespace-nowrap tabular-nums">
                       {safeFormatDate(h.createdAt, 'dd MMM yyyy HH:mm')}
                     </td>
-                    <td className="py-1.5 px-3 align-middle font-semibold">{h.companyName}</td>
-                    <td className="py-1.5 px-3 align-middle text-center">
-                      <span className={cn('px-2 py-0.5 rounded-full border text-[9px] font-bold uppercase', STATUS_BADGE[h.action] || STATUS_BADGE.cancelled)}>
+                    <td className="py-2 px-3 align-middle font-semibold text-foreground">{h.companyName}</td>
+                    <td className="py-2 px-3 align-middle text-center">
+                      <span className={cn('px-2 py-0.5 rounded border text-[9.5px] font-bold uppercase tracking-wide', STATUS_BADGE[h.action] || STATUS_BADGE.cancelled)}>
                         {h.action.replace('_', ' ')}
                       </span>
                     </td>
-                    <td className="py-1.5 px-3 align-middle font-mono text-[10px]">
-                      {h.changes?.length
-                        ? h.changes.map((c) => `${c.key}: ${formatCellValue(c.oldValue)}→${formatCellValue(c.newValue)}`).join(', ')
-                        : '—'}
+                    <td className="py-2 px-3 align-middle">
+                      {h.changes?.length ? (
+                        <div className="flex flex-wrap gap-1.5">
+                          {h.changes.map((c) => {
+                            const meta = LIMIT_DIMENSION_META.find((m) => m.key === c.key);
+                            const unitSuffix = meta?.key === 'storageMb' ? ' MB' : '';
+                            const oldNum = Number(c.oldValue);
+                            const newNum = Number(c.newValue);
+                            const delta = (() => {
+                              if (!Number.isFinite(oldNum) || !Number.isFinite(newNum)) return null;
+                              if (oldNum === newNum) return { text: 'unchanged', kind: 'same' as const };
+                              if (newNum === -1) return { text: '∞', kind: 'inf' as const };
+                              if (oldNum === -1) return { text: 'cap', kind: 'down' as const };
+                              const d = Math.round(newNum - oldNum);
+                              return d > 0
+                                ? { text: `+${formatNumber(d)}`, kind: 'up' as const }
+                                : { text: `−${formatNumber(Math.abs(d))}`, kind: 'down' as const };
+                            })();
+                            return (
+                              <span
+                                key={`${h.id}-${c.key}`}
+                                className="inline-flex items-center flex-wrap gap-x-1 gap-y-0.5 px-2 py-0.5 rounded bg-muted/50 border border-border/80 text-[10.5px] leading-tight tabular-nums"
+                              >
+                                <span className="font-sans font-medium text-foreground/90">
+                                  {meta?.label || c.key}
+                                </span>
+                                <span className="text-muted-foreground">
+                                  {formatCellValue(c.oldValue)}
+                                  {c.oldValue !== -1 ? unitSuffix : ''}
+                                </span>
+                                <ArrowRight className="w-2.5 h-2.5 text-muted-foreground/60 shrink-0" />
+                                <span
+                                  className={cn(
+                                    'font-semibold',
+                                    delta?.kind === 'same'
+                                      ? 'text-muted-foreground'
+                                      : delta?.kind === 'down'
+                                        ? 'text-rose-700 dark:text-rose-400'
+                                        : 'text-emerald-700 dark:text-emerald-400'
+                                  )}
+                                >
+                                  {formatCellValue(c.newValue)}
+                                  {c.newValue !== -1 ? unitSuffix : ''}
+                                </span>
+                                {delta && delta.kind !== 'same' && (
+                                  <span
+                                    className={cn(
+                                      'px-1 py-px rounded text-[9.5px] font-semibold leading-none',
+                                      delta.kind === 'down'
+                                        ? 'bg-rose-500/10 text-rose-700 dark:text-rose-400'
+                                        : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                                    )}
+                                  >
+                                    {delta.text}
+                                  </span>
+                                )}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <span className="text-[10.5px] text-muted-foreground">—</span>
+                      )}
                     </td>
-                    <td className="py-1.5 px-3 align-middle text-[11px] text-muted-foreground max-w-xs truncate">
+                    <td className="py-2 px-3 align-middle text-[11px] text-muted-foreground max-w-xs truncate" title={h.decisionNote || ''}>
                       {h.decisionNote || '—'}
                     </td>
                   </tr>

@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { LimitUpgradeHistoryEntry, LimitUpgradeRequest } from '../../types';
-import { LIMIT_DIMENSION_META, formatLimitDisplay } from './LimitUpgradeRequestModal';
+import { LIMIT_DIMENSION_META } from './LimitUpgradeRequestModal';
 
 interface LimitUpgradeHistorySectionProps {
   requests: LimitUpgradeRequest[];
@@ -176,6 +176,7 @@ export const LimitUpgradeHistorySection: React.FC<LimitUpgradeHistorySectionProp
                         <div className="flex flex-wrap gap-1.5">
                           {(req.items || []).map((it) => {
                             const { label, unit } = getDimLabel(it.key, isBn);
+                            const unitSuffix = unit === 'MB' ? ' MB' : '';
                             const histChange = matchedHist?.changes?.find((c) => c.key === it.key);
                             const oldV = histChange ? histChange.oldValue : it.currentLimit;
                             const reqV = histChange ? histChange.requestedValue : it.requestedLimit;
@@ -185,24 +186,72 @@ export const LimitUpgradeHistorySection: React.FC<LimitUpgradeHistorySectionProp
                                 : histChange && req.status !== 'rejected'
                                   ? histChange.newValue
                                   : undefined;
+                            const isRejected = req.status === 'rejected';
+                            const effectiveTarget = appV !== undefined ? appV : reqV;
+                            const formatVal = (v: number | undefined | null) => {
+                              if (v === undefined || v === null || Number.isNaN(Number(v))) return '∞';
+                              const n = Number(v);
+                              if (n === -1) return '∞';
+                              return `${Math.round(n).toLocaleString('en-US')}${unitSuffix}`;
+                            };
+                            const delta = (() => {
+                              const o = Number(oldV);
+                              const t = Number(effectiveTarget);
+                              if (!Number.isFinite(o) || !Number.isFinite(t)) return null;
+                              if (o === t) return { text: '0', kind: 'same' as const };
+                              if (t === -1) return { text: '∞', kind: 'inf' as const };
+                              if (o === -1) return { text: 'cap', kind: 'down' as const };
+                              const d = Math.round(t - o);
+                              return d > 0
+                                ? { text: `+${d.toLocaleString('en-US')}`, kind: 'up' as const }
+                                : { text: `−${Math.abs(d).toLocaleString('en-US')}`, kind: 'down' as const };
+                            })();
+                            const hasDiffBetweenReqAndApp = appV !== undefined && appV !== reqV;
                             return (
                               <span
                                 key={it.key}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-muted/60 border border-border text-[10px] font-mono"
+                                className="inline-flex items-center flex-wrap gap-x-1 gap-y-0.5 px-2 py-0.5 rounded bg-muted/50 border border-border/80 text-[10.5px] leading-tight tabular-nums"
                               >
-                                <span className="font-sans font-semibold text-foreground">{label}:</span>
-                                <span className="text-muted-foreground">{formatLimitDisplay(oldV, unit)}</span>
-                                <ArrowRight className="w-2.5 h-2.5 text-muted-foreground" />
-                                <span className="text-amber-600 dark:text-amber-400">
-                                  {formatLimitDisplay(reqV, unit)}
+                                <span className="font-sans font-medium text-foreground/90">{label}</span>
+                                <span className="text-muted-foreground">{formatVal(oldV)}</span>
+                                <ArrowRight className="w-2.5 h-2.5 text-muted-foreground/60 shrink-0" />
+                                <span
+                                  className={cn(
+                                    isRejected
+                                      ? 'text-muted-foreground line-through decoration-rose-500/60'
+                                      : hasDiffBetweenReqAndApp
+                                        ? 'text-amber-700/80 dark:text-amber-300/80'
+                                        : 'font-medium text-amber-700 dark:text-amber-300'
+                                  )}
+                                >
+                                  {formatVal(reqV)}
                                 </span>
                                 {appV !== undefined && (
                                   <>
-                                    <span className="text-muted-foreground">/</span>
-                                    <span className="font-bold text-emerald-600 dark:text-emerald-400">
-                                      {formatLimitDisplay(appV, unit)}
+                                    <span className="text-muted-foreground/60">/</span>
+                                    <span
+                                      className={cn(
+                                        'font-semibold',
+                                        delta?.kind === 'down'
+                                          ? 'text-rose-700 dark:text-rose-400'
+                                          : 'text-emerald-700 dark:text-emerald-400'
+                                      )}
+                                    >
+                                      {formatVal(appV)}
                                     </span>
                                   </>
+                                )}
+                                {delta && !isRejected && delta.kind !== 'same' && (
+                                  <span
+                                    className={cn(
+                                      'px-1 py-px rounded text-[9.5px] font-semibold leading-none',
+                                      delta.kind === 'down'
+                                        ? 'bg-rose-500/10 text-rose-700 dark:text-rose-400'
+                                        : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                                    )}
+                                  >
+                                    {delta.text}
+                                  </span>
                                 )}
                               </span>
                             );

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { CheckCircle2, SlidersHorizontal, X, XCircle } from 'lucide-react';
+import { X } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useLanguage } from '../../contexts/LanguageContext';
 import { useNotification } from '../../contexts/NotificationContext';
@@ -25,10 +25,24 @@ const DIMENSION_LABELS: Record<string, { en: string; bn: string }> = {
   quotaLimit: { en: 'Daily Quota', bn: 'দৈনিক কোটা' },
 };
 
-const formatLimitValue = (val: number | undefined, isBn: boolean): string => {
-  if (val === -1) return isBn ? 'আনলিমিটেড' : '∞';
+const formatLimitValue = (val: number | undefined): string => {
+  if (val === -1) return '∞';
   if (typeof val !== 'number' || !Number.isFinite(val)) return '—';
   return Number(val).toLocaleString('en-US');
+};
+
+const getDeltaInfo = (
+  oldVal: number | undefined,
+  nextVal: number | undefined
+): { label: string; kind: 'up' | 'down' | 'inf' | 'same' } | null => {
+  if (typeof oldVal !== 'number' || typeof nextVal !== 'number') return null;
+  if (!Number.isFinite(oldVal) || !Number.isFinite(nextVal)) return null;
+  if (oldVal === nextVal) return { label: '0', kind: 'same' };
+  if (nextVal === -1) return { label: '∞', kind: 'inf' };
+  if (oldVal === -1) return { label: 'cap', kind: 'down' };
+  const diff = Math.round(nextVal - oldVal);
+  if (diff > 0) return { label: `+${diff.toLocaleString('en-US')}`, kind: 'up' };
+  return { label: `−${Math.abs(diff).toLocaleString('en-US')}`, kind: 'down' };
 };
 
 const readSeenTokens = (key: string): string[] => {
@@ -189,19 +203,22 @@ export const LimitDecisionBanner: React.FC = () => {
   const isPartial = activeDecision.status === 'partially_approved';
   const changes = Array.isArray(activeDecision.changes) ? activeDecision.changes : [];
 
-  const statusLabel = isRejected
-    ? isBn
-      ? 'প্রত্যাখ্যাত'
-      : 'rejected'
-    : isPartial
-      ? isBn
-        ? 'আংশিক অনুমোদিত'
-        : 'partially approved'
-      : isBn
-        ? 'অনুমোদিত'
-        : 'approved';
-
-  const cleanMessage = (() => {
+  const summaryLine = (() => {
+    if (changes.length > 0) {
+      if (isRejected) {
+        return isBn
+          ? 'আপনার লিমিট আপগ্রেড অনুরোধ অনুমোদিত হয়নি।'
+          : 'Your requested limit changes were not approved.';
+      }
+      if (isPartial) {
+        return isBn
+          ? 'সমন্বয়কৃত নতুন লিমিট কার্যকর হয়েছে।'
+          : 'Updated limits applied with negotiated adjustments.';
+      }
+      return isBn
+        ? 'আপনার নতুন লিমিট সাথে সাথে কার্যকর হয়েছে।'
+        : 'New account limits are now active.';
+    }
     const raw = String(activeDecision.message || '');
     const note = String(activeDecision.decisionNote || '').trim();
     if (!note) return raw;
@@ -214,117 +231,107 @@ export const LimitDecisionBanner: React.FC = () => {
       id="limit-decision-banner"
       role="alert"
       aria-live="assertive"
-      className="fixed top-16 right-4 z-[9990] w-[calc(100vw-2rem)] max-w-sm animate-in fade-in slide-in-from-top-3 duration-200 select-none"
+      className="fixed top-16 right-4 z-[9990] w-[calc(100vw-2rem)] max-w-[360px] animate-in fade-in slide-in-from-top-2 duration-150 select-none"
     >
       <div
         className={cn(
-          'rounded-xl border shadow-2xl backdrop-blur-md p-4 bg-card/95 text-card-foreground',
-          isRejected
-            ? 'border-rose-500/40'
-            : isPartial
-              ? 'border-indigo-500/40'
-              : 'border-emerald-500/40'
+          'rounded-lg border border-border border-l-[3px] shadow-xl backdrop-blur-md bg-card/95 text-card-foreground px-3.5 py-3 space-y-2.5',
+          isRejected ? 'border-l-rose-500' : 'border-l-emerald-500'
         )}
       >
-        <div className="flex items-start gap-3">
-          <div
-            className={cn(
-              'p-2 rounded-lg border shrink-0',
-              isRejected
-                ? 'bg-rose-500/10 border-rose-500/30 text-rose-500'
-                : isPartial
-                  ? 'bg-indigo-500/10 border-indigo-500/30 text-indigo-500'
-                  : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-500'
-            )}
-          >
-            {isRejected ? <XCircle className="w-4 h-4" /> : <CheckCircle2 className="w-4 h-4" />}
-          </div>
-
-          <div className="min-w-0 flex-1 space-y-1.5">
-            <div className="flex items-center gap-2">
-              <span
-                className={cn(
-                  'text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border',
-                  isRejected
-                    ? 'bg-rose-500/10 text-rose-500 border-rose-500/30'
-                    : isPartial
-                      ? 'bg-indigo-500/10 text-indigo-500 border-indigo-500/30'
-                      : 'bg-emerald-500/10 text-emerald-500 border-emerald-500/30'
-                )}
-              >
-                {statusLabel}
-              </span>
-            </div>
-
-            <div className="text-xs font-bold text-foreground leading-snug">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0 space-y-0.5">
+            <h4 className="text-[12.5px] font-semibold text-foreground leading-snug tracking-tight">
               {activeDecision.title}
-            </div>
-
-            {cleanMessage && (
-              <p className="text-[11px] text-muted-foreground leading-relaxed break-words">
-                {cleanMessage}
+            </h4>
+            {summaryLine && (
+              <p className="text-[11px] text-muted-foreground leading-snug truncate" title={summaryLine}>
+                {summaryLine}
               </p>
             )}
-
-            {changes.length > 0 && (
-              <div className="flex flex-wrap gap-1.5 pt-0.5">
-                {changes.slice(0, 6).map((c) => {
-                  const labelObj = DIMENSION_LABELS[c.key];
-                  const label = labelObj ? (isBn ? labelObj.bn : labelObj.en) : c.key;
-                  const targetVal = isRejected ? c.requestedValue : c.newValue;
-                  return (
-                    <span
-                      key={c.key}
-                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-border bg-muted/60 text-[10px] font-medium text-foreground"
-                    >
-                      <span className="text-muted-foreground">{label}:</span>
-                      <span>
-                        {formatLimitValue(c.oldValue, isBn)} → {formatLimitValue(targetVal, isBn)}
-                      </span>
-                    </span>
-                  );
-                })}
-              </div>
-            )}
-
-            {activeDecision.decisionNote && (
-              <div className="text-[10.5px] leading-snug px-2 py-1.5 rounded-md bg-muted/50 border border-border text-foreground/90 break-words">
-                <span className="font-semibold text-muted-foreground mr-1">
-                  {isBn ? 'নোট:' : 'Note:'}
-                </span>
-                {activeDecision.decisionNote}
-              </div>
-            )}
-
-            <div className="pt-1 flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveState(null);
-                  navigate('/subscription');
-                }}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider bg-primary text-primary-foreground hover:bg-primary/90 transition-colors cursor-pointer"
-              >
-                <SlidersHorizontal className="w-3 h-3" />
-                {isBn ? 'সাবস্ক্রিপশন দেখুন' : 'View Subscription'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveState(null)}
-                className="px-2 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
-              >
-                {isBn ? 'বন্ধ করুন' : 'Dismiss'}
-              </button>
-            </div>
           </div>
-
           <button
             type="button"
             aria-label={isBn ? 'নোটিফিকেশন বন্ধ করুন' : 'Close notification'}
             onClick={() => setActiveState(null)}
-            className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer shrink-0"
+            className="p-0.5 -mr-1 -mt-0.5 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer shrink-0"
           >
             <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        {changes.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {changes.slice(0, 6).map((c) => {
+              const labelObj = DIMENSION_LABELS[c.key];
+              const label = labelObj ? (isBn ? labelObj.bn : labelObj.en) : c.key;
+              const unitSuffix = c.key === 'storageMb' ? ' MB' : '';
+              const targetVal = isRejected ? c.requestedValue : c.newValue;
+              const delta = getDeltaInfo(c.oldValue, targetVal);
+              return (
+                <span
+                  key={c.key}
+                  className="inline-flex items-center flex-wrap gap-x-1 gap-y-0.5 px-2 py-0.5 rounded bg-muted/60 border border-border/80 text-[10.5px] leading-tight tabular-nums"
+                >
+                  <span className="font-medium text-foreground/85">{label}</span>
+                  <span className="text-muted-foreground">
+                    {formatLimitValue(c.oldValue)}
+                    {c.oldValue !== -1 ? unitSuffix : ''}
+                  </span>
+                  <span className="text-muted-foreground/60">→</span>
+                  <span
+                    className={cn(
+                      'font-semibold',
+                      isRejected ? 'text-muted-foreground line-through decoration-rose-500/60' : 'text-foreground'
+                    )}
+                  >
+                    {formatLimitValue(targetVal)}
+                    {targetVal !== -1 ? unitSuffix : ''}
+                  </span>
+                  {delta && !isRejected && delta.kind !== 'same' && (
+                    <span
+                      className={cn(
+                        'font-semibold',
+                        delta.kind === 'down'
+                          ? 'text-rose-700 dark:text-rose-400'
+                          : 'text-emerald-700 dark:text-emerald-400'
+                      )}
+                    >
+                      ({delta.label})
+                    </span>
+                  )}
+                </span>
+              );
+            })}
+          </div>
+        )}
+
+        {activeDecision.decisionNote && (
+          <p className="text-[10.5px] text-muted-foreground leading-snug border-t border-border/60 pt-2 break-words">
+            <span className="font-medium text-foreground/75 mr-1">
+              {isBn ? 'নোট:' : 'Note:'}
+            </span>
+            {activeDecision.decisionNote}
+          </p>
+        )}
+
+        <div className="flex items-center gap-2 pt-0.5">
+          <button
+            type="button"
+            onClick={() => {
+              setActiveState(null);
+              navigate('/subscription');
+            }}
+            className="px-2.5 py-1 rounded text-[11px] font-semibold bg-foreground text-background hover:opacity-90 transition-opacity cursor-pointer"
+          >
+            {isBn ? 'সাবস্ক্রিপশন দেখুন' : 'View Subscription'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveState(null)}
+            className="px-2 py-1 rounded text-[11px] font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+          >
+            {isBn ? 'বন্ধ করুন' : 'Dismiss'}
           </button>
         </div>
       </div>
