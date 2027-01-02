@@ -8,6 +8,8 @@ import {
   isResourceExhaustedCooldownActive,
   activateResourceExhaustedCooldown,
 } from '../services/erpService';
+import { emitNotificationsChanged } from '../utils/notificationUtils';
+import type { LimitUpgradeDecision } from '../types';
 
 export type UserRole = 'Founder' | 'Marketing Manager' | 'Marketing' | 'Admin' | 'Manager' | 'Staff' | 'Viewer';
 
@@ -105,6 +107,17 @@ export interface CompanyData {
     godowns?: number;
     multiCurrency?: boolean;
     rolePermissions?: boolean;
+  };
+  limitRequestAccess?: {
+    enabled: boolean;
+    invitedBy?: string;
+    invitedByEmail?: string;
+    invitedAt?: any;
+    message?: string;
+    suggestedDimensions?: string[];
+    activeRequestId?: string;
+    lastApprovedAt?: string;
+    lastDecision?: LimitUpgradeDecision;
   };
   search_config?: {
     placeholder?: string;
@@ -465,6 +478,61 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                         console.log("[REFRESH] Force refresh signal received:", compData.forceRefreshAt);
                         window.location.reload();
                         return;
+                      }
+
+                      // Deliver instant in-app popup when Founder approves/rejects a limit request (0 extra listeners)
+                      const lastDecision = compData.limitRequestAccess?.lastDecision;
+                      if (!isCompFromCache && lastDecision?.decisionId && typeof window !== 'undefined') {
+                        const legacySeenKey = `tallyflow_seen_limit_decisions_${nextCompanyId}`;
+                        const userSeenKey = activeUser?.uid
+                          ? `tallyflow_seen_limit_decisions_${nextCompanyId}_${activeUser.uid}`
+                          : legacySeenKey;
+                        const readSeen = (key: string): string[] => {
+                          try {
+                            const raw = localStorage.getItem(key);
+                            const parsed = raw ? JSON.parse(raw) : [];
+                            return Array.isArray(parsed) ? parsed.map((x) => String(x)) : [];
+                          } catch {
+                            return [];
+                          }
+                        };
+                        const seenIds = new Set<string>([
+                          ...readSeen(legacySeenKey),
+                          ...readSeen(userSeenKey),
+                        ]);
+                        const reqToken = lastDecision.requestId ? `req:${lastDecision.requestId}` : '';
+                        const alreadySeen =
+                          seenIds.has(String(lastDecision.decisionId)) ||
+                          Boolean(reqToken && seenIds.has(reqToken));
+
+                        const decidedMs = Date.parse(String(lastDecision.decidedAt || ''));
+                        const isFresh =
+                          Number.isFinite(decidedMs) && Date.now() - decidedMs <= 24 * 60 * 60 * 1000;
+
+                        if (!alreadySeen && isFresh) {
+                          const win = window as Window & {
+                            __pendingLimitDecision?: { companyId: string; decision: any };
+                            __dispatchedLimitDecisionIds?: Record<string, true>;
+                          };
+                          win.__dispatchedLimitDecisionIds = win.__dispatchedLimitDecisionIds || {};
+                          const dispatchKey = `${nextCompanyId}:${activeUser?.uid || ''}:${lastDecision.decisionId}`;
+                          if (!win.__dispatchedLimitDecisionIds[dispatchKey]) {
+                            win.__dispatchedLimitDecisionIds[dispatchKey] = true;
+                            erpService.invalidateLimitUpgradeCaches(nextCompanyId, false);
+                            erpService._clearNotificationsCache();
+                            emitNotificationsChanged();
+                          }
+                          // Queue so LimitDecisionBanner picks it up even if it mounts after this snapshot
+                          win.__pendingLimitDecision = {
+                            companyId: nextCompanyId,
+                            decision: lastDecision,
+                          };
+                          window.dispatchEvent(
+                            new CustomEvent('erp:limit-decision', {
+                              detail: { companyId: nextCompanyId, decision: lastDecision },
+                            })
+                          );
+                        }
                       }
 
                       const mostRecentResetTime = erpService.getQuotaResetWindow(new Date()).mostRecentReset.getTime();

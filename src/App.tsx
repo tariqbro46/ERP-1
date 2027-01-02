@@ -57,7 +57,7 @@ import { GoToSearch } from './components/GoToSearch';
 import { TrialBalance } from './components/TrialBalance';
 import { RatioAnalysis } from './components/RatioAnalysis';
 import { FinancialInsights } from './components/FinancialInsights';
-import { BusinessIntelligence } from './components/BusinessIntelligence';
+import { BusinessIntelligence } from './components/BusinessIntelligence'; import { LimitDecisionBanner } from './components/subscription/LimitDecisionBanner';
 import { GodownMaster } from './components/GodownMaster';
 import { EmployeeMaster } from './components/EmployeeMaster';
 import { PayrollManagement } from './components/PayrollManagement';
@@ -3117,6 +3117,7 @@ function Layout({ children, onOpenSearch }: { children: React.ReactNode, onOpenS
           </div>
         </div>
       )}
+      <LimitDecisionBanner />
     </div>
   );
 }

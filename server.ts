@@ -752,9 +752,23 @@ async function startServer() {
             updatedAt: serverTs,
           });
 
+          const rejectTitle = "Limit Upgrade Request Rejected";
+          const notePart = decisionNote ? ` Note: ${decisionNote}` : "";
+          const rejectMessage = `Your limit upgrade request for ${companyName} was rejected.${notePart}`;
+
           tx.update(companyRef, {
             "limitRequestAccess.enabled": false,
             "limitRequestAccess.activeRequestId": admin.firestore.FieldValue.delete(),
+            "limitRequestAccess.lastDecision": {
+              decisionId: histRef.id,
+              requestId,
+              status: "rejected",
+              title: rejectTitle,
+              message: rejectMessage,
+              decisionNote,
+              changes,
+              decidedAt: nowIso,
+            },
             updatedAt: serverTs,
           });
 
@@ -771,11 +785,10 @@ async function startServer() {
             createdAt: serverTs,
           });
 
-          const notePart = decisionNote ? ` Note: ${decisionNote}` : "";
           tx.set(notifRef, {
             id: notifRef.id,
-            title: "Limit Upgrade Request Rejected",
-            message: `Your limit upgrade request for ${companyName} was rejected.${notePart}`,
+            title: rejectTitle,
+            message: rejectMessage,
             type: "warning",
             targetType: "company",
             targetId: companyId,
@@ -864,12 +877,31 @@ async function startServer() {
         if (customLimitsModified) {
           companyPatch.customLimits = existingCustomLimits;
         }
+        const finalStatus = hasOverrideDiff ? "partially_approved" : "approved";
+        const updatedItems = Array.from(updatedItemsMap.values());
+        const approveTitle =
+          finalStatus === "partially_approved"
+            ? "Limits Updated (Negotiated)"
+            : "Limit Upgrade Approved";
+        const diffSummary = changes
+          .map((c) => `${LIMIT_DIMENSION_LABELS[c.key] || c.key}: ${formatLimitForMessage(c.oldValue)} -> ${formatLimitForMessage(c.newValue)}`)
+          .join(", ");
+        const notePart = decisionNote ? ` Note: ${decisionNote}` : "";
+        const approveMessage = `${companyName} limits updated — ${diffSummary}.${notePart}`;
+
         companyPatch["limitRequestAccess.enabled"] = false;
         companyPatch["limitRequestAccess.lastApprovedAt"] = nowIso;
         companyPatch["limitRequestAccess.activeRequestId"] = admin.firestore.FieldValue.delete();
-
-        const finalStatus = hasOverrideDiff ? "partially_approved" : "approved";
-        const updatedItems = Array.from(updatedItemsMap.values());
+        companyPatch["limitRequestAccess.lastDecision"] = {
+          decisionId: histRef.id,
+          requestId,
+          status: finalStatus,
+          title: approveTitle,
+          message: approveMessage,
+          decisionNote,
+          changes,
+          decidedAt: nowIso,
+        };
 
         tx.update(companyRef, companyPatch);
 
@@ -896,14 +928,10 @@ async function startServer() {
           createdAt: serverTs,
         });
 
-        const diffSummary = changes
-          .map((c) => `${LIMIT_DIMENSION_LABELS[c.key] || c.key}: ${formatLimitForMessage(c.oldValue)} -> ${formatLimitForMessage(c.newValue)}`)
-          .join(", ");
-        const notePart = decisionNote ? ` Note: ${decisionNote}` : "";
         tx.set(notifRef, {
           id: notifRef.id,
-          title: finalStatus === "partially_approved" ? "Limits Updated (Negotiated)" : "Limit Upgrade Approved",
-          message: `${companyName} limits updated — ${diffSummary}.${notePart}`,
+          title: approveTitle,
+          message: approveMessage,
           type: "success",
           targetType: "company",
           targetId: companyId,

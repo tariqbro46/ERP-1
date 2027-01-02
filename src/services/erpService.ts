@@ -13717,14 +13717,30 @@ export const erpService: any = {
   async getLimitUpgradeRequests(companyId?: string, forceRefresh = false): Promise<any[]> {
     const scopeKey = companyId || 'all';
     const isDemo = typeof localStorage !== 'undefined' && localStorage.getItem('erp_is_demo_mode') === 'true';
+    const normalizeStatus = (val: any) => String(val || '').trim().toLowerCase();
+    const sortLimitRequests = (rows: any[]) =>
+      [...rows].sort((a: any, b: any) => {
+        const aPending = normalizeStatus(a?.status) === 'pending' ? 0 : 1;
+        const bPending = normalizeStatus(b?.status) === 'pending' ? 0 : 1;
+        if (aPending !== bPending) return aPending - bPending;
+        const ta = ensureDate(a?.updatedAt || a?.createdAt)?.getTime?.() || 0;
+        const tb = ensureDate(b?.updatedAt || b?.createdAt)?.getTime?.() || 0;
+        return tb - ta;
+      });
+    const mergeById = (lists: any[][]) => {
+      const map = new Map<string, any>();
+      lists.flat().forEach((row) => {
+        if (row?.id && !map.has(row.id)) {
+          map.set(row.id, { ...row, status: normalizeStatus(row.status) || row.status });
+        }
+      });
+      return sortLimitRequests(Array.from(map.values()));
+    };
+
     if (isDemo) {
       const demo = this._getDemoData('limit_upgrade_requests');
       const filtered = companyId ? demo.filter((r: any) => r.companyId === companyId) : demo;
-      return filtered.sort((a: any, b: any) => {
-        const ta = ensureDate(a.updatedAt || a.createdAt)?.getTime?.() || 0;
-        const tb = ensureDate(b.updatedAt || b.createdAt)?.getTime?.() || 0;
-        return tb - ta;
-      });
+      return sortLimitRequests(filtered);
     }
 
     const cacheKey = `limit_upgrade_requests:${scopeKey}`;
@@ -13742,7 +13758,7 @@ export const erpService: any = {
               );
               const res = await getDocsWithStatus(q);
               if (res.queryError) throw res.queryError;
-              return (res.snap?.docs || []).map((d: any) => ({ ...d.data(), id: d.id }));
+              return mergeById([(res.snap?.docs || []).map((d: any) => ({ ...d.data(), id: d.id }))]);
             } catch (idxErr: any) {
               const code = String(idxErr?.code || '');
               const msg = String(idxErr?.message || '');
@@ -13757,16 +13773,26 @@ export const erpService: any = {
               );
               const res = await getDocsWithStatus(fallbackQ);
               if (res.queryError) throw res.queryError;
-              return (res.snap?.docs || [])
-                .map((d: any) => ({ ...d.data(), id: d.id }))
-                .sort((a: any, b: any) => (ensureDate(b.createdAt)?.getTime?.() || 0) - (ensureDate(a.createdAt)?.getTime?.() || 0));
+              return mergeById([(res.snap?.docs || []).map((d: any) => ({ ...d.data(), id: d.id }))]);
             }
           }
+          const pendingQ = query(
+            collection(db, 'limit_upgrade_requests'),
+            where('status', '==', 'pending'),
+            limit(50)
+          );
           try {
             const q = query(collection(db, 'limit_upgrade_requests'), orderBy('createdAt', 'desc'), limit(100));
-            const res = await getDocsWithStatus(q);
-            if (res.queryError) throw res.queryError;
-            return (res.snap?.docs || []).map((d: any) => ({ ...d.data(), id: d.id }));
+            const [recentRes, pendingRes] = await Promise.all([
+              getDocsWithStatus(q),
+              getDocsWithStatus(pendingQ),
+            ]);
+            if (recentRes.queryError) throw recentRes.queryError;
+            const pendingDocs = pendingRes.queryError
+              ? []
+              : (pendingRes.snap?.docs || []).map((d: any) => ({ ...d.data(), id: d.id }));
+            const recentDocs = (recentRes.snap?.docs || []).map((d: any) => ({ ...d.data(), id: d.id }));
+            return mergeById([pendingDocs, recentDocs]);
           } catch (idxErr: any) {
             const code = String(idxErr?.code || '');
             const msg = String(idxErr?.message || '');
@@ -13774,18 +13800,23 @@ export const erpService: any = {
               throw idxErr;
             }
             const fallbackQ = query(collection(db, 'limit_upgrade_requests'), limit(100));
-            const res = await getDocsWithStatus(fallbackQ);
-            if (res.queryError) throw res.queryError;
-            return (res.snap?.docs || [])
-              .map((d: any) => ({ ...d.data(), id: d.id }))
-              .sort((a: any, b: any) => (ensureDate(b.createdAt)?.getTime?.() || 0) - (ensureDate(a.createdAt)?.getTime?.() || 0));
+            const [fallbackRes, pendingRes] = await Promise.all([
+              getDocsWithStatus(fallbackQ),
+              getDocsWithStatus(pendingQ),
+            ]);
+            if (fallbackRes.queryError) throw fallbackRes.queryError;
+            const pendingDocs = pendingRes.queryError
+              ? []
+              : (pendingRes.snap?.docs || []).map((d: any) => ({ ...d.data(), id: d.id }));
+            const fallbackDocs = (fallbackRes.snap?.docs || []).map((d: any) => ({ ...d.data(), id: d.id }));
+            return mergeById([pendingDocs, fallbackDocs]);
           }
         } catch (error) {
           handleFirestoreError(error, OperationType.LIST, 'limit_upgrade_requests');
           return [];
         }
       },
-      { ttlMs: 30 * 60 * 1000, forceRefresh, persist: true }
+      { ttlMs: 15 * 1000, forceRefresh, persist: true }
     );
   },
 
@@ -13860,7 +13891,7 @@ export const erpService: any = {
           return [];
         }
       },
-      { ttlMs: 30 * 60 * 1000, forceRefresh, persist: true }
+      { ttlMs: 15 * 1000, forceRefresh, persist: true }
     );
   },
 
@@ -14168,10 +14199,11 @@ export const erpService: any = {
         this._saveDemoData('companies', updatedCompanies);
       }
 
+      const histId = `demo_luh_${Date.now()}`;
       const hist = this._getDemoData('limit_upgrade_history');
       this._saveDemoData('limit_upgrade_history', [
         {
-          id: `demo_luh_${Date.now()}`,
+          id: histId,
           companyId: payload.companyId,
           companyName: target.companyName,
           requestId: payload.requestId,
@@ -14184,6 +14216,33 @@ export const erpService: any = {
         ...hist,
       ]);
       this.invalidateLimitUpgradeCaches(payload.companyId, true);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('erp:limit-decision', {
+            detail: {
+              companyId: payload.companyId,
+              decision: {
+                decisionId: histId,
+                requestId: payload.requestId,
+                status: nextStatus,
+                title:
+                  nextStatus === 'rejected'
+                    ? 'Limit Upgrade Request Rejected'
+                    : nextStatus === 'partially_approved'
+                      ? 'Limits Updated (Negotiated)'
+                      : 'Limit Upgrade Approved',
+                message:
+                  nextStatus === 'rejected'
+                    ? `Your limit upgrade request for ${target.companyName} was rejected.`
+                    : `${target.companyName} limits updated.`,
+                decisionNote: payload.decisionNote || '',
+                changes,
+                decidedAt: nowIso,
+              },
+            },
+          })
+        );
+      }
       return { status: nextStatus, changes };
     }
 

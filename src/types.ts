@@ -39,6 +39,8 @@ export interface Company {
     message?: string;
     suggestedDimensions?: LimitDimensionKey[];
     activeRequestId?: string;
+    lastApprovedAt?: string;
+    lastDecision?: LimitUpgradeDecision;
   };
   createdBy?: string;
   ownerId?: string;
@@ -640,6 +642,17 @@ export interface LimitUpgradeHistoryEntry {
   reviewerEmail?: string;
   decisionNote?: string;
   createdAt: any;
+}
+
+export interface LimitUpgradeDecision {
+  decisionId: string;
+  requestId: string;
+  status: 'approved' | 'partially_approved' | 'rejected';
+  title: string;
+  message: string;
+  decisionNote?: string;
+  changes?: LimitUpgradeHistoryChange[];
+  decidedAt: string;
 }
 
 export interface MenuItemConfig {

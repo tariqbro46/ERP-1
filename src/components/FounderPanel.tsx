@@ -175,6 +175,7 @@ export default function FounderPanel() {
     notifications: false,
     activity: false,
   });
+  const limitReqSeqRef = useRef(0);
 
   // Cross-view interaction state
   const [selectedCompany, setSelectedCompany] = useState<CompanyStats | null>(null);
@@ -247,12 +248,21 @@ export default function FounderPanel() {
     setUsersLoaded(true);
   }, []);
 
-  const ensurePlansAndOrders = useCallback(async (force = false) => {
-    const [plansData, ordersData, limitReqsData, limitHistData] = await Promise.all([
-      force || !loadedRef.current.plans ? erpService.getSubscriptionPlans(force) : Promise.resolve(null),
-      force || !loadedRef.current.orders ? erpService.getSubscriptionOrders(undefined, force) : Promise.resolve(null),
+  const ensureLimitRequests = useCallback(async (force = false) => {
+    const seq = ++limitReqSeqRef.current;
+    const [limitReqsData, limitHistData] = await Promise.all([
       erpService.getLimitUpgradeRequests(undefined, force),
       erpService.getLimitUpgradeHistory(undefined, force),
+    ]);
+    if (seq !== limitReqSeqRef.current) return;
+    setLimitUpgradeRequests((limitReqsData || []) as LimitUpgradeRequest[]);
+    setLimitUpgradeHistory((limitHistData || []) as LimitUpgradeHistoryEntry[]);
+  }, []);
+
+  const ensurePlansAndOrders = useCallback(async (force = false) => {
+    const [plansData, ordersData] = await Promise.all([
+      force || !loadedRef.current.plans ? erpService.getSubscriptionPlans(force) : Promise.resolve(null),
+      force || !loadedRef.current.orders ? erpService.getSubscriptionOrders(undefined, force) : Promise.resolve(null),
       ensureCompanies(force),
     ]);
     if (plansData !== null) {
@@ -263,8 +273,6 @@ export default function FounderPanel() {
       setSubscriptionOrders(ordersData || []);
       loadedRef.current.orders = true;
     }
-    setLimitUpgradeRequests((limitReqsData || []) as LimitUpgradeRequest[]);
-    setLimitUpgradeHistory((limitHistData || []) as LimitUpgradeHistoryEntry[]);
   }, [ensureCompanies]);
 
   const ensureNotifications = useCallback(
@@ -417,7 +425,7 @@ export default function FounderPanel() {
         } else if (activeView === 'users') {
           await Promise.all([ensureUsers(false), ensureCompanies(false)]);
         } else if (activeView === 'plans') {
-          await ensurePlansAndOrders(false);
+          await Promise.all([ensurePlansAndOrders(false), ensureLimitRequests(true)]);
         }
         // 'identity', 'content', 'system', 'observability' trigger 0 eager collection reads on switch;
         // their specific sub-tabs (menu, notifications, inquiries, activity, telemetry, errorLogs) load on demand.
@@ -443,8 +451,39 @@ export default function FounderPanel() {
     ensureQuotaRequests,
     ensureUsers,
     ensurePlansAndOrders,
+    ensureLimitRequests,
     showNotification,
   ]);
+
+  // Keep limit upgrade requests fresh while Founder is on the Billing/Plans view (0 extra onSnapshot listeners)
+  useEffect(() => {
+    if (!isSuperAdmin || activeView !== 'plans') return;
+
+    const handleCacheUpdate = (evt: Event) => {
+      const col = (evt as CustomEvent)?.detail?.collection;
+      if (col === 'limit_upgrade_requests' || col === 'limit_upgrade_history') {
+        ensureLimitRequests(true).catch(() => {});
+      }
+    };
+
+    const triggerFreshLimitFetch = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (erpService.isQuotaCooldownActive()) return;
+      ensureLimitRequests(true).catch(() => {});
+    };
+
+    window.addEventListener('erp:cache-updated', handleCacheUpdate);
+    window.addEventListener('focus', triggerFreshLimitFetch);
+    document.addEventListener('visibilitychange', triggerFreshLimitFetch);
+    const interval = window.setInterval(triggerFreshLimitFetch, 15000);
+
+    return () => {
+      window.removeEventListener('erp:cache-updated', handleCacheUpdate);
+      window.removeEventListener('focus', triggerFreshLimitFetch);
+      document.removeEventListener('visibilitychange', triggerFreshLimitFetch);
+      window.clearInterval(interval);
+    };
+  }, [isSuperAdmin, activeView, ensureLimitRequests]);
 
   const handleRefreshSection = useCallback(async () => {
     soundService.play('click');
@@ -456,7 +495,7 @@ export default function FounderPanel() {
       } else if (activeView === 'users') {
         await Promise.all([ensureUsers(true), ensureCompanies(true)]);
       } else if (activeView === 'plans') {
-        await ensurePlansAndOrders(true);
+        await Promise.all([ensurePlansAndOrders(true), ensureLimitRequests(true)]);
       } else if (activeView === 'content') {
         if (contentSubTab === 'notifications') {
           await ensureNotifications(true);
@@ -483,6 +522,7 @@ export default function FounderPanel() {
     ensureQuotaRequests,
     ensureUsers,
     ensurePlansAndOrders,
+    ensureLimitRequests,
     ensureNotifications,
     ensureActivity,
     ensureTelemetry,
@@ -883,6 +923,7 @@ export default function FounderPanel() {
                 limitUpgradeHistory={limitUpgradeHistory}
                 currentUser={currentUser}
                 onRefresh={handleRefreshSection}
+                onRefreshLimitRequests={ensureLimitRequests}
                 showNotification={showNotification}
               />
             )}

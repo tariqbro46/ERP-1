@@ -32,6 +32,7 @@ interface FounderBillingViewProps {
   limitUpgradeHistory?: LimitUpgradeHistoryEntry[];
   currentUser: UserProfile | null;
   onRefresh: () => Promise<void>;
+  onRefreshLimitRequests?: (force?: boolean) => Promise<void>;
   showNotification: (message: string, type?: 'success' | 'error' | 'info' | 'warning') => void;
 }
 
@@ -70,6 +71,7 @@ export const FounderBillingView: React.FC<FounderBillingViewProps> = ({
   limitUpgradeHistory = [],
   currentUser,
   onRefresh,
+  onRefreshLimitRequests,
   showNotification,
 }) => {
   const { uiStyle, appFeatures } = useSettings();
@@ -90,7 +92,7 @@ export const FounderBillingView: React.FC<FounderBillingViewProps> = ({
     [subscriptionOrders]
   );
   const pendingLimitRequestCount = useMemo(
-    () => limitUpgradeRequests.filter((r) => r.status === 'pending').length,
+    () => limitUpgradeRequests.filter((r) => String(r.status || '').trim().toLowerCase() === 'pending').length,
     [limitUpgradeRequests]
   );
 
@@ -223,7 +225,10 @@ export const FounderBillingView: React.FC<FounderBillingViewProps> = ({
             )}
           </button>
           <button
-            onClick={() => setSubTab('limitRequests')}
+            onClick={() => {
+              setSubTab('limitRequests');
+              onRefreshLimitRequests?.(true)?.catch?.(() => {});
+            }}
             className={cn(
               'px-3 py-1.5 rounded-md text-[10px] font-bold uppercase tracking-widest flex items-center gap-1.5 transition-all',
               subTab === 'limitRequests'
@@ -260,7 +265,7 @@ export const FounderBillingView: React.FC<FounderBillingViewProps> = ({
           companies={companies}
           requests={limitUpgradeRequests}
           history={limitUpgradeHistory}
-          onRefresh={onRefresh}
+          onRefresh={onRefreshLimitRequests ? () => onRefreshLimitRequests(true) : onRefresh}
           showNotification={showNotification}
         />
       ) : subTab === 'plans' ? (

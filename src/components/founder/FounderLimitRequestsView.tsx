@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -7,9 +7,11 @@ import {
   Infinity as InfinityIcon,
   Loader2,
   Plus,
+  RefreshCw,
   RotateCcw,
   Send,
   SlidersHorizontal,
+  Sparkles,
   XCircle,
 } from 'lucide-react';
 import { erpService } from '../../services/erpService';
@@ -68,6 +70,7 @@ export const FounderLimitRequestsView: React.FC<FounderLimitRequestsViewProps> =
   const [activeRequest, setActiveRequest] = useState<LimitUpgradeRequest | null>(null);
   const [overrideValues, setOverrideValues] = useState<Record<string, string>>({});
   const [decisionNote, setDecisionNote] = useState('');
+  const [noteManuallyEdited, setNoteManuallyEdited] = useState(false);
   const [processing, setProcessing] = useState(false);
   const [extraDim, setExtraDim] = useState<LimitDimensionKey | ''>('');
 
@@ -77,10 +80,42 @@ export const FounderLimitRequestsView: React.FC<FounderLimitRequestsViewProps> =
   const [inviteMessage, setInviteMessage] = useState('');
   const [inviteDays, setInviteDays] = useState(14);
   const [sendingInvite, setSendingInvite] = useState(false);
+  const [refreshingList, setRefreshingList] = useState(false);
+  const didMountRefreshRef = useRef(false);
+
+  const toTimestampMs = (value: any): number => {
+    if (!value) return 0;
+    if (typeof value?.toDate === 'function') return value.toDate().getTime();
+    if (typeof value?.seconds === 'number') return value.seconds * 1000;
+    if (value instanceof Date) return value.getTime();
+    const parsed = Date.parse(String(value));
+    return Number.isFinite(parsed) ? parsed : 0;
+  };
+
+  useEffect(() => {
+    if (didMountRefreshRef.current) return;
+    didMountRefreshRef.current = true;
+    onRefresh().catch(() => {});
+  }, [onRefresh]);
+
+  const handleManualRefresh = async () => {
+    setRefreshingList(true);
+    try {
+      await onRefresh();
+    } finally {
+      setRefreshingList(false);
+    }
+  };
 
   const filteredRequests = useMemo(() => {
-    if (statusFilter === 'all') return requests;
-    return requests.filter((r) => r.status === statusFilter);
+    const norm = (s: unknown) => String(s || '').trim().toLowerCase();
+    const base = statusFilter === 'all' ? requests : requests.filter((r) => norm(r.status) === statusFilter);
+    return [...base].sort((a, b) => {
+      const aPending = norm(a.status) === 'pending' ? 0 : 1;
+      const bPending = norm(b.status) === 'pending' ? 0 : 1;
+      if (aPending !== bPending) return aPending - bPending;
+      return toTimestampMs(b.updatedAt || b.createdAt) - toTimestampMs(a.updatedAt || a.createdAt);
+    });
   }, [requests, statusFilter]);
 
   const resolveCompanyCurrent = (companyId: string, key: LimitDimensionKey): number => {
@@ -94,6 +129,38 @@ export const FounderLimitRequestsView: React.FC<FounderLimitRequestsViewProps> =
     return typeof val === 'number' && Number.isFinite(val) ? val : -1;
   };
 
+  const buildDecisionNoteDraft = (
+    req: LimitUpgradeRequest,
+    overrides: Record<string, string>
+  ): string => {
+    const parts: string[] = [];
+    for (const [key, raw] of Object.entries(overrides)) {
+      const nextVal = parseOverrideNumber(raw);
+      if (Number.isNaN(nextVal) || !Number.isInteger(nextVal)) continue;
+      const reqItem = req.items.find((i) => i.key === key);
+      const curRaw = reqItem
+        ? Number(reqItem.currentLimit)
+        : resolveCompanyCurrent(req.companyId, key as LimitDimensionKey);
+      const curVal = Number.isFinite(curRaw) ? Math.round(curRaw) : -1;
+      if (nextVal !== curVal) {
+        const label = LIMIT_DIMENSION_META.find((m) => m.key === key)?.label || key;
+        parts.push(`${label} ${formatCellValue(curVal)}→${formatCellValue(nextVal)}`);
+      }
+    }
+    if (parts.length === 0) return 'Kept current limits.';
+    return `Approved: ${parts.join(', ')}.`.slice(0, 1500);
+  };
+
+  const commitOverrides = (
+    nextOverrides: Record<string, string>,
+    req: LimitUpgradeRequest | null = activeRequest
+  ) => {
+    setOverrideValues(nextOverrides);
+    if (req && !noteManuallyEdited) {
+      setDecisionNote(buildDecisionNoteDraft(req, nextOverrides));
+    }
+  };
+
   const openNegotiation = (req: LimitUpgradeRequest) => {
     const nextOverrides: Record<string, string> = {};
     (req.items || []).forEach((it) => {
@@ -101,7 +168,14 @@ export const FounderLimitRequestsView: React.FC<FounderLimitRequestsViewProps> =
       nextOverrides[it.key] = toInputStr(Number(val));
     });
     setOverrideValues(nextOverrides);
-    setDecisionNote(req.founderNote || '');
+    const existingNote = (req.founderNote || '').trim();
+    if (existingNote) {
+      setDecisionNote(existingNote);
+      setNoteManuallyEdited(true);
+    } else {
+      setDecisionNote(buildDecisionNoteDraft(req, nextOverrides));
+      setNoteManuallyEdited(false);
+    }
     setExtraDim('');
     setActiveRequest(req);
   };
@@ -109,28 +183,21 @@ export const FounderLimitRequestsView: React.FC<FounderLimitRequestsViewProps> =
   const setRowValue = (key: string, nextVal: number) => {
     const clamped =
       nextVal === -1 ? -1 : Math.min(MAX_LIMIT_VALUE, Math.max(0, Math.round(nextVal)));
-    setOverrideValues((prev) => ({ ...prev, [key]: String(clamped) }));
+    commitOverrides({ ...overrideValues, [key]: String(clamped) });
   };
 
   const handleBumpRow = (key: string, delta: number, fallbackBase: number) => {
-    setOverrideValues((prev) => {
-      const curNum = parseOverrideNumber(prev[key]);
-      const base =
-        !Number.isNaN(curNum) && curNum >= 0 ? curNum : fallbackBase >= 0 ? fallbackBase : 0;
-      const next = Math.min(MAX_LIMIT_VALUE, Math.max(0, Math.round(base + delta)));
-      return { ...prev, [key]: String(next) };
-    });
+    const curNum = parseOverrideNumber(overrideValues[key]);
+    const base =
+      !Number.isNaN(curNum) && curNum >= 0 ? curNum : fallbackBase >= 0 ? fallbackBase : 0;
+    const next = Math.min(MAX_LIMIT_VALUE, Math.max(0, Math.round(base + delta)));
+    commitOverrides({ ...overrideValues, [key]: String(next) });
   };
 
   const handleToggleUnlimited = (key: string, fallbackFinite: number) => {
-    setOverrideValues((prev) => {
-      const curNum = parseOverrideNumber(prev[key]);
-      if (curNum === -1) {
-        const next = fallbackFinite >= 0 ? Math.round(fallbackFinite) : 0;
-        return { ...prev, [key]: String(next) };
-      }
-      return { ...prev, [key]: '-1' };
-    });
+    const curNum = parseOverrideNumber(overrideValues[key]);
+    const nextStr = curNum === -1 ? String(fallbackFinite >= 0 ? Math.round(fallbackFinite) : 0) : '-1';
+    commitOverrides({ ...overrideValues, [key]: nextStr });
   };
 
   const handleResetRow = (key: string) => {
@@ -155,7 +222,7 @@ export const FounderLimitRequestsView: React.FC<FounderLimitRequestsViewProps> =
         : resolveCompanyCurrent(activeRequest.companyId, key as LimitDimensionKey);
       next[key] = toInputStr(cur);
     });
-    setOverrideValues(next);
+    commitOverrides(next);
   };
 
   const handleUseAllRequested = () => {
@@ -167,14 +234,20 @@ export const FounderLimitRequestsView: React.FC<FounderLimitRequestsViewProps> =
         ? toInputStr(Number(reqItem.requestedLimit))
         : toInputStr(resolveCompanyCurrent(activeRequest.companyId, key as LimitDimensionKey));
     });
-    setOverrideValues(next);
+    commitOverrides(next);
   };
 
   const handleAddExtraDim = () => {
     if (!extraDim || !activeRequest || overrideValues[extraDim] !== undefined) return;
     const cur = resolveCompanyCurrent(activeRequest.companyId, extraDim);
-    setOverrideValues((prev) => ({ ...prev, [extraDim]: toInputStr(cur) }));
+    commitOverrides({ ...overrideValues, [extraDim]: toInputStr(cur) });
     setExtraDim('');
+  };
+
+  const handleRegenerateNote = () => {
+    if (!activeRequest) return;
+    setDecisionNote(buildDecisionNoteDraft(activeRequest, overrideValues));
+    setNoteManuallyEdited(false);
   };
 
   const handleDecision = async (decision: 'approve' | 'reject') => {
@@ -193,13 +266,19 @@ export const FounderLimitRequestsView: React.FC<FounderLimitRequestsViewProps> =
         overrides[key] = num;
       }
     }
+    const trimmedNote = decisionNote.trim();
+    const finalNote =
+      decision === 'reject' && (!trimmedNote || !noteManuallyEdited)
+        ? 'Rejected limit upgrade request.'
+        : trimmedNote;
+
     setProcessing(true);
     try {
       const res = await erpService.reviewLimitUpgradeRequest({
         requestId: activeRequest.id,
         companyId: activeRequest.companyId,
         decision,
-        decisionNote: decisionNote.trim(),
+        decisionNote: finalNote,
         overrides,
       });
       showNotification(
@@ -278,18 +357,34 @@ export const FounderLimitRequestsView: React.FC<FounderLimitRequestsViewProps> =
                   : 'bg-background text-muted-foreground border-border hover:text-foreground'
               )}
             >
-              {st.replace('_', ' ')} ({st === 'all' ? requests.length : requests.filter((r) => r.status === st).length})
+              {st.replace('_', ' ')} (
+              {st === 'all'
+                ? requests.length
+                : requests.filter((r) => String(r.status || '').trim().toLowerCase() === st).length}
+              )
             </button>
           ))}
         </div>
-        <button
-          type="button"
-          onClick={() => setInviteOpen(true)}
-          className="px-3 py-1.5 rounded-lg bg-primary text-primary-foreground text-[10px] font-bold uppercase tracking-widest hover:bg-primary/90 inline-flex items-center gap-1.5 cursor-pointer"
-        >
-          <Send className="w-3.5 h-3.5" />
-          Send Limit Request Form
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handleManualRefresh}
+            disabled={refreshingList}
+            className="px-2.5 py-1.5 rounded-lg border border-border bg-background text-foreground text-[10px] font-bold uppercase tracking-wider hover:bg-muted inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+            title="Refresh limit requests"
+          >
+            <RefreshCw className={cn('w-3.5 h-3.5', refreshingList && 'animate-spin')} />
+            Refresh
+          </button>
+          <button
+            type="button"
+            onClick={() => setInviteOpen(true)}
+            className="px-3 py-1.5 rounded-lg bg-primary text-primary-foreground text-[10px] font-bold uppercase tracking-widest hover:bg-primary/90 inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Send className="w-3.5 h-3.5" />
+            Send Limit Request Form
+          </button>
+        </div>
       </div>
 
       <div className="bg-card border border-border rounded-xl overflow-hidden">
@@ -585,7 +680,7 @@ export const FounderLimitRequestsView: React.FC<FounderLimitRequestsViewProps> =
                               placeholder={isUnlimited ? '∞' : '0'}
                               aria-label={`Approved override for ${meta?.label || key}`}
                               onFocus={(e) => e.currentTarget.select()}
-                              onChange={(e) => setOverrideValues((prev) => ({ ...prev, [key]: e.target.value }))}
+                              onChange={(e) => commitOverrides({ ...overrideValues, [key]: e.target.value })}
                               className={cn(
                                 'w-20 px-2 py-1 rounded border bg-background text-right font-mono text-xs outline-none focus:border-primary focus:ring-1 focus:ring-primary/30',
                                 isUnlimited ? 'border-emerald-500/50 text-emerald-600 dark:text-emerald-400 font-bold' : 'border-border text-foreground'
@@ -680,14 +775,42 @@ export const FounderLimitRequestsView: React.FC<FounderLimitRequestsViewProps> =
             )}
 
             <div className="space-y-1">
-              <label className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
-                Decision Note
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                  Decision Note
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    title="Auto-draft summary from current overrides"
+                    onClick={handleRegenerateNote}
+                    className="px-2 py-0.5 rounded border border-border bg-background hover:bg-muted text-[10px] font-bold uppercase tracking-wider text-muted-foreground hover:text-foreground inline-flex items-center gap-1 transition-colors cursor-pointer"
+                  >
+                    <Sparkles className="w-3 h-3 text-primary" />
+                    Auto
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!decisionNote}
+                    title="Clear decision note"
+                    onClick={() => {
+                      setDecisionNote('');
+                      setNoteManuallyEdited(true);
+                    }}
+                    className="px-1.5 py-0.5 rounded text-[10px] font-semibold text-muted-foreground hover:text-foreground hover:bg-muted transition-colors disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                </div>
+              </div>
               <textarea
                 rows={2}
                 maxLength={1500}
                 value={decisionNote}
-                onChange={(e) => setDecisionNote(e.target.value)}
+                onChange={(e) => {
+                  setDecisionNote(e.target.value);
+                  setNoteManuallyEdited(true);
+                }}
                 placeholder="Decision or adjustment note..."
                 className="w-full rounded-lg border border-border bg-background px-2.5 py-2 text-xs text-foreground outline-none focus:border-primary resize-none"
               />
