@@ -74,6 +74,7 @@ interface SubscriptionWorkbenchProps {
   onDownloadPDF: () => void;
   onDownloadExcel: () => void;
   onEmailReport: () => void;
+  limitUpgradeSlot?: React.ReactNode;
 }
 
 export const SubscriptionWorkbench: React.FC<SubscriptionWorkbenchProps> = ({
@@ -115,6 +116,7 @@ export const SubscriptionWorkbench: React.FC<SubscriptionWorkbenchProps> = ({
   onDownloadPDF,
   onDownloadExcel,
   onEmailReport,
+  limitUpgradeSlot,
 }) => {
   const { t } = useLanguage();
   const [openMenu, setOpenMenu] = useState<'export' | 'actions' | null>(null);
@@ -820,6 +822,7 @@ export const SubscriptionWorkbench: React.FC<SubscriptionWorkbenchProps> = ({
               </div>
             )}
           </div>
+          {limitUpgradeSlot}
         </div>
       ) : !canViewBillingHistory ? (
         <div className="flex-1 min-h-0 flex items-center justify-center p-6">

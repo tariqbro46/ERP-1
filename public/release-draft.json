@@ -1,11 +1,12 @@
 {
-  "version": "v1.9.9.57",
-  "commitSha": "1b9e2ff1a780",
-  "title": "refactor(auth): improve case-insensitive role handling and update workflows",
+  "version": "v1.9.9.58",
+  "commitSha": "pending",
+  "title": "release: v1.9.9.58 — limit upgrade negotiation drawer & server transaction fixes",
   "highlights": [
-    "refactor(auth): improve case-insensitive role handling and update workflows",
-    "fix(auth): implement case-insensitive role checks and fix dependency order",
-    "chore(release): bump version to v1.9.9.56 and update dependencies"
+    "feature: Quota / Limit Upgrade Request, Founder Negotiation & Immutable History workflow",
+    "ui: LimitSideDrawer slide-over panel without separate UNLIMITED column, with 1-click copy/reset & quick actions",
+    "server: Admin SDK IAM error handling and top-level dot-notation FieldValue.delete() fixes in /api/founder/limit-requests/:requestId/decide",
+    "security: updated firestore.rules, firestore.rules.staging parity, firebase-blueprint.json & security tests"
   ],
-  "pushedAt": "2026-12-31T04:55:38.760Z"
+  "pushedAt": "2027-01-01T21:31:32.000Z"
 }

@@ -11,6 +11,7 @@ import {
   Phone,
   Plus,
   Settings,
+  SlidersHorizontal,
   Trash2,
   XCircle,
 } from 'lucide-react';
@@ -18,13 +19,17 @@ import { motion, AnimatePresence } from 'motion/react';
 import { erpService } from '../../services/erpService';
 import { useSettings } from '../../contexts/SettingsContext';
 import { AVAILABLE_FEATURES } from '../../constants/features';
-import { SubscriptionPlan, UserProfile } from '../../types';
+import { LimitUpgradeHistoryEntry, LimitUpgradeRequest, SubscriptionPlan, UserProfile } from '../../types';
 import { cn } from '../../lib/utils';
-import { safeFormatDate } from './types';
+import { CompanyStats, safeFormatDate } from './types';
+import { FounderLimitRequestsView } from './FounderLimitRequestsView';
 
 interface FounderBillingViewProps {
   subscriptionPlans: SubscriptionPlan[];
   subscriptionOrders: any[];
+  companies?: CompanyStats[];
+  limitUpgradeRequests?: LimitUpgradeRequest[];
+  limitUpgradeHistory?: LimitUpgradeHistoryEntry[];
   currentUser: UserProfile | null;
   onRefresh: () => Promise<void>;
   showNotification: (message: string, type?: 'success' | 'error' | 'info' | 'warning') => void;
@@ -60,12 +65,15 @@ const DEFAULT_PLAN_DRAFT: Partial<SubscriptionPlan> = {
 export const FounderBillingView: React.FC<FounderBillingViewProps> = ({
   subscriptionPlans,
   subscriptionOrders,
+  companies = [],
+  limitUpgradeRequests = [],
+  limitUpgradeHistory = [],
   currentUser,
   onRefresh,
   showNotification,
 }) => {
   const { uiStyle, appFeatures } = useSettings();
-  const [subTab, setSubTab] = useState<'plans' | 'orders'>('plans');
+  const [subTab, setSubTab] = useState<'plans' | 'orders' | 'limitRequests'>('plans');
   const [isEditingPlan, setIsEditingPlan] = useState(false);
   const [currentPlan, setCurrentPlan] = useState<Partial<SubscriptionPlan>>(DEFAULT_PLAN_DRAFT);
   const [planToDelete, setPlanToDelete] = useState<string | null>(null);
@@ -80,6 +88,10 @@ export const FounderBillingView: React.FC<FounderBillingViewProps> = ({
   const pendingOrderCount = useMemo(
     () => subscriptionOrders.filter((o) => o.status === 'pending').length,
     [subscriptionOrders]
+  );
+  const pendingLimitRequestCount = useMemo(
+    () => limitUpgradeRequests.filter((r) => r.status === 'pending').length,
+    [limitUpgradeRequests]
   );
 
   const toggleFeatureForPlan = (featureId: string) => {
@@ -210,6 +222,23 @@ export const FounderBillingView: React.FC<FounderBillingViewProps> = ({
               </span>
             )}
           </button>
+          <button
+            onClick={() => setSubTab('limitRequests')}
+            className={cn(
+              'px-3 py-1.5 rounded-md text-[10px] font-bold uppercase tracking-widest flex items-center gap-1.5 transition-all',
+              subTab === 'limitRequests'
+                ? 'bg-primary text-primary-foreground shadow-sm'
+                : 'text-muted-foreground hover:text-foreground hover:bg-muted'
+            )}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            Limit Requests ({limitUpgradeRequests.length})
+            {pendingLimitRequestCount > 0 && (
+              <span className="px-1.5 py-0.5 rounded-full bg-amber-500 text-white text-[9px]">
+                {pendingLimitRequestCount}
+              </span>
+            )}
+          </button>
         </div>
 
         {subTab === 'plans' && (
@@ -226,7 +255,15 @@ export const FounderBillingView: React.FC<FounderBillingViewProps> = ({
         )}
       </div>
 
-      {subTab === 'plans' ? (
+      {subTab === 'limitRequests' ? (
+        <FounderLimitRequestsView
+          companies={companies}
+          requests={limitUpgradeRequests}
+          history={limitUpgradeHistory}
+          onRefresh={onRefresh}
+          showNotification={showNotification}
+        />
+      ) : subTab === 'plans' ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {[...subscriptionPlans]
             .sort((a, b) => (a.tier || 0) - (b.tier || 0))

@@ -1050,6 +1050,67 @@ service cloud.firestore {
       allow update, delete: if isFounder();
     }
 
+    function isValidLimitUpgradeItems(items) {
+      return items is list && items.size() >= 1 && items.size() <= 8;
+    }
+
+    function hasNoReviewerFields(data) {
+      return !('reviewedBy' in data) &&
+             !('reviewedByEmail' in data) &&
+             !('reviewedAt' in data) &&
+             !('founderNote' in data);
+    }
+
+    match /limit_upgrade_requests/{requestId} {
+      allow read: if isAuthenticated() && (
+        isFounder() ||
+        (resource != null && getCompanyId(resource.data) != '' && isCompanyMember(getCompanyId(resource.data)))
+      );
+      allow create: if isAuthenticated() && (
+        isFounder() ||
+        (request.resource.data.get('status', '') == 'pending' &&
+         request.resource.data.get('source', 'user_request') == 'user_request' &&
+         request.resource.data.get('requestedBy', '') == request.auth.uid &&
+         getCompanyId(request.resource.data) != '' &&
+         isCompanyAdmin(getCompanyId(request.resource.data)) &&
+         isValidLimitUpgradeItems(request.resource.data.get('items', [])) &&
+         hasNoReviewerFields(request.resource.data) &&
+         request.resource.data.get('reason', '') is string &&
+         request.resource.data.get('reason', '').size() <= 1500)
+      );
+      allow update: if isFounder() || (
+        isAuthenticated() &&
+        resource != null &&
+        getCompanyId(resource.data) != '' &&
+        isCompanyAdmin(getCompanyId(resource.data)) &&
+        getCompanyId(request.resource.data) == getCompanyId(resource.data) &&
+        (
+          (resource.data.get('status', '') == 'invited' &&
+           request.resource.data.get('status', '') == 'pending' &&
+           request.resource.data.get('source', '') == resource.data.get('source', '') &&
+           request.resource.data.get('requestedBy', '') == request.auth.uid &&
+           isValidLimitUpgradeItems(request.resource.data.get('items', [])) &&
+           hasNoReviewerFields(request.resource.data) &&
+           request.resource.data.get('reason', '') is string &&
+           request.resource.data.get('reason', '').size() <= 1500) ||
+          (resource.data.get('status', '') == 'pending' &&
+           request.resource.data.get('status', '') == 'cancelled' &&
+           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'cancelledBy', 'cancelledAt', 'updatedAt']) &&
+           request.resource.data.get('cancelledBy', '') == request.auth.uid)
+        )
+      );
+      allow delete: if isFounder();
+    }
+
+    match /limit_upgrade_history/{historyId} {
+      allow read: if isAuthenticated() && (
+        isFounder() ||
+        (resource != null && getCompanyId(resource.data) != '' && isCompanyMember(getCompanyId(resource.data)))
+      );
+      allow create: if isFounder();
+      allow update, delete: if false; // Immutable tamper-proof limit audit history
+    }
+
     match /inquiries/{inquiryId} {
       allow create: if isValidInquiryCreate();
       allow read, update, delete: if isFounder();

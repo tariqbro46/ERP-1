@@ -9,26 +9,39 @@ import { execFileSync } from "child_process";
 
 const firebaseConfig = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), "firebase-applet-config.json"), "utf8"));
 
-// Initialize Firebase Admin
-try {
-  admin.initializeApp({
-    credential: admin.credential.applicationDefault(),
-    projectId: firebaseConfig.projectId,
-  });
-} catch (error) {
-  console.error("Firebase Admin initialization error:", error);
-  // Fallback for local development if applicationDefault fails
-  if (!admin.apps.length) {
+// Initialize Firebase Admin (guarded to prevent duplicate app errors)
+if (!admin.apps.length) {
+  try {
     admin.initializeApp({
+      credential: admin.credential.applicationDefault(),
       projectId: firebaseConfig.projectId,
     });
+  } catch (error) {
+    console.error("Firebase Admin initialization error:", error);
+    if (!admin.apps.length) {
+      admin.initializeApp({
+        projectId: firebaseConfig.projectId,
+      });
+    }
   }
 }
 
 // Helper to access custom Firestore database instance
 const getFirestoreInstance = () => {
   const app = admin.apps[0] || admin.app();
-  return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  const dbId = firebaseConfig.firestoreDatabaseId;
+  return dbId && dbId !== "(default)" ? getFirestore(app, dbId) : getFirestore(app);
+};
+
+const isAdminPermissionDenied = (error: any): boolean => {
+  const code = error?.code;
+  const msg = String(error?.message || "");
+  return (
+    code === 7 ||
+    code === "permission-denied" ||
+    code === "auth/insufficient-permission" ||
+    /PERMISSION_DENIED|Missing or insufficient permissions|Insufficient permission/i.test(msg)
+  );
 };
 
 async function startServer() {
@@ -93,15 +106,21 @@ async function startServer() {
 
     let userData: Record<string, any> | null = null;
     let firestoreError = false;
+    let iamPermissionDenied = false;
 
     try {
       const userSnap = await getFirestoreInstance().collection("users").doc(uid).get();
       if (userSnap.exists) {
         userData = userSnap.data() || null;
       }
-    } catch (err) {
+    } catch (err: any) {
       firestoreError = true;
-      console.error("Failed to lookup caller user profile in Firestore:", err);
+      iamPermissionDenied = isAdminPermissionDenied(err);
+      if (iamPermissionDenied) {
+        console.warn("Admin SDK Firestore IAM permission denied or still propagating while looking up caller profile.");
+      } else {
+        console.error("Failed to lookup caller user profile in Firestore:", err);
+      }
     }
 
     if (userData && String(userData.status || "active").toLowerCase() === "disabled") {
@@ -109,7 +128,12 @@ async function startServer() {
     }
 
     if (firestoreError && !hasFounderClaim && !matchesConfiguredFounder) {
-      throw new HttpError(403, "Forbidden: unable to verify user role");
+      throw new HttpError(
+        iamPermissionDenied ? 503 : 403,
+        iamPermissionDenied
+          ? "Server Firestore IAM permission is missing or still propagating. Please retry in a minute."
+          : "Forbidden: unable to verify user role"
+      );
     }
 
     const role = userData ? String(userData.role || "") : "";
@@ -259,6 +283,11 @@ async function startServer() {
         ...(verificationLink ? { verificationLink } : {}),
       });
     } catch (error: any) {
+      if (isAdminPermissionDenied(error)) {
+        return res.status(403).json({
+          error: "Server Admin SDK lacks IAM permission for Auth/Firestore (still propagating or not granted yet). Please retry in a minute.",
+        });
+      }
       console.error("Error creating user:", error);
       res.status(500).json({ error: "Failed to create user" });
     }
@@ -318,6 +347,11 @@ async function startServer() {
 
       res.json({ message: "User deleted successfully" });
     } catch (error: any) {
+      if (isAdminPermissionDenied(error)) {
+        return res.status(403).json({
+          error: "Server Admin SDK lacks IAM permission for Auth/Firestore (still propagating or not granted yet). Please retry in a minute.",
+        });
+      }
       console.error("Error deleting user:", error);
       res.status(500).json({ error: "Failed to delete user" });
     }
@@ -370,6 +404,11 @@ async function startServer() {
       });
       res.json({ message: "Password reset successfully" });
     } catch (error: any) {
+      if (isAdminPermissionDenied(error)) {
+        return res.status(403).json({
+          error: "Server Admin SDK lacks IAM permission for Auth/Firestore (still propagating or not granted yet). Please retry in a minute.",
+        });
+      }
       console.error("Error resetting password:", error);
       res.status(500).json({ error: "Failed to reset password" });
     }
@@ -378,6 +417,522 @@ async function startServer() {
   // Legacy insecure SQLite auth/user endpoints permanently disabled
   app.all(["/api/auth/*", "/api/users", "/api/users/*"], (_req, res) => {
     res.status(410).json({ error: "Legacy SQLite authentication endpoints are disabled. Use Firebase Authentication." });
+  });
+
+  // ===============================================================
+  // API: Limit Upgrade Request Invite & Negotiation (Founder-Only, Admin Transaction)
+  // ===============================================================
+  const LIMIT_DIMENSION_LABELS: Record<string, string> = {
+    ledgers: "Ledgers",
+    vouchers: "Vouchers",
+    items: "Items",
+    users: "Users",
+    godowns: "Godowns",
+    employees: "Employees",
+    storageMb: "Storage (MB)",
+    quotaLimit: "Daily Ops Quota",
+  };
+  const ALLOWED_LIMIT_DIMENSIONS = new Set(Object.keys(LIMIT_DIMENSION_LABELS));
+
+  const formatLimitForMessage = (val: number): string =>
+    val === -1 ? "Unlimited" : Number(val).toLocaleString("en-US");
+
+  const isValidLimitNumber = (val: unknown): val is number => {
+    if (typeof val !== "number" || !Number.isFinite(val)) return false;
+    if (!Number.isInteger(val)) return false;
+    return val === -1 || (val >= 0 && val <= 100_000_000);
+  };
+
+  const mapAdminFirestoreError = (error: any, fallbackMessage: string) => {
+    if (isAdminPermissionDenied(error)) {
+      return {
+        status: 403,
+        error: "Server Admin SDK lacks Firestore IAM permission (PERMISSION_DENIED) or IAM changes are still propagating. Please wait a minute and retry; client-side bypass is disabled.",
+      };
+    }
+    if (error instanceof HttpError) {
+      return { status: error.statusCode, error: error.message };
+    }
+    return { status: 500, error: fallbackMessage };
+  };
+
+  app.post("/api/founder/limit-requests/invite", authenticateFirebase, requireFounder, async (req: any, res) => {
+    const actor: VerifiedActor = req.actor;
+    const companyId = typeof req.body?.companyId === "string" ? req.body.companyId.trim() : "";
+    if (!isValidDocId(companyId)) {
+      return res.status(400).json({ error: "Invalid companyId" });
+    }
+
+    const rawMessage = typeof req.body?.message === "string" ? req.body.message.trim() : "";
+    if (rawMessage.length > 1000) {
+      return res.status(400).json({ error: "Invitation message must be 1000 characters or fewer" });
+    }
+
+    const rawDimensions: unknown[] = Array.isArray(req.body?.suggestedDimensions)
+      ? req.body.suggestedDimensions
+      : ["ledgers"];
+    const suggestedDimensions = Array.from(
+      new Set(
+        rawDimensions
+          .map((d) => (typeof d === "string" ? d.trim() : ""))
+          .filter((d) => ALLOWED_LIMIT_DIMENSIONS.has(d))
+      )
+    ).slice(0, 8);
+    if (suggestedDimensions.length === 0) {
+      suggestedDimensions.push("ledgers");
+    }
+
+    const rawDays = Number(req.body?.expiresInDays);
+    const expiresInDays = Number.isFinite(rawDays) ? Math.min(90, Math.max(1, Math.round(rawDays))) : 14;
+    const expiresAtIso = new Date(Date.now() + expiresInDays * 24 * 60 * 60 * 1000).toISOString();
+
+    const db = getFirestoreInstance();
+    const serverTs = admin.firestore.FieldValue.serverTimestamp();
+
+    try {
+      const result = await db.runTransaction(async (tx) => {
+        const companyRef = db.collection("companies").doc(companyId);
+        const companySnap = await tx.get(companyRef);
+        if (!companySnap.exists) {
+          throw new HttpError(404, "Company not found");
+        }
+        const companyData = companySnap.data() || {};
+        const companyName = String(companyData.name || companyId);
+
+        const activeQuery = db
+          .collection("limit_upgrade_requests")
+          .where("companyId", "==", companyId)
+          .where("status", "in", ["pending", "invited"])
+          .limit(5);
+        const activeSnap = await tx.get(activeQuery);
+        if (!activeSnap.empty) {
+          const existing = activeSnap.docs[0];
+          const existingData = existing.data() || {};
+          throw new HttpError(
+            409,
+            `Company already has an active '${existingData.status}' limit request (${existing.id}).`
+          );
+        }
+
+        const planId = String(companyData.planId || "");
+        let planLimits: Record<string, any> = {};
+        if (planId) {
+          const planSnap = await tx.get(db.collection("subscription_plans").doc(planId));
+          if (planSnap.exists) {
+            planLimits = planSnap.data()?.limits || {};
+          }
+        }
+        const customLimits = companyData.customLimits || {};
+
+        const resolveCurrent = (key: string): number => {
+          if (key === "quotaLimit") {
+            const q = companyData.quotaLimit;
+            return typeof q === "number" && Number.isFinite(q) ? q : 10000;
+          }
+          const cVal = customLimits[key];
+          if (typeof cVal === "number" && Number.isFinite(cVal)) return cVal;
+          const pVal = planLimits[key];
+          if (typeof pVal === "number" && Number.isFinite(pVal)) return pVal;
+          return -1;
+        };
+
+        const items = suggestedDimensions.map((key) => {
+          const cur = resolveCurrent(key);
+          return {
+            key,
+            currentLimit: cur,
+            requestedLimit: cur === -1 ? -1 : cur,
+          };
+        });
+
+        const reqRef = db.collection("limit_upgrade_requests").doc();
+        const histRef = db.collection("limit_upgrade_history").doc();
+        const notifRef = db.collection("notifications").doc();
+        const nowIso = new Date().toISOString();
+        const inviteMsg =
+          rawMessage ||
+          "The Founder has enabled a Limit Upgrade Request form for your company. Please submit your required limits.";
+
+        tx.set(reqRef, {
+          id: reqRef.id,
+          companyId,
+          companyName,
+          source: "founder_invited",
+          status: "invited",
+          requestedBy: actor.uid,
+          requestedByName: "Founder Invitation",
+          requestedByEmail: actor.email,
+          reason: "",
+          invitedMessage: inviteMsg,
+          items,
+          expiresAt: expiresAtIso,
+          createdAt: serverTs,
+          updatedAt: serverTs,
+        });
+
+        tx.set(
+          companyRef,
+          {
+            limitRequestAccess: {
+              enabled: true,
+              invitedBy: actor.uid,
+              invitedByEmail: actor.email,
+              invitedAt: nowIso,
+              message: inviteMsg,
+              suggestedDimensions,
+              activeRequestId: reqRef.id,
+            },
+            updatedAt: serverTs,
+          },
+          { merge: true }
+        );
+
+        tx.set(histRef, {
+          id: histRef.id,
+          companyId,
+          companyName,
+          requestId: reqRef.id,
+          action: "invited",
+          changes: [],
+          reviewerUid: actor.uid,
+          reviewerEmail: actor.email,
+          decisionNote: inviteMsg,
+          createdAt: serverTs,
+        });
+
+        const dimsLabel = suggestedDimensions.map((k) => LIMIT_DIMENSION_LABELS[k] || k).join(", ");
+        tx.set(notifRef, {
+          id: notifRef.id,
+          title: "Limit Upgrade Form Enabled",
+          message: `${inviteMsg} (Dimensions: ${dimsLabel})`,
+          type: "info",
+          targetType: "company",
+          targetId: companyId,
+          status: "sent",
+          sentAt: serverTs,
+          createdBy: actor.uid,
+          createdAt: serverTs,
+          updatedAt: serverTs,
+          source: "limit_upgrade",
+          readBy: [],
+        });
+
+        return {
+          requestId: reqRef.id,
+          historyId: histRef.id,
+          notificationId: notifRef.id,
+          companyId,
+          expiresAt: expiresAtIso,
+        };
+      });
+
+      return res.status(201).json(result);
+    } catch (error: any) {
+      const mapped = mapAdminFirestoreError(error, "Failed to invite company for limit upgrade request");
+      if (mapped.status === 500) console.error("limit-requests/invite error:", error);
+      return res.status(mapped.status).json({ error: mapped.error });
+    }
+  });
+
+  app.post("/api/founder/limit-requests/:requestId/decide", authenticateFirebase, requireFounder, async (req: any, res) => {
+    const actor: VerifiedActor = req.actor;
+    const requestId = typeof req.params?.requestId === "string" ? req.params.requestId.trim() : "";
+    if (!isValidDocId(requestId)) {
+      return res.status(400).json({ error: "Invalid requestId" });
+    }
+
+    const decision = req.body?.decision === "approve" || req.body?.decision === "reject" ? req.body.decision : null;
+    if (!decision) {
+      return res.status(400).json({ error: "decision must be 'approve' or 'reject'" });
+    }
+
+    const decisionNote = typeof req.body?.decisionNote === "string" ? req.body.decisionNote.trim() : "";
+    if (decisionNote.length > 1500) {
+      return res.status(400).json({ error: "decisionNote must be 1500 characters or fewer" });
+    }
+
+    const rawOverrides =
+      req.body?.overrides && typeof req.body.overrides === "object" && !Array.isArray(req.body.overrides)
+        ? (req.body.overrides as Record<string, unknown>)
+        : {};
+
+    const cleanOverrides: Record<string, number> = {};
+    if (decision === "approve") {
+      for (const [key, rawVal] of Object.entries(rawOverrides)) {
+        if (!ALLOWED_LIMIT_DIMENSIONS.has(key)) {
+          return res.status(400).json({ error: `Unsupported limit dimension: ${key}` });
+        }
+        const numVal = Number(rawVal);
+        if (!isValidLimitNumber(numVal)) {
+          return res.status(400).json({ error: `Invalid limit value for ${key}. Must be an integer >= -1.` });
+        }
+        cleanOverrides[key] = numVal;
+      }
+    }
+
+    const db = getFirestoreInstance();
+    const serverTs = admin.firestore.FieldValue.serverTimestamp();
+
+    try {
+      const result = await db.runTransaction(async (tx) => {
+        const reqRef = db.collection("limit_upgrade_requests").doc(requestId);
+        const reqSnap = await tx.get(reqRef);
+        if (!reqSnap.exists) {
+          throw new HttpError(404, "Limit upgrade request not found");
+        }
+
+        const reqData = reqSnap.data() || {};
+        if (reqData.status !== "pending") {
+          throw new HttpError(
+            409,
+            `Request is already '${reqData.status}' and cannot be decided again.`
+          );
+        }
+
+        const companyId = String(reqData.companyId || "").trim();
+        if (!isValidDocId(companyId)) {
+          throw new HttpError(400, "Request references an invalid companyId");
+        }
+
+        const companyRef = db.collection("companies").doc(companyId);
+        const companySnap = await tx.get(companyRef);
+        if (!companySnap.exists) {
+          throw new HttpError(404, "Company not found");
+        }
+
+        const companyData = companySnap.data() || {};
+        const companyName = String(companyData.name || reqData.companyName || companyId);
+        const existingCustomLimits: Record<string, any> = { ...(companyData.customLimits || {}) };
+
+        const planId = String(companyData.planId || "");
+        let planLimits: Record<string, any> = {};
+        if (planId) {
+          const planSnap = await tx.get(db.collection("subscription_plans").doc(planId));
+          if (planSnap.exists) {
+            planLimits = planSnap.data()?.limits || {};
+          }
+        }
+
+        const getOldValue = (key: string, fallback: number): number => {
+          if (key === "quotaLimit") {
+            return typeof companyData.quotaLimit === "number" && Number.isFinite(companyData.quotaLimit)
+              ? companyData.quotaLimit
+              : fallback;
+          }
+          if (typeof existingCustomLimits[key] === "number" && Number.isFinite(existingCustomLimits[key])) {
+            return existingCustomLimits[key];
+          }
+          if (typeof planLimits[key] === "number" && Number.isFinite(planLimits[key])) {
+            return planLimits[key];
+          }
+          return fallback;
+        };
+
+        const rawItems: any[] = Array.isArray(reqData.items) ? reqData.items : [];
+        const histRef = db.collection("limit_upgrade_history").doc();
+        const notifRef = db.collection("notifications").doc();
+        const nowIso = new Date().toISOString();
+
+        if (decision === "reject") {
+          const changes = rawItems
+            .filter((it) => it && ALLOWED_LIMIT_DIMENSIONS.has(String(it.key)))
+            .map((it) => {
+              const key = String(it.key);
+              const oldValue = getOldValue(key, Number(it.currentLimit ?? -1));
+              const requestedValue = Number(it.requestedLimit ?? oldValue);
+              return { key, oldValue, requestedValue, newValue: oldValue };
+            });
+
+          tx.update(reqRef, {
+            status: "rejected",
+            founderNote: decisionNote,
+            reviewedBy: actor.uid,
+            reviewedByEmail: actor.email,
+            reviewedAt: serverTs,
+            updatedAt: serverTs,
+          });
+
+          tx.update(companyRef, {
+            "limitRequestAccess.enabled": false,
+            "limitRequestAccess.activeRequestId": admin.firestore.FieldValue.delete(),
+            updatedAt: serverTs,
+          });
+
+          tx.set(histRef, {
+            id: histRef.id,
+            companyId,
+            companyName,
+            requestId,
+            action: "rejected",
+            changes,
+            reviewerUid: actor.uid,
+            reviewerEmail: actor.email,
+            decisionNote,
+            createdAt: serverTs,
+          });
+
+          const notePart = decisionNote ? ` Note: ${decisionNote}` : "";
+          tx.set(notifRef, {
+            id: notifRef.id,
+            title: "Limit Upgrade Request Rejected",
+            message: `Your limit upgrade request for ${companyName} was rejected.${notePart}`,
+            type: "warning",
+            targetType: "company",
+            targetId: companyId,
+            status: "sent",
+            sentAt: serverTs,
+            createdBy: actor.uid,
+            createdAt: serverTs,
+            updatedAt: serverTs,
+            source: "limit_upgrade",
+            readBy: [],
+          });
+
+          return {
+            status: "rejected",
+            requestId,
+            historyId: histRef.id,
+            notificationId: notifRef.id,
+            companyId,
+            changes,
+          };
+        }
+
+        // Approve (with optional Founder overrides up or down)
+        const updatedItemsMap = new Map<string, any>();
+        let hasOverrideDiff = false;
+        const changes: Array<{ key: string; oldValue: number; requestedValue: number; newValue: number }> = [];
+        const companyPatch: Record<string, any> = { updatedAt: serverTs };
+        let customLimitsModified = false;
+
+        for (const it of rawItems) {
+          const key = String(it?.key || "");
+          if (!ALLOWED_LIMIT_DIMENSIONS.has(key)) continue;
+          const oldValue = getOldValue(key, Number(it?.currentLimit ?? -1));
+          const requestedValue = Number(it?.requestedLimit);
+          if (!isValidLimitNumber(requestedValue)) {
+            throw new HttpError(400, `Invalid requestedLimit in request for ${key}`);
+          }
+          const finalValue = Object.prototype.hasOwnProperty.call(cleanOverrides, key)
+            ? cleanOverrides[key]
+            : requestedValue;
+          if (finalValue !== requestedValue) {
+            hasOverrideDiff = true;
+          }
+
+          updatedItemsMap.set(key, {
+            ...it,
+            key,
+            currentLimit: oldValue,
+            requestedLimit: requestedValue,
+            approvedLimit: finalValue,
+          });
+
+          changes.push({ key, oldValue, requestedValue, newValue: finalValue });
+          if (key === "quotaLimit") {
+            companyPatch.quotaLimit = finalValue;
+          } else {
+            existingCustomLimits[key] = finalValue;
+            customLimitsModified = true;
+          }
+        }
+
+        // Support Founder adding extra override dimensions during negotiation
+        for (const [key, finalValue] of Object.entries(cleanOverrides)) {
+          if (updatedItemsMap.has(key)) continue;
+          const oldValue = getOldValue(key, -1);
+          hasOverrideDiff = true;
+          updatedItemsMap.set(key, {
+            key,
+            currentLimit: oldValue,
+            requestedLimit: oldValue,
+            approvedLimit: finalValue,
+          });
+          changes.push({ key, oldValue, requestedValue: oldValue, newValue: finalValue });
+          if (key === "quotaLimit") {
+            companyPatch.quotaLimit = finalValue;
+          } else {
+            existingCustomLimits[key] = finalValue;
+            customLimitsModified = true;
+          }
+        }
+
+        if (changes.length === 0) {
+          throw new HttpError(400, "No valid limit dimensions to apply");
+        }
+
+        if (customLimitsModified) {
+          companyPatch.customLimits = existingCustomLimits;
+        }
+        companyPatch["limitRequestAccess.enabled"] = false;
+        companyPatch["limitRequestAccess.lastApprovedAt"] = nowIso;
+        companyPatch["limitRequestAccess.activeRequestId"] = admin.firestore.FieldValue.delete();
+
+        const finalStatus = hasOverrideDiff ? "partially_approved" : "approved";
+        const updatedItems = Array.from(updatedItemsMap.values());
+
+        tx.update(companyRef, companyPatch);
+
+        tx.update(reqRef, {
+          status: finalStatus,
+          items: updatedItems,
+          founderNote: decisionNote,
+          reviewedBy: actor.uid,
+          reviewedByEmail: actor.email,
+          reviewedAt: serverTs,
+          updatedAt: serverTs,
+        });
+
+        tx.set(histRef, {
+          id: histRef.id,
+          companyId,
+          companyName,
+          requestId,
+          action: finalStatus,
+          changes,
+          reviewerUid: actor.uid,
+          reviewerEmail: actor.email,
+          decisionNote,
+          createdAt: serverTs,
+        });
+
+        const diffSummary = changes
+          .map((c) => `${LIMIT_DIMENSION_LABELS[c.key] || c.key}: ${formatLimitForMessage(c.oldValue)} -> ${formatLimitForMessage(c.newValue)}`)
+          .join(", ");
+        const notePart = decisionNote ? ` Note: ${decisionNote}` : "";
+        tx.set(notifRef, {
+          id: notifRef.id,
+          title: finalStatus === "partially_approved" ? "Limits Updated (Negotiated)" : "Limit Upgrade Approved",
+          message: `${companyName} limits updated — ${diffSummary}.${notePart}`,
+          type: "success",
+          targetType: "company",
+          targetId: companyId,
+          status: "sent",
+          sentAt: serverTs,
+          createdBy: actor.uid,
+          createdAt: serverTs,
+          updatedAt: serverTs,
+          source: "limit_upgrade",
+          readBy: [],
+        });
+
+        return {
+          status: finalStatus,
+          requestId,
+          historyId: histRef.id,
+          notificationId: notifRef.id,
+          companyId,
+          changes,
+          items: updatedItems,
+        };
+      });
+
+      return res.json(result);
+    } catch (error: any) {
+      const mapped = mapAdminFirestoreError(error, "Failed to process limit upgrade decision");
+      if (mapped.status === 500) console.error("limit-requests/decide error:", error);
+      return res.status(mapped.status).json({ error: mapped.error });
+    }
   });
 
   // API: Health Check

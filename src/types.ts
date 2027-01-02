@@ -26,8 +26,19 @@ export interface Company {
     ledgers?: number;
     users?: number;
     godowns?: number;
+    employees?: number;
+    storageMb?: number;
     multiCurrency?: boolean;
     rolePermissions?: boolean;
+  };
+  limitRequestAccess?: {
+    enabled: boolean;
+    invitedBy?: string;
+    invitedByEmail?: string;
+    invitedAt?: any;
+    message?: string;
+    suggestedDimensions?: LimitDimensionKey[];
+    activeRequestId?: string;
   };
   createdBy?: string;
   ownerId?: string;
@@ -560,6 +571,75 @@ export interface SubscriptionHistoryEntry {
   invoiceOrRefNo: string;
   notes?: string;
   source: 'order' | 'company_record';
+}
+
+export type LimitDimensionKey =
+  | 'ledgers'
+  | 'vouchers'
+  | 'items'
+  | 'users'
+  | 'godowns'
+  | 'employees'
+  | 'storageMb'
+  | 'quotaLimit';
+
+export type LimitUpgradeRequestStatus =
+  | 'invited'
+  | 'pending'
+  | 'approved'
+  | 'partially_approved'
+  | 'rejected'
+  | 'cancelled';
+
+export interface LimitUpgradeRequestItem {
+  key: LimitDimensionKey;
+  currentLimit: number;
+  currentUsage?: number;
+  requestedLimit: number;
+  approvedLimit?: number;
+}
+
+export interface LimitUpgradeRequest {
+  id: string;
+  companyId: string;
+  companyName: string;
+  source: 'user_request' | 'founder_invited';
+  status: LimitUpgradeRequestStatus;
+  requestedBy: string;
+  requestedByName?: string;
+  requestedByEmail?: string;
+  reason?: string;
+  items: LimitUpgradeRequestItem[];
+  founderNote?: string;
+  reviewedBy?: string;
+  reviewedByEmail?: string;
+  reviewedAt?: any;
+  invitedMessage?: string;
+  expiresAt?: any;
+  cancelledBy?: string;
+  cancelledAt?: any;
+  createdAt: any;
+  updatedAt?: any;
+}
+
+export interface LimitUpgradeHistoryChange {
+  key: LimitDimensionKey;
+  oldValue: number;
+  requestedValue: number;
+  newValue: number;
+}
+
+export interface LimitUpgradeHistoryEntry {
+  id: string;
+  companyId: string;
+  companyName: string;
+  requestId: string;
+  action: 'approved' | 'partially_approved' | 'rejected' | 'direct_override' | 'invited' | 'cancelled';
+  changes: LimitUpgradeHistoryChange[];
+  reviewerUid: string;
+  reviewerEmail?: string;
+  decisionNote?: string;
+  createdAt: any;
 }
 
 export interface MenuItemConfig {

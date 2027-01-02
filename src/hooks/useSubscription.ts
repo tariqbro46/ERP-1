@@ -55,13 +55,37 @@ export function useSubscription() {
       return true;
     }, [company, activePlan, showNotification]);
 
-    const isUnlimitedLimit = React.useCallback((type: 'vouchers' | 'items' | 'ledgers' | 'users' | 'godowns' | 'employees' | 'units') => {
+    const isUnlimitedLimit = React.useCallback((type: 'vouchers' | 'items' | 'ledgers' | 'users' | 'godowns' | 'employees' | 'units' | 'storageMb') => {
       const customLimit = (company?.customLimits as any)?.[type];
       const rawLimit = customLimit ?? (activePlan?.limits as any)?.[type];
       if (rawLimit === undefined || rawLimit === null) return true;
       const limit = Number(rawLimit);
       return Number.isNaN(limit) || limit === -1;
     }, [company, activePlan]);
+
+    const resolvedLimits = React.useMemo(() => {
+      const resolveNum = (key: 'vouchers' | 'items' | 'ledgers' | 'users' | 'godowns' | 'employees' | 'storageMb'): number => {
+        const customLimit = (company?.customLimits as any)?.[key];
+        const planLimit = (activePlan?.limits as any)?.[key];
+        const raw = customLimit ?? planLimit;
+        if (raw === undefined || raw === null || Number.isNaN(Number(raw))) return -1;
+        return Number(raw);
+      };
+      return {
+        vouchers: resolveNum('vouchers'),
+        items: resolveNum('items'),
+        ledgers: resolveNum('ledgers'),
+        users: resolveNum('users'),
+        godowns: resolveNum('godowns'),
+        employees: resolveNum('employees'),
+        // Display-only: intentionally NOT enforced in checkLimit()
+        storageMb: resolveNum('storageMb'),
+        multiCurrency: Boolean(company?.customLimits?.multiCurrency ?? activePlan?.limits?.multiCurrency),
+        rolePermissions: Boolean(company?.customLimits?.rolePermissions ?? activePlan?.limits?.rolePermissions),
+      };
+    }, [company?.customLimits, activePlan?.limits]);
+
+    const storageMbLimit = resolvedLimits.storageMb;
 
     const isFeatureEnabled = React.useCallback((featureId: string) => {
       // 0. Check settings toggles first for advanced modules
@@ -145,6 +169,8 @@ export function useSubscription() {
       checkLimit,
       isUnlimitedLimit,
       isFeatureEnabled,
-      limits: activePlan?.limits
-    }), [activePlan, checkLimit, isUnlimitedLimit, isFeatureEnabled]);
+      limits: activePlan?.limits,
+      resolvedLimits,
+      storageMbLimit,
+    }), [activePlan, checkLimit, isUnlimitedLimit, isFeatureEnabled, resolvedLimits, storageMbLimit]);
   }

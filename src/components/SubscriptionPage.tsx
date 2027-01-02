@@ -25,7 +25,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useSettings } from '../contexts/SettingsContext';
 import { useNotification } from '../contexts/NotificationContext';
 import { erpService } from '../services/erpService';
-import { SubscriptionPlan, SubscriptionOrder, SubscriptionHistoryEntry } from '../types';
+import { SubscriptionPlan, SubscriptionOrder, SubscriptionHistoryEntry, LimitDimensionKey, LimitUpgradeRequest, LimitUpgradeHistoryEntry } from '../types';
 import { cn, ensureDate, formatNumber, formatOptionalDate, formatOptionalDateRange } from '../lib/utils';
 import { format } from 'date-fns';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -36,6 +36,8 @@ import { buildReportPrintHtml, executePrint } from '../utils/printUtils';
 import { printToPDF } from '../utils/pdfExportService';
 import { exportStructuredExcel, shareReportViaEmail } from '../utils/exportUtils';
 import { SubscriptionWorkbench, UsageRowMetric } from './subscription/SubscriptionWorkbench';
+import { LimitUpgradeRequestModal } from './subscription/LimitUpgradeRequestModal';
+import { LimitUpgradeHistorySection } from './subscription/LimitUpgradeHistorySection';
 import {
   DEFAULT_SUBSCRIPTION_UI_CONFIG,
   SubscriptionConfigModal,
@@ -57,6 +59,14 @@ export function SubscriptionPage() {
   const [selectedPlan, setSelectedPlan] = useState<SubscriptionPlan | null>(null);
   const [billingCycle, setBillingCycle] = useState<'monthly' | 'yearly'>('monthly');
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Limit Upgrade Request & History state (loaded via getDocs + cache_updated sync; 0 new onSnapshot)
+  const [limitRequests, setLimitRequests] = useState<LimitUpgradeRequest[]>([]);
+  const [limitHistory, setLimitHistory] = useState<LimitUpgradeHistoryEntry[]>([]);
+  const [limitLoading, setLimitLoading] = useState(false);
+  const [limitModalOpen, setLimitModalOpen] = useState(false);
+  const [limitSubmitting, setLimitSubmitting] = useState(false);
+  const [cancellingLimitId, setCancellingLimitId] = useState<string | null>(null);
 
   // Cancel confirmation modal state
   const [cancelTarget, setCancelTarget] = useState<SubscriptionOrder | null>(null);
@@ -157,12 +167,50 @@ export function SubscriptionPage() {
     [company?.id, canViewBillingHistory]
   );
 
+  const fetchLimitUpgrades = useCallback(
+    async (forceRefresh = false) => {
+      if (!company?.id) {
+        setLimitRequests([]);
+        setLimitHistory([]);
+        return;
+      }
+      try {
+        setLimitLoading(true);
+        const [reqs, hist] = await Promise.all([
+          erpService.getLimitUpgradeRequests(company.id, forceRefresh),
+          erpService.getLimitUpgradeHistory(company.id, forceRefresh),
+        ]);
+        setLimitRequests((reqs || []) as LimitUpgradeRequest[]);
+        setLimitHistory((hist || []) as LimitUpgradeHistoryEntry[]);
+      } catch (err) {
+        console.error('Error fetching limit upgrade records:', err);
+      } finally {
+        setLimitLoading(false);
+      }
+    },
+    [company?.id]
+  );
+
   useEffect(() => {
     if (company?.id) {
       fetchOrders(false);
       fetchUsageStats();
+      fetchLimitUpgrades(false);
     }
-  }, [company?.id, fetchOrders, fetchUsageStats]);
+  }, [company?.id, fetchOrders, fetchUsageStats, fetchLimitUpgrades]);
+
+  useEffect(() => {
+    if (!company?.id) return;
+    const handleCacheUpdate = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      const col = detail?.collection;
+      if (col === 'limit_upgrade_requests' || col === 'limit_upgrade_history' || col === 'companies') {
+        fetchLimitUpgrades(true);
+      }
+    };
+    window.addEventListener('cache_updated', handleCacheUpdate);
+    return () => window.removeEventListener('cache_updated', handleCacheUpdate);
+  }, [company?.id, fetchLimitUpgrades]);
 
   const handleCreateOrder = async () => {
     if (!selectedPlan || !company) return;
@@ -578,6 +626,7 @@ export function SubscriptionPage() {
             isUpgradeModalOpen ||
             configModalOpen ||
             supportModalOpen ||
+            limitModalOpen ||
             Boolean(cancelTarget)
           }
           onOpenConfig={() => setConfigModalOpen(true)}
@@ -587,6 +636,7 @@ export function SubscriptionPage() {
           onRefresh={() => {
             fetchOrders(true);
             fetchUsageStats();
+            fetchLimitUpgrades(true);
           }}
           onResetFilters={() => {
             setSearchTerm('');
@@ -597,6 +647,31 @@ export function SubscriptionPage() {
           onDownloadPDF={handleDownloadPDF}
           onDownloadExcel={handleDownloadExcel}
           onEmailReport={handleEmailReport}
+          limitUpgradeSlot={
+            <LimitUpgradeHistorySection
+              requests={limitRequests}
+              history={limitHistory}
+              loading={limitLoading}
+              canRequest={canViewBillingHistory}
+              isBn={t('common.save') === 'সংরক্ষণ করুন'}
+              formatDate={(d) => formatOptionalDate(d)}
+              onOpenRequestModal={() => setLimitModalOpen(true)}
+              onCancelPending={async (reqId) => {
+                if (!company?.id || !user?.uid) return;
+                setCancellingLimitId(reqId);
+                try {
+                  await erpService.cancelLimitUpgradeRequest(reqId, company.id, user.uid);
+                  showNotification('Limit upgrade request cancelled.', 'success');
+                  await fetchLimitUpgrades(true);
+                } catch (err: any) {
+                  showNotification(err?.message || 'Failed to cancel limit request.', 'error');
+                } finally {
+                  setCancellingLimitId(null);
+                }
+              }}
+              cancellingId={cancellingLimitId}
+            />
+          }
         />
       ) : (
         <div className="flex flex-col min-h-full bg-background transition-colors">
@@ -1010,6 +1085,31 @@ export function SubscriptionPage() {
                 </div>
               </div>
             </div>
+            <div className="pt-6">
+              <LimitUpgradeHistorySection
+                requests={limitRequests}
+                history={limitHistory}
+                loading={limitLoading}
+                canRequest={canViewBillingHistory}
+                isBn={t('common.save') === 'সংরক্ষণ করুন'}
+                formatDate={(d) => formatOptionalDate(d)}
+                onOpenRequestModal={() => setLimitModalOpen(true)}
+                onCancelPending={async (reqId) => {
+                  if (!company?.id || !user?.uid) return;
+                  setCancellingLimitId(reqId);
+                  try {
+                    await erpService.cancelLimitUpgradeRequest(reqId, company.id, user.uid);
+                    showNotification('Limit upgrade request cancelled.', 'success');
+                    await fetchLimitUpgrades(true);
+                  } catch (err: any) {
+                    showNotification(err?.message || 'Failed to cancel limit request.', 'error');
+                  } finally {
+                    setCancellingLimitId(null);
+                  }
+                }}
+                cancellingId={cancellingLimitId}
+              />
+            </div>
           </div>
         </div>
       )}
@@ -1378,6 +1478,73 @@ export function SubscriptionPage() {
         onClose={() => setConfigModalOpen(false)}
         config={uiConfig}
         onSave={handleSaveConfig}
+      />
+
+      <LimitUpgradeRequestModal
+        isOpen={limitModalOpen}
+        onClose={() => setLimitModalOpen(false)}
+        companyId={company?.id || ''}
+        companyName={company?.name || ''}
+        currentLimits={{
+          ledgers: Number(company?.customLimits?.ledgers ?? activePlan?.limits?.ledgers ?? -1),
+          vouchers: Number(company?.customLimits?.vouchers ?? activePlan?.limits?.vouchers ?? -1),
+          items: Number(company?.customLimits?.items ?? activePlan?.limits?.items ?? -1),
+          users: Number(company?.customLimits?.users ?? activePlan?.limits?.users ?? -1),
+          godowns: Number(company?.customLimits?.godowns ?? activePlan?.limits?.godowns ?? -1),
+          employees: Number((company?.customLimits as any)?.employees ?? -1),
+          storageMb: Number((company?.customLimits as any)?.storageMb ?? -1),
+          quotaLimit: Number(company?.quotaLimit ?? 10000),
+        }}
+        usageStats={{
+          ledgers: usageStats.ledgers,
+          vouchers: usageStats.vouchers,
+          items: usageStats.items,
+          users: usageStats.users,
+          godowns: usageStats.godowns,
+          employees: usageStats.employees,
+          quotaLimit: company?.quotaUsed,
+        }}
+        activePendingRequest={limitRequests.find((r) => r.status === 'pending') || null}
+        activeInvitedRequest={limitRequests.find((r) => r.status === 'invited') || null}
+        isBn={t('common.save') === 'সংরক্ষণ করুন'}
+        submitting={limitSubmitting}
+        cancellingPending={Boolean(cancellingLimitId)}
+        onSubmit={async ({ items, reason, invitedRequestId }) => {
+          if (!company?.id || !user?.uid) return;
+          setLimitSubmitting(true);
+          try {
+            await erpService.createLimitUpgradeRequest({
+              companyId: company.id,
+              companyName: company.name || company.id,
+              requestedBy: user.uid,
+              requestedByName: user.displayName || user.email || 'Company Admin',
+              requestedByEmail: user.email || '',
+              reason,
+              items: items as Array<{ key: LimitDimensionKey; currentLimit: number; currentUsage?: number; requestedLimit: number }>,
+              invitedRequestId,
+            });
+            showNotification('Limit upgrade request submitted for Founder review.', 'success');
+            setLimitModalOpen(false);
+            await fetchLimitUpgrades(true);
+          } catch (err: any) {
+            showNotification(err?.message || 'Failed to submit limit upgrade request.', 'error');
+          } finally {
+            setLimitSubmitting(false);
+          }
+        }}
+        onCancelPending={async (reqId) => {
+          if (!company?.id || !user?.uid) return;
+          setCancellingLimitId(reqId);
+          try {
+            await erpService.cancelLimitUpgradeRequest(reqId, company.id, user.uid);
+            showNotification('Previous request cancelled. You can now submit a new request.', 'info');
+            await fetchLimitUpgrades(true);
+          } catch (err: any) {
+            showNotification(err?.message || 'Failed to cancel pending request.', 'error');
+          } finally {
+            setCancellingLimitId(null);
+          }
+        }}
       />
     </>
   );

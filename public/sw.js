@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tallyflow-static-v1.9.9.57';
+const CACHE_NAME = 'tallyflow-static-v1.9.9.58';
 const MAX_CACHE_ENTRIES = 120;
 
 let trimQueue = Promise.resolve();

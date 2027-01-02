@@ -744,4 +744,115 @@ describe('Phase 2.1: Quota Security Rules & Schema Authorization Suite', () => {
     });
   });
 
+  describe('Scenario 11: Limit Upgrade Requests & Immutable History Guards', () => {
+    const canCreateLimitRequest = (
+      actor: { uid: string; role: string; emailVerified: boolean; companyId: string; isFounder?: boolean } | null,
+      data: Record<string, any>
+    ): boolean => {
+      if (!actor) return false;
+      if (actor.isFounder) return true;
+      if (data.status !== 'pending' || (data.source || 'user_request') !== 'user_request') return false;
+      if (data.requestedBy !== actor.uid) return false;
+      if (!data.companyId || actor.companyId !== data.companyId) return false;
+      if (actor.role.toLowerCase() !== 'admin') return false;
+      const items = data.items;
+      if (!Array.isArray(items) || items.length < 1 || items.length > 8) return false;
+      if ('reviewedBy' in data || 'reviewedByEmail' in data || 'reviewedAt' in data || 'founderNote' in data) return false;
+      if (typeof (data.reason ?? '') !== 'string' || (data.reason ?? '').length > 1500) return false;
+      return true;
+    };
+
+    const canMutateLimitHistory = (operation: 'create' | 'update' | 'delete', isFounder: boolean): boolean => {
+      if (operation === 'create') return isFounder;
+      return false; // Immutable audit log
+    };
+
+    it('should ALLOW verified Company Admin to create a valid multi-field pending request', () => {
+      const ok = canCreateLimitRequest(
+        { uid: 'admin_1', role: 'Admin', emailVerified: true, companyId: 'comp_acme' },
+        {
+          companyId: 'comp_acme',
+          status: 'pending',
+          source: 'user_request',
+          requestedBy: 'admin_1',
+          items: [{ key: 'ledgers', currentLimit: 600, requestedLimit: 1200 }],
+          reason: 'Expanding branches',
+        }
+      );
+      assert.strictEqual(ok, true);
+    });
+
+    it('should ALLOW unverified password Company Admin to submit a non-privileged pending request', () => {
+      const ok = canCreateLimitRequest(
+        { uid: 'admin_1', role: 'Admin', emailVerified: false, companyId: 'comp_acme' },
+        {
+          companyId: 'comp_acme',
+          status: 'pending',
+          source: 'user_request',
+          requestedBy: 'admin_1',
+          items: [{ key: 'ledgers', currentLimit: 600, requestedLimit: 1200 }],
+          reason: 'Need more ledgers',
+        }
+      );
+      assert.strictEqual(ok, true);
+    });
+
+    it('should DENY non-founder injecting reviewer fields or creating pre-approved requests', () => {
+      const forgedStatus = canCreateLimitRequest(
+        { uid: 'admin_1', role: 'Admin', emailVerified: true, companyId: 'comp_acme' },
+        {
+          companyId: 'comp_acme',
+          status: 'approved',
+          source: 'user_request',
+          requestedBy: 'admin_1',
+          items: [{ key: 'ledgers', currentLimit: 600, requestedLimit: 1200 }],
+        }
+      );
+      const forgedReviewer = canCreateLimitRequest(
+        { uid: 'admin_1', role: 'Admin', emailVerified: true, companyId: 'comp_acme' },
+        {
+          companyId: 'comp_acme',
+          status: 'pending',
+          source: 'user_request',
+          requestedBy: 'admin_1',
+          items: [{ key: 'ledgers', currentLimit: 600, requestedLimit: 1200 }],
+          reviewedBy: 'admin_1',
+        }
+      );
+      assert.strictEqual(forgedStatus, false);
+      assert.strictEqual(forgedReviewer, false);
+    });
+
+    it('should DENY requests with 0 or >8 limit dimensions or non-admin role', () => {
+      const nineItems = Array.from({ length: 9 }, (_, i) => ({ key: `k${i}`, currentLimit: 10, requestedLimit: 20 }));
+      assert.strictEqual(
+        canCreateLimitRequest(
+          { uid: 'admin_1', role: 'Admin', emailVerified: true, companyId: 'comp_acme' },
+          { companyId: 'comp_acme', status: 'pending', source: 'user_request', requestedBy: 'admin_1', items: nineItems }
+        ),
+        false
+      );
+      assert.strictEqual(
+        canCreateLimitRequest(
+          { uid: 'staff_1', role: 'Staff', emailVerified: true, companyId: 'comp_acme' },
+          {
+            companyId: 'comp_acme',
+            status: 'pending',
+            source: 'user_request',
+            requestedBy: 'staff_1',
+            items: [{ key: 'ledgers', currentLimit: 600, requestedLimit: 1200 }],
+          }
+        ),
+        false
+      );
+    });
+
+    it('should enforce limit_upgrade_history immutability (no update/delete even for Founder)', () => {
+      assert.strictEqual(canMutateLimitHistory('create', false), false);
+      assert.strictEqual(canMutateLimitHistory('create', true), true);
+      assert.strictEqual(canMutateLimitHistory('update', true), false);
+      assert.strictEqual(canMutateLimitHistory('delete', true), false);
+    });
+  });
+
 });

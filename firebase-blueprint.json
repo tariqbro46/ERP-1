@@ -852,6 +852,14 @@
     "/notes/{id}": {
       "schema": "Note",
       "description": "Company and user-scoped memos and notes."
+    },
+    "/limit_upgrade_requests/{requestId}": {
+      "schema": "LimitUpgradeRequest",
+      "description": "Company-scoped multi-field quota/limit upgrade requests and Founder invitations."
+    },
+    "/limit_upgrade_history/{historyId}": {
+      "schema": "LimitUpgradeHistoryEntry",
+      "description": "Immutable audit history of Founder limit upgrade decisions and before/after diffs."
     }
   }
 }

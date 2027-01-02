@@ -28,6 +28,7 @@ import {
   Users,
   X,
   XCircle,
+  Zap,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { erpService } from '../../services/erpService';
@@ -1302,6 +1303,33 @@ export const FounderTenantsView: React.FC<FounderTenantsViewProps> = ({
                           >
                             <RefreshCw className="w-3 h-3" />
                             <span>Force Refresh All Sessions / রিফ্রেশ করুন</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await erpService.enableCompanyLimitRequestForm({
+                                  companyId: selectedCompany.id,
+                                  companyName: selectedCompany.name,
+                                  suggestedDimensions: ['ledgers', 'vouchers', 'items', 'users'],
+                                  message:
+                                    'The Founder enabled a Limit Upgrade Request form for your company. Please submit the limits you need.',
+                                });
+                                showNotification(
+                                  `Limit Request Form enabled for ${selectedCompany.name}.`,
+                                  'success'
+                                );
+                              } catch (err: any) {
+                                showNotification(
+                                  err?.message || 'Failed to enable Limit Request Form.',
+                                  'error'
+                                );
+                              }
+                            }}
+                            className="w-full mt-1.5 py-1.5 bg-amber-500/15 hover:bg-amber-500/25 text-amber-600 dark:text-amber-400 border border-amber-500/30 text-[10px] font-bold uppercase tracking-widest rounded-md transition-all flex items-center justify-center gap-1.5"
+                          >
+                            <Zap className="w-3 h-3" />
+                            <span>Send Limit Request Form</span>
                           </button>
                         </div>
                       </div>

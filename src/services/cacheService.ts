@@ -5,10 +5,10 @@
  * - In-flight Promise deduplication: collapses concurrent identical requests into 1 call
  * - L2: IndexedDB persistence with automatic non-blocking fallback to memory/localStorage
  *       when IndexedDB is unavailable, blocked, or corrupted.
- * - Versioned keys (`v1.9.9.57`), strict TTL validation, and size/eviction guards.
+ * - Versioned keys (`v1.9.9.58`), strict TTL validation, and size/eviction guards.
  */
 
-export const CACHE_SCHEMA_VERSION = 'v1.9.9.57';
+export const CACHE_SCHEMA_VERSION = 'v1.9.9.58';
 const IDB_DB_NAME = 'tallyflow_erp_cache_v1';
 const IDB_DB_VERSION = 1;
 const IDB_STORE_NAME = 'cache_entries';

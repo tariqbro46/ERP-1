@@ -22,10 +22,53 @@ export interface ReleaseVersion {
   bugFixes: ReleaseNoteItem[];
 }
 
-export const LATEST_VERSION = "v1.9.9.57";
+export const LATEST_VERSION = "v1.9.9.58";
 export const LAST_SEEN_VERSION_KEY = "tallyflow_last_seen_release_version";
 
 export const RELEASE_NOTES: ReleaseVersion[] = [
+  {
+    version: "v1.9.9.58",
+    releaseDate: "January 1, 2027",
+    bnReleaseDate: "১ জানুয়ারি, ২০২৭",
+    title: "Limit Upgrade Negotiation Drawer, Audit History & Server Transaction Fixes",
+    bnTitle: "লিমিট আপগ্রেড নেগোসিয়েশন ড্রয়ার, অডিট হিস্ট্রি ও সার্ভার ট্রানজ্যাকশন ফিক্স",
+    summary: "Introduces the full Quota / Limit Upgrade Request, Founder Negotiation & Immutable History workflow with docked right-side slide-over drawers, compact tables without a separate UNLIMITED column, hardened Admin SDK IAM handling, top-level dot-notation FieldValue.delete() fixes, and synced Firestore rules & security tests.",
+    bnSummary: "কোটা / লিমিট আপগ্রেড রিকোয়েস্ট, ফাউন্ডার নেগোসিয়েশন ও ইমিউটেবল হিস্ট্রি ওয়ার্কফ্লো যুক্ত করা হয়েছে—ডানপাশের স্লাইড-ওভার ড্রয়ার (LimitSideDrawer), আলাদা UNLIMITED কলাম ছাড়া কম্প্যাক্ট টেবিল ও ১-ক্লিক কপি/রিসেট, Admin SDK IAM এরর হ্যান্ডলিং, টপ-লেভেল ডট-নোটেশন FieldValue.delete() ফিক্স এবং সিঙ্কড firestore.rules ও সিকিউরিটি টেস্টসহ।",
+    isLatest: true,
+    newFeatures: [
+      {
+        id: "feat-19958-limit-upgrade-workflow",
+        title: "Quota / Limit Upgrade Request, Negotiation & Immutable History",
+        bnTitle: "কোটা / লিমিট আপগ্রেড রিকোয়েস্ট, নেগোসিয়েশন ও ইমিউটেবল হিস্ট্রি",
+        description: "Companies can request multi-dimension limit upgrades (with 1 active pending request guard and demo mode support), while the Founder can invite companies, negotiate overrides up or down, and record immutable audit history and notifications via server-only Admin transactions.",
+        bnDescription: "কোম্পানিগুলো একাধিক ডাইমেনশনে লিমিট আপগ্রেড রিকোয়েস্ট করতে পারে (১টি পেন্ডিং গার্ড ও ডেমো মোডসহ) এবং ফাউন্ডার সার্ভার-অনলি Admin ট্রানজ্যাকশনের মাধ্যমে ইনভাইট, নেগোসিয়েট, অনুমোদন/প্রত্যাখ্যান ও ইমিউটেবল অডিট হিস্ট্রি সংরক্ষণ করতে পারেন।",
+        module: "Subscription & Founder",
+        badge: "New"
+      }
+    ],
+    improvements: [
+      {
+        id: "imp-19958-side-drawer-ux",
+        title: "Right-Side Slide-Over Drawers & Compact Inline Quick Actions",
+        bnTitle: "ডানপাশের স্লাইড-ওভার ড্রয়ার ও কম্প্যাক্ট ইনলাইন কুইক অ্যাকশন",
+        description: "Replaced centered popups in LimitUpgradeRequestModal.tsx and FounderLimitRequestsView.tsx with LimitSideDrawer (Escape & backdrop close, sticky footer), dropped the separate UNLIMITED column, added clickable Current/Requested value copy, auto-select inputs, and inline +500/∞/Keep/Reset actions.",
+        bnDescription: "LimitUpgradeRequestModal.tsx ও FounderLimitRequestsView.tsx-এর সেন্টার্ড মডালকে LimitSideDrawer-এ রূপান্তর করা হয়েছে, আলাদা UNLIMITED কলাম বাদ দিয়ে ক্লিকেবল Current/Requested কপি, অটো-সিলেক্ট ইনপুট এবং +500/∞/Keep/Reset কুইক অ্যাকশন যুক্ত করা হয়েছে।",
+        module: "UI & UX",
+        badge: "Improved"
+      }
+    ],
+    bugFixes: [
+      {
+        id: "fix-19958-server-dot-notation-iam",
+        title: "Server Admin SDK IAM Handling & Nested FieldValue.delete() Fix",
+        bnTitle: "সার্ভার Admin SDK IAM হ্যান্ডলিং ও নেস্টেড FieldValue.delete() ফিক্স",
+        description: "Replaced nested FieldValue.delete() inside limitRequestAccess with top-level dot-notation paths via tx.update in POST /api/founder/limit-requests/:requestId/decide, added clean IAM PERMISSION_DENIED/propagation error mapping across server.ts, and kept firestore.rules, firestore.rules.staging, firebase-blueprint.json, and security tests in parity.",
+        bnDescription: "POST /api/founder/limit-requests/:requestId/decide-এ নেস্টেড FieldValue.delete()-এর বদলে tx.update দিয়ে টপ-লেভেল ডট-নোটেশন ব্যবহার করা হয়েছে, server.ts-এ পরিষ্কার IAM PERMISSION_DENIED হ্যান্ডলিং যোগ করা হয়েছে এবং firestore.rules/staging, blueprint ও সিকিউরিটি টেস্ট সিঙ্ক রাখা হয়েছে।",
+        module: "Backend & Security",
+        badge: "Fixed"
+      }
+    ]
+  },
   {
     version: "v1.9.9.57",
     releaseDate: "December 31, 2026",
@@ -34,7 +77,7 @@ export const RELEASE_NOTES: ReleaseVersion[] = [
     bnTitle: "ক্যাশ হার্ডেনিং, RBAC/রুলস প্যারিটি ও প্রোডাকশন হটফিক্স",
     summary: "Hardens the unified L1/L2 cache and cross-tab sync engine, aligns Firestore production/staging rules with explicit allowlists and emailVerified gates, strengthens admin user provisioning in server.ts, and resolves print, Service Worker, Ratio Analysis, notification, and accessibility issues.",
     bnSummary: "L1/L2 ক্যাশ ও ক্রস-ট্যাব সিঙ্ক ইঞ্জিন আরও নিরাপদ করা হয়েছে, firestore.rules ও staging-এ allowlist এবং emailVerified চেক সমন্বয় করা হয়েছে, server.ts-এ অ্যাডমিন ইউজার তৈরির নিরাপত্তা বাড়ানো হয়েছে এবং প্রিন্ট, Service Worker, Ratio Analysis, নোটিফিকেশন ও অ্যাক্সেসিবিলিটি সমস্যা সমাধান করা হয়েছে।",
-    isLatest: true,
+    isLatest: false,
     newFeatures: [
       {
         id: "feat-19957-cache-engine-telemetry",

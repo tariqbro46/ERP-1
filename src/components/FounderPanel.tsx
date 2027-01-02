@@ -24,7 +24,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useNotification } from '../contexts/NotificationContext';
 import { useSettings } from '../contexts/SettingsContext';
-import { AppNotification, SubscriptionPlan } from '../types';
+import { AppNotification, LimitUpgradeHistoryEntry, LimitUpgradeRequest, SubscriptionPlan } from '../types';
 import { cn } from '../lib/utils';
 import { AuditTrailDetailView } from './AuditTrailDetailView';
 import { FounderAppBrandingView } from './founder/FounderAppBrandingView';
@@ -157,6 +157,8 @@ export default function FounderPanel() {
   const [subscriptionPlans, setSubscriptionPlans] = useState<SubscriptionPlan[]>([]);
   const [subscriptionOrders, setSubscriptionOrders] = useState<any[]>([]);
   const [quotaRequests, setQuotaRequests] = useState<any[]>([]);
+  const [limitUpgradeRequests, setLimitUpgradeRequests] = useState<LimitUpgradeRequest[]>([]);
+  const [limitUpgradeHistory, setLimitUpgradeHistory] = useState<LimitUpgradeHistoryEntry[]>([]);
 
   const [usersLoaded, setUsersLoaded] = useState(false);
   const [notificationsLoaded, setNotificationsLoaded] = useState(false);
@@ -246,10 +248,12 @@ export default function FounderPanel() {
   }, []);
 
   const ensurePlansAndOrders = useCallback(async (force = false) => {
-    if (!force && loadedRef.current.plans && loadedRef.current.orders) return;
-    const [plansData, ordersData] = await Promise.all([
+    const [plansData, ordersData, limitReqsData, limitHistData] = await Promise.all([
       force || !loadedRef.current.plans ? erpService.getSubscriptionPlans(force) : Promise.resolve(null),
       force || !loadedRef.current.orders ? erpService.getSubscriptionOrders(undefined, force) : Promise.resolve(null),
+      erpService.getLimitUpgradeRequests(undefined, force),
+      erpService.getLimitUpgradeHistory(undefined, force),
+      ensureCompanies(force),
     ]);
     if (plansData !== null) {
       setSubscriptionPlans(plansData || []);
@@ -259,7 +263,9 @@ export default function FounderPanel() {
       setSubscriptionOrders(ordersData || []);
       loadedRef.current.orders = true;
     }
-  }, []);
+    setLimitUpgradeRequests((limitReqsData || []) as LimitUpgradeRequest[]);
+    setLimitUpgradeHistory((limitHistData || []) as LimitUpgradeHistoryEntry[]);
+  }, [ensureCompanies]);
 
   const ensureNotifications = useCallback(
     async (force = false) => {
@@ -872,6 +878,9 @@ export default function FounderPanel() {
               <FounderBillingView
                 subscriptionPlans={subscriptionPlans}
                 subscriptionOrders={subscriptionOrders}
+                companies={companies}
+                limitUpgradeRequests={limitUpgradeRequests}
+                limitUpgradeHistory={limitUpgradeHistory}
                 currentUser={currentUser}
                 onRefresh={handleRefreshSection}
                 showNotification={showNotification}

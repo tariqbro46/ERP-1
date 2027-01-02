@@ -214,7 +214,11 @@ function isExemptFromQuotaBlock(path: string): boolean {
          lower.startsWith('notifications') ||
          lower.includes('/notifications') ||
          lower.startsWith('quota_reset_requests') ||
-         lower.includes('/quota_reset_requests');
+         lower.includes('/quota_reset_requests') ||
+         lower.startsWith('limit_upgrade_requests') ||
+         lower.includes('/limit_upgrade_requests') ||
+         lower.startsWith('limit_upgrade_history') ||
+         lower.includes('/limit_upgrade_history');
 }
 
 function shouldUseCacheOnlyRead(path: string): boolean {
@@ -10773,6 +10777,10 @@ export const erpService: any = {
     cacheService.remove(`settings:${companyId}`);
     cacheService.remove(`role_permissions:${companyId}`);
     cacheService.remove(`company_subscription:${companyId}`);
+    cacheService.remove(`limit_upgrade_requests:${companyId}`);
+    cacheService.remove(`limit_upgrade_requests:all`);
+    cacheService.remove(`limit_upgrade_history:${companyId}`);
+    cacheService.remove(`limit_upgrade_history:all`);
     cacheService.invalidateByPrefix(`dashboard_stats:${companyId}_`);
     cacheService.invalidateByPrefix(`recent_vouchers:${companyId}_`);
     cacheService.invalidateByPrefix(`item_barcode:${companyId}:`);
@@ -10789,6 +10797,8 @@ export const erpService: any = {
         'cache_machines_',
         'cache_sub_orders_',
         'cache_sub_history_',
+        'cache_limit_reqs_',
+        'cache_limit_hist_',
         'erp_notes_cache_',
         'vouchers_range_',
         'vouchers_by_type_',
@@ -13669,6 +13679,539 @@ export const erpService: any = {
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `subscription_orders/${id}`);
     }
+  },
+
+  // ===============================================================
+  // Limit Upgrade Requests, Founder Negotiation & Immutable History
+  // ===============================================================
+  invalidateLimitUpgradeCaches(companyId?: string, includeCompany = false) {
+    if (companyId) {
+      cacheService.remove(`limit_upgrade_requests:${companyId}`);
+      cacheService.remove(`limit_upgrade_history:${companyId}`);
+      try {
+        localStorage.removeItem(`cache_limit_reqs_${companyId}`);
+        localStorage.removeItem(`cache_limit_hist_${companyId}`);
+        localStorage.removeItem(`cache_sub_orders_${companyId}`);
+      } catch {}
+    }
+    cacheService.remove('limit_upgrade_requests:all');
+    cacheService.remove('limit_upgrade_history:all');
+    try {
+      localStorage.removeItem('cache_limit_reqs_all');
+      localStorage.removeItem('cache_limit_hist_all');
+    } catch {}
+    if (includeCompany && companyId) {
+      cacheService.remove(`company:${companyId}`);
+      cacheService.remove(`company_subscription:${companyId}`);
+      cacheService.remove('all_companies');
+      this._allCompaniesCache = null;
+      if (this._subscriptionHistoryCache) {
+        delete this._subscriptionHistoryCache[companyId];
+      }
+      this._emitCacheUpdated('companies', companyId);
+    }
+    this._emitCacheUpdated('limit_upgrade_requests', companyId);
+    this._emitCacheUpdated('limit_upgrade_history', companyId);
+  },
+
+  async getLimitUpgradeRequests(companyId?: string, forceRefresh = false): Promise<any[]> {
+    const scopeKey = companyId || 'all';
+    const isDemo = typeof localStorage !== 'undefined' && localStorage.getItem('erp_is_demo_mode') === 'true';
+    if (isDemo) {
+      const demo = this._getDemoData('limit_upgrade_requests');
+      const filtered = companyId ? demo.filter((r: any) => r.companyId === companyId) : demo;
+      return filtered.sort((a: any, b: any) => {
+        const ta = ensureDate(a.updatedAt || a.createdAt)?.getTime?.() || 0;
+        const tb = ensureDate(b.updatedAt || b.createdAt)?.getTime?.() || 0;
+        return tb - ta;
+      });
+    }
+
+    const cacheKey = `limit_upgrade_requests:${scopeKey}`;
+    return cacheService.getOrFetch(
+      cacheKey,
+      async () => {
+        try {
+          if (companyId) {
+            try {
+              const q = query(
+                collection(db, 'limit_upgrade_requests'),
+                where('companyId', '==', companyId),
+                orderBy('createdAt', 'desc'),
+                limit(50)
+              );
+              const res = await getDocsWithStatus(q);
+              if (res.queryError) throw res.queryError;
+              return (res.snap?.docs || []).map((d: any) => ({ ...d.data(), id: d.id }));
+            } catch (idxErr: any) {
+              const code = String(idxErr?.code || '');
+              const msg = String(idxErr?.message || '');
+              if (code === 'permission-denied' || /Missing or insufficient permissions/i.test(msg)) {
+                throw idxErr;
+              }
+              console.warn('Falling back to unindexed limit_upgrade_requests query:', idxErr);
+              const fallbackQ = query(
+                collection(db, 'limit_upgrade_requests'),
+                where('companyId', '==', companyId),
+                limit(50)
+              );
+              const res = await getDocsWithStatus(fallbackQ);
+              if (res.queryError) throw res.queryError;
+              return (res.snap?.docs || [])
+                .map((d: any) => ({ ...d.data(), id: d.id }))
+                .sort((a: any, b: any) => (ensureDate(b.createdAt)?.getTime?.() || 0) - (ensureDate(a.createdAt)?.getTime?.() || 0));
+            }
+          }
+          try {
+            const q = query(collection(db, 'limit_upgrade_requests'), orderBy('createdAt', 'desc'), limit(100));
+            const res = await getDocsWithStatus(q);
+            if (res.queryError) throw res.queryError;
+            return (res.snap?.docs || []).map((d: any) => ({ ...d.data(), id: d.id }));
+          } catch (idxErr: any) {
+            const code = String(idxErr?.code || '');
+            const msg = String(idxErr?.message || '');
+            if (code === 'permission-denied' || /Missing or insufficient permissions/i.test(msg)) {
+              throw idxErr;
+            }
+            const fallbackQ = query(collection(db, 'limit_upgrade_requests'), limit(100));
+            const res = await getDocsWithStatus(fallbackQ);
+            if (res.queryError) throw res.queryError;
+            return (res.snap?.docs || [])
+              .map((d: any) => ({ ...d.data(), id: d.id }))
+              .sort((a: any, b: any) => (ensureDate(b.createdAt)?.getTime?.() || 0) - (ensureDate(a.createdAt)?.getTime?.() || 0));
+          }
+        } catch (error) {
+          handleFirestoreError(error, OperationType.LIST, 'limit_upgrade_requests');
+          return [];
+        }
+      },
+      { ttlMs: 30 * 60 * 1000, forceRefresh, persist: true }
+    );
+  },
+
+  async getLimitUpgradeHistory(companyId?: string, forceRefresh = false): Promise<any[]> {
+    const scopeKey = companyId || 'all';
+    const isDemo = typeof localStorage !== 'undefined' && localStorage.getItem('erp_is_demo_mode') === 'true';
+    if (isDemo) {
+      const demo = this._getDemoData('limit_upgrade_history');
+      const filtered = companyId ? demo.filter((h: any) => h.companyId === companyId) : demo;
+      return filtered.sort((a: any, b: any) => {
+        const ta = ensureDate(a.createdAt)?.getTime?.() || 0;
+        const tb = ensureDate(b.createdAt)?.getTime?.() || 0;
+        return tb - ta;
+      });
+    }
+
+    const cacheKey = `limit_upgrade_history:${scopeKey}`;
+    return cacheService.getOrFetch(
+      cacheKey,
+      async () => {
+        try {
+          if (companyId) {
+            try {
+              const q = query(
+                collection(db, 'limit_upgrade_history'),
+                where('companyId', '==', companyId),
+                orderBy('createdAt', 'desc'),
+                limit(100)
+              );
+              const res = await getDocsWithStatus(q);
+              if (res.queryError) throw res.queryError;
+              return (res.snap?.docs || []).map((d: any) => ({ ...d.data(), id: d.id }));
+            } catch (idxErr: any) {
+              const code = String(idxErr?.code || '');
+              const msg = String(idxErr?.message || '');
+              if (code === 'permission-denied' || /Missing or insufficient permissions/i.test(msg)) {
+                throw idxErr;
+              }
+              console.warn('Falling back to unindexed limit_upgrade_history query:', idxErr);
+              const fallbackQ = query(
+                collection(db, 'limit_upgrade_history'),
+                where('companyId', '==', companyId),
+                limit(100)
+              );
+              const res = await getDocsWithStatus(fallbackQ);
+              if (res.queryError) throw res.queryError;
+              return (res.snap?.docs || [])
+                .map((d: any) => ({ ...d.data(), id: d.id }))
+                .sort((a: any, b: any) => (ensureDate(b.createdAt)?.getTime?.() || 0) - (ensureDate(a.createdAt)?.getTime?.() || 0));
+            }
+          }
+          try {
+            const q = query(collection(db, 'limit_upgrade_history'), orderBy('createdAt', 'desc'), limit(100));
+            const res = await getDocsWithStatus(q);
+            if (res.queryError) throw res.queryError;
+            return (res.snap?.docs || []).map((d: any) => ({ ...d.data(), id: d.id }));
+          } catch (idxErr: any) {
+            const code = String(idxErr?.code || '');
+            const msg = String(idxErr?.message || '');
+            if (code === 'permission-denied' || /Missing or insufficient permissions/i.test(msg)) {
+              throw idxErr;
+            }
+            const fallbackQ = query(collection(db, 'limit_upgrade_history'), limit(100));
+            const res = await getDocsWithStatus(fallbackQ);
+            if (res.queryError) throw res.queryError;
+            return (res.snap?.docs || [])
+              .map((d: any) => ({ ...d.data(), id: d.id }))
+              .sort((a: any, b: any) => (ensureDate(b.createdAt)?.getTime?.() || 0) - (ensureDate(a.createdAt)?.getTime?.() || 0));
+          }
+        } catch (error) {
+          handleFirestoreError(error, OperationType.LIST, 'limit_upgrade_history');
+          return [];
+        }
+      },
+      { ttlMs: 30 * 60 * 1000, forceRefresh, persist: true }
+    );
+  },
+
+  async createLimitUpgradeRequest(payload: {
+    companyId: string;
+    companyName: string;
+    requestedBy: string;
+    requestedByName?: string;
+    requestedByEmail?: string;
+    reason?: string;
+    items: Array<{
+      key: string;
+      currentLimit: number;
+      currentUsage?: number;
+      requestedLimit: number;
+    }>;
+    invitedRequestId?: string;
+  }) {
+    if (!payload.companyId) throw new Error('Missing companyId');
+    if (!Array.isArray(payload.items) || payload.items.length === 0 || payload.items.length > 8) {
+      throw new Error('Select between 1 and 8 limit dimensions.');
+    }
+
+    const sanitizedItems = payload.items.map((item) => {
+      const reqNum = Number(item.requestedLimit);
+      if (!Number.isInteger(reqNum) || (reqNum !== -1 && (reqNum < 0 || reqNum > 100_000_000))) {
+        throw new Error(`Invalid requested limit for ${item.key}. Use an integer >= 0 or -1 for Unlimited.`);
+      }
+      return {
+        key: item.key,
+        currentLimit: Number(item.currentLimit ?? -1),
+        ...(item.currentUsage !== undefined ? { currentUsage: Number(item.currentUsage) } : {}),
+        requestedLimit: reqNum,
+      };
+    });
+
+    const isDemo = typeof localStorage !== 'undefined' && localStorage.getItem('erp_is_demo_mode') === 'true';
+    if (isDemo) {
+      const existing = this._getDemoData('limit_upgrade_requests');
+      const activePending = existing.find(
+        (r: any) => r.companyId === payload.companyId && r.status === 'pending'
+      );
+      if (activePending) {
+        throw new Error('A pending limit upgrade request already exists for this company. Cancel it first to submit a new one.');
+      }
+      const nowIso = new Date().toISOString();
+      if (payload.invitedRequestId) {
+        const updated = existing.map((r: any) =>
+          r.id === payload.invitedRequestId && r.status === 'invited'
+            ? {
+                ...r,
+                status: 'pending',
+                requestedBy: payload.requestedBy,
+                requestedByName: payload.requestedByName || 'Demo Admin',
+                requestedByEmail: payload.requestedByEmail || '',
+                reason: (payload.reason || '').trim(),
+                items: sanitizedItems,
+                updatedAt: nowIso,
+              }
+            : r
+        );
+        this._saveDemoData('limit_upgrade_requests', updated);
+        this.invalidateLimitUpgradeCaches(payload.companyId);
+        return updated.find((r: any) => r.id === payload.invitedRequestId);
+      }
+      const created = {
+        id: `demo_lur_${Date.now()}`,
+        companyId: payload.companyId,
+        companyName: payload.companyName,
+        source: 'user_request',
+        status: 'pending',
+        requestedBy: payload.requestedBy,
+        requestedByName: payload.requestedByName || 'Demo Admin',
+        requestedByEmail: payload.requestedByEmail || '',
+        reason: (payload.reason || '').trim(),
+        items: sanitizedItems,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      this._saveDemoData('limit_upgrade_requests', [created, ...existing]);
+      this.invalidateLimitUpgradeCaches(payload.companyId);
+      return created;
+    }
+
+    try {
+      // Concurrency/spam guard: strictly max 1 active pending request per company
+      const pendingRes = await getDocsWithStatus(
+        query(
+          collection(db, 'limit_upgrade_requests'),
+          where('companyId', '==', payload.companyId),
+          where('status', '==', 'pending'),
+          limit(1)
+        )
+      );
+      if (pendingRes.queryError) throw pendingRes.queryError;
+      if (pendingRes.snap && !pendingRes.snap.empty) {
+        throw new Error('A pending limit upgrade request already exists for this company. Cancel it first to submit a new one.');
+      }
+
+      if (payload.invitedRequestId) {
+        const reqRef = doc(db, 'limit_upgrade_requests', payload.invitedRequestId);
+        await updateDoc(reqRef, cleanData({
+          status: 'pending',
+          requestedBy: payload.requestedBy,
+          requestedByName: payload.requestedByName || 'Company Admin',
+          requestedByEmail: payload.requestedByEmail || '',
+          reason: (payload.reason || '').trim().slice(0, 1500),
+          items: sanitizedItems,
+          updatedAt: serverTimestamp(),
+        }));
+        this.invalidateLimitUpgradeCaches(payload.companyId);
+        return { id: payload.invitedRequestId, status: 'pending', items: sanitizedItems };
+      }
+
+      const ref = doc(collection(db, 'limit_upgrade_requests'));
+      const data = cleanData({
+        id: ref.id,
+        companyId: payload.companyId,
+        companyName: payload.companyName,
+        source: 'user_request',
+        status: 'pending',
+        requestedBy: payload.requestedBy,
+        requestedByName: payload.requestedByName || 'Company Admin',
+        requestedByEmail: payload.requestedByEmail || '',
+        reason: (payload.reason || '').trim().slice(0, 1500),
+        items: sanitizedItems,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      await setDoc(ref, data);
+      this.invalidateLimitUpgradeCaches(payload.companyId);
+      return data;
+    } catch (error) {
+      if (error instanceof Error && /pending limit upgrade request/i.test(error.message)) {
+        throw error;
+      }
+      handleFirestoreError(error, OperationType.WRITE, 'limit_upgrade_requests');
+      throw error;
+    }
+  },
+
+  async cancelLimitUpgradeRequest(requestId: string, companyId: string, cancelledBy: string): Promise<void> {
+    const isDemo = typeof localStorage !== 'undefined' && localStorage.getItem('erp_is_demo_mode') === 'true';
+    if (isDemo) {
+      const nowIso = new Date().toISOString();
+      const updated = this._getDemoData('limit_upgrade_requests').map((r: any) =>
+        r.id === requestId && r.status === 'pending'
+          ? { ...r, status: 'cancelled', cancelledBy, cancelledAt: nowIso, updatedAt: nowIso }
+          : r
+      );
+      this._saveDemoData('limit_upgrade_requests', updated);
+      this.invalidateLimitUpgradeCaches(companyId);
+      return;
+    }
+    try {
+      await updateDoc(doc(db, 'limit_upgrade_requests', requestId), {
+        status: 'cancelled',
+        cancelledBy,
+        cancelledAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      this.invalidateLimitUpgradeCaches(companyId);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `limit_upgrade_requests/${requestId}`);
+      throw error;
+    }
+  },
+
+  async enableCompanyLimitRequestForm(payload: {
+    companyId: string;
+    companyName?: string;
+    message?: string;
+    suggestedDimensions?: string[];
+    expiresInDays?: number;
+  }) {
+    const isDemo = typeof localStorage !== 'undefined' && localStorage.getItem('erp_is_demo_mode') === 'true';
+    if (isDemo) {
+      const existing = this._getDemoData('limit_upgrade_requests');
+      const dup = existing.find(
+        (r: any) => r.companyId === payload.companyId && (r.status === 'pending' || r.status === 'invited')
+      );
+      if (dup) {
+        throw new Error(`Company already has an active '${dup.status}' limit request.`);
+      }
+      const nowIso = new Date().toISOString();
+      const dims = payload.suggestedDimensions?.length ? payload.suggestedDimensions : ['ledgers'];
+      const invited = {
+        id: `demo_lur_inv_${Date.now()}`,
+        companyId: payload.companyId,
+        companyName: payload.companyName || payload.companyId,
+        source: 'founder_invited',
+        status: 'invited',
+        requestedBy: 'demo_founder',
+        requestedByName: 'Founder Invitation',
+        invitedMessage: payload.message || 'Please submit your required limits.',
+        items: dims.map((key) => ({ key, currentLimit: -1, requestedLimit: -1 })),
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      this._saveDemoData('limit_upgrade_requests', [invited, ...existing]);
+      const hist = this._getDemoData('limit_upgrade_history');
+      this._saveDemoData('limit_upgrade_history', [
+        {
+          id: `demo_luh_${Date.now()}`,
+          companyId: payload.companyId,
+          companyName: invited.companyName,
+          requestId: invited.id,
+          action: 'invited',
+          changes: [],
+          reviewerUid: 'demo_founder',
+          decisionNote: invited.invitedMessage,
+          createdAt: nowIso,
+        },
+        ...hist,
+      ]);
+      this.invalidateLimitUpgradeCaches(payload.companyId, true);
+      return { requestId: invited.id, companyId: payload.companyId };
+    }
+
+    const token = await auth.currentUser?.getIdToken();
+    if (!token) throw new Error('Authentication required. Please sign in as Founder.');
+
+    const response = await fetch('/api/founder/limit-requests/invite', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
+    });
+
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(data?.error || `Failed to enable limit request form (HTTP ${response.status}).`);
+    }
+
+    this.invalidateLimitUpgradeCaches(payload.companyId, true);
+    this._clearNotificationsCache();
+    emitNotificationsChanged();
+    return data;
+  },
+
+  async reviewLimitUpgradeRequest(payload: {
+    requestId: string;
+    companyId: string;
+    decision: 'approve' | 'reject';
+    decisionNote?: string;
+    overrides?: Record<string, number>;
+  }) {
+    const isDemo = typeof localStorage !== 'undefined' && localStorage.getItem('erp_is_demo_mode') === 'true';
+    if (isDemo) {
+      const reqs = this._getDemoData('limit_upgrade_requests');
+      const target = reqs.find((r: any) => r.id === payload.requestId);
+      if (!target) throw new Error('Request not found');
+      if (target.status !== 'pending') {
+        throw new Error(`Request is already '${target.status}' and cannot be decided again.`);
+      }
+      const nowIso = new Date().toISOString();
+      const changes = (target.items || []).map((it: any) => {
+        const requestedValue = Number(it.requestedLimit);
+        const oldValue = Number(it.currentLimit ?? -1);
+        const newValue =
+          payload.decision === 'reject'
+            ? oldValue
+            : payload.overrides && Object.prototype.hasOwnProperty.call(payload.overrides, it.key)
+              ? Number(payload.overrides[it.key])
+              : requestedValue;
+        return { key: it.key, oldValue, requestedValue, newValue };
+      });
+      const hasOverride =
+        payload.decision === 'approve' && changes.some((c: any) => c.newValue !== c.requestedValue);
+      const nextStatus =
+        payload.decision === 'reject' ? 'rejected' : hasOverride ? 'partially_approved' : 'approved';
+
+      const updatedReqs = reqs.map((r: any) =>
+        r.id === payload.requestId
+          ? {
+              ...r,
+              status: nextStatus,
+              founderNote: payload.decisionNote || '',
+              reviewedBy: 'demo_founder',
+              reviewedAt: nowIso,
+              updatedAt: nowIso,
+              items: (r.items || []).map((it: any) => {
+                const c = changes.find((ch: any) => ch.key === it.key);
+                return payload.decision === 'approve' && c ? { ...it, approvedLimit: c.newValue } : it;
+              }),
+            }
+          : r
+      );
+      this._saveDemoData('limit_upgrade_requests', updatedReqs);
+
+      if (payload.decision === 'approve') {
+        const companies = this._getDemoData('companies');
+        const updatedCompanies = companies.map((comp: any) => {
+          if (comp.id !== payload.companyId) return comp;
+          const nextCustom = { ...(comp.customLimits || {}) };
+          let nextQuota = comp.quotaLimit;
+          changes.forEach((c: any) => {
+            if (c.key === 'quotaLimit') nextQuota = c.newValue;
+            else nextCustom[c.key] = c.newValue;
+          });
+          return { ...comp, customLimits: nextCustom, quotaLimit: nextQuota };
+        });
+        this._saveDemoData('companies', updatedCompanies);
+      }
+
+      const hist = this._getDemoData('limit_upgrade_history');
+      this._saveDemoData('limit_upgrade_history', [
+        {
+          id: `demo_luh_${Date.now()}`,
+          companyId: payload.companyId,
+          companyName: target.companyName,
+          requestId: payload.requestId,
+          action: nextStatus,
+          changes,
+          reviewerUid: 'demo_founder',
+          decisionNote: payload.decisionNote || '',
+          createdAt: nowIso,
+        },
+        ...hist,
+      ]);
+      this.invalidateLimitUpgradeCaches(payload.companyId, true);
+      return { status: nextStatus, changes };
+    }
+
+    const token = await auth.currentUser?.getIdToken();
+    if (!token) throw new Error('Authentication required. Please sign in as Founder.');
+
+    const response = await fetch(`/api/founder/limit-requests/${encodeURIComponent(payload.requestId)}/decide`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        decision: payload.decision,
+        decisionNote: payload.decisionNote || '',
+        overrides: payload.overrides || {},
+      }),
+    });
+
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(data?.error || `Failed to decide limit request (HTTP ${response.status}).`);
+    }
+
+    this.invalidateLimitUpgradeCaches(payload.companyId, true);
+    this._clearNotificationsCache();
+    emitNotificationsChanged();
+    return data;
   },
 
   resolveUserAccountDates(userDoc: any, authUser?: any) {
