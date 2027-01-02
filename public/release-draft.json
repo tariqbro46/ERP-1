@@ -1,11 +1,11 @@
 {
   "version": "v1.9.9.58",
-  "commitSha": "a6fbbd418bab",
-  "title": "feat(limits): add quota upgrade request and founder negotiation workflow",
+  "commitSha": "c4baa5320908",
+  "title": "feat(subscription): add limit upgrade decision banner and refactor requests view",
   "highlights": [
+    "feat(subscription): add limit upgrade decision banner and refactor requests view",
     "feat(limits): add quota upgrade request and founder negotiation workflow",
-    "refactor(auth): improve case-insensitive role handling and update workflows",
-    "fix(auth): implement case-insensitive role checks and fix dependency order"
+    "refactor(auth): improve case-insensitive role handling and update workflows"
   ],
-  "pushedAt": "2027-01-02T05:35:01.605Z"
+  "pushedAt": "2027-01-02T06:43:08.143Z"
 }
